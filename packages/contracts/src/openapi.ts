@@ -2647,11 +2647,14 @@ export function buildOpenApiDocument(sessionCookieName: string) {
       "/api/v1/workspaces/{id}/herdr-profiles": {
         get: {
           operationId: "listHerdrProfiles",
-          summary: "List Personal agent profiles.",
+          summary: "List all matching Personal agent profiles. The default is active profiles.",
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter, ...queryParameters(HerdrProfileQuery.shape)],
           responses: {
-            "200": successResponse("List Personal agent profiles.", "HerdrProfileListEnvelope"),
+            "200": successResponse(
+              "Up to 500 profiles in name and ID order. pagination.nextCursor is always null.",
+              "HerdrProfileListEnvelope",
+            ),
             ...HERDR_ERRORS,
           },
         },
@@ -2703,7 +2706,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
       "/api/v1/workspaces/{id}/herdr-profiles/{profileId}/sessions": {
         get: {
           operationId: "listHerdrProfileSessions",
-          summary: "List the sessions of one agent profile.",
+          summary: "List one page of sessions for one agent profile.",
           security: SESSION_SECURITY,
           parameters: [
             workspaceIdParameter,
@@ -2712,7 +2715,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           ],
           responses: {
             "200": successResponse(
-              "List the sessions of one agent profile.",
+              "Up to 20 sessions by first acceptance time, device ID and session ID in descending order. Use pagination.nextCursor for the next page.",
               "HerdrSessionListEnvelope",
             ),
             ...HERDR_ERRORS,

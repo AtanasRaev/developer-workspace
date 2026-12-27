@@ -6,6 +6,7 @@ import {
   UpdateHerdrProfile,
   HerdrAssignmentInput,
   HerdrProfileQuery,
+  HerdrSessionQuery,
   DeleteHerdrProfile,
 } from "@devws/contracts/herdr-profiles";
 
@@ -83,15 +84,19 @@ it("requires durable keys and an exact move or confirmation", () => {
     expect(HerdrAssignmentInput.safeParse(body).success).toBe(false);
 });
 
-it("keeps the summary and monitor modes separate and bounds profile pages", () => {
+it("keeps the monitor modes separate and accepts cursors only for session history", () => {
   expect(HerdrMonitoringQuery.parse({ profiles: "true" })).toEqual({ profiles: "true" });
   expect(HerdrMonitoringQuery.safeParse({ profiles: "true", deviceLimit: "1" }).success).toBe(
     false,
   );
   expect(HerdrProfileQuery.parse({})).toEqual({ archived: "false" });
+  expect(HerdrSessionQuery.parse({ cursor: "x".repeat(131) }).cursor).toHaveLength(131);
+  for (const query of [{ cursor: "" }, { cursor: "x".repeat(132) }, { page: "1" }])
+    expect(HerdrSessionQuery.safeParse(query).success).toBe(false);
   for (const query of [
     { archived: "yes" },
     { page: "1" },
+    { cursor: "abc" },
     { cursor: "" },
     { cursor: "x".repeat(1025) },
     { page: "0" },

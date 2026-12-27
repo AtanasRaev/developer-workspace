@@ -1,6 +1,4 @@
 import "server-only";
-import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
-import { getAuthEnv } from "@/lib/env/server";
 import timers from "node:timers/promises";
 import { z } from "zod";
 import type {
@@ -10,6 +8,8 @@ import type {
   HerdrProfileSession,
   HerdrAssignmentInput,
 } from "@devws/contracts/herdr-profiles";
+import { HerdrId } from "@devws/contracts/herdr-values";
+import { encodeCursor } from "@/lib/api/cursor";
 import { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
@@ -23,6 +23,7 @@ import { groupDeviceRows } from "./activity";
 type Db = Prisma.TransactionClient;
 type Scope = Pick<WorkspaceAccess, "workspaceId" | "userId">;
 type Key = { deviceId: string; agentSessionId: string };
+const profileLimit = 500;
 const pageSize = 20;
 
 function conflict(code: string, path: string[] = []): never {
@@ -97,56 +98,12 @@ function serialize(row: Profile, liveSession: Key | null) {
   };
 }
 
-// A name can be part of the sort key. Keep it out of query strings and bind
-// each boundary to its workspace, list and filters, even after the row is gone.
-function pageCursor<T extends string[]>(scope: (string | undefined)[]) {
-  const key = Buffer.from(
-    hkdfSync("sha256", getAuthEnv().BETTER_AUTH_SECRET, "", "herdr-profile-cursor-v1", 32),
-  );
-  const context = Buffer.from(JSON.stringify(scope));
-  return {
-    read(cursor?: string): T | undefined {
-      if (cursor === undefined) return;
-      try {
-        const bytes = Buffer.from(cursor, "base64url");
-        if (bytes.toString("base64url") !== cursor) throw new Error();
-        const cipher = createDecipheriv("aes-256-gcm", key, bytes.subarray(0, 12), {
-          authTagLength: 16,
-        });
-        cipher.setAAD(context);
-        cipher.setAuthTag(bytes.subarray(12, 28));
-        return JSON.parse(
-          Buffer.concat([cipher.update(bytes.subarray(28)), cipher.final()]).toString(),
-        ) as T;
-      } catch {
-        throw new ApiError("VALIDATION_ERROR", {
-          details: [{ path: ["cursor"], code: "invalid_cursor" }],
-        });
-      }
-    },
-    page<R>(rows: R[], boundary: (row: R) => T) {
-      let nextCursor = null;
-      if (rows.length > pageSize) {
-        const iv = randomBytes(12);
-        const cipher = createCipheriv("aes-256-gcm", key, iv);
-        cipher.setAAD(context);
-        const body = cipher.update(JSON.stringify(boundary(rows[pageSize - 1]!)));
-        const end = cipher.final();
-        nextCursor = Buffer.concat([iv, cipher.getAuthTag(), body, end]).toString("base64url");
-      }
-      return { data: rows.slice(0, pageSize), pagination: { nextCursor } };
-    },
-  };
-}
-
 export function listProfiles(
   principal: Principal,
   id: string,
-  { archived, role, cursor }: HerdrProfileQuery,
+  { archived, role }: HerdrProfileQuery,
 ) {
   return withOwner(principal, id, false, async (db, { workspaceId, userId }) => {
-    const paging = pageCursor<[string, string]>(["profiles", workspaceId, archived, role]);
-    const after = paging.read(cursor);
     const rows = await db.$queryRaw<(Profile & { liveSession: Key | null })[]>`
       SELECT p.id, p.name, p.role, p.revision, p."createdAt", p."archivedAt",
         CASE WHEN s."deviceId" IS NOT NULL THEN
@@ -158,19 +115,13 @@ export function listProfiles(
       WHERE p."workspaceId" = ${workspaceId}::uuid AND p."userId" = ${userId}::uuid
         ${role ? Prisma.sql`AND p.role = ${role}` : Prisma.empty}
         ${archived === "all" ? Prisma.empty : Prisma.sql`AND (p."archivedAt" IS NOT NULL) = ${archived === "true"}`}
-      ${
-        after
-          ? Prisma.sql`AND (lower(normalize(p.name, NFKC) COLLATE "und-x-icu"),p.id) >
-        (lower(normalize(${after[0]}::text, NFKC) COLLATE "und-x-icu"),${after[1]}::uuid)`
-          : Prisma.empty
-      }
       ORDER BY lower(normalize(p.name, NFKC) COLLATE "und-x-icu"), p.id
-      LIMIT ${pageSize + 1}
+      LIMIT ${profileLimit}
     `;
-    return paging.page(
-      rows.map((row) => serialize(row, row.liveSession)),
-      (row) => [row.name, row.id],
-    );
+    return {
+      data: rows.map((row) => serialize(row, row.liveSession)),
+      pagination: { nextCursor: null },
+    };
   });
 }
 
@@ -184,7 +135,7 @@ async function checkActive(db: Db, { workspaceId }: Scope, name: string, existin
   `;
   if (state!.taken) conflict("profile_name_taken", ["name"]);
   if (state!.active >= 100) conflict("active_profile_limit");
-  if (!existing && state!.total >= 500) conflict("profile_limit");
+  if (!existing && state!.total >= profileLimit) conflict("profile_limit");
 }
 
 export function createProfile(principal: Principal, id: string, input: CreateHerdrProfile) {
@@ -356,6 +307,30 @@ async function sessions(
   }));
 }
 
+// PostgreSQL rejects year zero. Older sessions can have no proven acceptance time.
+const historyKey = z.tuple([
+  z.union([
+    z.iso.datetime({ precision: 3 }).refine((value) => !value.startsWith("0000")),
+    z.literal("-infinity"),
+  ]),
+  HerdrId,
+  HerdrId,
+]);
+
+function historyBoundary(cursor?: string) {
+  if (cursor === undefined) return Prisma.empty;
+  const raw = Buffer.from(cursor, "base64url").toString("utf8");
+  const key = historyKey.safeParse(raw.split("|"));
+  if (!key.success || encodeCursor(raw) !== cursor) {
+    throw new ApiError("VALIDATION_ERROR", {
+      details: [{ path: ["cursor"], code: "invalid_cursor" }],
+    });
+  }
+  const [accepted, device, session] = key.data;
+  return Prisma.sql`AND (coalesce(s."firstAcceptedAt", '-infinity'::timestamptz),s."deviceId",s."agentSessionId") <
+    (${accepted}::timestamptz,${device}::uuid,${session}::uuid)`;
+}
+
 export function listProfileSessions(
   principal: Principal,
   id: string,
@@ -363,26 +338,25 @@ export function listProfileSessions(
   cursor?: string,
 ) {
   return withOwner(principal, id, false, async (db, scope) => {
-    const paging = pageCursor<[string, string, string]>(["history", scope.workspaceId, profileId]);
-    const after = paging.read(cursor);
     await findProfile(db, scope, profileId);
     const rows = await sessions(
       db,
       scope,
-      Prisma.sql`s."profileId"=${profileId}::uuid
-        ${
-          after
-            ? Prisma.sql`AND (coalesce(s."firstAcceptedAt", '-infinity'::timestamptz),s."deviceId",s."agentSessionId") <
-          (${after[0]}::timestamptz,${after[1]}::uuid,${after[2]}::uuid)`
-            : Prisma.empty
-        }`,
+      Prisma.sql`s."profileId"=${profileId}::uuid ${historyBoundary(cursor)}`,
       true,
     );
-    return paging.page(rows, (row) => [
-      row.firstAcceptedAt ?? "-infinity",
-      row.deviceId,
-      row.agentSessionId,
-    ]);
+    const last = rows[pageSize - 1];
+    return {
+      data: rows.slice(0, pageSize),
+      pagination: {
+        nextCursor:
+          rows.length > pageSize && last
+            ? encodeCursor(
+                `${last.firstAcceptedAt ?? "-infinity"}|${last.deviceId}|${last.agentSessionId}`,
+              )
+            : null,
+      },
+    };
   });
 }
 

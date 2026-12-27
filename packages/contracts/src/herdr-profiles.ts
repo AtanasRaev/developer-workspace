@@ -44,10 +44,11 @@ export const HerdrDeviceWithProfiles = HerdrDeviceItem.extend({
   profileSessions: HerdrProfileSession.array().optional(),
 });
 export type HerdrProfileSession = z.infer<typeof HerdrProfileSession>;
+// 98 bytes before base64url encoding (ISO timestamp, two separators and two UUIDs).
 export const HerdrSessionQuery = z.strictObject({
-  cursor: z.string().min(1).max(1024).optional(),
+  cursor: z.string().min(1).max(131).optional(),
 });
-export const HerdrProfileQuery = HerdrSessionQuery.extend({
+export const HerdrProfileQuery = z.strictObject({
   role: role.optional(),
   archived: z.enum(["true", "false", "all"]).default("false"),
 });

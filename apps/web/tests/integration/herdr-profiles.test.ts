@@ -1,5 +1,6 @@
 import timers from "node:timers/promises";
 import { randomUUID } from "node:crypto";
+import { Client, type QueryConfig } from "pg";
 import { expect, it, beforeEach, vi } from "vitest";
 import { HerdrMonitoringDetailResponse } from "@devws/contracts/herdr-monitoring";
 import type { HerdrProfileSession } from "@devws/contracts/herdr-profiles";
@@ -57,16 +58,10 @@ async function page(response: Promise<Response>) {
 }
 const history = (profileId: string, cursor?: string) =>
   page(call("listHerdrProfileSessions", undefined, profileId, cursor && "?cursor=" + cursor));
-const list = (query = "") => page(call("listHerdrProfiles", undefined, undefined, query));
-async function lastPage(query: string, count: number) {
-  let result = await list(query);
-  for (let i = 1; i < count; i++) {
-    expect(result.items).toHaveLength(20);
-    expect(result.nextCursor).toBeTruthy();
-    result = await list(query + "&cursor=" + result.nextCursor);
-  }
+async function list(query = "") {
+  const result = await page(call("listHerdrProfiles", undefined, undefined, query));
   expect(result.nextCursor).toBeNull();
-  return result.items;
+  return result;
 }
 type Device = Awaited<ReturnType<typeof enrollDevice>>;
 type Run = {
@@ -159,9 +154,10 @@ it("keeps final sigma distinct and saves NFC on rename", async () => {
   expect((await patch(regular.id, { revision: 1, name: "e\u0301" })).name).toBe("é");
 });
 
-it("checks revisions, unique active names, both limits, roles, pages and logs", async () => {
+it("checks revisions, unique active names, both limits, roles and name privacy", async () => {
   const log = vi.spyOn(process.stdout, "write");
   const err = vi.spyOn(process.stderr, "write");
+  const addresses = vi.spyOn(Request.prototype, "url", "get");
   const marker = "B3_PRIVATE_NAME";
   try {
     const profile = await create("  " + marker + " ");
@@ -208,8 +204,8 @@ it("checks revisions, unique active names, both limits, roles, pages and logs", 
         .map((r) => r.status)
         .sort(),
     ).toEqual([201, 409]);
-    expect((await list()).nextCursor).toBeTruthy();
-    expect(await lastPage("?role=WORKER", 5)).toHaveLength(17);
+    expect((await list()).items).toHaveLength(100);
+    expect((await list("?role=WORKER")).items).toHaveLength(97);
     expect((await result(call("createHerdrProfile", { name: "Extra" }), 409)).code).toBe(
       "active_profile_limit",
     );
@@ -232,7 +228,10 @@ it("checks revisions, unique active names, both limits, roles, pages and logs", 
       "profile_limit",
     );
     await patch(more.id, { revision: 2, archived: false });
-    expect(await lastPage("?archived=all", 25)).toHaveLength(20);
+    expect((await list("?archived=all")).items).toHaveLength(500);
+    const urls = addresses.mock.results.map((result) => String(result.value));
+    expect(urls.some((url) => url.includes("herdr-profiles"))).toBe(true);
+    expect(urls.join("").toLowerCase()).not.toContain(marker.toLowerCase());
     expect(
       [...log.mock.calls, ...err.mock.calls]
         .map((c) => String(c[0]))
@@ -240,6 +239,7 @@ it("checks revisions, unique active names, both limits, roles, pages and logs", 
         .toLowerCase(),
     ).not.toContain(marker.toLowerCase());
   } finally {
+    addresses.mockRestore();
     log.mockRestore();
     err.mockRestore();
   }
@@ -742,47 +742,66 @@ it("checks every suggestion and rolls back a stale batch even during replacement
   expect((await current(fifth[0]!)).profile).toBeNull();
 });
 
-it("continues from the full name key after inserts, deletes and renames", async () => {
-  const data = Array.from({ length: 22 }, (_, i) => ({
+it("returns 500 sorted profiles in one response with a fixed query count", async () => {
+  const data = Array.from({ length: 500 }, (_, i) => ({
     workspaceId: id,
     userId: owner.userId,
-    name: "Ｂ" + (10 + i),
-    role: "WORKER",
+    role: i % 2 ? "WORKER" : "REVIEWER",
+    name: "P" + String(i).padStart(3, "0"),
+    archivedAt: i < 100 ? null : new Date(),
   }));
-  await db.herdrAgentProfile.createMany({ data });
-  const first = await list();
-  expect(first.items.at(-1).name).toBe("Ｂ29");
-  const next = () => list("?cursor=" + first.nextCursor);
-  const added = await create("A");
-  expect((await next()).items.map((r: { name: string }) => r.name)).toEqual(["Ｂ30", "Ｂ31"]);
-  await result(call("deleteHerdrProfile", { revision: 1 }, added.id));
-  await result(call("deleteHerdrProfile", { revision: 1 }, first.items[0].id));
-  expect((await next()).items.map((r: { name: string }) => r.name)).toEqual(["Ｂ30", "Ｂ31"]);
-  await patch(first.items.at(-1).id, { revision: 1, name: "Z" });
-  expect((await next()).items.map((r: { name: string }) => r.name)).toEqual(["Ｂ30", "Ｂ31", "Z"]);
-  for (const query of [
-    "?cursor=bad",
-    "?page=1",
-    "?cursor=" + first.nextCursor + "=",
-    "?cursor=" + first.nextCursor + "&role=WORKER",
-    "?cursor=" + first.nextCursor + "&archived=all",
-  ]) {
-    expect((await call("listHerdrProfiles", undefined, undefined, query)).status).toBe(400);
+  async function measure() {
+    const queries = vi.spyOn(Client.prototype, "query");
+    try {
+      const started = performance.now();
+      const { items } = await list("?archived=all");
+      const elapsed = performance.now() - started;
+      const statements = queries.mock.calls.map((args) => (args[0] as unknown as QueryConfig).text);
+      expect(statements.filter((sql) => sql?.includes('"HerdrAgentProfile"'))).toHaveLength(1);
+      return { items, elapsed, count: statements.length };
+    } finally {
+      queries.mockRestore();
+    }
   }
-  const other = await createSignedInUser(db, "cursor@example.com");
-  const foreign = (await db.workspace.findFirstOrThrow({ where: { ownerId: other.userId } })).id;
-  expect(
-    (
-      await operationRequest(
-        "listHerdrProfiles",
-        { params: { id: foreign }, cookie: other.cookie, query: "?cursor=" + first.nextCursor },
-        false,
-      )
-    ).status,
-  ).toBe(400);
+  await db.herdrAgentProfile.create({ data: data[0]! });
+  const single = await measure();
+  expect(single.items).toHaveLength(1);
+  await db.herdrAgentProfile.createMany({ data: data.slice(1).reverse() });
+  const full = await measure();
+  expect(full.count).toBe(single.count);
+  expect(full.elapsed).toBeLessThan(5000);
+  expect(full.items.map((row: { name: string }) => row.name)).toEqual(data.map((row) => row.name));
+  expect((await list()).items).toHaveLength(100);
+  expect((await list("?archived=true&role=WORKER")).items).toHaveLength(200);
+  // Bypass the API limit only in the fixture to exercise the SQL limit.
+  await db.herdrAgentProfile.create({ data: { ...data[499]!, name: "Z" } });
+  expect((await list("?archived=all")).items).toEqual(full.items);
 });
 
-it("pages through equal archived name keys by ID", async () => {
+it("returns the current sorted profiles after insert, delete and rename and rejects paging", async () => {
+  const p = await create("Ｂeta");
+  const other = await create("gamma");
+  expect((await list()).items.map((r: { id: string }) => r.id)).toEqual([p.id, other.id]);
+  const added = await create("Alpha");
+  expect((await list()).items.map((r: { id: string }) => r.id)).toEqual([added.id, p.id, other.id]);
+  await result(call("deleteHerdrProfile", { revision: 1 }, added.id));
+  await patch(p.id, { revision: 1, name: "Z" });
+  expect((await list()).items.map((r: { id: string }) => r.id)).toEqual([other.id, p.id]);
+  for (const query of [
+    "?cursor=abc",
+    "?cursor=",
+    "?page=1",
+    "?limit=1",
+    "?role=WORKER&cursor=abc",
+    "?archived=all&cursor=abc",
+  ]) {
+    const response = await call("listHerdrProfiles", undefined, undefined, query);
+    expect(response.status).toBe(400);
+    expect((await response.json()).error.code).toBe("VALIDATION_ERROR");
+  }
+});
+
+it("orders equal archived name keys by ID in one response", async () => {
   const rows = Array.from({ length: 21 }, (_, i) => ({
     id: randomUUID(),
     workspaceId: id,
@@ -792,12 +811,11 @@ it("pages through equal archived name keys by ID", async () => {
     archivedAt: new Date(),
   }));
   await db.herdrAgentProfile.createMany({ data: rows });
-  const first = await list("?archived=true");
-  const second = await list("?archived=true&cursor=" + first.nextCursor);
-  expect([...first.items, ...second.items].map((r) => r.id)).toEqual(rows.map((r) => r.id).sort());
+  const { items } = await list("?archived=true");
+  expect(items.map((r: { id: string }) => r.id)).toEqual(rows.map((r) => r.id).sort());
 });
 
-it("keeps unchanged history across new and removed assignments and rejects foreign cursors", async () => {
+it("keeps unchanged history across edits and confines plain cursors to the requested profile", async () => {
   const d = await enrollDevice(id, owner);
   const p = await create(),
     q = await create("Other");
@@ -808,6 +826,10 @@ it("keeps unchanged history across new and removed assignments and rejects forei
   await start(d, [], { end: runs });
   for (const r of runs) await change(assign(r, p.id));
   const first = await history(p.id);
+  const boundary = first.items[19];
+  const plain = [boundary.firstAcceptedAt, boundary.deviceId, boundary.agentSessionId].join("|");
+  expect(Buffer.from(first.nextCursor, "base64url").toString()).toBe(plain);
+  expect(first.nextCursor).toBe(Buffer.from(plain).toString("base64url"));
   const tail = runs
     .map((r) => r.agentSessionId)
     .sort()
@@ -824,17 +846,78 @@ it("keeps unchanged history across new and removed assignments and rejects forei
     await change(assign({ ...run, assignmentRevision: 1 }, q.id));
   }
   expect(await remaining()).toEqual(tail);
-  for (const [profile, cursor] of [
-    [q.id, first.nextCursor],
-    [p.id, "invalid"],
-    [p.id, first.nextCursor + "A"],
+  await change({ action: "remove", ...newest, assignmentRevision: 1 });
+  expect(await remaining()).toEqual(tail);
+  await patch(p.id, { revision: 1, name: "Renamed" });
+  expect(await remaining()).toEqual(tail);
+  expect(await history(q.id, first.nextCursor)).toEqual({ items: [], nextCursor: null });
+  const outsider = await createSignedInUser(db, "cursor@example.com");
+  const denied = await operationRequest(
+    "listHerdrProfileSessions",
+    {
+      params: { id, profileId: p.id },
+      cookie: outsider.cookie,
+      query: "?cursor=" + first.nextCursor,
+    },
+    false,
+  );
+  expect(denied.status).toBe(404);
+  const changed = Buffer.from(
+    ["2099-01-01T00:00:00.000Z", randomUUID(), randomUUID()].join("|"),
+  ).toString("base64url");
+  const alternate = await history(q.id, changed);
+  expect(alternate.items.map((r: Run) => r.agentSessionId)).toEqual([
+    first.items[0].agentSessionId,
+    boundary.agentSessionId,
+  ]);
+  expect(alternate.items.every((r: HerdrProfileSession) => r.profile?.id === q.id)).toBe(true);
+  for (const cursor of [
+    "invalid",
+    first.nextCursor + "A",
+    ...[
+      ["0000-01-01T00:00:00.000Z", d.id, boundary.agentSessionId],
+      ["2026-02-31T00:00:00.000Z", d.id, boundary.agentSessionId],
+      [boundary.firstAcceptedAt, "bad", boundary.agentSessionId],
+      [boundary.firstAcceptedAt, d.id, "bad"],
+      [boundary.firstAcceptedAt, d.id],
+    ].map((parts) => Buffer.from(parts.join("|")).toString("base64url")),
   ]) {
     expect(
-      (await call("listHerdrProfileSessions", undefined, profile, "?cursor=" + cursor)).status,
+      (await call("listHerdrProfileSessions", undefined, p.id, "?cursor=" + cursor)).status,
     ).toBe(400);
   }
   expect(
     (await call("listHerdrProfiles", undefined, undefined, "?cursor=" + first.nextCursor)).status,
+  ).toBe(400);
+});
+
+it("continues through unknown times with the device and session keys", async () => {
+  const d = await enrollDevice(id, owner),
+    other = await enrollDevice(id, owner);
+  const p = await create();
+  // The same IDs on both devices force the page boundary to use the device ID.
+  const slots = Array.from({ length: 20 }, (_, i) => i);
+  const ids = slots.map(() => randomUUID());
+  const runs = [...(await start(d, slots, { ids })), ...(await start(other, slots, { ids }))];
+  await start(d, [], { end: runs.slice(0, 20) });
+  await start(other, [], { end: runs.slice(20) });
+  await db.herdrAgentSession.updateMany({
+    where: { workspaceId: id },
+    data: { profileId: p.id, firstAcceptedAt: null, firstBaselineAt: null },
+  });
+  const first = await history(p.id);
+  const last = await history(p.id, first.nextCursor);
+  expect(first.items).toHaveLength(20);
+  expect(last.nextCursor).toBeNull();
+  const key = (r: Run) => r.deviceId + r.agentSessionId;
+  expect([...first.items, ...last.items].map(key)).toEqual(runs.map(key).sort().reverse());
+  const raw = Buffer.from(first.nextCursor, "base64url").toString();
+  expect(raw).toBe(
+    ["-infinity", first.items[19].deviceId, first.items[19].agentSessionId].join("|"),
+  );
+  expect(
+    (await call("listHerdrProfileSessions", undefined, p.id, "?cursor=" + first.nextCursor + "="))
+      .status,
   ).toBe(400);
 });
 
