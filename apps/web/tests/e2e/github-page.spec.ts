@@ -1859,8 +1859,10 @@ for (const target of ["task", "Time", "manual PR", "repository", "GitHub", "disc
     const projects = base.replace("/api/v1", "/app");
     const main = page.getByRole("main");
     const dialog = page.getByRole("dialog");
-    for (const timing of ["before return", "after return", "lost", "restore"]) {
-      if (timing === "restore" && (target === "GitHub" || target === "disconnect")) continue;
+    const timings = ["before return", "after return", "lost"];
+    if (target === "disconnect") timings.push("view");
+    else if (target !== "GitHub") timings.push("restore");
+    for (const timing of timings) {
       const id = await create(page, base, { name: "History " + timing });
       const project = projects + "/" + id;
       const api = base + "/" + id;
@@ -1944,6 +1946,16 @@ for (const target of ["task", "Time", "manual PR", "repository", "GitHub", "disc
         );
         await main.getByRole("button", { name: /Manage links/ }).click();
       }
+      if (timing === "view") {
+        await page.route(endpoint + "/issues?*", (route) =>
+          route.fulfill({ json: { data: { ...common, items: [] } } }),
+        );
+        await main.getByRole("link", { name: "Issues", exact: true }).click();
+        await expect(main.getByText("No issues.")).toBeVisible();
+        page.on("request", (request) => {
+          if (request.method() === "GET" && new URL(request.url()).pathname === endpoint) reads++;
+        });
+      }
       if (target === "disconnect")
         await main.getByRole("button", { name: "Disconnect", exact: true }).click();
       await page.route(
@@ -1981,6 +1993,17 @@ for (const target of ["task", "Time", "manual PR", "repository", "GitHub", "disc
         )
           pages++;
       });
+      if (timing === "view") {
+        await page.goBack();
+        await expect(page).toHaveURL(to);
+        await expect(main.getByText("Not connected", { exact: true })).toBeVisible();
+        await page.goForward();
+        await expect(page).toHaveURL(to + "?view=issues&page=1");
+        await expect(main.getByText("Not connected", { exact: true })).toBeVisible();
+        expect(reads).toBe(1);
+        await page.goBack();
+        await expect(page).toHaveURL(to);
+      }
       if (timing === "restore") {
         await page.evaluate(() => {
           window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));

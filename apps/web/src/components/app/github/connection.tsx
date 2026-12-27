@@ -193,20 +193,23 @@ export function Connection({
   );
   const [failedList, fail] = useState<{ path: string; error: string }>();
   const action = useRef<AbortController | null>(null);
-  const changed = useRef<"writing" | "dismissed">(undefined);
+  const refreshNeeded = useRef<"dialog" | "page">(undefined);
   const markChanged = useCallback(() => {
-    changed.current = "writing";
+    refreshNeeded.current = "dialog";
   }, []);
   const dismiss = useEffectEvent((event: Event) => {
-    if (changed.current === "writing") {
-      changed.current = "dismissed";
+    if (refreshNeeded.current === "dialog") {
+      refreshNeeded.current = "page";
       if (event.type === "popstate") dialog?.onHistory();
     }
     open(undefined);
   });
   const operation = useRef<GitHubFlowWrite["action"] | GitHubRepositoryWrite["action"]>(undefined);
   useLayoutEffect(() => {
+    const pathname = location.pathname;
     function cancel() {
+      if (action.current && operation.current !== "start" && operation.current !== "preview")
+        refreshNeeded.current = "page";
       action.current?.abort();
       action.current = null;
     }
@@ -225,19 +228,22 @@ export function Connection({
         setPending(false);
       }
     }
-    window.addEventListener("popstate", dismiss);
+    function navigate(event: PopStateEvent) {
+      dismiss(event);
+      if (action.current && location.pathname === pathname) {
+        cancel();
+        refresh();
+      }
+    }
+    window.addEventListener("popstate", navigate);
     window.addEventListener("pagehide", dismiss);
     document.addEventListener("click", leave, true);
     window.addEventListener("pagehide", cancel);
     window.addEventListener("pageshow", restore);
     return () => {
-      if (
-        changed.current ||
-        (action.current && operation.current !== "start" && operation.current !== "preview")
-      )
-        router.refresh();
       cancel();
-      window.removeEventListener("popstate", dismiss);
+      if (refreshNeeded.current) router.refresh();
+      window.removeEventListener("popstate", navigate);
       window.removeEventListener("pagehide", dismiss);
       document.removeEventListener("click", leave, true);
       window.removeEventListener("pagehide", cancel);
@@ -570,7 +576,7 @@ export function Connection({
         <Suspense fallback={<p role="status">Loading GitHub items…</p>}>
           <Browser
             open={(selection) => {
-              if (changed.current) changed.current = "dismissed";
+              if (refreshNeeded.current) refreshNeeded.current = "page";
               open(selection);
             }}
             restrict={restrict}
