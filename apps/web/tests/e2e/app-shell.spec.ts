@@ -1072,8 +1072,13 @@ test.describe("paging the workspace switch", () => {
           await workspaceSwitch(page).click();
           // The second response keeps the button. The last response removes it.
           if (last) {
-            await more.click();
+            await more.scrollIntoViewIfNeeded();
+            const top = await list.evaluate((el) => el.scrollTop);
+            if (mode === "touch") await more.tap();
+            else await more.click();
             await expect(list.locator("a[id]")).toHaveCount(40);
+            expect(await list.evaluate((el) => el.scrollTop)).toBe(top);
+            await expect(list.locator("a[id]").nth(20)).not.toBeFocused();
           }
           let release!: () => void;
           const gate = new Promise<void>((resolve) => {
@@ -1113,6 +1118,7 @@ test.describe("paging the workspace switch", () => {
                     requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
                   ),
               );
+              await expect(loading).toBeVisible();
               expect(await loading.boundingBox()).toEqual(box);
               if (mode === "mouse") await page.mouse.up();
               else await touchAt("touchEnd");
