@@ -612,3 +612,28 @@ it("matches 2,000 durable histories with independent covered intervals (62301)",
     }
   }
 });
+
+it("uses the slot in a partial monitor stream even when the heartbeat has a false baseline flag", () => {
+  const reading = row("observations", 2, "working");
+  reading.observations = [{ ...(reading.observations[0] as object), slotId: "a".repeat(64) }];
+  const { sessions } = summarizeHerdrActivity(
+    [
+      { ...row("heartbeat", 1), sequence: 1, durableSessions: false },
+      { ...reading, sequence: 2 },
+    ],
+    at(0),
+    at(3),
+  );
+  expect([...sessions.keys()]).toEqual([`durable:${agent}:codex`]);
+});
+
+it("counts only the supplied monitor positions on a durable baseline", () => {
+  const base = row("baseline", 0, "blocked");
+  base.observations = [{ ...(base.observations[0] as object), slotId: "a".repeat(64) }];
+  const { sessions } = summarizeHerdrActivity(
+    [{ ...base, durableSessions: true, baselineAttention: [1] }],
+    at(0),
+    at(3),
+  );
+  expect(sessions.get(`durable:${agent}:codex`)?.attentionEvents).toBe(0);
+});

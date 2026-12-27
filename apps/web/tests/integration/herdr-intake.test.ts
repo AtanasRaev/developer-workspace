@@ -10,6 +10,7 @@ import {
   HerdrSubmissionInput,
 } from "@devws/contracts/herdr-values";
 import { PrismaPg } from "@prisma/adapter-pg";
+import { after } from "next/server";
 import { Client } from "pg";
 import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { POST as intake } from "@/app/api/v1/herdr/intake/route";
@@ -18,6 +19,7 @@ import { GET as list, POST as enroll } from "@/app/api/v1/workspaces/[id]/herdr-
 import { PrismaClient } from "@/generated/prisma/client";
 import * as database from "@/lib/db";
 import { getDb, poolConfig } from "@/lib/db";
+import * as history from "@/modules/herdr/history-store";
 import provider from "../../../cli/src/fixtures/herdr-0.9.5.json";
 import { syntheticHttps } from "../../../cli/src/fixtures/herdr-https";
 import { fakeHerdr, reply } from "../../../cli/src/fixtures/herdr-server";
@@ -26,6 +28,8 @@ import { installHerdrReceiptClock } from "../fixtures/herdr-receipt-clock";
 import { BASE_URL } from "../setup/auth-request";
 import { resetTestDatabase } from "../setup/reset-db";
 import { createSignedInUser, createTeamWorkspace } from "../setup/users";
+
+vi.mock("next/server", { spy: true });
 
 const db = getDb();
 const timestamp = (offset = 0, reference = Date.now()) =>
@@ -349,6 +353,63 @@ it("limits browser actions to the Personal owner and exposes the credential only
   const errorBody = await rejected.text();
   expect(errorBody.includes(unsafe) || errorBody.includes(first.credential)).toBe(false);
   expect((await intake(request(first.credential, baseline(), { cookie }))).status).toBe(401);
+});
+
+it("schedules history only after a new baseline and keeps the answer on save failure", async () => {
+  const { id, credential } = await device();
+  const base = baseline(-1000);
+  const schedule = vi.mocked(after).mockImplementation(() => {});
+  schedule.mockClear();
+  const save = vi.spyOn(history, "saveFinishedDays").mockRejectedValue(new Error("PRIVATE_DETAIL"));
+  const log = vi.spyOn(process.stdout, "write");
+  try {
+    const response = await intake(request(credential, base));
+    expect(response.status).toBe(204);
+    expect(await response.text()).toBe("");
+    expect(save).not.toHaveBeenCalled();
+    expect(schedule).toHaveBeenCalledOnce();
+    const task = schedule.mock.calls[0]![0];
+    if (typeof task !== "function") throw new Error("Expected an after callback");
+    await task();
+    expect(save).toHaveBeenCalledWith(id, workspace);
+    const output = JSON.stringify(log.mock.calls);
+    expect(output).toContain("HERDR_HISTORY_SAVE_FAILED");
+    for (const value of ["PRIVATE_DETAIL", id, workspace, credential])
+      expect(output).not.toContain(value);
+
+    expect((await intake(request(credential, base))).status).toBe(204);
+    expect((await intake(request(credential, baseline(-2000)))).status).toBe(409);
+    expect((await intake(request(credential, signal(base, 1)))).status).toBe(204);
+    const reading = {
+      ...base.observations[0]!,
+      observationId: randomUUID(),
+      observedAt: timestamp(),
+    };
+    expect(
+      (
+        await intake(
+          request(credential, {
+            ...signal(base, 2),
+            kind: "observations",
+            observations: [reading],
+          }),
+        )
+      ).status,
+    ).toBe(204);
+    expect((await intake(request(credential, signal(base, 3, "gap")))).status).toBe(204);
+    expect(schedule).toHaveBeenCalledOnce();
+    expect(await db.herdrSubmission.count()).toBe(4);
+
+    schedule.mockImplementationOnce(() => {
+      throw new Error("No request context");
+    });
+    expect((await intake(request(credential, baseline()))).status).toBe(204);
+    expect(await db.herdrSubmission.count()).toBe(5);
+  } finally {
+    log.mockRestore();
+    save.mockRestore();
+    schedule.mockReset();
+  }
 });
 
 it("serializes concurrent exact retries and conflicts and never refreshes freshness on replay", async () => {

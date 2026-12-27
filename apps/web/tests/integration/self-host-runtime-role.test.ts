@@ -46,6 +46,7 @@ import { assertConnectedToTestDatabase, databaseIdentity } from "../../prisma/db
 import { identifier } from "../../scripts/app-db-role";
 import { grantProductionRoles } from "../../scripts/grant-production-roles";
 import { provisionSelfHostRuntime } from "../../scripts/self-host-runtime-role";
+import { saveFinishedDays } from "@/modules/herdr/history-store";
 import { herdrBaseline } from "../fixtures/herdr-monitoring";
 import { apiRequest } from "../setup/api-request";
 import {
@@ -614,6 +615,35 @@ it("creates billing records and updates only the subscription fields with the ru
   ).toEqual(event);
 });
 
+it("saves Herdr history with the restricted runtime login", async () => {
+  const db = runtimeDb!;
+  const { userId } = await createSignedInUser(db, "history-role@example.com");
+  const { id: workspaceId } = await db.workspace.findFirstOrThrow({ where: { ownerId: userId } });
+  const { id: deviceId } = await db.herdrDevice.create({
+    data: { workspaceId, userId, credentialDigest: Buffer.alloc(32) },
+    select: { id: true },
+  });
+  const base = herdrBaseline([randomUUID()]);
+  await db.$executeRaw`
+    INSERT INTO "HerdrSubmission" ("workspaceId","deviceId","submissionId","streamId",sequence,
+      kind,"sentAt",digest,observations,"gapBeforeBaseline")
+    VALUES (${workspaceId}::uuid, ${deviceId}::uuid, ${base.submissionId}::uuid,
+      ${base.streamId}::uuid,0,'baseline',${new Date(base.sentAt)},${Buffer.alloc(32)},
+      ${JSON.stringify(base.observations)}::jsonb,false)`;
+  const at = new Date("2025-01-01T12:00:00Z");
+  await fixtureDb.herdrSubmission.updateMany({
+    where: { deviceId },
+    data: {
+      sentAt: at,
+      receivedAt: at,
+      observations: herdrBaseline([randomUUID()], at.toISOString()).observations,
+    },
+  });
+  expect(await saveFinishedDays(deviceId, workspaceId)).toBe(1);
+  expect(await db.herdrHistoryDay.count({ where: { deviceId } })).toBe(1);
+  expect(await db.herdrHistorySession.count({ where: { deviceId } })).toBe(1);
+});
+
 it("gives an existing runtime role the same billing privileges during migration", async () => {
   const schema = `stripe_grants_${randomBytes(6).toString("hex")}`;
   const sql = await readFile(
@@ -795,6 +825,37 @@ it("enforces the production grants for existing runtime and backup roles", async
     `);
     await expect(grantProductionRoles(operator, database)).rejects.toThrow("Unsafe database role.");
     await operator.query(`REVOKE pg_read_all_data FROM ${backup}`);
+    const historySchema = `history_grants_${randomBytes(6).toString("hex")}`;
+    const checkHistory = async (schema: string) => {
+      for (const table of ["HerdrHistoryDay", "HerdrHistorySession"]) {
+        const grants = await operator.query(
+          `
+          SELECT grantee, privilege_type FROM information_schema.table_privileges
+          WHERE table_schema = $1 AND table_name = $2 AND grantee IN ('PUBLIC','devws_app_runtime','devws_prod_backup')
+          ORDER BY grantee, privilege_type`,
+          [schema, table],
+        );
+        expect(grants.rows).toEqual([
+          { grantee: "devws_app_runtime", privilege_type: "INSERT" },
+          { grantee: "devws_app_runtime", privilege_type: "SELECT" },
+          { grantee: backup, privilege_type: "SELECT" },
+        ]);
+      }
+    };
+    try {
+      await operator.query(`CREATE SCHEMA "${historySchema}";
+        SET search_path TO "${historySchema}";
+        CREATE TABLE "HerdrDevice" ("workspaceId" uuid, id uuid, PRIMARY KEY ("workspaceId", id));
+        ALTER DEFAULT PRIVILEGES IN SCHEMA "${historySchema}" GRANT ALL ON TABLES TO PUBLIC, devws_app_runtime, ${backup}`);
+      await operator.query(
+        await readFile("prisma/migrations/20261227150000_herdr_history/migration.sql", "utf8"),
+      );
+      await checkHistory(historySchema);
+    } finally {
+      await operator.query(
+        `ROLLBACK; RESET search_path; DROP SCHEMA IF EXISTS "${historySchema}" CASCADE`,
+      );
+    }
     await operator.query(`GRANT pg_read_all_data TO devws_app_runtime`);
     try {
       await expect(grantProductionRoles(operator, database)).rejects.toThrow(
@@ -809,6 +870,7 @@ it("enforces the production grants for existing runtime and backup roles", async
     await grantProductionRoles(operator, database);
     await grantProductionRoles(operator, database);
 
+    await checkHistory("public");
     const url = new URL(operatorUrl);
     url.username = backup;
     url.password = password;
