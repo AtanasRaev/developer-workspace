@@ -1518,7 +1518,7 @@ it("keeps the single-field and parent-field denial pairs", () => {
   expect(parentPairs.filter((items) => items.length > 0)).toHaveLength(62);
   expect(
     pairs.flat().filter((pair) => pair.foreignFields.length === 1 && !pair.relatedBody),
-  ).toHaveLength(195);
+  ).toHaveLength(198);
   expect(pairs.flat().filter((pair) => pair.relatedBody)).toHaveLength(8);
 });
 
