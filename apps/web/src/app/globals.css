@@ -104,6 +104,9 @@
 
 @media screen and (width < 64rem) {
   @supports selector(:popover-open) {
+    html:has(#server-menu:popover-open) {
+      overflow: hidden;
+    }
     .menu-control {
       display: block;
     }
@@ -125,9 +128,6 @@
 
 @media screen {
   html:has(.side-panel:modal) {
-    overflow: hidden;
-  }
-  html:has(#server-menu:popover-open) {
     overflow: hidden;
   }
 }

@@ -555,6 +555,10 @@ test.describe("narrow navigation", () => {
       release();
     }
     await expect(panel).toBeVisible();
+    await expect(open).toBeFocused();
+    await expect(panel.getByRole("button", { name: "Sign out" })).toBeEnabled();
+    await page.keyboard.press("Shift+Tab");
+    await expect(panel.getByRole("button", { name: "Sign out" })).toBeFocused();
     await panel.getByRole("button", { name: "Close menu" }).tap();
     await expect(feedback).toBeVisible();
     expect(await open.boundingBox()).toEqual(position);
@@ -746,6 +750,19 @@ test.describe("navigation during hydration", () => {
     } finally {
       await off.close();
     }
+    await page.unrouteAll({ behavior: "wait" });
+    const hydrateWide = await holdScripts(page);
+    try {
+      await page.locator("#open-menu").tap();
+      await workspaceSwitch(page).tap();
+      await page.setViewportSize({ width: 1024, height: 700 });
+      await expect(page.locator("html")).not.toHaveCSS("overflow", "hidden");
+    } finally {
+      hydrateWide();
+    }
+    await expect(page.getByRole("button", { name: "Send feedback" })).toBeVisible();
+    await expect(page.locator(":popover-open,details[open]")).toHaveCount(0);
+    await page.setViewportSize({ width: 390, height: 700 });
     await page.addInitScript(() => {
       const match = window.matchMedia.bind(window);
       const media = match("(width < 64rem)");

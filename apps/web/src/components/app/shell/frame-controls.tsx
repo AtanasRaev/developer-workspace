@@ -84,9 +84,9 @@ export function Sidebar({
     const menu = panel.current!;
     if (!menu.showPopover || !CSS.supports("selector(:popover-open)")) return;
     const narrow = matchMedia("(width < 64rem)");
-    function reset(event: Event) {
+    function reset(event?: Event) {
       // A resize notification can arrive after the first press on Open menu.
-      if (event.type === "change" && narrow.matches && menu.matches(":popover-open")) return;
+      if (event?.type === "change" && narrow.matches && menu.matches(":popover-open")) return;
       menu.hidePopover();
       menu.querySelector("details")?.removeAttribute("open");
     }
@@ -100,17 +100,31 @@ export function Sidebar({
       if (!shown) menu.querySelector("details")?.removeAttribute("open");
       else if (!menu.contains(document.activeElement)) menu.querySelector("a")?.focus();
     }
-    if (narrow.matches) sync();
-    menu.addEventListener("toggle", sync);
-    narrow.addEventListener("change", reset);
-    window.addEventListener("pagehide", reset);
-    window.addEventListener("popstate", reset);
-    return () => {
-      menu.removeEventListener("toggle", sync);
-      narrow.removeEventListener("change", reset);
-      window.removeEventListener("pagehide", reset);
-      window.removeEventListener("popstate", reset);
-    };
+    function containFocus(event: KeyboardEvent) {
+      if (event.key !== "Tab" || !menu.matches(":popover-open")) return;
+      const first = menu.querySelector("a");
+      const last =
+        menu.querySelector<HTMLButtonElement>(".sidebar-profile button:enabled") ??
+        menu.querySelector("#menu-get-started");
+      if (
+        !menu.contains(document.activeElement) ||
+        event.target === (event.shiftKey ? first : last)
+      ) {
+        event.preventDefault();
+        (event.shiftKey ? last : first)?.focus();
+      }
+    }
+    // The viewport can change while the scripts load.
+    if (!narrow.matches && menu.matches(":popover-open")) reset();
+    sync();
+    const events = new AbortController();
+    const options = { signal: events.signal };
+    document.addEventListener("keydown", containFocus, options);
+    menu.addEventListener("toggle", sync, options);
+    narrow.addEventListener("change", reset, options);
+    window.addEventListener("pagehide", reset, options);
+    window.addEventListener("popstate", reset, options);
+    return () => events.abort();
   }, []);
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const toggleLabel = collapsed ? "Expand sidebar" : "Collapse sidebar";
@@ -132,18 +146,6 @@ export function Sidebar({
           event.target.closest("a[href]")
         )
           event.currentTarget.hidePopover?.();
-      }}
-      onKeyDown={(event) => {
-        const menu = event.currentTarget;
-        if (event.key !== "Tab" || !menu.hasAttribute("aria-modal")) return;
-        const first = menu.querySelector("a");
-        const last =
-          menu.querySelector<HTMLButtonElement>(".sidebar-profile button:enabled") ??
-          menu.querySelector("#menu-get-started");
-        if (event.target === (event.shiftKey ? first : last)) {
-          event.preventDefault();
-          (event.shiftKey ? last : first)?.focus();
-        }
       }}
     >
       <aside
