@@ -34,6 +34,7 @@ function go(to: Parameters<typeof query>[0]) {
 }
 
 type Recovery = {
+  restrict: (error: unknown) => boolean;
   failedList?: { path: string; error: string };
   recheck: (failure?: Recovery["failedList"]) => void;
 };
@@ -41,9 +42,10 @@ function useList(
   path: string,
   view: View,
   state: GitHubRepositoryState,
-  { failedList, recheck }: Recovery,
+  { failedList, recheck, restrict }: Recovery,
 ) {
   const { revision, canVerify: pilot } = state;
+  const restricted = useEffectEvent(restrict);
   const invalidate = useEffectEvent(recheck);
   const [attempt, retry] = useState(0);
   const key = path + "#" + attempt;
@@ -74,7 +76,7 @@ function useList(
           .catch(() => ({ status: "unavailable" as const, items: [] }));
         if (!signal.aborted) set({ key, list, ci });
       } catch (e) {
-        if (signal.aborted) return;
+        if (signal.aborted || restricted(e)) return;
         const error = message(e, views[view] + " are temporarily unavailable. Try again later.");
         if (invalidatesConnection(e)) invalidate({ path, error });
         else set({ key, error });
@@ -92,6 +94,7 @@ export default function Browser({
   state,
   failedList,
   recheck,
+  restrict,
   open,
   ...props
 }: Props & Recovery & { open: (selection?: Selection) => void }) {
@@ -99,7 +102,7 @@ export default function Browser({
   const current = readView(new URLSearchParams(useSearchParams()));
   const { view, page, branch, state: filter } = current;
   const path = props.api + "/github-repository/" + view + "?" + query(current, state.revision);
-  const { list, error, ci, reload } = useList(path, view, state, { failedList, recheck });
+  const { list, error, ci, reload } = useList(path, view, state, { failedList, recheck, restrict });
   function status(row: Row) {
     const id = sha(row);
     return !id || state.canVerify
@@ -220,6 +223,7 @@ export default function Browser({
                 commits: (branch) => go({ view: "commits", branch }),
                 close(changed, failure) {
                   open();
+                  if (restrict(failure)) return;
                   if (
                     changed &&
                     (!failure || refreshAfterChange(failure) || invalidatesConnection(failure))

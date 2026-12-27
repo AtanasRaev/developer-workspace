@@ -43,7 +43,8 @@ export function invalidatesConnection(error: unknown) {
 export function message(error: unknown, fallback: string) {
   if (!(error instanceof Failure)) return fallback;
   if (error.status === 429) return "Request limit reached. Try again later.";
-  if ([401, 403, 404].includes(error.status))
+  if (error.status === 401) return "You are signed out. Sign in again.";
+  if ([403, 404].includes(error.status))
     return "This action is no longer allowed. Reload the page.";
   switch (error.code) {
     case "github_binding_unavailable":

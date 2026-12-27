@@ -9,7 +9,7 @@ import type {
 } from "@devws/contracts";
 import { githubRepositoryUrl } from "@devws/contracts/github-repository-values";
 import { useRouter } from "next/navigation";
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { EmptyState } from "@/components/ui/surfaces";
@@ -140,7 +140,14 @@ function Discovery({
   );
 }
 
-export function Connection({ api, archived, owner, userId, sharing, callback }: Props) {
+export function Connection({
+  api,
+  archived: initialArchive,
+  owner,
+  userId,
+  sharing,
+  callback,
+}: Props) {
   const path = api + "/github-repository";
   const [state, setState] = useState<State>();
   const [flow, setFlow] = useState<GitHubFlow>();
@@ -154,6 +161,24 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
   const [returned, setReturned] = useState(callback);
   const trigger = useRef<"preview" | "change" | "disconnect">("preview");
   const router = useRouter();
+  const [access, setAccess] = useState<"signed-out" | "archived">();
+  const archived = initialArchive || access === "archived";
+  const restrict = useCallback(
+    (error: unknown) => {
+      if (!(error instanceof Failure)) return false;
+      if (error.status === 401) setAccess("signed-out");
+      else if (error.code === "github_archived" || error.code === "link_archived")
+        setAccess("archived");
+      else return false;
+      ask(undefined);
+      setPreview(undefined);
+      setFlow(undefined);
+      setPending(false);
+      router.refresh();
+      return true;
+    },
+    [router],
+  );
   const [failedList, fail] = useState<{ path: string; error: string }>();
   const action = useRef<AbortController | null>(null);
   const authorization = useRef(false);
@@ -214,7 +239,7 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
           if (!signal.aborted && (result.status !== "expired" || returned)) setFlow(result);
         }
       } catch (e) {
-        if (signal.aborted) return;
+        if (signal.aborted || restrict(e)) return;
         if (e instanceof Failure && e.code === "github_binding_unavailable") setDisabled(true);
         else setError(message(e, "The connection is temporarily unavailable. Try again later."));
       } finally {
@@ -225,7 +250,7 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
       if (!signal.aborted) void load();
     });
     return () => controller.abort();
-  }, [path, owner, archived, generation, returned]);
+  }, [path, owner, archived, generation, returned, restrict]);
   function refresh(failure?: { path: string; error: string }) {
     fail(failure);
     ask(undefined);
@@ -275,7 +300,7 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
         return;
       }
     } catch (e) {
-      if (action.current !== controller) return;
+      if (action.current !== controller || restrict(e)) return;
       if (invalidatesConnection(e)) {
         router.refresh();
         refresh();
@@ -295,6 +320,7 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
     }
     setPending(false);
   }
+  if (access === "signed-out") return <p role="alert">You are signed out. Sign in again.</p>;
   const disconnected = state?.status === "disconnected";
   const url = state?.status === "verified" ? githubRepositoryUrl(state.name, state.url) : null;
   function cancel() {
@@ -506,6 +532,7 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
         <Suspense fallback={<p role="status">Loading GitHub items…</p>}>
           <Browser
             open={open}
+            restrict={restrict}
             failedList={failedList}
             recheck={(failure) => {
               router.refresh();

@@ -1606,3 +1606,104 @@ test("Browser history discards pending writes and reads the list on return", asy
   }
   expect(f.reads).toBe(8);
 });
+
+test("Handles a changed connection, archive and sign-out once after dismissal", async ({
+  page,
+}) => {
+  const { path, api } = await personalPage(page);
+  const f = await fake(page);
+  const dialog = page.getByRole("dialog");
+  const main = page.getByRole("main");
+  await page.route("**/tasks", (route) => route.fulfill({ json: { data: [task] } }));
+  for (const code of [
+    "github_connection_changed",
+    "signed-out",
+    "link_archived",
+    "github_archived",
+  ]) {
+    f.connection = connected;
+    await page.goto(path + "?view=issues");
+    await main.getByRole("button", { name: "Link work", exact: true }).click();
+    const before = f.lists.length;
+    const delayed = hold();
+    await page.route(
+      "**/github-attachments",
+      async (route) => {
+        await delayed.wait;
+        return route.fulfill({
+          status: code === "signed-out" ? 401 : 409,
+          json: { error: { details: [{ code }] } },
+        });
+      },
+      { times: 1 },
+    );
+    await dialog.getByRole("button", { name: "Link task" }).click();
+    await saving(page);
+    if (code === "github_connection_changed") f.connection = disconnected;
+    if (code === "github_archived") {
+      const response = await page.request.get(api);
+      const { revision } = (await response.json()).data;
+      expect(
+        (await page.request.patch(api, { headers, data: { archive: true, revision } })).status(),
+      ).toBe(200);
+    }
+    delayed.release();
+    await expect(main.getByRole("alert")).toHaveCount(1);
+    await expect(dialog.getByRole("alert")).toContainText(
+      code === "signed-out"
+        ? "signed out"
+        : code === "github_connection_changed"
+          ? "connection or link changed"
+          : "project is archived",
+    );
+    await expect(dialog.getByRole("button")).toHaveText(["Close"]);
+    await dialog.getByRole("button").click();
+    if (code === "github_connection_changed")
+      await expect(main.getByText("Not connected", { exact: true })).toBeVisible();
+    else if (code === "signed-out") {
+      await expect(main.getByRole("alert")).toHaveText("You are signed out. Sign in again.");
+      await expect(main.getByRole("button")).toHaveCount(0);
+    } else {
+      await expect(main.getByText(/This project is archived/)).toHaveCount(1);
+      await expect(main.getByRole("button", { name: "Disconnect", exact: true })).toBeEnabled();
+    }
+    await expect(
+      main.getByRole("button", { name: /Check access|Change repository|Link work/ }),
+    ).toHaveCount(0);
+    await expect(main.getByRole("list")).toHaveCount(0);
+    expect(f.lists).toHaveLength(before);
+  }
+  await main.getByRole("button", { name: "Disconnect", exact: true }).click();
+  f.connection = disconnected;
+  await main.getByRole("button", { name: "Confirm disconnect" }).click();
+  await expect(main.getByText("Not connected", { exact: true })).toBeVisible();
+});
+
+test("A list or connection response can end access before a write", async ({ page }) => {
+  const { path } = await personalPage(page);
+  await fake(page);
+  const main = page.getByRole("main");
+  for (const target of ["github-repository/issues?*", "github-repository"]) {
+    await page.route(
+      "**/" + target,
+      (route) => route.fulfill({ status: 401, json: { error: {} } }),
+      { times: 1 },
+    );
+    await page.goto(path + "?view=issues");
+    await expect(main.getByRole("alert")).toHaveText("You are signed out. Sign in again.");
+    await expect(main.getByRole("button")).toHaveCount(0);
+  }
+  await page.goto(path);
+  const check = main.getByRole("button", { name: "Check access" });
+  await expect(check).toBeEnabled();
+  await page.route(
+    "**/github-repository",
+    (route) =>
+      route.fulfill({ status: 409, json: { error: { details: [{ code: "github_archived" }] } } }),
+    { times: 1 },
+  );
+  await check.click();
+  await expect(main.getByText(/This project is archived/)).toHaveCount(1);
+  await expect(check).toHaveCount(0);
+  await expect(main.getByRole("button", { name: "Disconnect", exact: true })).toBeEnabled();
+});
