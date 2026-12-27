@@ -38,6 +38,8 @@ const appTables = {
   HerdrAlert: "SELECT",
   HerdrAssociation: "SELECT, DELETE",
   HerdrCoverage: "SELECT",
+  HerdrHistoryDay: "SELECT, INSERT",
+  HerdrHistorySession: "SELECT, INSERT",
   Invoice: "SELECT, INSERT, DELETE",
   InvoiceLine: "SELECT, INSERT",
   InvoicePayment: "SELECT, INSERT",

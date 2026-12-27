@@ -20,6 +20,7 @@ const seconds = {
   "herdr-durations.test.ts": 45,
   "github-repository.test.ts": 45,
   "api-v1.test.ts": 41,
+  "herdr-history.test.ts": 39, // Local run with 24 cases.
   "authorization-matrix.test.ts": 34,
   "herdr-intake.test.ts": 26,
   "auth-client-ip.test.ts": 25,

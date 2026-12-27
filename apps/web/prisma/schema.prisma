@@ -1064,12 +1064,59 @@ model HerdrDevice {
   observationIds HerdrObservationId[]
   identities     HerdrAgentIdentity[]
   associations   HerdrAssociation[]
+  historyDays    HerdrHistoryDay[]
   coverage       HerdrCoverage?
 
   @@unique([workspaceId, id])
   @@unique([workspaceId, userId, id], map: "HerdrDevice_owner_scope_key")
   @@index([workspaceId, userId])
   @@index([userId])
+}
+
+model HerdrHistoryDay {
+  workspaceId String   @db.Uuid
+  deviceId    String   @db.Uuid
+  startAt     DateTime @db.Timestamptz(3)
+  endAt       DateTime @db.Timestamptz(3)
+  complete    Boolean  @default(true)
+  date        DateTime @db.Date
+  timeZone    String
+  savedAt     DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
+
+  device   HerdrDevice           @relation(fields: [workspaceId, deviceId], references: [workspaceId, id], onDelete: Cascade, onUpdate: Restrict, map: "HerdrHistoryDay_device_fkey")
+  sessions HerdrHistorySession[]
+
+  @@id([workspaceId, deviceId, startAt])
+  @@unique([workspaceId, deviceId, startAt, endAt, complete], map: "HerdrHistoryDay_bounds")
+}
+
+model HerdrHistorySession {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId     String   @db.Uuid
+  deviceId        String   @db.Uuid
+  startAt         DateTime @db.Timestamptz(3)
+  endAt           DateTime @db.Timestamptz(3)
+  complete        Boolean  @default(true)
+  durable         Boolean
+  streamId        String?  @db.Uuid
+  agentSessionId  String   @db.Uuid
+  agentType       String
+  part            Int      @db.SmallInt
+  working         Int
+  blocked         Int
+  idle            Int
+  done            Int
+  noData          Int
+  finishedTurns   Int
+  attentionEvents Int
+  observations    Int
+  firstAt         DateTime @db.Timestamptz(3)
+  lastAt          DateTime @db.Timestamptz(3)
+
+  day HerdrHistoryDay @relation(fields: [workspaceId, deviceId, startAt, endAt, complete], references: [workspaceId, deviceId, startAt, endAt, complete], onDelete: Cascade, onUpdate: Restrict, map: "HerdrHistorySession_day_fkey")
+
+  // The SQL constraint treats null stream IDs as equal for durable sessions.
+  @@unique([workspaceId, deviceId, startAt, durable, streamId, agentSessionId, agentType, part], map: "HerdrHistorySession_identity")
 }
 
 model HerdrAgentProfile {

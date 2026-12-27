@@ -207,7 +207,7 @@ export function summarizeHerdrActivity(
     const reset = streamChanged || row.kind === "baseline";
     if (reset) {
       latestObservedAt.clear();
-      durableStream = row.durableSessions;
+      durableStream = history ? row.durableSessions : undefined;
     }
     // A missing prefix may contain a newer reading for an unseeded
     // agent. Intake allows device time up to five seconds ahead.
@@ -255,7 +255,7 @@ export function summarizeHerdrActivity(
     }
 
     const attention = new Set(row.attentionPositions);
-    for (const position of row.baselineAttention ?? []) attention.add(position);
+    if (history) for (const position of row.baselineAttention ?? []) attention.add(position);
     const finished = new Set(row.finishedPositions);
     for (const [index, value] of row.observations.entries()) {
       const parsed = ActivityReading.safeParse(value);

@@ -6,12 +6,31 @@ import {
   HerdrCredential,
   HerdrSubmissionInput,
 } from "@devws/contracts/herdr-values";
+import { after } from "next/server";
 import { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { readBodyBytes } from "@/lib/api/mutation-body";
 import { limitRequestsPerMinute } from "@/lib/api/rate-limit";
 import { getDb } from "@/lib/db";
+import { getLogger } from "@/lib/logger";
 import { requireWorkspaceRole } from "@/modules/workspaces/authorization";
+import { saveFinishedDays } from "./history-store";
+
+function scheduleHistory(deviceId: string, workspaceId: string) {
+  const failed = () =>
+    getLogger({ bindRequest: false }).error(
+      { event: "HERDR_HISTORY_SAVE_FAILED" },
+      "Could not save Herdr history",
+    );
+  try {
+    after(async () => {
+      await saveFinishedDays(deviceId, workspaceId).catch(failed);
+    });
+  } catch {
+    // Registration can fail outside a Next.js request. Intake has committed.
+    failed();
+  }
+}
 
 async function parseSubmission(request: Request) {
   const contentType = request.headers.get("content-type");
@@ -70,7 +89,7 @@ export async function receiveHerdrSubmission(request: Request) {
   const input = await parseSubmission(request);
   const contentDigest = createHash("sha256").update(JSON.stringify(input)).digest();
 
-  await db.$transaction(async (tx) => {
+  const accepted = await db.$transaction(async (tx) => {
     const [device] = await tx.$queryRaw<
       {
         workspaceId: string;
@@ -148,5 +167,7 @@ export async function receiveHerdrSubmission(request: Request) {
       RETURNING id
     `;
     if (!saved.length) throw new ApiError("CONFLICT");
+    return workspaceId;
   });
+  if (accepted && input.kind === "baseline") scheduleHistory(deviceId!, accepted);
 }
