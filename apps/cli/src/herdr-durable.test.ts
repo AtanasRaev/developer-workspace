@@ -60,6 +60,7 @@ async function setup(
   t: TestContext,
   provider: "herdr-core" | "herdr" = "herdr-core",
   consent = true,
+  count = 1024,
 ) {
   const core = await fakeHerdrCore(t);
   core.terminals = [alice()];
@@ -132,6 +133,7 @@ async function setup(
       clock,
       provider,
       coreLimits: { intervalMs: 10 },
+      limits: { count },
       destination: { server: origin, deviceId, credential },
       notice: (s) => messages.push(s),
     });
@@ -840,3 +842,90 @@ test("uncertain places cannot delay other changes, exits or heartbeats", { skip 
   assert.equal(baselines()[3]!.observations.length, 2);
   assert.ok(baselines()[3]!.observations.every((o) => o.slotId !== target.slotId));
 });
+
+for (const held of [true, false])
+  test(
+    "queue loss discards " +
+      (held ? "a held status" : "temporary continuity") +
+      " before submission",
+    { skip },
+    async (t) => {
+      const { core, open, baselines, change, requests } = await setup(t, "herdr-core", true, 1);
+      const target = held
+        ? alice()
+        : { ...alice(), foreground: { pid: process.pid, name: "vim", argv: ["vim"] } };
+      core.terminals = [target];
+      const seen = t.mock.method(HerdrDelivery.prototype, "reconciled");
+      await open();
+      await until(() => seen.mock.calls.at(-1)?.result === true);
+      const id = baselines()[0]!.observations[0]!.agentSessionId;
+      let lists = 0;
+      core.answer = (req) => {
+        if (req.method === "terminal.list" && ++lists === 2) assert.equal(requests.length, 2);
+        return false;
+      };
+      change(held ? { ...target, foreground: null } : target, bob, { ...bob, address: "t3" });
+      await until(() => baselines().length === 2 && requests.length === 4 && lists >= 3);
+      const after = baselines()[1]!;
+      assert.equal(after.gapBeforeBaseline, true);
+      assert.equal(after.observations.length, held ? 2 : 3);
+      assert.ok(after.observations.every((o) => o.agentSessionId !== id));
+      assert.deepEqual(after.endedSessionIds, held ? [] : [id]);
+    },
+  );
+
+for (const during of ["list", "subscription"])
+  test(
+    "a close during the " + during + " preserves another pane's reading",
+    { skip },
+    async (t) => {
+      const { open, clock, baselines } = await setup(t, "herdr");
+      const fake = await fakeHerdr(t);
+      const removed = t.mock.method(Sessions.prototype, "forget");
+      const list = fixture.inventory.result;
+      const [a, b] = list.agents;
+      const answer = async (index: number, result: unknown) => {
+        await until(() => fake.calls.length > index);
+        const call = fake.calls[index]!;
+        reply(call, result, call.request.method === "events.subscribe");
+      };
+      const subscribe = { type: "subscription_started" };
+      await open(fake.endpoint);
+      await answer(0, fixture.ping.result);
+      await answer(1, subscribe);
+      await answer(2, list);
+      await answer(3, subscribe);
+      await answer(4, list);
+      await answer(5, list);
+      await until(() => clock.waits().includes(30000));
+      const first = baselines()[0]!.observations.find((o) => o.agentType === "codex")!;
+      clock.advance(30000);
+      await until(() => fake.calls.length > 6);
+      const transient = {
+        ...list,
+        agents: [
+          { ...a!, agent_status: "blocked" },
+          b!,
+          { ...b!, pane_id: "new", terminal_id: "new" },
+        ],
+      };
+      if (during === "subscription") {
+        await answer(6, transient);
+        await until(() => fake.calls.length > 7);
+      }
+      const before = removed.mock.callCount();
+      fake.calls[1]!.socket.write(
+        JSON.stringify({ event: "pane_closed", data: { ...b!, type: "pane_closed" } }) + "\n",
+      );
+      await until(() => removed.mock.callCount() > before);
+      if (during === "list") await answer(6, transient);
+      await until(() => fake.calls.length > 7);
+      assert.equal(fake.calls[7]!.request.method, "events.subscribe");
+      await answer(7, subscribe);
+      await until(() => fake.calls.length > 8);
+      assert.deepEqual(
+        baselines()[1]!.observations.map((o) => [o.agentSessionId, o.status]),
+        [[first.agentSessionId, "blocked"]],
+      );
+    },
+  );

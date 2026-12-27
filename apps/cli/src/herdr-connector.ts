@@ -690,7 +690,13 @@ export class HerdrConnector implements AgentProvider {
         continue;
       }
       if (signal.aborted || !permitted()) return;
-      if (!checkContinuity() || revision !== lifecycleRevision) continue;
+      if (!checkContinuity()) continue;
+      if (revision !== lifecycleRevision) {
+        // An event during agent.list invalidates only the affected addresses.
+        // Never subscribe to a new address from a possibly outdated list.
+        if (!this.#delivery?.sessions || !statusPanes.length) continue;
+        agents = agents.filter((agent) => statusPanes.includes(agent.pane_id));
+      }
 
       // Even an inventory used only to set up subscriptions can end occupant continuity.
       const current = new Map(agents.map((agent) => [agent.pane_id, agent]));
@@ -736,8 +742,11 @@ export class HerdrConnector implements AgentProvider {
           deliveryBoundary = true;
           continue;
         }
-        if (signal.aborted || revision !== lifecycleRevision || !permitted()) continue;
-        agents = agents.filter((agent) => subscribed.includes(agent.pane_id));
+        if (signal.aborted || !permitted()) continue;
+        // A second event can arrive while the subscription starts.
+        agents = agents.filter(
+          ({ pane_id }) => subscribed.includes(pane_id) && statusPanes.includes(pane_id),
+        );
       }
       if (endpointIdentity(endpoint) !== identity) throw new Error("HERDR_ENDPOINT_CHANGED");
       if (!checkContinuity()) continue;
