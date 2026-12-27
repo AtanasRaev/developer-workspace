@@ -519,6 +519,7 @@ export class HerdrConnector implements AgentProvider {
     let wake: AbortController | undefined;
     let paneStream: AbortController | undefined;
     let statusPanes: string[] = [];
+    let resubscribeRequired = false;
     let statusGap = false;
     let retryMs = 250;
     let upload: AbortController | undefined;
@@ -601,6 +602,7 @@ export class HerdrConnector implements AgentProvider {
     const stopStatus = () => {
       paneStream?.abort();
       statusPanes = [];
+      resubscribeRequired = false;
     };
 
     const event = ({ panes, identityBoundary, exited }: HerdrEvent) => {
@@ -621,7 +623,15 @@ export class HerdrConnector implements AgentProvider {
         deliveryBoundary = true;
         this.#health = "stale";
         lifecycleRevision++;
-        if (accepted.some(({ paneId }) => statusPanes.includes(paneId))) stopStatus();
+        if (accepted.some(({ paneId }) => statusPanes.includes(paneId))) {
+          if (!book) stopStatus();
+          else {
+            // Keep the live subscription for other panes until the next list.
+            // A move invalidates both the old and new addresses.
+            statusPanes = statusPanes.filter((id) => !accepted.some(({ paneId }) => paneId === id));
+            resubscribeRequired = true;
+          }
+        }
         for (const { paneId } of accepted) occupants.delete(paneId);
       }
       dirty = true;
@@ -698,7 +708,9 @@ export class HerdrConnector implements AgentProvider {
         throw new Error("HERDR_MALFORMED_REPLY");
       }
       const resubscribe =
-        panes.length !== statusPanes.length || panes.some((pane, i) => pane !== statusPanes[i]);
+        resubscribeRequired ||
+        panes.length !== statusPanes.length ||
+        panes.some((pane, i) => pane !== statusPanes[i]);
       if (resubscribe) {
         const subscribed = statusPanes;
         this.#health = "stale";

@@ -324,14 +324,33 @@ test(
         );
       else clock.advance(29000);
       await next("agent.list", rows);
-      if (exit) await subscribe();
-      if (exit) await next("agent.list", rows);
+      if (exit) {
+        await subscribe();
+        // The covered pane has its own baseline before the replacement can join it.
+        await until(() => fake.calls.length > index);
+        assert.deepEqual(baselines().at(-1)!.endedSessionIds, [before.agentSessionId]);
+        assert.deepEqual(
+          baselines()
+            .at(-1)!
+            .observations.map((o) => o.agentType),
+          ["pi"],
+        );
+        clock.advance(10);
+        await next("agent.list", rows);
+      }
       await next("agent.list", rows);
       await until(() => clock.waits().includes(30000));
       return before;
     };
     const previous = await change(fixture.inventory.result, true);
-    assert.deepEqual(baselines().at(-1)!.endedSessionIds, [previous.agentSessionId]);
+    assert.deepEqual(baselines().at(-2)!.endedSessionIds, [previous.agentSessionId]);
+    assert.deepEqual(baselines().at(-1)!.endedSessionIds, []);
+    assert.equal(
+      baselines()
+        .at(-1)!
+        .observations.find((o) => o.agentType === "pi")!.agentSessionId,
+      baselines().at(-2)!.observations[0]!.agentSessionId,
+    );
     assert.notEqual(id().agentSessionId, previous.agentSessionId);
     const other = { type: "agent_list", agents: [{ ...one!, agent: "claude" }, two] };
     const beforeApp = await change(other);
