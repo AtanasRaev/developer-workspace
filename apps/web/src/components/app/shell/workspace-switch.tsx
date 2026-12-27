@@ -12,6 +12,7 @@ export function WorkspaceSwitch({ name, children }: { name?: string; children: R
   const [items, setItems] = useState<Choice[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [status, setStatus] = useState<"idle" | "loading" | "error">("idle");
+  const release = useRef<Promise<void> | undefined>(undefined);
   const focusTarget = useRef<string | null>(null);
   useEffect(() => () => request.current?.abort(), []);
   useLayoutEffect(() => {
@@ -47,6 +48,7 @@ export function WorkspaceSwitch({ name, children }: { name?: string; children: R
       if (!response.ok) throw new Error();
       const { data, pagination }: { data: Choice[]; pagination: Pagination } =
         await response.json();
+      await release.current;
       if (controller.signal.aborted) return;
       const next = data.filter((item) => item.type === "TEAM");
       setItems(after ? [...items, ...next] : next);
@@ -102,6 +104,19 @@ export function WorkspaceSwitch({ name, children }: { name?: string; children: R
           className={link + " text-left text-accent-foreground"}
           type="button"
           aria-disabled={status === "loading"}
+          onPointerDown={(event) => {
+            // Keep the loading row under a second press until the browser finishes the tap.
+            if (status !== "loading") return;
+            const row = event.currentTarget;
+            row.setPointerCapture(event.pointerId);
+            release.current = new Promise((resolve) => {
+              row.addEventListener(
+                "lostpointercapture",
+                () => requestAnimationFrame(() => resolve()),
+                { once: true },
+              );
+            });
+          }}
           onClick={(event) =>
             status !== "loading" &&
             void load(cursor, event.detail === 0 ? event.currentTarget : undefined)
