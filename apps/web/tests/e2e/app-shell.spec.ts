@@ -43,6 +43,19 @@ test("keyboard navigation, long names and a second page of Teams", async ({ page
   await expect(current).toHaveAttribute("aria-current", "page");
   await current.hover();
   await expect(current.locator(".sidebar-label")).toHaveCSS("position", "fixed");
+  const signOut = page.getByRole("button", { name: "Sign out" });
+  const hint = signOut.locator(".sidebar-label");
+  await signOut.hover();
+  await expect(hint).toHaveText("Sign out");
+  await expect(hint).toHaveCSS("position", "fixed");
+  await expect(hint).toBeInViewport();
+  await page.mouse.move(350, 100);
+  await page.locator("#menu-get-started").focus();
+  await page.keyboard.press("Tab");
+  await expect(signOut).toBeFocused();
+  await expect(hint).toHaveCSS("position", "fixed");
+  await expect(hint).toBeInViewport();
+  expect((await hint.boundingBox())!.width).toBeGreaterThan(40);
   await workspaceSwitch(page).click();
   await expect(
     page.locator("details[open]").getByRole("link", { name: "Personal" }),
@@ -581,7 +594,11 @@ test("navigation and the open switch pass accessibility checks in both themes", 
       await expect(navigation(page)).toBeVisible();
       await page.mouse.move(width - 2, 1);
       expect(await scanAccessibility(page)).toEqual([]);
-      if (wide) await page.getByRole("button", { name: "Expand sidebar" }).click();
+      if (wide) {
+        await page.getByRole("button", { name: "Sign out" }).hover();
+        expect(await scanAccessibility(page)).toEqual([]);
+        await page.getByRole("button", { name: "Expand sidebar" }).click();
+      }
       await workspaceSwitch(page).click();
       await expect(
         page.locator("details[open]").getByRole("link", { name: /Team · Owner/ }),
@@ -772,11 +789,9 @@ test("streamed headings wait for visibility and respect later input", async ({ p
         await target.evaluate((heading) => (heading.parentElement!.hidden = true));
         if (narrow) await trigger.click();
         if (id === "team-workspaces") await workspaceSwitch(page).click();
-        const link = page
-          .locator("aside")
-          .getByRole("link", {
-            name: id === "team-workspaces" ? "Create Team" : "Help / Get started",
-          });
+        const link = page.locator("aside").getByRole("link", {
+          name: id === "team-workspaces" ? "Create Team" : "Help / Get started",
+        });
         await link.click();
         await expect(target).toBeHidden();
         await expect(link).toBeFocused();

@@ -42,7 +42,7 @@ export function SignOutButton({ children }: { children: React.ReactNode }) {
         disabled={!ready || pending}
       >
         {children}
-        <span className="sr-only">{pending ? "Signing out…" : "Sign out"}</span>
+        <span className="sidebar-label sr-only">{pending ? "Signing out…" : "Sign out"}</span>
       </Button>
       {error ? (
         <p role="alert" className="text-xs text-destructive">

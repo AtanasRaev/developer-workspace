@@ -165,7 +165,7 @@
     @apply sr-only;
   }
 
-  aside[data-collapsed="true"] :is(a, summary):is(:hover, :focus-visible) .sidebar-label,
+  aside[data-collapsed="true"] :is(a, summary, button):is(:hover, :focus-visible) .sidebar-label,
   aside[data-collapsed="true"] .sidebar-top button + span {
     @apply not-sr-only fixed right-auto left-18 z-10 max-w-64 truncate rounded-md bg-foreground px-2 py-1 text-xs font-medium tracking-normal text-background;
   }
