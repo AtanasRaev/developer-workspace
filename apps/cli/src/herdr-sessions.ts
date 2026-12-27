@@ -5,7 +5,7 @@ import {
   HerdrSubmissionInput,
   HERDR_MAX_BODY_BYTES,
 } from "@devws/contracts/herdr-values";
-import type { AgentType, Provider } from "./agent-observation.ts";
+import type { AgentStatus, AgentType, Provider } from "./agent-observation.ts";
 import { CliError } from "./error.ts";
 import type { CoreKeys, CoreReading } from "./herdr-core-contract.ts";
 import type { HerdrLocalState } from "./herdr-local-state.ts";
@@ -96,6 +96,7 @@ export class Sessions {
   // Temporary evidence lives for one uninterrupted series of inventories.
   readonly #temporary = new Map<string, { client: string; type: AgentType; id: string }>();
   readonly #provisional = new Map<string, Run>();
+  readonly #sent = new Map<string, AgentStatus>();
   readonly #retry = new Set<string>();
   readonly #present = new Map<string, Run>();
   readonly owners: CoreKeys["owners"] = new Map();
@@ -198,8 +199,16 @@ export class Sessions {
     this.#retry.clear();
     this.#present.clear();
   }
-  retry(slot: string) {
+  retry(slot: string, hold = false) {
     this.#retry.add(slot);
+    if (!hold) return;
+    const run = this.#data.open.find((row) => row.slotId === slot);
+    if (!run || this.#finished.has(run.agentSessionId)) return;
+    const { slotId, agentSessionId, agentType } = run;
+    const status = this.#sent.get(agentSessionId);
+    if (!status) return;
+    this.#present.set(slot, run);
+    return { slotId, agentSessionId, agentType, status };
   }
   forget(slot: string) {
     this.#temporary.delete(slot);
@@ -212,6 +221,7 @@ export class Sessions {
   }
   interrupt() {
     this.#temporary.clear();
+    this.#sent.clear();
   }
   finish(slot: string) {
     this.#provisional.delete(slot);
@@ -306,6 +316,10 @@ export class Sessions {
     const pending = this.pending;
     if (!pending) throw new SessionError(lost);
     if (accepted) {
+      if (accepted.kind === "baseline") this.#sent.clear();
+      if ("observations" in accepted)
+        for (const { agentSessionId, status } of accepted.observations)
+          this.#sent.set(agentSessionId, status);
       if (pending.after) {
         Object.assign(this.#data, pending.after);
         for (const run of this.#data.open)

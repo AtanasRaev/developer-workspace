@@ -418,17 +418,13 @@ export class HerdrConnector implements AgentProvider {
         book?.rememberReports(approval);
         retries = pending;
         const retry = [...pending.values()].some((count) => count <= 2);
-        // Wait for the two confirmation lists before changing a durable inventory.
-        if (book && retry) {
-          refresh = 0;
-          return;
-        }
-        const next = book ? JSON.stringify(readings) : "";
+        // A retry can change the inventory even when the provider repeats the same list.
+        const next = book ? JSON.stringify([readings, [...pending].filter(([, n]) => n <= 2)]) : "";
         if (
           book &&
           this.#delivery?.reconciled(next === signature && !book.plan().endedSessionIds.length)
         ) {
-          refresh = refreshMs;
+          refresh = retry ? 0 : refreshMs;
           return;
         }
         signature = next;
@@ -438,8 +434,12 @@ export class HerdrConnector implements AgentProvider {
         for (const reading of readings) {
           const { slot, session, agentType, status } = reading;
           if (pending.has(slot)) {
-            // Omission leaves the accepted run open, including a temporary occupant.
-            book?.retry(slot);
+            // Carry only an acknowledged state. Other places still advance on this list.
+            const held = book?.retry(slot, pending.get(slot)! <= 2);
+            if (held) {
+              current.set(held.agentSessionId, held.status);
+              inventory.push({ provider: "herdr-core", ...held });
+            }
             continue;
           }
           const durable = book?.identify(reading);

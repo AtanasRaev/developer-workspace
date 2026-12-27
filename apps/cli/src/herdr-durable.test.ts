@@ -748,3 +748,65 @@ for (const command of ["codex", "docker compose exec x codex", "docker exec x ba
       assert.equal(baselines()[n + 1]!.observations[0]!.agentSessionId, id);
     }
   });
+
+test("uncertain places cannot delay other changes, exits or heartbeats", { skip }, async (t) => {
+  const { core, open, clock, baselines, requests, change } = await setup(t);
+  const a = alice();
+  const c = {
+    ...bob,
+    address: "t3",
+    foreground: { pid: process.pid, name: "bash", argv: ["bash"] },
+  };
+  const missing = { ...a, foreground: null };
+  const blocked = { ...bob, status: { state: "blocked", app: "codex" } };
+  core.terminals = [a, bob, c];
+  const seen = t.mock.method(HerdrDelivery.prototype, "reconciled");
+  await open();
+  await until(() => seen.mock.calls.at(-1)?.result === true);
+  const first = baselines()[0]!.observations;
+  const target = first.find((o) => o.agentType === "claude")!;
+  const steps = [
+    [missing, blocked, c],
+    [a, { ...bob, foreground: null }, c],
+    [missing, bob],
+    [missing, bob, c],
+    [missing, bob, c],
+    [missing, bob, c],
+  ];
+  const counts: number[] = [];
+  core.answer = (request) => {
+    if (request.method === "terminal.list" && steps.length) {
+      counts.push(requests.length);
+      clock.advance(counts.length === 2 ? 26000 : 100);
+      core.terminals = steps.shift()!;
+    }
+    return false;
+  };
+  change(...core.terminals);
+  await until(() => counts.length === 6 && seen.mock.calls.at(-1)?.result === true);
+  assert.deepEqual(counts, [2, 3, 4, 6, 8, 10]);
+  assert.equal(requests[2]?.kind, "observations");
+  assert.equal(requests[3]?.kind, "heartbeat");
+  const block = requests[2]!;
+  assert.ok(block.kind === "observations");
+  assert.deepEqual(
+    block.observations.map((o) => o.status),
+    ["blocked"],
+  );
+  const b = block.observations[0]!.agentSessionId;
+  const shell = first.find((o) => o !== target && o.agentSessionId !== b)!;
+  for (const baseline of baselines().slice(1, 3)) {
+    assert.equal(baseline.gapBeforeBaseline, false);
+    expectStatus(baseline.observations, target.agentSessionId, "working");
+    expectStatus(baseline.observations, b, "idle");
+  }
+  function expectStatus(rows: typeof first, id: string, status: string) {
+    assert.equal(rows.find((o) => o.agentSessionId === id)?.status, status);
+  }
+  assert.equal(baselines()[1]!.observations.length, 2);
+  const returned = baselines()[2]!.observations.find((o) => o.slotId === shell.slotId)!;
+  assert.notEqual(returned.agentSessionId, shell.agentSessionId);
+  assert.deepEqual(baselines()[2]!.endedSessionIds, [shell.agentSessionId]);
+  assert.equal(baselines()[3]!.observations.length, 2);
+  assert.ok(baselines()[3]!.observations.every((o) => o.slotId !== target.slotId));
+});
