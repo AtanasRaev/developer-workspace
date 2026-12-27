@@ -45,7 +45,7 @@ export function HeaderTitle() {
   return (
     <span
       aria-hidden="true"
-      className="shrink-0 text-lg font-semibold tracking-tight sm:text-title"
+      className="min-w-0 text-lg font-semibold tracking-tight wrap-anywhere sm:text-title"
     >
       {pageTitle(usePathname())}
     </span>

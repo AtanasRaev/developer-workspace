@@ -112,9 +112,9 @@ export async function AppFrame({
         aria-label="Open menu"
         aria-haspopup="dialog"
         popoverTarget="server-menu"
-        className="menu-control absolute top-4 left-2 hidden rounded-md p-2 hover:bg-muted"
+        className="menu-control absolute top-4 left-[8px] hidden rounded-md p-[8px] hover:bg-muted"
       >
-        <Icon name="menu" />
+        <Icon name="menu" className="size-[18px]" />
       </button>
       <Sidebar
         defaultCollapsed={preference === "collapsed"}
@@ -174,11 +174,11 @@ export async function AppFrame({
         </div>
       </Sidebar>
       <div className="min-w-0 flex-1">
-        <header className="flex min-h-bar flex-wrap items-center gap-x-3 gap-y-2 border-b px-gutter py-3 max-lg:pl-12 print:hidden">
-          <div className="flex min-w-0 flex-1 flex-col items-start gap-x-4 sm:flex-row sm:items-center">
+        <header className="flex min-h-bar flex-wrap items-center gap-x-3 gap-y-2 border-b px-gutter py-3 max-lg:pl-[48px] print:hidden">
+          <div className="flex min-w-0 grow basis-48 flex-col items-start gap-x-4 sm:basis-96 sm:flex-row sm:flex-wrap sm:items-center">
             <HeaderTitle />
             {workspace && (
-              <span className="flex max-w-full min-w-0 items-center gap-2 text-sm text-muted-foreground sm:border-l sm:pl-4">
+              <span className="flex max-w-full min-w-0 items-center gap-2 text-sm text-muted-foreground sm:grow sm:basis-24 sm:border-l sm:pl-4">
                 <Icon name={team ? "team" : "person"} className="size-4" />
                 <span className="truncate" title={workspace.name}>
                   {workspace.name}

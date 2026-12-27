@@ -491,6 +491,38 @@ test("long names wrap and invoice figures stay intact in a scrolling table", asy
         ),
       ).toBe(true);
   }
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = "200%";
+  });
+  for (const width of [320, 360, 390, 640, 1024, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expectNoHorizontalScroll(page);
+    const teamBox = (await name.boundingBox())!;
+    expect(teamBox.width).toBeGreaterThanOrEqual(64);
+    const titleBox = (await title.boundingBox())!;
+    for (const action of [
+      header.getByRole("link", { name: "Beta" }),
+      header.getByRole("button", { name: "Send feedback" }),
+    ]) {
+      const box = (await action.boundingBox())!;
+      for (const text of [titleBox, teamBox]) {
+        expect(box.x >= text.x + text.width - 1 || box.y >= text.y + text.height - 1).toBe(true);
+      }
+    }
+    expect(
+      await title.evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el.firstChild!);
+        range.setEnd(el.firstChild!, "Development".length);
+        return range.getClientRects().length;
+      }),
+    ).toBe(1);
+  }
+  await scanFrame(page, "cost report at 200% text");
+  await title.evaluate((el) => {
+    el.textContent = "X".repeat(200);
+  });
+  await expectNoHorizontalScroll(page);
   for (const path of [
     team + "/projects",
     team + "/clients",
