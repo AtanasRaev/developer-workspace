@@ -159,7 +159,7 @@ The platform admin user page shows the source of each grant and labels the reser
 
 Select **DevAxis** or **Overview** to open the overview. On a narrow screen, select **Open menu** first. On a wide screen, select **Collapse sidebar** to show only the icons. Move the pointer to an icon or use Tab to see its label. Select **Expand sidebar** to show all labels. The [sidebar cookie](security.md#sidebar-preference-implemented-u1) keeps this setting on page loads.
 
-On a narrow screen, you can open the menu, follow a link and sign out before JavaScript starts. Select the area outside the menu to close it. **Send feedback** appears when the form is ready.
+You can follow navigation links before JavaScript starts. On a narrow screen, select the area outside the menu to close it. If the browser does not support popovers, the navigation stays on the page. **Sign out** stays disabled until JavaScript is ready. **Send feedback** appears when the form is ready.
 
 Open the workspace switch below the logo. **Personal** opens the overview. Each Team link shows your role and opens the Team project list. Select **More Teams** to load the next page. **Team invitations** opens the inbox. **Create Team** moves focus to **Team workspaces** above the form on the overview.
 

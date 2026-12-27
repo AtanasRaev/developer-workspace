@@ -505,7 +505,10 @@ test.describe("narrow navigation", () => {
       await expect(feedback).toBeHidden();
       await open.tap();
       await expect(navigation(page)).toBeVisible();
-      await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+      const signOut = page.getByRole("button", { name: "Sign out" });
+      await expect(signOut).toBeVisible();
+      await expect(signOut).toBeDisabled();
+      await expect(signOut).toHaveJSProperty("form", null);
     } finally {
       release();
     }
@@ -526,8 +529,14 @@ test.describe("narrow navigation", () => {
       await navigation(fallback).getByRole("link", { name: "Projects" }).click();
       await expect(fallback).toHaveURL(/\/projects$/);
       await show.click();
-      await fallback.getByRole("button", { name: "Sign out" }).click();
-      await expect(fallback).toHaveURL("/sign-in");
+      await expect(fallback.getByRole("button", { name: "Sign out" })).toBeDisabled();
+      expect((await fallback.request.get("/api/v1/me")).status()).toBe(200);
+      await open.tap();
+      const request = page.waitForRequest("/api/auth/sign-out");
+      await page.getByRole("button", { name: "Sign out" }).tap();
+      expect((await request).method()).toBe("POST");
+      expect((await request).postDataJSON()).toEqual({});
+      await expect(page).toHaveURL("/sign-in");
       expect((await fallback.request.get("/api/v1/me")).status()).toBe(401);
     } finally {
       await fallback.close();

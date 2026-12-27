@@ -1,14 +1,20 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
 import { postAuth } from "@/modules/identity/auth-client";
-import { signOutWithoutScripts } from "./sign-out-action";
+
+const subscribeToHydration = () => () => {};
 
 /** Signs out with `POST /api/auth/sign-out`, then goes to `/sign-in`. */
 export function SignOutButton({ children }: { children: React.ReactNode }) {
   const router = useRouter();
+  const ready = useSyncExternalStore(
+    subscribeToHydration,
+    () => true,
+    () => false,
+  );
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -27,15 +33,14 @@ export function SignOutButton({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <form
-      action={signOutWithoutScripts}
-      className="flex flex-col items-end gap-1"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void signOut();
-      }}
-    >
-      <Button className="px-2" title="Sign out" variant="outline" type="submit" disabled={pending}>
+    <div className="flex flex-col items-end gap-1">
+      <Button
+        className="px-2"
+        title="Sign out"
+        variant="outline"
+        onClick={signOut}
+        disabled={!ready || pending}
+      >
         {children}
         <span className="sr-only">{pending ? "Signing out…" : "Sign out"}</span>
       </Button>
@@ -44,6 +49,6 @@ export function SignOutButton({ children }: { children: React.ReactNode }) {
           {error}
         </p>
       ) : null}
-    </form>
+    </div>
   );
 }
