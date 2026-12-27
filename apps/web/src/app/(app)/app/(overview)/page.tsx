@@ -1,9 +1,6 @@
 import type { WorkspaceListItem } from "@devws/contracts";
 import type { Metadata } from "next";
-import {
-  CreateTeamWorkspaceForm,
-  TeamWorkspacesHeading,
-} from "@/components/app/create-team-workspace-form";
+import { CreateTeamWorkspaceForm } from "@/components/app/create-team-workspace-form";
 import { TeamMembershipAction } from "@/components/app/team-membership-action";
 import { OnboardingChecklist } from "@/components/app/onboarding-checklist";
 import { MonthlyDashboard } from "@/components/app/monthly-dashboard";
@@ -58,7 +55,7 @@ export default async function OverviewPage({
         </h1>
         <p className="text-sm text-muted-foreground">Your workspaces</p>
       </div>
-      {steps && <OnboardingChecklist steps={steps} focusHeading={help === "get-started"} />}
+      {steps && <OnboardingChecklist steps={steps} />}
       <a href="/app/invitations" className="w-fit text-sm underline underline-offset-4">
         Team invitations
       </a>
@@ -182,7 +179,9 @@ export default async function OverviewPage({
       </ul>
       <WorkspacePageLinks path="/app" after={after} nextCursor={workspaces.pagination.nextCursor} />
       <section aria-labelledby="team-workspaces" className="grid gap-3">
-        <TeamWorkspacesHeading />
+        <h2 id="team-workspaces" tabIndex={-1} className="font-semibold">
+          Team workspaces
+        </h2>
         {!after && workspaceCards.length === 1 && (
           <p className="text-sm text-muted-foreground">
             No Team workspaces. Create one to work with other developers.

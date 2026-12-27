@@ -2,27 +2,11 @@
 
 import type { CreateTeamWorkspaceInput } from "@devws/contracts";
 import { TeamWorkspaceName, WorkspaceId } from "@devws/contracts/workspace-values";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MutationFeedback, SAVE_NO_SCRIPT, useApiMutation } from "./resource-mutation";
-
-export function TeamWorkspacesHeading() {
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
-    // The browser can look for the fragment before the overview finishes streaming.
-    if (window.location.hash === "#team-workspaces") {
-      heading.current?.focus();
-      heading.current?.scrollIntoView();
-    }
-  }, []);
-  return (
-    <h2 ref={heading} id="team-workspaces" tabIndex={-1} className="font-semibold">
-      Team workspaces
-    </h2>
-  );
-}
 
 export function CreateTeamWorkspaceForm() {
   const { issue, setIssue, pending, blocked, refresh, submit } = useApiMutation((data) => {

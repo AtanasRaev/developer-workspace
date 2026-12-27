@@ -1,7 +1,8 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
+import { focusHeading } from "./overview-focus";
 import { Button } from "@/components/ui/button";
 
 async function setHidden(hidden: boolean) {
@@ -30,10 +31,8 @@ export function GetStartedLink({ children }: { children: React.ReactNode }) {
           if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
           event.preventDefault();
           if (pending) return;
-          const heading = document.getElementById("get-started");
-          if (heading) {
-            event.currentTarget.closest<HTMLElement>("[popover]")?.hidePopover?.();
-            heading.focus();
+          if (document.getElementById("get-started")) {
+            focusHeading("get-started", event.currentTarget);
             return;
           }
           setPending(true);
@@ -65,20 +64,6 @@ export function GetStartedLink({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function GetStartedHeading({ focus }: { focus: boolean }) {
-  const heading = useRef<HTMLHeadingElement>(null);
-
-  useEffect(() => {
-    if (focus) heading.current?.focus();
-  }, [focus]);
-
-  return (
-    <h2 ref={heading} id="get-started" tabIndex={-1} className="text-xl font-semibold">
-      Get started
-    </h2>
-  );
-}
-
 function subscribeToHydration() {
   return () => {};
 }
@@ -102,9 +87,8 @@ export function DismissOnboarding() {
       url.searchParams.delete("help");
       url.hash = "";
       window.history.replaceState(null, "", url);
-      (
-        document.getElementById("open-menu") ?? document.getElementById("menu-get-started")
-      )?.focus();
+      const trigger = document.getElementById("open-menu");
+      (trigger?.offsetHeight ? trigger : document.getElementById("menu-get-started"))?.focus();
       router.refresh();
     } catch {
       setError(true);

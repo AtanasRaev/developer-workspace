@@ -1,6 +1,7 @@
 "use client";
 import type { WorkspaceListItem, Pagination } from "@devws/contracts";
 import { useRef, useState, useEffect, useLayoutEffect, type ReactNode } from "react";
+import { focusHeading } from "../overview-focus";
 import { Menu } from "@/components/ui/menu";
 import { WORKSPACE_ROLE_LABELS } from "../workspace-role-labels";
 
@@ -77,7 +78,23 @@ export function WorkspaceSwitch({
       <a id="team-invitations" className={link} href="/app/invitations">
         Team invitations
       </a>
-      <a className={link} href="/app#team-workspaces">
+      <a
+        className={link}
+        href="/app#team-workspaces"
+        onClick={(event) => {
+          if (
+            location.pathname !== "/app" ||
+            location.search ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.shiftKey ||
+            event.altKey
+          )
+            return;
+          event.preventDefault();
+          focusHeading("team-workspaces", event.currentTarget);
+        }}
+      >
         Create Team
       </a>
       <hr />

@@ -756,3 +756,82 @@ test.describe("navigation during hydration", () => {
     expect(errors).toEqual([]);
   });
 });
+
+test("streamed headings wait for visibility and respect later input", async ({ page }) => {
+  await signUp(page, E2E_USERS.shellFocus);
+  const trigger = page.locator("#open-menu");
+  const menu = page.getByRole("dialog", { name: "Navigation" });
+  for (const width of [1280, 390]) {
+    const narrow = width === 390;
+    await page.setViewportSize({ width, height: 820 });
+    for (const id of ["team-workspaces", "get-started"]) {
+      const target = page.locator("#" + id);
+      for (const cancel of [false, true]) {
+        await page.goto("/app");
+        await expect(target).toBeVisible();
+        await target.evaluate((heading) => (heading.parentElement!.hidden = true));
+        if (narrow) await trigger.click();
+        if (id === "team-workspaces") await workspaceSwitch(page).click();
+        const link = page
+          .locator("aside")
+          .getByRole("link", {
+            name: id === "team-workspaces" ? "Create Team" : "Help / Get started",
+          });
+        await link.click();
+        await expect(target).toBeHidden();
+        await expect(link).toBeFocused();
+        if (narrow) await expect(menu).toBeVisible();
+        if (cancel) await workspaceSwitch(page).focus();
+        await target.evaluate((heading) => (heading.parentElement!.hidden = false));
+        await expect(target).toBeVisible();
+        if (cancel) {
+          await expect(workspaceSwitch(page)).toBeFocused();
+          if (narrow) await expect(menu).toBeVisible();
+        } else {
+          await expect(target).toBeFocused();
+          await expect(target).toBeInViewport();
+          await expect(menu).toBeHidden();
+        }
+      }
+    }
+  }
+});
+
+test("a later action cancels focus on arrival from Projects", async ({ page }) => {
+  await signUp(page, E2E_USERS.shellArrival);
+  const projects = (await navigation(page)
+    .getByRole("link", { name: "Projects" })
+    .getAttribute("href"))!;
+  // Keep the streamed form hidden until the user has selected another control.
+  await page.addInitScript(() => {
+    if (location.hash !== "#team-workspaces") return;
+    const observer = new MutationObserver(() => {
+      const target = document.getElementById("team-workspaces");
+      if (target) {
+        target.parentElement!.hidden = true;
+        observer.disconnect();
+      }
+    });
+    observer.observe(document, { subtree: true, childList: true });
+  });
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 820 });
+    await page.goto(projects);
+    const open = page.locator("#open-menu");
+    if (width === 390) await open.click();
+    await workspaceSwitch(page).click();
+    await page.getByRole("link", { name: "Create Team" }).click();
+    await expect(page).toHaveURL("/app#team-workspaces");
+    const target = page.locator("#team-workspaces");
+    await expect(target).toBeAttached();
+    await expect(target).toBeHidden();
+    await expect(page.getByRole("button", { name: "Hide checklist" })).toBeEnabled();
+    if (width === 390) await open.press("Enter");
+    await workspaceSwitch(page).press("Enter");
+    await expect(page.locator("details[open]")).toBeVisible();
+    await target.evaluate((heading) => (heading.parentElement!.hidden = false));
+    await expect(target).toBeVisible();
+    await expect(workspaceSwitch(page)).toBeFocused();
+    await expect(page.locator("details[open]")).toBeVisible();
+  }
+});
