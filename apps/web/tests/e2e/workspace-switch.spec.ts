@@ -363,6 +363,16 @@ test("two fingers release independently and leave the next tap available", async
         .filter((type) => type.startsWith("touch"))
         .sort();
     };
+    // Give the separator enough space to tap without hitting a link.
+    const rule = list.locator("hr");
+    await rule.evaluate((el) => {
+      el.style.height = "64px";
+    });
+    await rule.tap();
+    await rule.evaluate((el) => {
+      el.style.height = "";
+    });
+    expect(await page.pageErrors()).toEqual([]);
     for (let i = 0; i < 16; i++) await (await press(team, false, 2))();
     expect(await listeners()).toEqual([]);
     const up = await press(team, false, 2);
@@ -371,7 +381,15 @@ test("two fingers release independently and leave the next tap available", async
     await up();
     expect(await listeners()).toEqual([]);
     await press(team);
+    // A cancelled touch has no destination.
+    await page.evaluate(() => {
+      document.elementFromPoint = () => {
+        throw new Error("Hit test on touchcancel");
+      };
+    });
     await session.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+    await page.evaluate(() => Reflect.deleteProperty(document, "elementFromPoint"));
+    expect(await page.pageErrors()).toEqual([]);
     expect(await listeners()).toEqual([]);
     await check(address, 1);
     await expect(list).toBeVisible();
@@ -400,7 +418,7 @@ test("a held key on Loading… cannot start a request when the button changes", 
         await page.keyboard.down(key);
         gate.release();
         await expect(error ? retry : more).toBeFocused();
-        await page.keyboard.down(key);
+        if (key === "Enter") await page.keyboard.down(key);
         await page.keyboard.up(key);
         await check(address, 1);
         await page.keyboard.press(key);

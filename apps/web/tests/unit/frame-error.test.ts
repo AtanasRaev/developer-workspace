@@ -1,9 +1,12 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import WorkspaceLayout from "@/app/(app)/app/workspaces/[workspaceId]/layout";
 import { AppFrame } from "@/components/app/shell/app-frame";
 import FrameError from "@/components/app/shell/frame-error";
 import { captureLogs, withoutTime } from "../setup/logs";
 
+vi.mock("@/components/app/sign-out-button", () => ({ SignOutButton: () => null }));
 vi.mock("@/lib/page-session", () => ({ requirePageSession: async () => ({ userId: "private" }) }));
 vi.mock("@/modules/identity/me", () => ({ getUserName: async () => "Alex Morgan" }));
 vi.mock("@/modules/workspaces/queries", () => ({ personalWorkspaceForMenu: failedRead }));
@@ -38,3 +41,8 @@ for (const [name, render] of [
     }
   });
 }
+
+it("keeps the retry button when the error boundary supplies a retry function", () => {
+  const html = renderToStaticMarkup(createElement(FrameError, { retry: vi.fn() }));
+  expect(html).toMatch(/<button[^>]*>Try again<\/button>/);
+});
