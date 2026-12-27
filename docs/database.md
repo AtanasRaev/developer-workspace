@@ -334,7 +334,9 @@ PostgreSQL scans `WorkspaceMember` to validate the `CHECK` constraint. It holds 
 
 Migration `20261228090000_time_entry_session` adds nullable `TimeEntry.completedSessionId` without a default. The foreign key includes the workspace and project IDs. It checks new writes immediately. The migration uses `NOT VALID` to avoid a scan under the initial lock. Migration `20261228091000_time_entry_session_index` builds `TimeEntry_session_idx` concurrently on workspace, project, session and start time. Migration `20261228092000_validate_time_entry_session` validates the foreign key separately. Both transactions use a two-second lock timeout.
 
-The runtime role can read and insert entries. It can update only `startsAt`, `endsAt`, `billable`, `revision` and `updatedAt`. The backup role keeps read access. The export omits the internal link. For an application rollback, keep the schema and grants. Older writers omit the link.
+If the index build fails, follow the [index recovery procedure](deployment.md#github-connection-migration-recovery-implemented-g1) for migration `20261228091000_time_entry_session_index` and index `TimeEntry_session_idx`. Check the migration checksum, the index definition and `indisvalid`. Stop for review if the index is valid or the definition differs. With approval, remove only the matching invalid index with `DROP INDEX CONCURRENTLY` outside a transaction. If the index is absent, skip removal. Resolve the failed migration as rolled back. Apply it again. Verify the migration record and index validity.
+
+The runtime role can read and insert entries. It can update only `startsAt`, `endsAt`, `billable`, `revision` and `updatedAt`. The backup role keeps read access. The export omits the internal link. For rollback, keep the new migration service and replace only the web image. Older writers omit the link.
 
 A start receipt has no interval IDs or exact start instant. A correction can change either end of an interval. A stop during a pause can follow the last interval. A matching end time cannot prove the full chain of entries. The migration leaves all earlier entries unlinked.
 

@@ -471,6 +471,29 @@ it("removes extra routine and sequence privileges on the second startup", async 
   }
 });
 
+it("restores column grants after an older setup reinstates table privileges", async () => {
+  // The current setup ran in beforeAll. A rollback can restore these former grants
+  // without changing the migration ledger.
+  await operator.query(`
+    GRANT UPDATE ON public."TimeEntry" TO devws_app_runtime;
+    GRANT INSERT, UPDATE ON public."User" TO devws_app_runtime;
+    GRANT SELECT, INSERT, UPDATE ON public."ProjectGitHubRepository" TO devws_app_runtime;
+  `);
+  const { database } = databaseIdentity(operatorUrl);
+  await provisionSelfHostRuntime(operator, database, new URL(runtimeUrl).password);
+
+  const { rows } = await operator.query(`
+    SELECT has_table_privilege('devws_app_runtime', 'public."TimeEntry"', 'UPDATE') AS whole,
+      has_column_privilege('devws_app_runtime', 'public."TimeEntry"', 'completedSessionId', 'UPDATE') AS link,
+      has_column_privilege('devws_app_runtime', 'public."TimeEntry"', 'billable', 'UPDATE') AS billing,
+      has_table_privilege('devws_app_runtime', 'public."User"', 'INSERT') AS account,
+      has_table_privilege('devws_app_runtime', 'public."ProjectGitHubRepository"', 'SELECT') AS repository
+  `);
+  expect(rows).toEqual([
+    { whole: false, link: false, billing: true, account: false, repository: false },
+  ]);
+});
+
 it("rejects extra system routine privileges before changing the password", async () => {
   const { database } = databaseIdentity(operatorUrl);
   await operator.query("GRANT EXECUTE ON FUNCTION pg_catalog.pg_stat_reset() TO PUBLIC");
