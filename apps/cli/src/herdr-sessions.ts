@@ -34,6 +34,7 @@ type Ledger = Update & {
   mode: "checking" | "durable" | "legacy" | "unapproved";
 };
 export class SessionError extends CliError {}
+export class SessionWriteError extends SessionError {}
 const lost =
   "The session key or session map is missing or damaged. Enroll a new device and use a new state directory.";
 const full =
@@ -239,6 +240,16 @@ export function bootIdentity() {
 }
 
 type Approval = NonNullable<ReturnType<HerdrLocalState["approval"]>>;
+function saveSessions(state: HerdrLocalState, data: Ledger, check: string, approval: Approval) {
+  try {
+    state.writeSessions({ data, check }, approval);
+  } catch {
+    throw new SessionWriteError(
+      "Cannot save the session journal. Check free space and write permission for the state directory.",
+    );
+  }
+}
+
 export class Sessions {
   readonly #state: HerdrLocalState;
   readonly #data: Ledger;
@@ -281,7 +292,7 @@ export class Sessions {
     if (!data || data.mode === "unapproved") return;
     data.mode = "unapproved";
     clearPending(data);
-    state.writeSessions({ data, check: seal(data) }, approval);
+    saveSessions(state, data, seal(data), approval);
   }
   static approve(state: HerdrLocalState, binding: string, provider: Provider) {
     const previous = read(state);
@@ -340,7 +351,7 @@ export class Sessions {
     if (check === this.#check) return;
     const previous = read(this.#state);
     if (!previous || seal(previous) !== this.#check) throw new SessionError(lost);
-    this.#state.writeSessions({ data: this.#data, check }, approval);
+    saveSessions(this.#state, this.#data, check, approval);
     this.#check = check;
   }
   mode(approval: Approval, mode: Ledger["mode"]) {

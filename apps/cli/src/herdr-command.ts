@@ -4,9 +4,9 @@ import { herdrConsent } from "@devws/contracts/herdr-consent";
 import { HerdrId, HerdrProvider } from "@devws/contracts/herdr-values";
 import { createHerdrCredentialStore } from "./credential-store.ts";
 import { CliError, ProtocolOutputAbandonedError } from "./error.ts";
-import { bindingFor, Sessions } from "./herdr-sessions.ts";
+import { bindingFor, Sessions, SessionWriteError } from "./herdr-sessions.ts";
 import { HerdrLocalState } from "./herdr-local-state.ts";
-import { HerdrConnector } from "./herdr-connector.ts";
+import { HerdrConnector, LostApprovalError } from "./herdr-connector.ts";
 import { coreEndpoint, runHerdrCoreCheck } from "./herdr-core-check.ts";
 import { checkHerdrCredential } from "./herdr-delivery.ts";
 import { readHerdrHooks } from "./herdr-hooks.ts";
@@ -299,6 +299,14 @@ export async function runHerdrCommand(
         throw new CliError("Herdr collection ended with an error.");
       }
     } catch (error) {
+      if (
+        error instanceof SessionWriteError ||
+        (error instanceof LostApprovalError && error.cause instanceof SessionWriteError)
+      ) {
+        notice(error.message);
+        process.exitCode = error instanceof LostApprovalError ? 67 : 69;
+        return;
+      }
       if (core && error instanceof Error && error.message === "HERDR_CONNECTOR_ACTIVE") {
         throw new CliError("A connector already uses this endpoint.");
       }

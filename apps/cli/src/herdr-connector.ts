@@ -17,7 +17,7 @@ import { lockHerdrEndpoint } from "./herdr-endpoint-lock.ts";
 import type { HerdrEvent } from "./herdr-event-contract.ts";
 import { parseLocalObservation, type HookResult, type LocalObservation } from "./herdr-hooks.ts";
 import { endpointIdentity, exchangeHerdr } from "./herdr-ipc.ts";
-import { SessionError } from "./herdr-sessions.ts";
+import { SessionError, SessionWriteError } from "./herdr-sessions.ts";
 import { HerdrLocalState, type HerdrSelection } from "./herdr-local-state.ts";
 
 type Sample = Omit<AgentObservation, "order" | "observedAt" | "observationId">;
@@ -201,6 +201,14 @@ export class HerdrConnector implements AgentProvider {
           if (!controller.signal.aborted) {
             this.#health = "error";
             if (error instanceof CliError) this.#failure = error;
+            if (error instanceof SessionWriteError) {
+              try {
+                if (!this.#state.permits(approval))
+                  this.#failure = new LostApprovalError(lostApproval, { cause: error });
+              } catch {
+                // An unreadable approval does not prove withdrawal. Keep the write error.
+              }
+            }
           }
         })
         .finally(() => {
@@ -341,6 +349,8 @@ export class HerdrConnector implements AgentProvider {
         this.#offerHook = undefined;
         this.#delivery?.interrupt();
       }
+      // An acknowledged subscription can fail after exchangeHerdr has resolved.
+      if (segment.signal.reason instanceof SessionError) throw segment.signal.reason;
       if (!permitted()) break;
       if (clockChanged()) reconcileClockChange();
       this.#health = "stale";
@@ -637,9 +647,9 @@ export class HerdrConnector implements AgentProvider {
       dirty = true;
       wake?.abort();
     };
-    const failed = () => {
+    const failed = (error?: unknown) => {
       this.#health = "stale";
-      segment.abort();
+      segment.abort(error);
     };
     const markStatusGap = () => {
       this.#health = "stale";

@@ -18,9 +18,10 @@ import { manualClock } from "./fixtures/herdr-manual-clock.ts";
 import { fakeHerdr, reply } from "./fixtures/herdr-server.ts";
 import { runHerdrCommand } from "./herdr-command.ts";
 import { HerdrDelivery } from "./herdr-delivery.ts";
-import { HerdrConnector } from "./herdr-connector.ts";
+import { HerdrConnector, LostApprovalError } from "./herdr-connector.ts";
 import { HerdrLocalState } from "./herdr-local-state.ts";
-import { Sessions, bindingFor } from "./herdr-sessions.ts";
+import { runService } from "./herdr-service.ts";
+import { Sessions, SessionError, bindingFor } from "./herdr-sessions.ts";
 
 async function until(test: () => boolean) {
   const end = performance.now() + 8000;
@@ -154,7 +155,22 @@ async function setup(
     core.terminals = rows;
     core.event("status", { msg: PLANTED });
   };
-  return { open, core, requests, bodies, control, clock, baselines, change, status, messages };
+  return {
+    open,
+    core,
+    requests,
+    bodies,
+    control,
+    clock,
+    baselines,
+    change,
+    status,
+    messages,
+    directory,
+    origin,
+    deviceId,
+    credential,
+  };
 }
 test(
   "a second inventory waits for the first heartbeat and preserves proven neighbors and exits",
@@ -511,46 +527,64 @@ test("persistent unqualified conflicts stop with a fixed recovery action", { ski
   assert.equal(baselines().length, 2);
 });
 
+function fakeLogin(t: TestContext, saved?: string, service = false) {
+  const original = process.env;
+  process.env = { ...original, DBUS_SESSION_BUS_ADDRESS: "unix:path=/synthetic" };
+  const calls: string[] = [];
+  t.mock.method(childProcess, "spawn", (file: string, args: string[]) => {
+    assert.doesNotMatch(JSON.stringify(args), /herdr1\.|b2\./);
+    const child = Object.assign(new EventEmitter(), {
+      stdin: new PassThrough(),
+      stdout: new PassThrough(),
+      kill: () => {},
+    });
+    if (service && file === "/usr/bin/busctl") {
+      assert.ok(args.includes("SearchItems"));
+      setImmediate(() => {
+        child.stdout.write('aoao 1 "/synthetic" 0');
+        child.emit("close", 0);
+      });
+      return child;
+    }
+    assert.equal(file, "/usr/bin/secret-tool");
+    const action = args[0]!;
+    calls.push(action);
+    if (action === "store")
+      child.stdin.on("data", (chunk) => {
+        saved = String(chunk);
+      });
+    else assert.equal(action, "lookup");
+    setImmediate(() => {
+      if (action === "lookup" && saved) child.stdout.write(saved);
+      child.emit("close", saved ? 0 : 1);
+    });
+    return child;
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    process.env = original;
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  return {
+    calls,
+    get saved() {
+      return saved;
+    },
+  };
+}
+
 test(
   "switch modes with the saved credential only after explicit terminal consent",
   { skip },
   async (t) => {
     const { runtime } = await fakeHerdrCore(t);
-    const original = process.env;
-    process.env = { ...original, DBUS_SESSION_BUS_ADDRESS: "unix:path=/synthetic" };
     const deviceId = randomUUID();
     const token = "herdr1." + deviceId + "." + "A".repeat(43);
     const state = join(runtime, "private");
     const messages: string[] = [];
-    let saved: string | undefined;
-    const calls: string[] = [];
-    t.mock.method(childProcess, "spawn", (file: string, args: string[]) => {
-      assert.equal(file, "/usr/bin/secret-tool");
-      assert.doesNotMatch(JSON.stringify(args), /herdr1\.|b2\./);
-      const child = Object.assign(new EventEmitter(), {
-        stdin: new PassThrough(),
-        stdout: new PassThrough(),
-        kill: () => {},
-      });
-      const action = args[0]!;
-      calls.push(action);
-      if (action === "store")
-        child.stdin.on("data", (chunk) => {
-          saved = String(chunk);
-        });
-      else assert.equal(action, "lookup");
-      setImmediate(() => {
-        if (action === "lookup" && saved) child.stdout.write(saved);
-        child.emit("close", saved ? 0 : 1);
-      });
-      return child;
-    });
-    syncBuiltinESMExports();
-    t.after(() => {
-      process.env = original;
-      t.mock.restoreAll();
-      syncBuiltinESMExports();
-    });
+    const store = fakeLogin(t);
+    const { calls } = store;
     const login = async (durable: boolean, answer: string, tty = true, dir = state) => {
       const input = Object.assign(new PassThrough(), {
         isTTY: tty,
@@ -576,23 +610,23 @@ test(
       );
     };
     await login(false, token);
-    assert.equal(saved, token);
+    assert.equal(store.saved, token);
     assert.deepEqual(calls, ["lookup", "store"]);
     await assert.rejects(login(true, "AGREE", false), /interactive terminal/);
     assert.equal(calls.length, 2);
     for (const word of ["", "yes", "agree", "AGREE "])
       await assert.rejects(login(true, word), /cancelled/);
-    assert.equal(saved, token);
+    assert.equal(store.saved, token);
     assert.equal(existsSync(state), false);
     await login(true, "AGREE");
-    assert.match(String(saved), /^b2\./);
+    assert.match(String(store.saved), /^b2\./);
     assert.ok(existsSync(join(state, "sessions.json")));
-    const marker = saved;
+    const marker = store.saved;
     await assert.rejects(login(true, "AGREE", true, join(runtime, "missing")), /Enroll/);
     await assert.rejects(login(false, ""), /cancelled/);
-    assert.equal(saved, marker);
+    assert.equal(store.saved, marker);
     await login(false, "AGREE");
-    assert.equal(saved, token);
+    assert.equal(store.saved, token);
     assert.equal(calls.filter((s) => s === "store").length, 3);
     assert.match(messages.join(""), /irreversible identifier.*agent run[\s\S]*Type AGREE.*durable/);
     assert.match(messages.join(""), /Type AGREE.*legacy/);
@@ -929,3 +963,175 @@ for (const during of ["list", "subscription"])
       );
     },
   );
+
+for (const mode of ["herdr-core", "herdr", "service"] as const)
+  for (const withdrawn of [false, true])
+    test(
+      mode +
+        " stops after an exit write fails with " +
+        (withdrawn ? "withdrawn approval" : "a disk error"),
+      { skip, timeout: 15000 },
+      async (t) => {
+        const provider = mode === "service" ? "herdr-core" : mode;
+        const {
+          directory,
+          origin,
+          deviceId,
+          credential,
+          core,
+          clock,
+          requests,
+          messages,
+          baselines,
+          open,
+        } = await setup(t, provider);
+        fakeLogin(t, credential, mode === "service");
+        const previous = process.exitCode;
+        t.after(() => {
+          process.exitCode = previous;
+        });
+        const fake = provider === "herdr" ? await fakeHerdr(t) : undefined;
+        const endpoint = fake?.endpoint ?? core.endpoint;
+        const agent = fixture.inventory.result.agents[0]!;
+        const subscribe = { type: "subscription_started" };
+        let index = 0;
+        const answer = async (result: unknown) => {
+          await until(() => fake!.calls.length > index);
+          const call = fake!.calls[index++]!;
+          reply(call, result, result === subscribe);
+        };
+        const finished = t.mock.method(HerdrConnector.prototype, "finished");
+        const finish = t.mock.method(Sessions.prototype, "finish");
+        const notice = (line: string) => messages.push(line);
+        const run =
+          mode === "service"
+            ? runService(
+                Buffer.from(
+                  JSON.stringify([
+                    "/fake/node",
+                    "/fake/cli",
+                    origin,
+                    deviceId,
+                    directory,
+                    endpoint,
+                  ]),
+                ).toString("base64url"),
+                notice,
+              )
+            : runHerdrCommand(
+                [
+                  "run",
+                  "--server",
+                  origin,
+                  "--device",
+                  deviceId,
+                  "--state",
+                  directory,
+                  "--endpoint",
+                  endpoint,
+                  ...(fake ? ["--scope", "session"] : ["--provider", "herdr-core"]),
+                ],
+                notice,
+              ).then(() => process.exitCode);
+        if (fake) {
+          const list = { type: "agent_list", agents: [agent] };
+          for (const result of [fixture.ping.result, subscribe, list, subscribe, list, list])
+            await answer(result);
+        }
+        const journal = () =>
+          JSON.parse(readFileSync(join(directory, "sessions.json"), "utf8")).data;
+        await until(() => requests.length === 2 && !journal().pending);
+        const id = baselines()[0]!.observations[0]!.agentSessionId;
+        const write = t.mock.method(
+          HerdrLocalState.prototype,
+          "writeSessions",
+          function (this: HerdrLocalState) {
+            if (withdrawn) this.stop();
+            throw new Error("HERDR_LOCAL_STATE_UNAVAILABLE");
+          },
+        );
+        if (fake)
+          fake.calls[1]!.socket.write(
+            JSON.stringify({ event: "pane_exited", data: { ...agent, type: "pane_exited" } }) +
+              "\n",
+          );
+        else core.notify({ method: "event", params: { type: "exit", terminal: "t1" } });
+        assert.equal(await run, withdrawn ? 67 : 69);
+        await assert.rejects(
+          finished.mock.calls[0]!.result!,
+          withdrawn ? LostApprovalError : SessionError,
+        );
+        assert.match(
+          messages.at(-1)!,
+          withdrawn ? /lost its approval/ : /free space and write permission.*state directory/,
+        );
+        assert.equal(write.mock.callCount(), 1);
+        const book = finish.mock.calls[0]!.this;
+        assert.ok(book instanceof Sessions);
+        book.startInventory();
+        assert.deepEqual(book.plan().endedSessionIds, [id]);
+        assert.equal(finished.mock.callCount(), 1);
+        write.mock.restore();
+        clock.jump(Date.now() + 3000 - clock.now());
+        core.terminals = [];
+        await open(endpoint);
+        if (fake) {
+          for (const result of [fixture.ping.result, subscribe, { type: "agent_list", agents: [] }])
+            await answer(result);
+        }
+        await until(() => baselines().length === 2);
+        assert.deepEqual(baselines()[1]!.endedSessionIds, []);
+        assert.deepEqual(
+          journal().open.map((r: { agentSessionId: string }) => r.agentSessionId),
+          [id],
+        );
+      },
+    );
+
+test(
+  "an unreadable approval keeps the session write diagnostic during a mode change",
+  { skip },
+  async (t) => {
+    const { open } = await setup(t);
+    t.mock.method(HerdrLocalState.prototype, "writeSessions", function (this: HerdrLocalState) {
+      t.mock.method(this, "permits", () => {
+        throw new Error(PLANTED);
+      });
+      throw new Error(PLANTED);
+    });
+    const connector = await open();
+    await assert.rejects(connector.finished(), /free space and write permission.*state directory/);
+  },
+);
+
+test(
+  "foreground approval loss outside a journal write keeps the original error",
+  { skip },
+  async (t) => {
+    const { directory, origin, deviceId, credential, core } = await setup(t);
+    fakeLogin(t, credential);
+    const failure = new LostApprovalError("synthetic approval loss");
+    t.mock.method(HerdrConnector.prototype, "start", async () => {
+      throw failure;
+    });
+    await assert.rejects(
+      runHerdrCommand(
+        [
+          "run",
+          "--server",
+          origin,
+          "--device",
+          deviceId,
+          "--state",
+          directory,
+          "--endpoint",
+          core.endpoint,
+          "--provider",
+          "herdr-core",
+        ],
+        () => {},
+      ),
+      failure,
+    );
+  },
+);
