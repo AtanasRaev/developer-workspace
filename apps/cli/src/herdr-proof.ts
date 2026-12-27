@@ -102,7 +102,11 @@ function allowed(app: AgentType, name: string) {
 
 // Use only fixed program names in the fingerprint. Never include a path or argument.
 export function classify(app: AgentType, name: string, argv: string[], start?: string) {
-  if (!start) return { level: "occupant", program: "" };
+  const identity = classifyProgram(app, name, argv);
+  return start ? identity : { ...identity, level: "occupant" };
+}
+
+function classifyProgram(app: AgentType, name: string, argv: string[]) {
   const client = program(name);
   const executable = program(argv[0] ?? "");
   // argv[0] can remain an alias after exec. Prefer the visible name for level c.
@@ -118,6 +122,7 @@ export function classify(app: AgentType, name: string, argv: string[], start?: s
   }
   const shell = names.find((value) => shells.has(value) || value === "env");
   if (shell) return occupant;
+  if (knownPrograms.has(client) && client !== "node" && client !== "bun") return occupant;
   const runtime = names.find((value) => value === "node" || value === "bun");
   const candidate = runtime
     ? program(argv[1]?.startsWith("-") ? "" : (argv[1] ?? ""))
