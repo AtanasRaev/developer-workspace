@@ -171,3 +171,12 @@ it("checks a rename in the current GitHub result before linking", () => {
   expect(linkable({ url, number: 39 } as Row, "dev/atlas")).toBe(false);
   expect(linkable({ name: "main", lastCommit: { url } } as Row, "dev/atlas")).toBe(false);
 });
+it("distinguishes hidden marks, format characters and literal escapes", () => {
+  expect(visible("topic\u034f\ufe0f\u{e0100}\u115f\u0085\u0600")).toBe(
+    "topic\\u{34F}\\u{FE0F}\\u{E0100}\\u{115F}\\u{85}\\u{600}",
+  );
+  expect(visible("\\u{200B}topic")).toBe("\\\\u{200B}topic");
+  expect(visible("\\\u200b")).toBe("\\\\\\u{200B}");
+  const emoji = "שלום مرحبا e\u0301 ☀️ 1️⃣ ❤️‍🔥 👨‍👨‍👧‍👦 ©︎";
+  expect(visible(emoji)).toBe(emoji);
+});

@@ -178,13 +178,7 @@ export default function Browser({
               }
             }}
           >
-            {error
-              ? "Retry loading " + name.toLowerCase()
-              : view === "commits"
-                ? page === 1
-                  ? "Reload"
-                  : "Back to first page"
-                : "Load " + name.toLowerCase()}
+            {error ? "Retry" : page === 1 ? "Reload" : "Back to first page"}
           </Button>
           <span className="text-xs text-muted-foreground">
             {view === "branches" && "Compared with the default branch. "}Live view. Items can move
@@ -313,6 +307,7 @@ function Results({
   const [search, find] = useState("");
   const [sort, order] = useState("");
   const [filter, select] = useState("");
+  const term = search.trim().toLowerCase();
   const rows = list.items.filter((row) => {
     const linked = !!(row.linkedWork.tasks.length || row.linkedWork.sessions.length);
     const text = [
@@ -327,7 +322,7 @@ function Results({
     ].join(" ");
     return (
       (!filter || linked === (filter === "linked")) &&
-      text.toLowerCase().includes(search.trim().toLowerCase())
+      (text.toLowerCase().includes(term) || visible(text).toLowerCase().includes(term))
     );
   });
   if (sort === "title") rows.sort(byTitle);

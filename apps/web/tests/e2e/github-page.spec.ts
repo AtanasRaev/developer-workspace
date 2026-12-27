@@ -552,7 +552,7 @@ test("Personal GitHub navigation, late responses, CI isolation, keyboard and pag
   await expect(main.getByLabel("Pull request state")).toHaveValue("closed");
   await expect(details).toBeVisible();
   f.fail = 503;
-  await main.getByRole("button", { name: "Load pull requests" }).press("Enter");
+  await main.getByRole("button", { name: "Reload" }).press("Enter");
   await expect(main.getByRole("alert")).toContainText("temporarily unavailable");
   await expect(details).toHaveCount(0);
   await capture(page, "unavailable");
@@ -624,7 +624,7 @@ async function checkPicker(page: Page, path: string) {
   await expect(dialog.getByRole("status")).toHaveText("Link removed.");
   await expect(dialog.getByRole("status")).toBeFocused();
   await page.keyboard.press("Escape");
-  await expect(main.getByRole("button", { name: "Load pull requests" })).toBeFocused();
+  await expect(main.getByRole("button", { name: "Back to first page" })).toBeFocused();
   const items = ["First", "Second", "Third", "Fourth"].map((title) => ({
     ...task,
     id: randomUUID(),
@@ -992,11 +992,11 @@ test("Checks the connection once after a definite list failure and keeps CI sepa
   await expect(main.getByText("CI unknown")).toHaveCount(2);
   expect(f.reads).toBe(1);
   f.fail = 503;
-  await main.getByRole("button", { name: "Load pull requests" }).click();
+  await main.getByRole("button", { name: "Reload" }).click();
   await expect(main.getByRole("alert")).toContainText("temporarily unavailable");
   expect(f.reads).toBe(1);
   f.fail = 0;
-  const retry = main.getByRole("button", { name: "Retry loading pull requests" });
+  const retry = main.getByRole("button", { name: "Retry", exact: true });
   await fail("github_binding_unavailable");
   await retry.click();
   await expect(main.getByRole("alert")).toHaveText("This GitHub connection is unavailable.");
@@ -1017,7 +1017,7 @@ test("Checks the connection once after a definite list failure and keeps CI sepa
     url: null,
   };
   await fail("github_pr_access_lost");
-  await main.getByRole("button", { name: "Load pull requests" }).click();
+  await main.getByRole("button", { name: "Reload" }).click();
   await expect(main).toContainText("The repository was deleted.");
   await expect(main.getByText("Connected", { exact: true })).toHaveCount(0);
   await expect(main.getByRole("link", { name: repo })).toHaveCount(0);
@@ -1218,7 +1218,17 @@ test("Shows invisible branch characters and sends the original name. Checks a re
   const name = "\u200Btopic/שלום👩🏽‍💻",
     shown = "\\u{200B}topic/שלום👩🏽‍💻";
   await page.route("**/github-repository/branches?*", (route) =>
-    route.fulfill({ json: { data: { ...common, items: [{ ...pages.branches.items[0], name }] } } }),
+    route.fulfill({
+      json: {
+        data: {
+          ...common,
+          items: [name, "topic", "topic\u034f", "topic\ufe0f", "\\u{200B}topic"].map((name) => ({
+            ...pages.branches.items[0],
+            name,
+          })),
+        },
+      },
+    }),
   );
   await page.route("**/tasks", (route) => route.fulfill({ json: { data: [task] } }));
   await page.route("**/github-attachments", (route) =>
@@ -1228,6 +1238,21 @@ test("Shows invisible branch characters and sends the original name. Checks a re
   const branch = main.getByRole("button", { name: shown, exact: true });
   await expect(branch).toBeVisible();
   await capture(page, "invisible-branch");
+  const search = main.getByLabel("Search this page");
+  for (const [raw, display] of [
+    [name, shown],
+    ["topic\u034f", "topic\\u{34F}"],
+    ["topic\ufe0f", "topic\\u{FE0F}"],
+    ["\\u{200B}topic", "\\\\u{200B}topic"],
+  ] as const) {
+    for (const text of [raw, display]) {
+      await search.fill(text);
+      await expect(main.getByRole("button", { name: display, exact: true })).toBeVisible();
+      if (raw !== "\\u{200B}topic" || text === display)
+        await expect(main.getByRole("listitem")).toHaveCount(1);
+    }
+  }
+  await search.clear();
   await branch.press("Enter");
   await expect(dialog).toContainText(shown);
   await dialog.getByRole("button", { name: "Link DevAxis work" }).press("Enter");
@@ -1359,7 +1384,7 @@ test("Uses the new removal revision after a conflict and restores focus after di
   expect(deletes).toEqual([3, 4]);
   await page.keyboard.press("Escape");
   await expect(manage).toContainText(other.title);
-  await expect(page.getByRole("button", { name: "Load pull requests" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Reload" })).toBeFocused();
   await manage.press("Enter");
   await expect(remove).toHaveCount(1);
   await expect(remove).toHaveAccessibleDescription(other.title);

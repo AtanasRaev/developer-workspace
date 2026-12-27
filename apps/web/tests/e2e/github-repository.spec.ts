@@ -157,8 +157,8 @@ test("loads open pull requests on demand and clears stale rows at 320 px", async
   expect(requests).toEqual([]);
   await page.getByRole("link", { name: "GitHub", exact: true }).press("Enter");
   const pullRequests = page.getByRole("region", { name: "Pull requests", exact: true });
-  const load = pullRequests.getByRole("button", { name: "Load pull requests", exact: true });
-  const retry = pullRequests.getByRole("button", { name: "Retry loading pull requests" });
+  const load = pullRequests.getByRole("button", { name: "Reload", exact: true });
+  const retry = pullRequests.getByRole("button", { name: "Retry", exact: true });
   const next = pullRequests.getByRole("button", { name: "Next", exact: true });
   const previous = pullRequests.getByRole("button", { name: "Previous", exact: true });
   await expect(load).toBeVisible();
@@ -173,6 +173,9 @@ test("loads open pull requests on demand and clears stale rows at 320 px", async
   await expect(previous).toBeDisabled();
   await next.press("Enter");
   await expect(pullRequests.getByRole("link", { name: "#41 Earlier pull request" })).toBeVisible();
+  await expect(
+    pullRequests.getByRole("button", { name: "Back to first page", exact: true }),
+  ).toBeVisible();
   await expect(next).toBeDisabled();
   await previous.press("Enter");
   await expect(link).toBeVisible();
@@ -560,10 +563,10 @@ test("loads branches only on request, with keyboard paging at 320 px", async ({ 
     await page.goto(new URL(page.url()).pathname + "/github?view=branches"),
   );
   const branches = page.getByRole("region", { name: "Branches", exact: true });
-  const load = branches.getByRole("button", { name: "Load branches", exact: true });
+  const load = branches.getByRole("button", { name: "Reload", exact: true });
   const next = branches.getByRole("button", { name: "Next", exact: true });
   const previous = branches.getByRole("button", { name: "Previous", exact: true });
-  const retry = branches.getByRole("button", { name: "Retry loading branches" });
+  const retry = branches.getByRole("button", { name: "Retry", exact: true });
   await expect(load).toBeVisible();
   await expect(branches.getByRole("listitem").getByRole("button").first()).toHaveText(hostileName);
   await expect(branches.getByRole("link")).toHaveCount(0);
@@ -584,6 +587,9 @@ test("loads branches only on request, with keyboard paging at 320 px", async ({ 
   await expect(branches.getByRole("listitem").getByRole("button").first()).toHaveText(
     "release/second-page",
   );
+  await expect(
+    branches.getByRole("button", { name: "Back to first page", exact: true }),
+  ).toBeVisible();
   await expect(next).toBeDisabled();
   await previous.press("Space");
   await expect(branches.getByRole("listitem").getByRole("button").first()).toHaveText(hostileName);
@@ -682,7 +688,7 @@ test("loads issues on demand and keeps a filtered page navigable at 320 px", asy
   expect(requests).toEqual([]);
   await expectPageCsp(page, await page.goto(new URL(page.url()).pathname + "/github?view=issues"));
   const issues = page.getByRole("region", { name: "Issues", exact: true });
-  const load = issues.getByRole("button", { name: "Load issues", exact: true });
+  const load = issues.getByRole("button", { name: "Reload", exact: true });
   const status = issues.getByRole("status");
   const previous = issues.getByRole("button", { name: "Previous", exact: true });
   const next = issues.getByRole("button", { name: "Next", exact: true });
@@ -722,11 +728,11 @@ test("loads issues on demand and keeps a filtered page navigable at 320 px", asy
   expect(requests).toEqual(["1", "2", "3", "2"]);
 
   mode = "unsafe";
-  await load.press("Enter");
+  await issues.getByRole("button", { name: "Back to first page", exact: true }).press("Enter");
   await expect(issues.getByRole("alert")).toBeVisible();
   await expect(issues.getByRole("link")).toHaveCount(0);
   mode = "empty";
-  await issues.getByRole("button", { name: "Retry loading issues" }).press("Enter");
+  await issues.getByRole("button", { name: "Retry", exact: true }).press("Enter");
   await expect(issues).toContainText("No issues.");
   await expect(next).toBeDisabled();
   expect(requests).toEqual(["1", "2", "3", "2", "1", "1"]);
@@ -848,7 +854,7 @@ test("loads default branch commits on demand, with keyboard paging at 320 px", a
   );
   await expect(commits.getByRole("link")).toHaveCount(0);
   mode = "empty";
-  await commits.getByRole("button", { name: "Retry loading commits" }).press("Enter");
+  await commits.getByRole("button", { name: "Retry", exact: true }).press("Enter");
   await expect(commits.getByRole("status")).toContainText("No commits on the default branch.");
   expect(requests).toEqual(["1", "2", "1", "1", "1"]);
 
