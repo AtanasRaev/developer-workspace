@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
   type HerdrLinkInput,
+  HerdrMonitoringDetailResponse,
+  HerdrMonitoringDetailReader,
   type HerdrMonitoring,
   HerdrMonitoringQuery,
   herdrDeviceListLimit,
@@ -1506,3 +1508,27 @@ it(
     expect(run.stderr).toBe("");
   },
 );
+
+it("checks extra fields separately on the reading, agent and target", async () => {
+  const { id: deviceId, credential } = await device();
+  const baseline = herdrBaseline();
+  await submit(credential, baseline);
+  await submit(credential, herdrSignal(baseline, 1));
+  const agent = {
+    deviceId,
+    streamId: baseline.streamId,
+    agentSessionId: baseline.observations[0]!.agentSessionId,
+  };
+  const target = { type: "project", projectId: (await project()).id };
+  expect((await link(browser("POST", { agent, target }), context())).status).toBe(201);
+  const { data } = await snapshot();
+  const valid = HerdrMonitoringDetailResponse.parse({ data });
+  for (const path of ["reading", "agent", "target"] as const) {
+    const reply = structuredClone(valid);
+    const field =
+      path === "reading" ? reply.data.devices[0]!.readings[0]! : reply.data.associations[0]![path];
+    Object.assign(field, { unexpected: true });
+    expect(HerdrMonitoringDetailResponse.safeParse(reply).success).toBe(false);
+    expect(HerdrMonitoringDetailReader.parse(reply)).toEqual(valid);
+  }
+});

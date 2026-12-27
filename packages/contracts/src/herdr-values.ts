@@ -88,11 +88,16 @@ const HerdrDeviceName = z
   .refine((value) => Array.from(value).length <= 60)
   .meta({ maxLength: 60 });
 
+// Keep historical names readable even when they have no visible base character.
+const NewDeviceName = HerdrDeviceName.refine((value) =>
+  /[^\p{Default_Ignorable_Code_Point}\p{C}\p{M}\p{Z}\u2800]/u.test(value),
+);
+
 export const HerdrEnrollmentInput = z.strictObject({
   enroll: z.literal(true),
-  name: HerdrDeviceName.optional(),
+  name: NewDeviceName.optional(),
 });
-export const RenameHerdrDeviceInput = z.strictObject({ name: HerdrDeviceName.nullable() });
+export const RenameHerdrDeviceInput = z.strictObject({ name: NewDeviceName.nullable() });
 
 export const HerdrDeviceItem = z.object({
   name: HerdrDeviceName.nullable().optional(),
