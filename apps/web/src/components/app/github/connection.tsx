@@ -10,7 +10,7 @@ import type {
 import { githubRepositoryUrl } from "@devws/contracts/github-repository-values";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Select } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { EmptyState } from "@/components/ui/surfaces";
 import { Failure, message, request } from "./request";
 import { Browser } from "./browser";

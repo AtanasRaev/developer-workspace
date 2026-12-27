@@ -8,8 +8,8 @@ import {
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
-import { Dialog } from "@/components/ui/surfaces";
-import { Select } from "@/components/ui/input";
+import { Dialog } from "@/components/ui/dialog";
+import { Select } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
 
 const categories = { BUG: "Bug", IDEA: "Idea", OTHER: "Other" };

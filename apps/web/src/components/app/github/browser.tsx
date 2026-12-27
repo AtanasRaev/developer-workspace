@@ -2,7 +2,9 @@ import type { GitHubRepositoryState, GitHubCiStatus } from "@devws/contracts";
 import { useSearchParams } from "next/navigation";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Input, Search, Select } from "@/components/ui/input";
+import { Input } from "@/components/ui/input";
+import { Search } from "@/components/ui/search";
+import { Select } from "@/components/ui/select";
 import { Tabs } from "@/components/ui/surfaces";
 import { message, request } from "./request";
 import {
