@@ -187,6 +187,7 @@ export const runtimeGrants: Grant[] = [
       "gapBeforeBaseline",
       "attentionPositions",
       "baselineAttention",
+      "finishedPositions",
       "durableSessions",
       "observations",
     ],

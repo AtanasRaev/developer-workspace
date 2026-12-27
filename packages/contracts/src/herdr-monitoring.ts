@@ -103,7 +103,10 @@ const milliseconds = z.record(
 );
 
 // The server rejects extra fields. Clients discard them before they build MCP results.
-function monitoringSchemas(strict: boolean) {
+function monitoringSchemas<T extends z.ZodType<number | undefined>>(
+  strict: boolean,
+  finishedTurns: T,
+) {
   const object = strict ? z.strictObject : z.object;
   const reading = strict
     ? HerdrReading.strict().extend(
@@ -136,6 +139,7 @@ function monitoringSchemas(strict: boolean) {
     sessions: z.int().nonnegative(),
     observations: z.int().nonnegative(),
     attentionEvents: z.int().nonnegative(),
+    finishedTurns,
     observedMilliseconds: strict
       ? milliseconds
       : z
@@ -216,15 +220,18 @@ function monitoringSchemas(strict: boolean) {
   return { HerdrMonitoring, HerdrMonitoringSummary, HerdrMonitoringDetail };
 }
 
-export const { HerdrMonitoring, HerdrMonitoringSummary, HerdrMonitoringDetail } =
-  monitoringSchemas(true);
+const finishedTurns = z.int().nonnegative();
+export const { HerdrMonitoring, HerdrMonitoringSummary, HerdrMonitoringDetail } = monitoringSchemas(
+  true,
+  finishedTurns,
+);
 export type HerdrMonitoring = z.infer<typeof HerdrMonitoring>;
 export type HerdrMonitoringSummary = z.infer<typeof HerdrMonitoringSummary>;
 
 export const HerdrMonitoringSummaryResponse = z.strictObject({ data: HerdrMonitoringSummary });
 export const HerdrMonitoringDetailResponse = z.strictObject({ data: HerdrMonitoringDetail });
 
-const client = monitoringSchemas(false);
+const client = monitoringSchemas(false, finishedTurns.optional());
 // An error envelope cannot also be a successful result.
 export const HerdrMonitoringSummaryReader = z.object({
   data: client.HerdrMonitoringSummary,

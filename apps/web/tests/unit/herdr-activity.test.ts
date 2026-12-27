@@ -25,6 +25,7 @@ function row(
     sentAt: at(Math.max(observed, received)),
     receivedAt: at(received),
     attentionPositions: [],
+    finishedPositions: [],
     observations: state
       ? [
           {
@@ -56,6 +57,7 @@ it("clips intervals at the window, first heartbeat and check time", () => {
       sessions: 1,
       observations: 2,
       attentionEvents: 0,
+      finishedTurns: 0,
       observedMilliseconds: { working: 85_000, blocked: 15_000, idle: 5_000, done: 0 },
     },
   ]);
@@ -225,6 +227,7 @@ it("counts a covered session without an observation and stops at the gap", () =>
       sessions: 1,
       observations: 0,
       attentionEvents: 0,
+      finishedTurns: 0,
       observedMilliseconds: { idle: 0, working: 20000, blocked: 0, done: 0 },
     },
   ]);
@@ -352,6 +355,27 @@ it("rejects a possible rollback at the start of incomplete history even after la
     { observations: 3, observedMilliseconds: { working: 0, idle: 0, done: 4000 } },
   ]);
 });
+
+it.each([
+  { received: -1, observed: 0, count: 0 },
+  { received: 0, observed: -1, count: 0 },
+  { received: 0, observed: 0, count: 1 },
+  { received: 10, observed: 10, count: 1 },
+  { received: 10, observed: 11, count: 0 },
+  { received: 11, observed: 10, count: 0 },
+  { received: 1, observed: 1, evidence: true, count: 0 },
+])(
+  "counts a saved finished turn only inside the window ($received, $observed)",
+  ({ received, observed, evidence, count }) => {
+    const change = {
+      ...row("observations", received, "done", observed),
+      finishedPositions: [1],
+      evidence,
+    };
+    const totals = summarizeHerdrActivity([change], at(0), at(10)).sessions;
+    expect([...totals.values()].reduce((sum, total) => sum + total.finishedTurns, 0)).toBe(count);
+  },
+);
 
 it("counts only readings in the window and clips a future reading at revocation", () => {
   const change = row("observations", 2, "blocked");
@@ -541,6 +565,7 @@ it("matches independent legacy session maps with offsets, reversals, gaps and ex
             batch.observations.push({ ...(batch.observations[0] as object), agentSessionId: id });
         }
         if (status === "blocked") update.attentionPositions.push(index + 1);
+        if (status === "done") update.finishedPositions.push(index + 1);
         if (reversed)
           late.observations.push({
             ...(update.observations[index] as object),
@@ -556,6 +581,7 @@ it("matches independent legacy session maps with offsets, reversals, gaps and ex
           agentType: "codex",
           sessions: 1,
           observations: reversed ? 3 : 2,
+          finishedTurns: status === "done" ? 1 : 0,
           attentionEvents: status === "blocked" ? 1 : 0,
           observedMilliseconds: duration,
         });

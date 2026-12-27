@@ -178,6 +178,7 @@ test(
       sessions: 1,
       observations: 61,
       attentionEvents: 0,
+      finishedTurns: 2,
       observedMilliseconds: { idle: 0, working: 0, blocked: 0, done: 0 },
     };
     const projectId = randomUUID();
@@ -269,6 +270,8 @@ test(
     assert.equal(detail.history.items.length, 50);
     assert.equal(detail.history.truncated, true);
     assert.equal(detail.activity.byProject.truncated, true);
+    assert.deepEqual(detail.activity.byAgentType.items, [activity]);
+    assert.deepEqual(detail.activity.byProject.items[0].byAgentType.items, [activity]);
     assert.ok(
       detail.associations.items.every(
         (item: { agent: { deviceId: string } }) => item.agent.deviceId === deviceId,
@@ -289,6 +292,12 @@ test(
       assert.equal(server.safeParse({ data: withExtraFields(data) }).success, false);
       assert.deepEqual(reader.parse(extended), server.parse({ data }));
     }
+    const { finishedTurns } = activity;
+    Reflect.deleteProperty(activity, "finishedTurns");
+    const legacy = (await run(origin, calls)).frames[2].result.structuredContent.device.activity;
+    assert.deepEqual(legacy.byAgentType.items, [activity]);
+    assert.deepEqual(legacy.byProject.items[0].byAgentType.items, [activity]);
+    activity.finishedTurns = finishedTurns;
     response.extraFields = true;
     assert.deepEqual(await run(origin, calls), { code, stderr, frames });
 

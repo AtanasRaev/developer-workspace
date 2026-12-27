@@ -242,7 +242,7 @@ The agent types are `claude` (also `claude-code`), `codex`, `opencode` and `pi`.
 | No status        | It never reported, or it cleared its status  | Left out      |
 | Another word     | Not in protocol generation 1                 | Reading stops |
 
-Devaxis has no error state yet, and an error is not `idle` or `done`. The CLI does not count finished turns or errors.
+Devaxis has no error state yet, and an error is not `idle` or `done`. The CLI does not count finished turns or errors. The server counts [finished turns](v0.7-herdr.md#recent-observed-activity-and-attention-implemented-v07-slice-5) from marks that the database trigger saves on receipts.
 
 The CLI checks the type of each field that it uses. Another protocol generation, an unknown state word or an unusable shape stops the reading with a fixed message. New unknown fields are ignored.
 

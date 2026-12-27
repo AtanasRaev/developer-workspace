@@ -1092,8 +1092,10 @@ for (const trigger of ["event", "Ctrl+C"]) {
   test(`another run replaces approval before ${trigger}`, options, async (t) => {
     const { core, server, expectBaseline } = await setup(t);
     const other = await fakeHerdrCore(t);
+    // A missing process triggers a retry that can detect the replacement before the event or signal.
+    core.terminals = [row("working", process.pid)];
     const first = startCoreCli(t, core.runtime, server, { id, credential });
-    await expectBaseline();
+    assert.equal((await expectBaseline()).observations.length, 1);
     const second = startCoreCli(
       t,
       core.runtime,

@@ -2826,6 +2826,7 @@ it(
           "deviceId",
           "digest",
           "durableSessions",
+          "finishedPositions",
           "gapBeforeBaseline",
           "id",
           "kind",
@@ -2925,11 +2926,15 @@ it(
         `
         SELECT has_column_privilege($1, '"HerdrSubmission"', 'attentionPositions', 'SELECT') AS reader,
             has_column_privilege('devws_app_runtime', '"HerdrSubmission"', 'attentionPositions', 'INSERT') AS insert,
-            has_column_privilege('devws_app_runtime', '"HerdrSubmission"', 'attentionPositions', 'UPDATE') AS update
+            has_column_privilege('devws_app_runtime', '"HerdrSubmission"', 'attentionPositions', 'UPDATE') AS update,
+            has_column_privilege('devws_app_runtime', '"HerdrSubmission"', 'finishedPositions', 'INSERT,UPDATE') AS "writeFinished",
+            has_column_privilege($1, '"HerdrSubmission"', 'finishedPositions', 'SELECT') AS "readFinished"
       `,
         [reader],
       );
-      expect(markGrants.rows).toEqual([{ reader: false, insert: false, update: false }]);
+      expect(markGrants.rows).toEqual([
+        { reader: false, insert: false, update: false, writeFinished: false, readFinished: false },
+      ]);
 
       const startAttentionStream = async () => {
         const device = await limited!.herdrDevice.create({
@@ -3795,10 +3800,6 @@ it(
       expect(await ownerDb.herdrSubmission.count({ where: { workspaceId, deviceId } })).toBe(5);
       expect(await ownerDb.herdrSubmission.count()).toBe(5 + 3 * 82);
       expect(await ownerDb.herdrAgentSession.count()).toBe(0);
-      const result = await getHerdrMonitoringForUpgrade();
-      expect(result.associations).toMatchObject([
-        { id: link.id, agent: { deviceId, streamId: base.streamId } },
-      ]);
       // Keep legacy traffic active while the profile migration waits for the empty table.
       const durable = herdrBaseline([randomUUID()], new Date(Date.now() - 1000).toISOString());
       durable.observations[0]!.slotId = "b".repeat(64);
@@ -3806,7 +3807,10 @@ it(
         data: { workspaceId, userId, credentialDigest: Buffer.alloc(32) },
         select: { id: true },
       });
-      const sendOld = async (sequence: number) => {
+      const sendOld = async (sequence: number, status?: "working" | "done") => {
+        const sentAt = sequence ? new Date().toISOString() : durable.sentAt;
+        const change =
+          status && herdrObservation(durable, durable.observations[0]!, sequence, status, sentAt);
         const saved = await writer.query(
           `INSERT INTO "HerdrSubmission" ("workspaceId","deviceId","submissionId","streamId",sequence,kind,"sentAt",digest,observations,"gapBeforeBaseline","durableSessions")
         VALUES ($1,$2,gen_random_uuid(),$3,$4,$5,$6,decode(repeat('00',32),'hex'),$7,false,$8)`,
@@ -3815,9 +3819,9 @@ it(
             oldDevice.id,
             durable.streamId,
             sequence,
-            sequence ? "heartbeat" : "baseline",
-            sequence ? new Date() : durable.sentAt,
-            JSON.stringify(sequence ? [] : durable.observations),
+            change ? "observations" : sequence ? "heartbeat" : "baseline",
+            sentAt,
+            JSON.stringify(change ? change.observations : sequence ? [] : durable.observations),
             sequence === 0,
           ],
         );
@@ -3879,6 +3883,45 @@ it(
       expect(await ownerDb.herdrSubmission.count({ where: { deviceId: oldDevice.id } })).toBe(
         sequence + 1,
       );
+      await migrator.query(
+        await readFile(
+          "prisma/migrations/20261227120000_herdr_session_links/migration.sql",
+          "utf8",
+        ),
+      );
+      await sendOld(++sequence, "done");
+      await writer.query("SELECT pg_sleep(0.005)");
+      await sendOld(++sequence, "working");
+      const receipts = () =>
+        ownerDb.herdrSubmission.findMany({
+          where: { deviceId: oldDevice.id, sequence: { lte: sequence } },
+          orderBy: { sequence: "asc" },
+        });
+      const original = await receipts();
+      const sqlTurns = await readFile(
+        "prisma/migrations/20261227130000_herdr_finished_turns/migration.sql",
+        "utf8",
+      );
+      // Queue a previous-version insert while the migration holds the table lock.
+      const commit = sqlTurns.lastIndexOf("COMMIT;");
+      await migrator.query(sqlTurns.slice(0, commit));
+      await Promise.all([sendOld(sequence + 1, "done"), migrator.query(sqlTurns.slice(commit))]);
+      expect(await receipts()).toEqual(original);
+      expect(
+        (
+          await writer.query(
+            'SELECT sequence,"finishedPositions" FROM "HerdrSubmission" WHERE "deviceId"=$1 ORDER BY sequence',
+            [oldDevice.id],
+          )
+        ).rows,
+      ).toEqual([
+        ...original.map(({ sequence }) => ({ sequence, finishedPositions: [] })),
+        { sequence: sequence + 1, finishedPositions: [1] },
+      ]);
+      const result = await getHerdrMonitoringForUpgrade();
+      expect(result.associations).toMatchObject([
+        { id: link.id, agent: { deviceId, streamId: base.streamId } },
+      ]);
       async function getHerdrMonitoringForUpgrade() {
         const mock = vi.spyOn(database, "getDb").mockReturnValue(ownerDb);
         try {

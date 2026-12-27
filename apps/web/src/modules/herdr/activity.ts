@@ -44,6 +44,7 @@ type ActivityRow = {
   receivedAt: Date;
   observations: unknown[];
   attentionPositions: number[];
+  finishedPositions: number[];
 };
 
 export function readings(values: unknown[]) {
@@ -67,6 +68,7 @@ function sumByAgentType(sessions: Iterable<Totals>) {
     group.sessions += session.sessions;
     group.observations += session.observations;
     group.attentionEvents += session.attentionEvents;
+    group.finishedTurns += session.finishedTurns;
     group.observedMilliseconds.idle += session.observedMilliseconds.idle;
     group.observedMilliseconds.working += session.observedMilliseconds.working;
     group.observedMilliseconds.blocked += session.observedMilliseconds.blocked;
@@ -117,6 +119,7 @@ export function summarizeHerdrActivity(
       sessions: 1,
       observations: 0,
       attentionEvents: 0,
+      finishedTurns: 0,
       observedMilliseconds: { idle: 0, working: 0, blocked: 0, done: 0 },
     };
     sessions.set(key, total);
@@ -146,16 +149,21 @@ export function summarizeHerdrActivity(
     for (const [agent, sample] of previous) close(agent, sample, until);
   }
 
-  function observe(reading: Reading & { slotId?: string }, row: ActivityRow, marked?: boolean) {
+  function observe(
+    reading: Reading & { slotId?: string },
+    row: ActivityRow,
+    marks?: { attention: boolean; finished: boolean },
+  ) {
     const { agentSessionId, status, agentType } = reading;
     const durable = reading.slotId !== undefined;
     const at = Date.parse(reading.observedAt);
     deviceTimeHighWater = Math.max(deviceTimeHighWater, at);
     // Earlier evidence can supply a duration, but never a count.
-    if (marked !== undefined && at >= startOfWindow && at <= checked) {
+    if (marks !== undefined && at >= startOfWindow && at <= checked) {
       const total = totalFor(agentSessionId, agentType, durable);
       total.observations++;
-      if (marked) total.attentionEvents++;
+      if (marks.attention) total.attentionEvents++;
+      if (marks.finished) total.finishedTurns++;
     }
     if (row.countsOnly || (periodStart !== undefined && at < periodStart)) return;
     const latest = latestObservedAt.get(agentSessionId) ?? omittedHighWater;
@@ -237,14 +245,17 @@ export function summarizeHerdrActivity(
       }
     }
 
-    const markedPositions = new Set(row.attentionPositions);
+    const attention = new Set(row.attentionPositions);
+    const finished = new Set(row.finishedPositions);
     for (const [index, value] of row.observations.entries()) {
       const parsed = ActivityReading.safeParse(value);
       if (parsed.success)
         observe(
           parsed.data,
           row,
-          !row.evidence && received >= startOfWindow ? markedPositions.has(index + 1) : undefined,
+          !row.evidence && received >= startOfWindow && received <= checked
+            ? { attention: attention.has(index + 1), finished: finished.has(index + 1) }
+            : undefined,
         );
     }
   }
@@ -470,7 +481,7 @@ export async function readRecentHerdrRows(
       -- One extra receipt can precede the hour. The next detects a tie
       -- between streams at the cutoff, where UUID order is not time order.
       WITH recent AS MATERIALIZED (
-        SELECT id, "streamId", sequence, kind, "sentAt", "receivedAt", observations, "attentionPositions" || "baselineAttention" AS "attentionPositions",
+        SELECT id, "streamId", sequence, kind, "sentAt", "receivedAt", observations, "attentionPositions" || "baselineAttention" AS "attentionPositions", "finishedPositions",
           row_number() OVER (ORDER BY "receivedAt" DESC, "streamId", sequence DESC) AS n
         FROM "HerdrSubmission"
         WHERE "workspaceId" = ${workspaceId}::uuid AND "deviceId" = device.id
@@ -532,7 +543,7 @@ export async function readRecentHerdrRows(
   // Read the prefix once per device. The partial history index skips all
   // heartbeats. Period zero proves continuity from the baseline if receipt
   // one was a heartbeat. Otherwise replay the heartbeat receipts too.
-  // Evidence supplies durations only. Neither alert array contributes counts.
+  // Evidence supplies durations only. No marks contribute counts.
   const cutoffs = starts.map(
     (row) => Prisma.sql`(
     ${row.deviceId}::uuid, ${row.streamId}::uuid, ${row.sequence}::int,
@@ -541,7 +552,7 @@ export async function readRecentHerdrRows(
   )`,
   );
   const earlier = await db.$queryRaw<RecentRow[]>`
-    SELECT f."deviceId", f."streamId", p.*, true AS evidence,
+    SELECT f."deviceId", f."streamId", p.*, true AS evidence, ARRAY[]::integer[] AS "finishedPositions",
       CASE WHEN p.sequence = 0 THEN coalesce(f.start_time, prior.high) END AS "startedAt",
       prior.truncated AS limited
     FROM (VALUES ${Prisma.join(cutoffs)})

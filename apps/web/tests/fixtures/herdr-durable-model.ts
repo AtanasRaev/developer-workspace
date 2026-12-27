@@ -15,6 +15,7 @@ type Step = {
   gapBeforeBaseline: boolean;
   endedSessionIds: string[];
   attentionPositions: number[];
+  finishedPositions: number[];
   conflict?: Step;
 };
 
@@ -61,6 +62,7 @@ export function durableTrials(seed: number, count: number) {
         gapBeforeBaseline: gap,
         endedSessionIds: ended,
         attentionPositions: [],
+        finishedPositions: [],
       });
     }
     let time = Date.UTC(2026, 11, 15, 12);
@@ -134,6 +136,7 @@ function reference(rows: Step[], checkedAt: Date) {
     {
       observations: number;
       attentionEvents: number;
+      finishedTurns: number;
       observedMilliseconds: Record<Exclude<Status, "unknown">, number>;
     }
   >();
@@ -184,6 +187,7 @@ function reference(rows: Step[], checkedAt: Date) {
       const total = totals.get(agentSessionId) ?? {
         observations: 0,
         attentionEvents: 0,
+        finishedTurns: 0,
         observedMilliseconds: { working: 0, blocked: 0, idle: 0, done: 0 },
       };
       totals.set(agentSessionId, total);
@@ -205,6 +209,10 @@ function reference(rows: Step[], checkedAt: Date) {
           alertAt = new Date(at);
           row.attentionPositions = [1];
           total.attentionEvents++;
+        }
+        if (ordered && state?.status === "working" && status === "done" && at > last) {
+          row.finishedPositions = [1];
+          total.finishedTurns++;
         }
         workingSince = status === "working" ? (workingSince ?? new Date(at)) : null;
         state = reading;

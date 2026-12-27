@@ -1,6 +1,5 @@
 import type { Readable } from "node:stream";
 import {
-  type HerdrMonitoring,
   HerdrMonitoringDetailReader,
   HerdrMonitoringSummaryReader,
   herdrDeviceListLimit,
@@ -37,7 +36,8 @@ const tools = [
   },
 ] as const;
 
-type Device = HerdrMonitoring["devices"][number];
+type Monitoring = ReturnType<typeof HerdrMonitoringDetailReader.parse>["data"];
+type Device = Monitoring["devices"][number];
 
 function deviceStatus({
   id,
@@ -58,7 +58,7 @@ function bounded<T>(items: readonly T[], mapped: (item: T) => unknown, truncated
 
 function deviceDetails(
   device: Device,
-  associations: HerdrMonitoring["associations"],
+  associations: Monitoring["associations"],
   associationsTruncated: boolean,
 ) {
   const reading = ({
@@ -72,12 +72,14 @@ function deviceDetails(
     sessions,
     observations,
     attentionEvents,
+    finishedTurns,
     observedMilliseconds,
   }: Device["activity"]["byAgentType"][number]) => ({
     agentType,
     sessions,
     observations,
     attentionEvents,
+    ...(finishedTurns === undefined ? {} : { finishedTurns }),
     observedMilliseconds,
   });
 

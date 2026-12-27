@@ -666,6 +666,50 @@ describe("published field boundaries", () => {
     }
   });
 
+  it("requires a nonnegative integer for finished turns in the monitoring response", () => {
+    const validate = ajv.compile(
+      expand(document.components.schemas.HerdrMonitoringEnvelope) as Schema,
+    );
+    const checkedAt = "2026-12-27T00:00:00.000Z";
+    const total = {
+      agentType: "codex",
+      sessions: 1,
+      observations: 2,
+      attentionEvents: 0,
+      observedMilliseconds: { idle: 0, working: 500, blocked: 0, done: 0 },
+    };
+    for (const finishedTurns of [undefined, -1, 0, 1, 1.5]) {
+      const activity = {
+        windowStart: checkedAt,
+        limited: false,
+        byAgentType: [{ ...total, finishedTurns }],
+        byProject: [],
+      };
+      const device = {
+        id: "abcdef01-0000-4000-8000-000000000001",
+        freshness: "offline",
+        coverage: "stale",
+        lastHeartbeatAt: null,
+        streamId: null,
+        readings: [],
+        readingsTruncated: false,
+        activity,
+        attention: [],
+        attentionTruncated: false,
+        olderAlertCursor: null,
+        newerAlertCursor: null,
+        history: [],
+        historyTruncated: false,
+      };
+      expect(
+        validate({
+          data: { checkedAt, devices: [device], associations: [], associationsTruncated: false },
+        }),
+        String(finishedTurns),
+      ).toBe(finishedTurns === 0 || finishedTurns === 1);
+    }
+  });
+
   it("matches the device limit and lowercase device ID query constraints", () => {
     const op = document.paths["/api/v1/workspaces/{id}/herdr-monitoring"].get;
     for (const [name, cases] of [

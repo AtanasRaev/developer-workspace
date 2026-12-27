@@ -812,6 +812,8 @@ it("enforces the production grants for existing runtime and backup roles", async
         { default_transaction_read_only: "on" },
       ]);
       await reader.query('SELECT 1 FROM public."_prisma_migrations" LIMIT 1');
+      await reader.query('SELECT "finishedPositions" FROM public."HerdrSubmission" LIMIT 0');
+      await app.query('SELECT "finishedPositions" FROM public."HerdrSubmission" LIMIT 0');
       await reader.query('SELECT automatic FROM public."HerdrAssociation" LIMIT 0');
       await reader.query('SELECT * FROM public."GitHubAttachment" LIMIT 0');
       await reader.query("SELECT last_value FROM public.runtime_role_test_sequence");
@@ -840,6 +842,8 @@ it("enforces the production grants for existing runtime and backup roles", async
         'UPDATE public."Account" SET password = password, "updatedAt" = "updatedAt" WHERE false',
       );
       for (const statement of [
+        'INSERT INTO public."HerdrSubmission" ("finishedPositions") VALUES (ARRAY[1])',
+        'UPDATE public."HerdrSubmission" SET "finishedPositions" = ARRAY[1] WHERE false',
         'INSERT INTO public."HerdrAssociation" (automatic) VALUES (true)',
         'UPDATE public."HerdrAssociation" SET automatic = true WHERE false',
         'UPDATE public."Verification" SET value = value WHERE false',

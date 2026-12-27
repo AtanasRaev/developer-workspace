@@ -1536,6 +1536,15 @@ it("checks extra fields separately on the reading, agent and target", async () =
   expect((await link(browser("POST", { agent, target }), context())).status).toBe(201);
   const { data } = await snapshot();
   const valid = HerdrMonitoringDetailResponse.parse({ data });
+  expect(HerdrMonitoringDetailReader.parse(valid)).toEqual(valid);
+  const legacy = structuredClone(valid);
+  const activity = legacy.data.devices[0]!.activity;
+  for (const total of [...activity.byAgentType, ...activity.byProject[0]!.byAgentType]) {
+    expect(total.finishedTurns).toBe(0);
+    Reflect.deleteProperty(total, "finishedTurns");
+  }
+  expect(HerdrMonitoringDetailResponse.safeParse(legacy).success).toBe(false);
+  expect(HerdrMonitoringDetailReader.parse(legacy)).toEqual(legacy);
   for (const path of ["reading", "agent", "target"] as const) {
     const reply = structuredClone(valid);
     const field =
@@ -1797,6 +1806,35 @@ it("bounds open and stored sessions without blocking a known session at capacity
   resume.observations[0]!.slotId = extra.observations[0]!.slotId;
   await submit(credential, resume);
   expect(await db.herdrAgentSession.count({ where: { workspaceId, deviceId } })).toBe(65536);
+});
+
+it("shows finished turns by agent type and project, including zero", async () => {
+  const { id: deviceId, credential } = await device();
+  const t = Date.now() - 10000;
+  const base = durableBaseline([randomUUID(), randomUUID()], t);
+  const [a, b] = base.observations;
+  b!.status = "working";
+  await submit(credential, base);
+  await submit(credential, { ...herdrSignal(base, 1), sentAt: base.sentAt });
+  const agent = { deviceId, streamId: base.streamId, agentSessionId: a!.agentSessionId };
+  const target = { type: "project", projectId: (await project()).id };
+  expect((await link(browser("POST", { agent, target }), context())).status).toBe(201);
+  const page = async () => {
+    const { data } = await snapshot();
+    return renderToStaticMarkup(
+      createElement(HerdrObservations, { data, deviceFilter: {}, names: new Map() }),
+    );
+  };
+  expect((await page()).match(/0 finished turns/g)).toHaveLength(2);
+  const next = durableBaseline([a!.agentSessionId, b!.agentSessionId], t + 1000);
+  for (const reading of next.observations) reading.status = "done";
+  await submit(credential, next);
+  await submit(credential, next);
+  const html = await page();
+  expect(html).toContain("2 finished turns");
+  expect(html).toContain("1 finished turn<");
+  expect(html).toContain("Working to Done");
+  expect(html).toContain("background");
 });
 
 it("explains stream counts on a device without durable sessions", async () => {

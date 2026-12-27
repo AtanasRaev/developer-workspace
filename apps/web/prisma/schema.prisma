@@ -1124,6 +1124,7 @@ model HerdrSubmission {
   attentionPositions    Int[]    @default([])
   durableSessions       Boolean  @default(false) @ignore
   endedSessionIds       String[] @default([]) @db.Uuid @ignore
+  finishedPositions     Int[]    @default([]) @ignore
   baselineAttention     Int[]    @default([]) @ignore
   observationIdsPending Boolean  @default(false) @ignore
 
