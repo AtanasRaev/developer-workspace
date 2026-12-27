@@ -362,18 +362,55 @@ test("page failures keep navigation and frame failures keep recovery controls", 
   } finally {
     await off.close();
   }
-  const address = "/app/settings?search=studio&n=2#main-content";
-  const retry = page.getByRole("button", { name: "Try again" });
-  await withFailedShellRead("Workspace", async () => {
-    await page.goto(address);
-    await expect(failure).toBeVisible();
-    await expect(retry).toBeVisible();
-  });
-  const reload = page.waitForEvent("request", (request) => request.isNavigationRequest());
-  await retry.click();
-  expect((await reload).url()).toBe(BASE_URL + address.split("#")[0]);
-  await expect(page.getByRole("heading", { name: "Account settings" })).toBeVisible();
-  await expect(page).toHaveURL(address);
+  const retry = page.getByRole("link", { name: "Try again" });
+  for (const width of [390, 1280]) {
+    const address = "/app/settings?search=studio&n=" + (width === 390 ? 1 : 2) + "#main-content";
+    await page.setViewportSize({ width, height: 820 });
+    await withFailedShellRead("Workspace", async () => {
+      const release = await delayScripts(page, address);
+      try {
+        await expect(failure).toBeVisible();
+        await expect(signOut).toBeDisabled();
+        await expect(retry).toHaveAttribute("href", "");
+        await page.keyboard.press("Tab");
+        await expect(retry).toBeFocused();
+        const link = await retry.elementHandle();
+        release();
+        await expect(signOut).toBeEnabled();
+        await expect(retry).toBeVisible();
+        await expect(retry).toBeFocused();
+        expect(await link.evaluate((el) => el === document.activeElement)).toBe(true);
+        // Observe the browser action after React handles the click. Keep this tab for Enter.
+        const intercepted = await retry.evaluate((el) => {
+          const results: boolean[] = [];
+          for (const key of ["altKey", "ctrlKey", "metaKey", "shiftKey", "button"]) {
+            document.addEventListener(
+              "click",
+              (event) => {
+                results.push(event.defaultPrevented);
+                event.preventDefault();
+              },
+              { once: true },
+            );
+            el.dispatchEvent(
+              new MouseEvent("click", { bubbles: true, cancelable: true, [key]: 1 }),
+            );
+          }
+          return results;
+        });
+        expect(intercepted).toEqual([false, false, false, false, false]);
+      } finally {
+        release();
+        await page.unrouteAll({ behavior: "wait" });
+      }
+    });
+    const reload = page.waitForEvent("request", (request) => request.isNavigationRequest());
+    if (width === 390) await page.keyboard.press("Enter");
+    else await retry.click();
+    expect((await reload).url()).toBe(BASE_URL + address.split("#")[0]);
+    await expect(page.getByRole("heading", { name: "Account settings" })).toBeVisible();
+    await expect(page).toHaveURL(address);
+  }
   await withFailedShellRead("Workspace", async () => {
     await page.route("**/*.js*", (route) => route.abort());
     await page.goto("/app/settings");
@@ -384,7 +421,8 @@ test("page failures keep navigation and frame failures keep recovery controls", 
     await page.unrouteAll();
     await page.goto(path);
     await expect(failure).toBeVisible();
-    await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+    await expect(signOut).toBeEnabled();
+    await expect(retry).toBeVisible();
     await scanFrame(page, "frame-error");
     await expect(page.getByRole("main").getByRole("link", { name: "Overview" })).toHaveAttribute(
       "href",
@@ -800,7 +838,7 @@ test("navigation and the open switch pass accessibility checks in both themes", 
   }
 });
 
-async function holdScripts(page: Page) {
+async function delayScripts(page: Page, address: string) {
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
     release = resolve;
@@ -809,7 +847,12 @@ async function holdScripts(page: Page) {
     await gate;
     await route.continue();
   });
-  await page.goto("/app", { waitUntil: "commit" });
+  await page.goto(address, { waitUntil: "commit" });
+  return release;
+}
+
+async function holdScripts(page: Page) {
+  const release = await delayScripts(page, "/app");
   await expect(page.locator("#open-menu")).toBeVisible();
   await expect(page.getByRole("button", { name: "Send feedback" })).toBeHidden();
   return release;

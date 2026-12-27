@@ -4,7 +4,7 @@ import { expect, signUp, test } from "./support/fixtures";
 import { scanAccessibility } from "./support/scan-accessibility";
 import { seedWorkspacePageTeams } from "./support/test-db";
 
-test.use({ hasTouch: true });
+test.use({ hasTouch: true, launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] } });
 
 const endpoint = /\/api\/v1\/workspaces\?/;
 const address = "/app/settings";
@@ -469,7 +469,7 @@ test("keyboard paging keeps focus after text wraps or an error disappears", asyn
 
 test("loading and retry pass accessibility checks in both themes", async ({ page }) => {
   await signUp(page, E2E_USERS.shellAxeLoading);
-  const { summary, retry, loading, visit } = await picker(page);
+  const { summary, retry, loading, visit, list, end, check } = await picker(page);
   for (const width of [1280, 390, 320]) {
     for (const colorScheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme });
@@ -496,6 +496,197 @@ test("loading and retry pass accessibility checks in both themes", async ({ page
       }
       await expect(retry).toBeVisible();
       expect(await scanAccessibility(page)).toEqual([]);
+      await retry.press("Enter");
+      await expect(list.getByRole("link", { name: "Personal" })).toBeFocused();
+      await expect(end).toHaveCount(0);
+      await check(address, 2);
+      expect(await scanAccessibility(page)).toEqual([]);
+      await page.keyboard.press("Tab");
+      await expect(list.getByRole("link", { name: "Team invitations" })).toBeFocused();
+    }
+  }
+});
+
+test("a loading press cannot consume a later click without a new press", async ({ page }) => {
+  await signUp(page, E2E_USERS.shellRelease);
+  const { summary, loading, retry, visit, check, press, list } = await picker(page);
+  for (const release of ["inside", "outside", "two buttons"]) {
+    for (const detail of [1, 0]) {
+      await visit(1280);
+      const gate = await hold(page, true);
+      await summary.click();
+      await gate.started;
+      const up = await press(loading, true);
+      if (release === "inside" && !detail) {
+        // The timeout from a previous release must not clear the new press.
+        await loading.evaluate(async (button) => {
+          button.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+          button.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+      }
+      gate.release();
+      await expect(retry).toBeVisible();
+      if (release === "inside") {
+        // A secondary button must not clear the primary press.
+        await retry.dispatchEvent("mousedown", { button: 2, buttons: 3 });
+        await page.locator("body").dispatchEvent("mouseup", { button: 2, buttons: 1 });
+      }
+      if (release === "outside") await page.mouse.move(10, 10);
+      if (release === "two buttons") {
+        // Chromium can omit the click after a secondary press.
+        await page.mouse.down({ button: "right" });
+        await page.mouse.move(10, 10);
+        await page.mouse.up({ button: "right" });
+        const box = (await retry.boundingBox())!;
+        await page.mouse.move(box.x + 40, box.y + 10);
+      }
+      if (!detail) {
+        await up();
+        await check(address, 1);
+        await retry.evaluate((button) => (button as HTMLButtonElement).click());
+      } else {
+        await retry.evaluate((button, release) => {
+          function activate() {
+            button.dispatchEvent(
+              new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }),
+            );
+          }
+          // Check the next activation in the same task as the original click or outside release.
+          if (release === "two buttons")
+            document.addEventListener("mouseup", () => setTimeout(activate, 0), { once: true });
+          else
+            document.addEventListener(release === "inside" ? "click" : "mouseup", activate, {
+              once: true,
+            });
+        }, release);
+        await up();
+      }
+      await expect(loading.or(retry)).toHaveCount(0);
+      await expect(list).toBeVisible();
+      await check(address, 2);
+    }
+  }
+});
+
+test("a touch anywhere in the switch can activate only its original control", async ({ page }) => {
+  test.setTimeout(180_000);
+  await signUp(page, E2E_USERS.shellAreas);
+  await seedWorkspacePageTeams("shellAreas", "Collection", 20);
+  const { session, summary, list, teams, more, end, visit, check } = await picker(page);
+  const areas = [
+    // The padding point exposes Clients on a narrow screen after Escape.
+    ["padding", teams.first(), "div", -6, 13],
+    ["gap", teams.first(), "div", 0, -2],
+    ["gap above Team", teams.first(), "div", 40, -2],
+    ["line", list.locator("hr"), "hr", 0, 0],
+    ["scroll bar", list, "div", -3, 13],
+    ["end text", end, "p", 24, 13],
+    ["alert", list.getByRole("alert"), "p", 24, 10],
+    ["closed summary", summary, "summary", 50, 20],
+    ["open summary", summary, "summary", 50, 20],
+    ["Personal", list.getByText("Personal", { exact: true }), "a", 30, 13],
+    ["Team text", teams.first(), "a", 40, 13],
+  ] as const;
+  for (const width of [390, 1280]) {
+    for (const [area, target, tag, dx, dy] of areas) {
+      for (const action of ["Escape", "resize", "response"]) {
+        await test.step(`${width} ${area} ${action}`, async () => {
+          await visit(width);
+          const closed = area === "closed summary";
+          let requests = 0;
+          if (!closed) {
+            await summary.click();
+            await expect(teams).toHaveCount(20);
+            requests++;
+          }
+          if (tag === "p") {
+            if (area === "alert")
+              await page.route(endpoint, (route) => route.fulfill({ status: 503, body: "" }), {
+                times: 1,
+              });
+            await more.click();
+            await target.waitFor();
+            await summary.focus();
+            requests++;
+          }
+          await target.scrollIntoViewIfNeeded();
+          const box = (await target.boundingBox())!;
+          if (area === "scroll bar") {
+            expect(
+              await list.evaluate((el) => el.getBoundingClientRect().width - el.clientWidth),
+            ).toBeGreaterThan(3);
+          }
+          const x = box.x + dx + (area === "scroll bar" ? box.width : 0);
+          const y = box.y + dy;
+          const url =
+            tag === "a" && action === "response" ? await target.getAttribute("href") : null;
+          // Chromium can send touchstart to a link near the finger on a wide screen.
+          const start = await page.evaluateHandle(() => {
+            const result = { hit: "", target: "" };
+            document.querySelector("aside details")!.addEventListener(
+              "touchstart",
+              (event) => {
+                const { clientX, clientY } = (event as TouchEvent).changedTouches[0]!;
+                const node = document.elementFromPoint(clientX, clientY)!;
+                result.hit = node.closest("a,button,summary")?.localName ?? node.localName;
+                result.target = (event.target as Element).localName;
+              },
+              { once: true },
+            );
+            return result;
+          });
+          await session.send("Input.dispatchTouchEvent", {
+            type: "touchStart",
+            touchPoints: [{ x, y }],
+          });
+          const { hit, target: origin } = await start.jsonValue();
+          expect(hit).toBe(tag);
+          if (area === "gap above Team") expect(origin).toBe("a");
+          else if (width === 390 && tag !== "summary") expect(origin).toBe(tag);
+          if (action === "Escape") await page.keyboard.press("Escape");
+          if (action === "resize")
+            await page.setViewportSize({ width: width === 390 ? 1280 : 390, height: 820 });
+          if (action === "response") {
+            // Reopen to get another page after the last row or an error.
+            if (tag === "p") {
+              await summary.press("Escape");
+              await expect(page.locator("aside details a[id]")).toHaveCount(0);
+              await expect(list).toHaveCount(0);
+            }
+            if (closed || tag === "p") {
+              await summary.press("Enter");
+              await expect(teams).toHaveCount(20);
+            } else {
+              await more.dispatchEvent("click", { detail: 1 });
+              await expect(end).toBeVisible();
+            }
+            requests++;
+          } else {
+            await expect(list).toHaveCount(0);
+            await expect(page.locator("aside details a[id]")).toHaveCount(0);
+          }
+          if (area === "gap above Team" && action === "response")
+            await session.send("Input.dispatchTouchEvent", {
+              type: "touchMove",
+              touchPoints: [{ x, y: y + 3 }],
+            });
+          const reopen =
+            tag === "summary" &&
+            action !== "response" &&
+            (await summary.evaluate(
+              (el, point) => el.contains(document.elementFromPoint(...point)),
+              [x, y] as const,
+            ));
+          await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+          if (reopen) {
+            await expect(teams).toHaveCount(20);
+            requests++;
+          }
+          await check(url ?? address, requests, url ? 1 : 0);
+          expect(await page.pageErrors()).toEqual([]);
+        });
+      }
     }
   }
 });

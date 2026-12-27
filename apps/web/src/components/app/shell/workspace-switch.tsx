@@ -18,11 +18,27 @@ export function WorkspaceSwitch({
   const [cursor, setCursor] = useState<string | null>(null);
   const [status, setStatus] = useState<"idle" | "loading" | "error" | "end">("idle");
   const loading = status === "loading";
-  const pressedWhileLoading = useRef(false);
+  const pressedWhileLoading = useRef<MouseEvent | null>(null);
   const focusTarget = useRef<string | null>(null);
-  useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => {
+    function release(event: MouseEvent) {
+      const press = pressedWhileLoading.current;
+      if (!press || event.button !== 0) return;
+      // Only a release on the same button can still send a click to it.
+      if (event.target !== press.target) pressedWhileLoading.current = null;
+      else
+        setTimeout(() => {
+          if (pressedWhileLoading.current === press) pressedWhileLoading.current = null;
+        }, 0);
+    }
+    window.addEventListener("mouseup", release, true);
+    return () => {
+      window.removeEventListener("mouseup", release, true);
+      request.current?.abort();
+    };
+  }, []);
   useLayoutEffect(() => {
-    if (focusTarget.current) document.getElementById(focusTarget.current)?.focus();
+    if (focusTarget.current) document.querySelector<HTMLElement>(focusTarget.current)?.focus();
     focusTarget.current = null;
   }, [items]);
   async function load(after: string | null, keyboard = false) {
@@ -64,7 +80,11 @@ export function WorkspaceSwitch({
       setCursor(pagination.nextCursor);
       setStatus(after && !pagination.nextCursor ? "end" : "idle");
       if (active && document.activeElement === active)
-        focusTarget.current = next[0] ? "choice-" + next[0].id : "teams-end";
+        focusTarget.current = next[0]
+          ? "#choice-" + next[0].id
+          : after
+            ? "#teams-end"
+            : '.workspace-list > a[href="/app"]';
     } catch {
       if (!controller.signal.aborted) setStatus("error");
     }
@@ -102,15 +122,18 @@ export function WorkspaceSwitch({
               if ((loading || event.repeat) && (event.key === " " || event.key === "Enter"))
                 event.preventDefault();
             }}
-            onMouseDown={() => {
+            onMouseDown={(event) => {
               // Mouse and pen can release on this same button after an error.
-              pressedWhileLoading.current = loading;
+              if (event.button === 0)
+                pressedWhileLoading.current = loading ? event.nativeEvent : null;
             }}
-            onClick={(event) =>
-              !loading &&
-              (!event.detail || !pressedWhileLoading.current) &&
-              void load(cursor, event.detail === 0)
-            }
+            onClick={(event) => {
+              if (event.detail && pressedWhileLoading.current) {
+                pressedWhileLoading.current = null;
+                return;
+              }
+              if (!loading) void load(cursor, event.detail === 0);
+            }}
           >
             {loading ? "Loading…" : cursor ? "More Teams" : "Retry"}
           </button>

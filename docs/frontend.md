@@ -163,7 +163,7 @@ You can follow navigation links before JavaScript starts. On a narrow screen, se
 
 Open the workspace switch below the logo. **Personal** opens the overview. Each Team link shows your role and opens the Team project list. Select **More Teams** to load the next page. After the last page, **All Teams shown** replaces the button. **Team invitations** opens the inbox. **Create Team** moves focus to **Team workspaces** above the form on the overview.
 
-A tap can activate only the control that you touched first. A press on **Loading…** does nothing. If you use the keyboard to load more Teams, focus moves to the first new Team or to **All Teams shown**. You can cancel this focus change with a key, a pointer, the scroll wheel or a change of focus.
+A tap can activate only the control that you touched first. A press on **Loading…** does nothing. If you use the keyboard to load more Teams, focus moves to the first new Team or to **All Teams shown**. If you use the keyboard to retry the first page and there are no Teams, focus moves to **Personal**. You can cancel this focus change with a key, a pointer, the scroll wheel or a change of focus.
 
 The server checks membership before it builds the workspace links. A Team Member sees **Projects**, **Work status**, and **Online presence**. The project page still has the timer, tasks, and received reports. The owner also has links to **Time overview**, clients, the cost report, members and workspace settings. A Team administrator has a link to workspace settings. Each page and API operation checks access separately.
 
@@ -184,7 +184,7 @@ An unexpected error in the page data loading is logged as `page.unhandled_error`
 
 If a frame read fails, the server logs only the error class and safe code as `page.unhandled_error`. The server returns HTTP 200 so that you can read the error and select **Try again** without JavaScript.
 
-After JavaScript starts, **Try again** reloads the full address after a frame read error. Before startup, the link keeps the path and query parameters. The browser does not send the fragment (for example, `#main-content`) to the server. The link cannot restore it.
+After a frame read error, the **Try again** link keeps focus when JavaScript starts. You can then use the link to reload the full address. Before startup, the link keeps the path and query parameters. The browser does not send the fragment (for example, `#main-content`) to the server. The link cannot restore it.
 
 ## Deviations from the plan
 

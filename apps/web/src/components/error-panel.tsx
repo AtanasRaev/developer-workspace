@@ -16,7 +16,16 @@ export function ErrorPanel({ retry }: { retry?: () => void }) {
         {retry ? (
           <Button onClick={() => retry()}>Try again</Button>
         ) : (
-          <a className={buttonVariants()} href="">
+          <a
+            className={buttonVariants()}
+            href=""
+            onClick={(event) => {
+              if (event.button || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+                return;
+              event.preventDefault();
+              location.reload();
+            }}
+          >
             Try again
           </a>
         )}

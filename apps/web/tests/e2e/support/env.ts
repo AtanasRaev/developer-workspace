@@ -37,6 +37,8 @@ export const E2E_USERS = {
   shellRepair: { name: "Alex Morgan", email: "e2e-shell-repair@example.test" },
   shellFinal20: { name: "Alex Morgan", email: "e2e-shell-final20@example.test" },
   shellFinal40: { name: "Alex Morgan", email: "e2e-shell-final40@example.test" },
+  shellAreas: { name: "Alex Morgan", email: "e2e-shell-areas@example.test" },
+  shellRelease: { name: "Alex Morgan", email: "e2e-shell-release@example.test" },
   shellInterrupt: { name: "Alex Morgan", email: "e2e-shell-interrupt@example.test" },
   shellEvents: { name: "Alex Morgan", email: "e2e-shell-events@example.test" },
   shellKeys: { name: "Alex Morgan", email: "e2e-shell-keys@example.test" },

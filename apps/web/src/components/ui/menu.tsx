@@ -30,11 +30,13 @@ export function Menu({
     // Chromium can send a tap to a different control after the list changes.
     const controls = "a,button,summary";
     function start(event: TouchEvent) {
-      for (const { target, identifier } of event.changedTouches) {
+      for (const { target, identifier, clientX, clientY } of event.changedTouches) {
         const origin = target as HTMLElement;
         const control = origin.closest(controls);
-        if (!control) continue;
-        const disabled = control.ariaDisabled === "true";
+        // Chromium can assign a touch in a gap to a nearby link.
+        const blocked =
+          control?.ariaDisabled === "true" ||
+          document.elementFromPoint(clientX, clientY)?.closest(controls) !== control;
         function finish(end: TouchEvent) {
           const touch = Array.from(end.changedTouches).find((t) => t.identifier === identifier);
           if (!touch) return;
@@ -42,7 +44,7 @@ export function Menu({
           origin.removeEventListener("touchcancel", finish);
           if (end.type === "touchcancel") return;
           const hit = document.elementFromPoint(touch.clientX, touch.clientY);
-          if (disabled || hit?.closest(controls) !== control) end.preventDefault();
+          if (blocked || hit?.closest(controls) !== control) end.preventDefault();
         }
         origin.addEventListener("touchend", finish, { signal });
         origin.addEventListener("touchcancel", finish, { passive: true, signal });
