@@ -12,6 +12,7 @@ import {
 
 const cutoff = Prisma.sql`date_trunc('milliseconds',transaction_timestamp()) - interval '720 hours'`;
 const pageSize = 50;
+const defaults = { notifyAttention: true, notifyErrors: true, notifyFinished: false };
 
 function withOwner<T>(
   principal: Principal,
@@ -26,6 +27,7 @@ function withOwner<T>(
 
 // Start with the small set of blocked sessions. A durable stream change
 // can preserve the original receipt and position across several baselines.
+// LIMIT 1 keeps the receipt lookup local to each blocked session.
 function currentAlerts({ workspaceId, userId }: WorkspaceAccess) {
   return Prisma.sql`
     SELECT h.id
@@ -33,11 +35,15 @@ function currentAlerts({ workspaceId, userId }: WorkspaceAccess) {
     JOIN "HerdrCoverage" c USING ("workspaceId","deviceId","periodSequence")
     JOIN "HerdrDevice" d ON d."workspaceId"=c."workspaceId" AND d.id=c."deviceId"
       AND d."streamId"=c."streamId" AND d."userId"=${userId}::uuid
-    JOIN "HerdrAlert" h ON h."workspaceId"=a."workspaceId" AND h."deviceId"=a."deviceId"
-      AND h."receiptId"=a."attentionReceiptId" AND h.position=a."attentionPosition"
-      AND h."agentSessionId"::text=a."agentSessionId"
+    JOIN LATERAL (
+      SELECT h.id FROM "HerdrAlert" h
+      WHERE h."workspaceId"=a."workspaceId" AND h."deviceId"=a."deviceId"
+        AND h."receiptId"=a."attentionReceiptId" AND h.position=a."attentionPosition"
+        AND h."agentSessionId"::text=a."agentSessionId"
+        AND h.kind='attention' AND h."resolvedAt" IS NULL AND h."receivedAt" >= ${cutoff}
+      LIMIT 1
+    ) h ON true
     WHERE a."workspaceId"=${workspaceId}::uuid AND a.status='blocked'
-      AND h.kind='attention' AND h."resolvedAt" IS NULL AND h."receivedAt" >= ${cutoff}
       AND d."revokedAt" IS NULL AND NOT d."needsBaseline" AND NOT c."needsRenewal"
       AND c."heartbeatReceivedAt" > transaction_timestamp() - interval '90 seconds'
   `;
@@ -75,7 +81,7 @@ export function listAlerts(principal: Principal, id: string, query: HerdrAlertsQ
       LEFT JOIN "HerdrAgentSession" s ON h."legacyStreamId" IS NULL AND s."workspaceId"=h."workspaceId"
         AND s."deviceId"=h."deviceId" AND s."agentSessionId"=h."agentSessionId"
       LEFT JOIN "HerdrAgentProfile" p ON p."workspaceId"=s."workspaceId" AND p.id=s."profileId"
-        AND p."userId"=d."userId" AND NOT s.ended AND s."releasedAt" IS NULL AND p."archivedAt" IS NULL
+        AND p."userId"=d."userId" AND s."releasedAt" IS NULL AND p."archivedAt" IS NULL
       LEFT JOIN LATERAL (
         SELECT jsonb_build_object('id',pr.id,'name',pr.name) AS project
         FROM "HerdrAssociation" l JOIN "Project" pr ON pr."workspaceId"=l."workspaceId" AND pr.id=l."projectId"
@@ -112,14 +118,19 @@ export function alertSummary(principal: Principal, id: string) {
       { unread: number; current: number; newestId: string | null }[]
     >`
       SELECT (SELECT count(*)::int FROM (
-        SELECT FROM "UserPreferences" u
-        CROSS JOIN LATERAL (VALUES ('attention',u."notifyAttention"),('finished',u."notifyFinished"),('error',u."notifyErrors")) k(kind,enabled)
+        SELECT FROM (VALUES (${userId}::uuid)) AS owner(id)
+        LEFT JOIN "UserPreferences" u ON u."userId"=owner.id
+        CROSS JOIN LATERAL (VALUES
+          ('attention',coalesce(u."notifyAttention",${defaults.notifyAttention})),
+          ('finished',coalesce(u."notifyFinished",${defaults.notifyFinished})),
+          ('error',coalesce(u."notifyErrors",${defaults.notifyErrors}))
+        ) k(kind,enabled)
         CROSS JOIN LATERAL (
           SELECT FROM "HerdrAlert" h WHERE h."workspaceId"=${workspaceId}::uuid
             AND h.kind=k.kind AND h."readAt" IS NULL AND h."receivedAt" >= ${cutoff}
           ORDER BY h."receivedAt" DESC LIMIT 101
         ) unread
-        WHERE u."userId"=${userId}::uuid AND k.enabled LIMIT 101
+        WHERE k.enabled LIMIT 101
       ) limited) AS unread,
       (SELECT count(*)::int FROM (${currentAlerts(access)}) live) AS current,
       (SELECT h.id::text FROM "HerdrAlert" h WHERE h."workspaceId"=${workspaceId}::uuid
@@ -162,14 +173,20 @@ export async function alertPreferences(
     select: { notifyAttention: true, notifyErrors: true, notifyFinished: true },
   };
   const row = changes
-    ? await db.userPreferences.update({
+    ? await db.userPreferences.upsert({
         ...options,
-        data: {
+        create: {
+          userId,
+          notifyAttention: changes.attention ?? defaults.notifyAttention,
+          notifyErrors: changes.errors ?? defaults.notifyErrors,
+          notifyFinished: changes.finished ?? defaults.notifyFinished,
+        },
+        update: {
           notifyAttention: changes.attention,
           notifyErrors: changes.errors,
           notifyFinished: changes.finished,
         },
       })
-    : await db.userPreferences.findUniqueOrThrow(options);
+    : ((await db.userPreferences.findUnique(options)) ?? defaults);
   return { attention: row.notifyAttention, errors: row.notifyErrors, finished: row.notifyFinished };
 }

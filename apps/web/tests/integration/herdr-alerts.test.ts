@@ -4,6 +4,7 @@ import type { HerdrAlert } from "@devws/contracts/herdr-alerts";
 import { GET as preferences, PATCH as change } from "@/app/api/v1/account/herdr-alerts/route";
 import { POST as intake } from "@/app/api/v1/herdr/intake/route";
 import { POST as enroll } from "@/app/api/v1/workspaces/[id]/herdr-devices/route";
+import { POST as assign } from "@/app/api/v1/workspaces/[id]/herdr-profiles/assignments/route";
 import { GET as list } from "@/app/api/v1/workspaces/[id]/herdr-alerts/route";
 import { GET as summary } from "@/app/api/v1/workspaces/[id]/herdr-alerts/summary/route";
 import { PUT as read } from "@/app/api/v1/workspaces/[id]/herdr-alerts/read/route";
@@ -167,6 +168,68 @@ it("uses the current profile, accessible link and exact receipt proof independen
     { device: { revoked: true }, resolvedAt: null },
   ]);
   expect((await counts()).current).toBe(0);
+});
+
+it.each(["before", "after"])(
+  "lists and filters a profile assigned %s session exit",
+  async (order) => {
+    const { base, source } = await blocked();
+    const profile = await db.herdrAgentProfile.create({
+      data: { workspaceId, userId, name: "Example agent", role: "WORKER" },
+      select: { id: true, name: true },
+    });
+    async function assignProfile() {
+      const response = await apiRequest(
+        assign,
+        "/workspaces/" + workspaceId + "/herdr-profiles/assignments",
+        {
+          ...options(),
+          headers,
+          method: "POST",
+          body: JSON.stringify({
+            action: "assign",
+            deviceId,
+            agentSessionId: source.agentSessionId,
+            firstStreamId: base.streamId,
+            assignmentRevision: 0,
+            profileId: profile.id,
+          }),
+        },
+      );
+      expect(response.status).toBe(200);
+    }
+    if (order === "before") await assignProfile();
+    const exit = herdrBaseline([], new Date().toISOString());
+    exit.durableSessions = true;
+    exit.endedSessionIds = [source.agentSessionId];
+    await submit(exit);
+    expect((await db.herdrAgentSession.findFirstOrThrow({ where: { deviceId } })).ended).toBe(true);
+    if (order === "after") await assignProfile();
+    const { data } = await page();
+    expect(data).toMatchObject([{ state: "historical", profile }]);
+    expect((await page("?profileId=" + profile.id)).data).toEqual(data);
+  },
+);
+
+it("uses the defaults until the owner saves missing preferences", async () => {
+  await blocked();
+  const finished = { ...sample(new Date()), kind: "finished" };
+  await db.herdrAlert.createMany({ data: [finished, { ...finished, position: 2 }] });
+  const where = { userId };
+  await db.userPreferences.delete({ where });
+  expect((await (await apiRequest(preferences, account, { cookie })).json()).data).toEqual({
+    attention: true,
+    errors: true,
+    finished: false,
+  });
+  expect(await counts()).toMatchObject({ unread: 1, current: 1 });
+  expect(await db.userPreferences.findUnique({ where })).toBeNull();
+  expect((await (await patch({ finished: true })).json()).data).toEqual({
+    attention: true,
+    errors: true,
+    finished: true,
+  });
+  expect(await counts()).toMatchObject({ unread: 3, current: 1 });
 });
 
 it("applies switches to unread counts alone and keeps resolved and finished events", async () => {

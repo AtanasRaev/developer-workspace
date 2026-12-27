@@ -88,7 +88,7 @@ After an HTTPS upgrade from the previous cookie name, users must sign in again.
 
 The refresh occurs only on requests that can send the new cookie (from v0.0.5):
 
-- `/api/v1` requests with authentication use `requireAuth` with the default `refresh: true`. The handler sends the new cookie. Herdr GET routes use read-only mode and do not refresh the session.
+- `/api/v1` requests with authentication use `requireAuth` with the default `refresh: true`. The handler sends the new cookie. Herdr GET routes, `PATCH /api/v1/account/herdr-alerts` and `PUT /api/v1/workspaces/{id}/herdr-alerts/read` use a read-only session check. They do not refresh the session or repair the Personal setup.
 - `GET /api/auth/get-session`.
 - In the browser: the signed-in pages send one `GET /api/v1/me` request after they load (refer to "Page sessions").
 
