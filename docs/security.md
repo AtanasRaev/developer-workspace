@@ -436,6 +436,14 @@ Production uses a restricted runtime login and a separate migration login. The [
 
 ## Agent monitoring boundary (Implemented, v0.7)
 
+### Durable agent sessions (Implemented, B2 part 2)
+
+An existing login permits only legacy uploads. The [durable login](v0.7-herdr.md#durable-connector-mode-implemented-b2-part-2) adds a keyed identifier per terminal place, a random ID per run and confirmed ends. The server can correlate a place across streams on the same enrollment. The connector checks the public API description without the device credential. It sends the credential only to intake.
+
+The enrollment key, boot evidence and process proof stay on the device. The connector binds the key to the keyring login. The private directory uses mode 0700. State files use mode 0600. The connector saves the exact pending body without credentials. A local integrity check detects damage. It cannot protect against a process with the owner's access. Revoke the device and enroll again in a new directory after key or map loss.
+
+### Local access (Implemented)
+
 The local connector reads only the approved Herdr methods and sends only the separately approved metadata fields. The Herdr socket stays local and can control agents if another process has access to it. The connector uses outbound HTTPS and accepts no remote instructions. The developer authorizes collection and can stop it on the device. Read the [connector threat model](v0.7-herdr.md#threat-model-planned) for the implemented controls, planned requirements and their limits under a compromised Devaxis account or backend.
 
 Team invitations were implemented in v0.4. See [Team invitation routes](api.md#team-invitation-routes-implemented-v04).
