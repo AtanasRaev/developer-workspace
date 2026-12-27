@@ -50,7 +50,7 @@ test("creates a Team from the keyboard, recovers a lost response, and lists it o
   await membersLink.focus();
   await membersLink.press("Enter");
   await expect(page.getByRole("heading", { name: "Team members" })).toBeVisible();
-  await expect(page.getByText(name, { exact: true })).toBeVisible();
+  await expect(page.getByRole("main").getByText(name, { exact: true })).toBeVisible();
   const roster = page.getByRole("list", { name: "Team members" });
   await expect(roster.getByRole("listitem")).toHaveCount(1);
   await expect(roster).toContainText(E2E_USERS.teamWorkspace.name);

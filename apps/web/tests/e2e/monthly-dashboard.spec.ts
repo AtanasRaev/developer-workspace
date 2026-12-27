@@ -62,7 +62,8 @@ test("refreshes the monthly dashboard after edits and timer actions, including B
   await create.getByRole("button", { name: "Create time entry" }).press("Enter");
   await expect(page.getByRole("heading", { name: "Time entry", exact: true })).toBeVisible();
   const entryPath = new URL(page.url()).pathname;
-  const overview = page.getByRole("link", { name: "Developer Workspace", exact: true });
+  const overview = page.getByRole("link", { name: "DevAxis", exact: true });
+  await page.getByRole("button", { name: "Open menu" }).press("Enter");
   await overview.press("Enter");
   await expect(figure(month, "Recorded time")).toHaveText("2 s");
   await expect(figure(month, "Billable time")).toHaveText("0 s");
@@ -72,6 +73,7 @@ test("refreshes the monthly dashboard after edits and timer actions, including B
   await page.getByRole("checkbox", { name: "Billable", exact: true }).check();
   await page.getByRole("button", { name: "Save correction" }).press("Enter");
   await expect(page.getByText("Billable · Time without a rate", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Open menu" }).press("Enter");
   await overview.press("Enter");
   await expect(figure(month, "Recorded time")).toHaveText("2 s");
   await expect(figure(month, "Billable time")).toHaveText("2 s");
@@ -95,6 +97,7 @@ test("refreshes the monthly dashboard after edits and timer actions, including B
   await start.press("Enter");
   await expect(timer.getByRole("status")).toHaveText("Timer running.");
   await expect(timer.getByText(/Elapsed work/)).not.toHaveText("Elapsed work 0 s");
+  await page.getByRole("button", { name: "Open menu" }).press("Enter");
   await overview.press("Enter");
   const dashboardTimer = month.getByRole("region", { name: "Timer" });
   const timerLink = dashboardTimer.getByRole("link", { name: projectName });

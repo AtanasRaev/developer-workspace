@@ -65,9 +65,10 @@ export function countFeedbackSubmissions(email: string): Promise<number> {
 export function seedWorkspacePageTeams(
   owner: keyof typeof E2E_USERS,
   prefix: string,
+  count = 21,
 ): Promise<void> {
   const start = Date.UTC(2025, 0, 2);
-  const ids = Array.from({ length: 21 }, (_, index) => uuidv7(start + index));
+  const ids = Array.from({ length: count }, (_, index) => uuidv7(start + index));
   return withTestDatabase(async (client) => {
     const { rowCount } = await client.query(
       `WITH teams AS (
@@ -82,7 +83,7 @@ export function seedWorkspacePageTeams(
        SELECT id, "ownerId", 'OWNER', now() FROM teams`,
       [ids, E2E_USERS[owner].email, new Date(start), prefix],
     );
-    if (rowCount !== 21) throw new Error("Missing synthetic Team workspaces.");
+    if (rowCount !== count) throw new Error("Missing synthetic Team workspaces.");
   });
 }
 
@@ -475,7 +476,7 @@ export function seedReceivedReports(
 export function seedInvoiceProject(
   projectId: string,
   workDate: string,
-  owner: "invoiceOwner" | "accessibility" | "matrixOwner" = "invoiceOwner",
+  owner: "invoiceOwner" | "accessibility" | "matrixOwner" | "shellInvoice" = "invoiceOwner",
 ): Promise<void> {
   return withTestDatabase(async (client) => {
     const { rows } = await client.query<{ workspaceId: string }>(
@@ -485,11 +486,16 @@ export function seedInvoiceProject(
        JOIN "User" owner ON owner.id = workspace."ownerId"
        CROSS JOIN (VALUES
          (1, 9.0001, $3::timestamptz),
-         (2, 18.1234, $3::timestamptz + interval '2 seconds')
+         (2, $4::numeric, $3::timestamptz + interval '2 seconds')
        ) AS rate(revision, amount, "effectiveAt")
        WHERE project.id = $1 AND owner.email = $2
        RETURNING "workspaceId"`,
-      [projectId, E2E_USERS[owner].email, `${workDate}T00:00:00Z`],
+      [
+        projectId,
+        E2E_USERS[owner].email,
+        `${workDate}T00:00:00Z`,
+        owner === "shellInvoice" ? "1000" : "18.1234",
+      ],
     );
     if (!rows[0]) throw new Error("Missing synthetic invoice project.");
     if (owner !== "invoiceOwner") return;
@@ -527,5 +533,41 @@ export function seedInvoiceEntries(projectId: string): Promise<string[]> {
     );
     if (rows.length !== 100) throw new Error("Missing synthetic invoice entries.");
     return rows.map(({ id }) => id);
+  });
+}
+
+/** Fail reads of one column in the isolated, single-worker browser database. */
+export function withFailedShellRead(table: "Project" | "Workspace", check: () => Promise<void>) {
+  return withTestDatabase(async (client) => {
+    const column = table === "Project" ? "archivedAt" : "name";
+    await client.query(`ALTER TABLE "${table}" RENAME COLUMN "${column}" TO unavailable_column`);
+    try {
+      await check();
+    } finally {
+      await client.query(`ALTER TABLE "${table}" RENAME COLUMN unavailable_column TO "${column}"`);
+    }
+  });
+}
+
+export function withDelayedProjects(check: () => Promise<void>) {
+  return withTestDatabase(async (client) => {
+    await client.query("BEGIN");
+    try {
+      await client.query('LOCK TABLE "Project" IN ACCESS EXCLUSIVE MODE');
+      await check();
+    } finally {
+      await client.query("ROLLBACK");
+    }
+  });
+}
+
+export function removePersonalWorkspace() {
+  return withTestDatabase(async (client) => {
+    const { rowCount } = await client.query(
+      `DELETE FROM "Workspace" w USING "User" u
+       WHERE w."ownerId" = u.id AND u.email = $1 AND w.type = 'PERSONAL'`,
+      [E2E_USERS.shellRepair.email],
+    );
+    if (rowCount !== 1) throw new Error("Missing synthetic Personal workspace.");
   });
 }

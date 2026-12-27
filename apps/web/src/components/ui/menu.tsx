@@ -1,0 +1,94 @@
+"use client";
+import { type ReactNode, useEffect, useEffectEvent, useRef } from "react";
+
+// A native disclosure keeps links in the normal Tab order.
+export function Menu({
+  summary,
+  onToggle,
+  children,
+}: {
+  summary: ReactNode;
+  onToggle: (open: boolean) => void;
+  children: ReactNode;
+}) {
+  const menu = useRef<HTMLDetailsElement>(null);
+  const restore = useEffectEvent(() => {
+    // The native disclosure can open before hydration.
+    if (menu.current?.open) onToggle(true);
+  });
+  useEffect(() => {
+    restore();
+    const element = menu.current!;
+    const events = new AbortController();
+    const { signal } = events;
+    const options = { capture: true, passive: true, signal };
+    function dismiss(event: Event) {
+      if (!element.contains(event.target as Node)) element.open = false;
+    }
+    document.addEventListener("focusin", dismiss, options);
+    // Chromium can send a tap to a different control after the list changes.
+    const controls = "a,button,summary";
+    function start(event: TouchEvent) {
+      for (const { target, identifier, clientX, clientY } of event.changedTouches) {
+        const origin = target as HTMLElement;
+        const control = origin.closest(controls);
+        // Chromium can assign a touch in a gap to a nearby link.
+        const blocked =
+          control?.ariaDisabled === "true" ||
+          document.elementFromPoint(clientX, clientY)?.closest(controls) !== control;
+        function finish(end: TouchEvent) {
+          const touch = Array.from(end.changedTouches).find((t) => t.identifier === identifier);
+          if (!touch) return;
+          origin.removeEventListener("touchend", finish);
+          origin.removeEventListener("touchcancel", finish);
+          if (end.type === "touchcancel") return;
+          const hit = document.elementFromPoint(touch.clientX, touch.clientY);
+          if (blocked || hit?.closest(controls) !== control) end.preventDefault();
+        }
+        origin.addEventListener("touchend", finish, { signal });
+        origin.addEventListener("touchcancel", finish, { passive: true, signal });
+      }
+    }
+    element.addEventListener("touchstart", start, options);
+    return () => events.abort();
+  }, []);
+  return (
+    <details
+      ref={menu}
+      onToggle={(event) => onToggle(event.currentTarget.open)}
+      className="workspace-menu relative my-4 text-sm"
+      onAuxClick={(event) => {
+        if (
+          event.currentTarget.open &&
+          (event.button === 1 || event.button === 2) &&
+          event.target instanceof HTMLElement &&
+          event.target.matches("summary")
+        ) {
+          event.currentTarget.open = false;
+          event.target.focus();
+        }
+      }}
+      onClick={(event) => {
+        if (
+          event.target instanceof Element &&
+          event.target.closest("a[href]") &&
+          !event.defaultPrevented
+        )
+          event.currentTarget.open = false;
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && event.currentTarget.open) {
+          event.preventDefault();
+          event.currentTarget.open = false;
+          event.currentTarget.querySelector("summary")?.focus();
+        }
+      }}
+    >
+      {summary}
+      {/* On wide screens the layer is fixed beside the sidebar. */}
+      <div className="workspace-list" tabIndex={-1}>
+        {children}
+      </div>
+    </details>
+  );
+}

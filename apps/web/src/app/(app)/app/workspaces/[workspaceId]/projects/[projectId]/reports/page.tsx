@@ -6,7 +6,7 @@ import { requirePageSession } from "@/lib/page-session";
 import { listReceivedReports } from "@/modules/integrations/received-reports";
 import { loadProjectPage } from "../../page-data";
 
-export const metadata: Metadata = { title: "Received reports · Developer Workspace" };
+export const metadata: Metadata = { title: "Received reports · DevAxis" };
 
 interface ReceivedReportsPageProps {
   params: Promise<{ workspaceId: string; projectId: string }>;

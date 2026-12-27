@@ -1,0 +1,212 @@
+"use client";
+import { usePathname } from "next/navigation";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { useHydrated } from "../use-hydrated";
+import { Tooltip } from "@/components/ui/tooltip";
+
+const titles: Record<string, string> = {
+  clients: "Clients",
+  "development-cost-report": "Development cost report",
+  "herdr-devices": "Herdr devices",
+  "herdr-monitoring": "Herdr monitoring",
+  members: "Team members",
+  presence: "Online presence",
+  projects: "Projects",
+  settings: "Workspace settings",
+  time: "Time overview",
+  "work-status": "Work status",
+  tasks: "Tasks",
+  "time-entries": "Time",
+  reports: "Received reports",
+  invoices: "Invoices",
+  new: "Prepare invoice",
+  print: "Print invoice",
+};
+
+function pageTitle(path: string) {
+  if (path.startsWith("/admin/feedback/")) return "Feedback details";
+  if (path === "/admin/feedback") return "Feedback";
+  if (path.startsWith("/admin/users/")) return "User details";
+  if (path === "/admin") return "Platform administration";
+  if (path === "/app") return "Overview";
+  if (path === "/app/settings") return "Account settings";
+  if (path === "/app/settings/feedback") return "My feedback";
+  if (path === "/app/invitations") return "Team invitations";
+  const parts = path.split("/");
+  const detail: Record<string, string> = {
+    projects: "Project",
+    tasks: "Task",
+    "time-entries": "Time entry",
+    invoices: "Invoice",
+  };
+  return titles[parts.at(-1)!] ?? detail[parts.at(-2)!] ?? "Workspace";
+}
+
+export function HeaderTitle() {
+  return (
+    <span
+      aria-hidden="true"
+      className="min-w-0 text-lg font-semibold tracking-tight wrap-anywhere sm:text-title"
+    >
+      {pageTitle(usePathname())}
+    </span>
+  );
+}
+
+export function NavigationLink({ href, children }: { href: string; children: ReactNode }) {
+  const path = usePathname();
+  const current = path === href || (href !== "/app" && path.startsWith(href + "/"));
+  return (
+    <a
+      href={href}
+      aria-current={current ? (path === href ? "page" : "location") : undefined}
+      className="flex min-h-10 items-center gap-3 rounded-lg px-3 py-2 text-nav hover:bg-muted aria-[current]:bg-accent aria-[current]:font-semibold aria-[current]:text-accent-foreground"
+    >
+      {children}
+    </a>
+  );
+}
+
+export function Sidebar({
+  children,
+  brand,
+  defaultCollapsed,
+  secure,
+  toggle,
+}: {
+  children: ReactNode;
+  brand: ReactNode;
+  defaultCollapsed: boolean;
+  secure: boolean;
+  toggle: ReactNode;
+}) {
+  const ready = useHydrated();
+  const panel = useRef<HTMLDivElement>(null);
+  // Repeat after hydration to include the Next.js route announcer.
+  useLayoutEffect(() => {
+    const menu = panel.current!;
+    if (!menu.showPopover || !CSS.supports("selector(:popover-open)")) return;
+    const narrow = matchMedia("(width < 64rem)");
+    function reset(event?: Event) {
+      // A resize notification can arrive after the first press on Open menu.
+      if (event?.type === "change" && narrow.matches && menu.matches(":popover-open")) return;
+      menu.hidePopover();
+      menu.querySelector("details")?.removeAttribute("open");
+    }
+    const trigger = document.getElementById("open-menu")!;
+    const first = menu.querySelector("a")!;
+    // Native popovers use autofocus as soon as the panel becomes visible.
+    first.autofocus = true;
+    function modal(open: boolean) {
+      for (const element of document.querySelectorAll<HTMLElement>(
+        "body > a, next-route-announcer, #open-menu, #server-menu + div",
+      ))
+        element.inert = open;
+      menu.role = open ? "dialog" : null;
+      menu.ariaLabel = open ? "Navigation" : null;
+      menu.ariaModal = open ? "true" : null;
+    }
+    function toggle(event: ToggleEvent) {
+      const open = event.newState === "open";
+      modal(open);
+      if (!open) {
+        menu.querySelector("details")?.removeAttribute("open");
+        trigger.focus({ preventScroll: true });
+      }
+    }
+    function containFocus(event: KeyboardEvent) {
+      if (event.key !== "Tab" || !menu.matches(":popover-open")) return;
+      const last =
+        menu.querySelector<HTMLButtonElement>(".sidebar-profile button:enabled") ??
+        menu.querySelector("#menu-get-started");
+      if (
+        !menu.contains(document.activeElement) ||
+        event.target === (event.shiftKey ? first : last)
+      ) {
+        event.preventDefault();
+        (event.shiftKey ? last : first)?.focus();
+      }
+    }
+    // The viewport can change while the scripts load.
+    if (!narrow.matches && menu.matches(":popover-open")) reset();
+    if (menu.matches(":popover-open")) {
+      modal(true);
+      if (!menu.contains(document.activeElement)) first.focus();
+    }
+    const events = new AbortController();
+    const options = { signal: events.signal };
+    document.addEventListener("keydown", containFocus, options);
+    menu.addEventListener("beforetoggle", toggle, options);
+    narrow.addEventListener("change", reset, options);
+    window.addEventListener("pagehide", reset, options);
+    window.addEventListener(
+      "pageshow",
+      (event) => {
+        if (event.persisted) reset();
+      },
+      options,
+    );
+    window.addEventListener("popstate", reset, options);
+    return () => {
+      events.abort();
+      modal(false);
+      first.autofocus = false;
+    };
+  }, [ready]);
+  const [collapsed, setCollapsed] = useState(defaultCollapsed);
+  const toggleLabel = collapsed ? "Expand sidebar" : "Collapse sidebar";
+  function change() {
+    const value = collapsed ? "expanded" : "collapsed";
+    document.cookie = `devaxis-sidebar=${value}; Path=/; SameSite=Lax${secure ? "; Secure" : ""}`;
+    setCollapsed(!collapsed);
+  }
+  return (
+    <div
+      id="server-menu"
+      popover="auto"
+      ref={panel}
+      className="static m-0 block w-full max-w-none shrink-0 border-0 bg-transparent p-0 text-foreground lg:sticky lg:top-0 lg:h-dvh lg:w-auto lg:overflow-clip"
+      onClick={(event) => {
+        if (
+          !event.defaultPrevented &&
+          event.target instanceof Element &&
+          event.target.closest("a[href]")
+        )
+          event.currentTarget.hidePopover?.();
+      }}
+    >
+      <aside
+        data-collapsed={collapsed}
+        className="min-w-0 overflow-auto overscroll-contain border-r bg-sidebar lg:h-full lg:w-sidebar"
+      >
+        <div className="sidebar-content flex min-h-full flex-col px-3.5 pb-2">
+          <div className="sidebar-top flex min-h-bar items-center justify-between gap-2 pl-2">
+            {brand}
+            <div className="hidden lg:flex">
+              <Tooltip text={toggleLabel}>
+                <button
+                  type="button"
+                  className="rounded-md p-2 text-muted-foreground hover:bg-muted"
+                  aria-label={toggleLabel}
+                  disabled={!ready}
+                  onClick={change}
+                >
+                  {toggle}
+                </button>
+              </Tooltip>
+            </div>
+          </div>
+          {children}
+        </div>
+      </aside>
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label="Dismiss navigation"
+        popoverTarget="server-menu"
+        popoverTargetAction="hide"
+        className="menu-control hidden flex-1 bg-black/60"
+      />
+    </div>
+  );
+}

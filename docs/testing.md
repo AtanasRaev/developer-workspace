@@ -74,7 +74,7 @@ Run these commands in the repository root.
    DEVWS_E2E_BILLING_ENABLED=1 node apps/web/scripts/with-font-fixture.ts pnpm test:e2e billing.spec.ts
    ```
 
-The CI verification and Compose smoke builds use this fixture. It reads Geist from the installed Next.js package.
+The CI verification and Compose smoke builds use this fixture. It reads the Inter Latin font from the development package `@fontsource-variable/inter`.
 
 **Caution:** `pnpm test:e2e` runs `next build` in `apps/web`. The build replaces the production build in `apps/web/.next`. After an E2E run, `pnpm start` uses the build of the E2E run. Run the command in step 4 again before you use `pnpm start` for other work.
 

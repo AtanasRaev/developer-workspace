@@ -8,7 +8,7 @@ import { getAccountBilling } from "@/modules/billing/account";
 import { isPlatformAdmin } from "@/modules/plans/authorization";
 import { listWorkspacesForUser } from "@/modules/workspaces/queries";
 
-export const metadata: Metadata = { title: "Account settings · Developer Workspace" };
+export const metadata: Metadata = { title: "Account settings · DevAxis" };
 
 export default async function AccountSettingsPage({
   searchParams,

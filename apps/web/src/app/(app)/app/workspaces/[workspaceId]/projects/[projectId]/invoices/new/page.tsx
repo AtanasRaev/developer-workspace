@@ -7,7 +7,7 @@ import { requirePageSession } from "@/lib/page-session";
 import { getInvoicePicker } from "@/modules/invoices";
 import { loadProjectPage } from "../../../page-data";
 
-export const metadata: Metadata = { title: "Prepare invoice · Developer Workspace" };
+export const metadata: Metadata = { title: "Prepare invoice · DevAxis" };
 
 export default async function InvoicePickerPage({
   params,

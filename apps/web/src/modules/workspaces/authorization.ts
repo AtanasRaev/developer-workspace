@@ -1,6 +1,7 @@
 import "server-only";
 import type { TerminalTokenPurpose, WorkspaceRole } from "@devws/contracts";
 import { z } from "zod";
+import { cache } from "react";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { type Auth, getAuth, getReadOnlySessionAuth } from "@/lib/auth";
@@ -121,6 +122,15 @@ export async function requireAuth(
 
 const workspaceIdSchema = z.uuid();
 
+// React shares reads only within one server render. Keep transaction clients separate.
+const readMembership = cache(
+  async (db: Pick<PrismaClient, "workspaceMember">, userId: string, workspaceId: string) =>
+    db.workspaceMember.findUnique({
+      where: { workspaceId_userId: { workspaceId, userId } },
+      select: { workspaceId: true, userId: true, role: true },
+    }),
+);
+
 /**
  * Returns the membership of the principal in the workspace. A workspace ID that is not a UUID,
  * a workspace that does not exist and a workspace without a membership of the principal all give
@@ -134,10 +144,7 @@ export async function requireWorkspaceMember(
   if (!workspaceIdSchema.safeParse(workspaceId).success) {
     throw new ApiError("WORKSPACE_NOT_FOUND");
   }
-  const membership = await db.workspaceMember.findUnique({
-    where: { workspaceId_userId: { workspaceId, userId: principal.userId } },
-    select: { workspaceId: true, userId: true, role: true },
-  });
+  const membership = await readMembership(db, principal.userId, workspaceId);
   if (!membership) {
     throw new ApiError("WORKSPACE_NOT_FOUND");
   }

@@ -138,6 +138,7 @@ test("a platform admin can grant and revoke Pro and the recipient can see the pl
     expect(adminResponse?.status()).toBe(200);
     await expect(admin).toHaveURL("/admin");
     await expectPageCsp(admin, adminResponse);
+    await expect(admin).toHaveTitle("Platform administration · DevAxis");
     await admin.getByLabel("Email prefix").fill("E2E-PLAN-RECIPIENT");
     await admin.getByRole("button", { name: "Search users" }).click();
     await expect(admin.getByRole("listitem")).toHaveCount(1);
@@ -146,6 +147,7 @@ test("a platform admin can grant and revoke Pro and the recipient can see the pl
     await expectNoHorizontalScroll(admin);
     await admin.getByRole("link", { name: E2E_USERS.planRecipient.email }).click();
     await expect(admin.getByRole("heading", { name: "Plan Recipient" })).toBeVisible();
+    await expect(admin).toHaveTitle("User details · DevAxis");
     const until = new Date(Date.now() + 86_400_000).toISOString().slice(0, 16);
     await admin.getByLabel("End date and time (UTC, optional)").fill(until);
     await admin.getByLabel("Reason").fill("Beta access");

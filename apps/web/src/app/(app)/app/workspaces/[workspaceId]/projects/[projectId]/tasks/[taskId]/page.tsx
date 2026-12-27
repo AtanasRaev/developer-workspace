@@ -17,7 +17,7 @@ import { listPullRequestLinks } from "@/modules/manual-links";
 import { getTask, listTeamTaskAssignees } from "@/modules/tasks";
 import { loadProjectPage } from "../../../page-data";
 
-export const metadata: Metadata = { title: "Task · Developer Workspace" };
+export const metadata: Metadata = { title: "Task · DevAxis" };
 
 interface TaskPageProps {
   params: Promise<{ workspaceId: string; projectId: string; taskId: string }>;

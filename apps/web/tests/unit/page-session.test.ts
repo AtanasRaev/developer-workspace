@@ -47,7 +47,7 @@ describe("the (app) segment", () => {
 
   it("checks the session in the layout with requirePageSession", () => {
     // The proxy only checks that a cookie exists. The layout is the real session check.
-    expect(source("layout.tsx")).toMatch(/await requirePageSession\(\{ readOnly: true \}\)/);
+    expect(source("app/layout.tsx")).toMatch(/await requirePageSession\(\{ readOnly: true \}\)/);
   });
 
   it.each([
@@ -60,6 +60,6 @@ describe("the (app) segment", () => {
 
   it("checks the session in the overview page with requirePageSession", () => {
     // Next.js can render a page and its layout in parallel, so the page checks too.
-    expect(source("app/page.tsx")).toMatch(/await requirePageSession\(\)/);
+    expect(source("app/(overview)/page.tsx")).toMatch(/await requirePageSession\(\)/);
   });
 });

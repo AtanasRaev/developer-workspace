@@ -13,7 +13,7 @@ import { requirePageSession } from "@/lib/page-session";
 import { listTasks } from "@/modules/tasks";
 import { loadProjectPage } from "../../page-data";
 
-export const metadata: Metadata = { title: "Tasks · Developer Workspace" };
+export const metadata: Metadata = { title: "Tasks · DevAxis" };
 
 interface TaskListPageProps {
   params: Promise<{ workspaceId: string; projectId: string }>;
