@@ -717,6 +717,11 @@ test.describe("navigation during hydration", () => {
     } finally {
       await off.close();
     }
+    await page.addInitScript(() => {
+      const match = window.matchMedia.bind(window);
+      const media = match("(width < 64rem)");
+      window.matchMedia = (query) => (query === media.media ? media : match(query));
+    });
     await page.goto("/app/settings");
     for (const action of ["resize", "back", "previous page"]) {
       if (action === "back") await page.evaluate(() => history.pushState(null, "", "#menu"));
@@ -728,6 +733,14 @@ test.describe("navigation during hydration", () => {
         await expect(navigation(page)).toBeVisible();
         await expect(page.locator("details[open]")).toHaveCount(0);
         await page.setViewportSize({ width: 390, height: 700 });
+        await page.locator("#open-menu").press("Enter");
+        // Deliver the narrow breakpoint notification after the key press.
+        await page.evaluate(() => {
+          const media = matchMedia("(width < 64rem)");
+          media.dispatchEvent(new MediaQueryListEvent("change", { matches: true }));
+        });
+        await expect(page.getByRole("dialog", { name: "Navigation" })).toBeVisible();
+        await page.keyboard.press("Escape");
       } else {
         await page.goBack();
         await expect(page).toHaveURL(action === "back" ? "/app/settings" : "/app");

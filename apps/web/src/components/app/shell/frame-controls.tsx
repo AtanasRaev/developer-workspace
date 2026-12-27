@@ -81,7 +81,9 @@ export function Sidebar({
     const menu = panel.current!;
     if (!menu.showPopover || !CSS.supports("selector(:popover-open)")) return;
     const narrow = matchMedia("(width < 64rem)");
-    function reset() {
+    function reset(event: Event) {
+      // A resize notification can arrive after the first press on Open menu.
+      if (event.type === "change" && narrow.matches && menu.matches(":popover-open")) return;
       menu.hidePopover();
       menu.querySelector("details")?.removeAttribute("open");
     }
