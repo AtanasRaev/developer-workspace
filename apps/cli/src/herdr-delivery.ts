@@ -449,8 +449,18 @@ export class HerdrDelivery {
       }
       if (status === 400 && book) {
         book.resolve(approval, false);
-        book.mode(approval, "legacy");
-        this.#sessions = undefined;
+        // After a rollback, retry once with a fresh inventory. It cannot contain proposals.
+        const rejectedProposal =
+          saved &&
+          this.#supported &&
+          !this.#projects &&
+          input.kind === "baseline" &&
+          input.observations.some((row) => row.projectId);
+        if (!rejectedProposal) {
+          book.mode(approval, "legacy");
+          this.#sessions = undefined;
+          this.#projects = false;
+        }
         this.#refresh = true;
         throw new Error("HERDR_BASELINE_CONFLICT");
       }

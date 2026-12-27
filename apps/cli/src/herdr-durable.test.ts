@@ -1411,3 +1411,56 @@ test(
     }
   },
 );
+
+for (const statusCode of [204, 400]) {
+  test(
+    "a rejected saved proposal gets one fresh durable baseline before HTTP " + statusCode,
+    { skip },
+    async (t) => {
+      const { directory, control, open, baselines, bodies, clock, core, requests, status } =
+        await setup(t);
+      control.projects = true;
+      const project = randomUUID();
+      saveMap(directory, mapped(where, project));
+      control.hold = "baseline";
+      const first = await open();
+      await until(() => !!control.held);
+      assert.equal(baselines()[0]!.observations[0]!.projectId, project);
+      await first.close();
+      const previous = control.held;
+      control.projects = false;
+      clock.advance(180000);
+      core.terminals = [alice(), bob];
+      await open();
+      await until(() => control.held !== previous);
+      assert.equal(bodies[1], bodies[0]);
+      control.hold = "";
+      control.status = statusCode;
+      control.held!.writeHead(400).end();
+      await until(() => requests.at(-1)?.kind === "heartbeat");
+      const fresh = baselines()[2]!;
+      assert.equal(fresh.durableSessions, true);
+      assert.notEqual(fresh.submissionId, baselines()[0]!.submissionId);
+      assert.equal(fresh.observations.length, 2);
+      assert.ok(fresh.observations.every((r) => r.slotId && !("projectId" in r)));
+      assert.equal(baselines().length, statusCode === 204 ? 3 : 4);
+      if (statusCode === 400) assert.equal(baselines()[3]!.durableSessions, undefined);
+      assert.match(await status(), statusCode === 204 ? /Durable mode/ : /Legacy mode/);
+    },
+  );
+}
+
+test("legacy fallback stops reading project rules", { skip }, async (t) => {
+  const { directory, control, open, change, baselines, requests, messages } = await setup(t);
+  control.projects = true;
+  control.status = 400;
+  saveMap(directory, mapped(where, randomUUID()));
+  await open();
+  await until(() => requests.at(-1)?.kind === "heartbeat");
+  assert.ok(baselines()[0]!.observations[0]!.projectId);
+  assert.equal(baselines()[1]!.durableSessions, undefined);
+  saveMap(directory, PLANTED);
+  change(alice(), bob);
+  await until(() => baselines().length === 3);
+  assert.ok(!messages.some((line) => line.includes("Project rules")));
+});
