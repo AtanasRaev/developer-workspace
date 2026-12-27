@@ -47,7 +47,7 @@ The [API](api.md#github-attachments-implemented-in-the-repository) supports list
 
 Open the [project GitHub page](frontend.md#project-github-page-implemented-u2). Select **Link work** or **Manage links** on an issue, branch or commit. Select a task or a completed session. The dialog reads one page at a time. It uses the project task and completed session routes. A retry uses the original creation key.
 
-Task details and the project Time page show the saved attachments. Each branch attachment shows the commit SHA at creation. If someone deletes the branch and creates it again with the same name, the link can point to other work. The server verifies the current tip when you open the link.
+Task details and the project Time page show the saved attachments. The Time page reads the attachments for all visible sessions in one query. This query uses the same transaction as the session list. Each session has a separate limit of 20 active attachments. Each branch attachment shows the commit SHA at creation. If someone deletes the branch and creates it again with the same name, the link can point to other work. The server verifies the current tip when you open the link.
 
 The pages use the local list and do not prefetch destinations. The list supplies `canOpen` for each item. The Team list also supplies `rights`. A disconnect keeps the saved text. On an active project, a user with removal rights can still remove the attachment. Confirm removal when the page cannot offer the same link again.
 

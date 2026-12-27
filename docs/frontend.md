@@ -29,13 +29,15 @@ The route is `/app/workspaces/{workspaceId}/projects/{projectId}/github`. The se
 | Branches      | Compare each branch with the default branch. Select a branch to open its commits.                   |
 | Issues        | Check the author, assignees and labels. A page can be empty after the server removes pull requests. |
 
-Select an item to see its details. The panel uses the data from the list. GitHub links open in a new tab without a referrer. The page requests CI status for up to 20 different commits after the list loads. If this request fails, the list stays available. A list failure clears the rows. The page does not poll GitHub.
+Select an item to see its details. The panel uses the data from the list. GitHub links open in a new tab without a referrer. For a saved App connection, the page requests CI status for up to 20 different commits after the list loads. The pilot has no CI data. If this request fails, the list stays available. A list failure clears the rows. If access or the connection changes, the page reads the connection again. The page does not poll GitHub.
+
+**A to Z** sorts issues and pull requests by title. The number sets the order for equal titles. A visible escape such as `\u{200B}` identifies an invisible character. The request keeps the original character.
 
 Only the Owner can manage the connection. **Connect GitHub** starts authorization in the same tab. On return, the page reads the current flow and removes the return parameter. For a Team, the Owner must confirm the sharing text for the selected repository. A different selection clears the confirmation. **Change repository** requires a confirmed disconnect first. Tasks, sessions and links stay in the project. After a transfer, the new Owner must reconnect. The [Personal pilot](github-repository-pilot.md) also supports **Review repository**.
 
-Select **Link work** or **Manage links**. The dialog loads one page of tasks. Select **Completed sessions** to load the first page of sessions. A Member can change links on assigned tasks and on sessions that the Member started. Only open pull requests accept new links. Each session can have one pull request. Each change has its own result. If the server does not confirm creation, retry in the same dialog to use the same request ID.
+Select **Link work** or **Manage links**. The dialog loads one page of tasks. Select **Completed sessions** to load the first page of sessions. A Member can change links on assigned tasks and on sessions that the Member started. Only open pull requests accept new links. Each session can have one pull request. Each change has its own result. You can close the dialog during a change. The list reads the page again after a confirmed change or conflict. If the server does not confirm the change, use the retry button in the dialog or on the list. The request ID stays the same.
 
-Task details and the Time page show [saved attachments](github-attachments.md#slice-3--web-controls-implemented-u2). Use **Link work on GitHub page** to add a link.
+Task details and the Time page show [saved attachments](github-attachments.md#slice-3--web-controls-implemented-u2). Use **Link work on GitHub page** to add a link. If the page cannot verify that you can add the same link again, it asks you to confirm removal. The Time page cannot verify that a saved pull request is still open.
 
 ## Team workspace creation (Implemented, v0.4)
 
