@@ -30,11 +30,16 @@ async function picker(page: Page) {
     if (width < 1024) await page.locator("#open-menu").click();
     counts.lists = counts.documents = 0;
   }
-  async function press(target: Locator, mouse = false, fingers = 1) {
+  async function press(target: Locator, mouse: boolean | "pen" = false, fingers = 1) {
     await target.scrollIntoViewIfNeeded();
     const box = (await target.boundingBox())!;
     const x = box.x + 40,
       y = box.y + 10;
+    if (mouse === "pen") {
+      const pen = { x, y, button: "left", pointerType: "pen", clickCount: 1 } as const;
+      await session.send("Input.dispatchMouseEvent", { type: "mousePressed", ...pen });
+      return () => session.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...pen });
+    }
     if (mouse) {
       await page.mouse.move(x, y);
       await page.mouse.down();
@@ -51,7 +56,7 @@ async function picker(page: Page) {
     await expect(page.locator("aside .sidebar-profile button")).toBeEnabled();
     expect(counts).toEqual({ lists, documents });
   }
-  return { summary, list, teams, more, loading, retry, end, visit, press, check };
+  return { session, summary, list, teams, more, loading, retry, end, visit, press, check };
 }
 
 // Hold one response. A close can abort the request before the test releases it.
@@ -173,6 +178,10 @@ test("a press on Loading… cannot activate a replacement or a background contro
         "two fingers",
         "mouse and touch",
         "mouse",
+        "touch",
+        "pen",
+        "mouse error",
+        "pen error",
       ]) {
         if (action === "menu" && width === 1280) continue;
         await test.step(`${width} page ${second ? 2 : 1} ${action}`, async () => {
@@ -182,11 +191,16 @@ test("a press on Loading… cannot activate a replacement or a background contro
             await summary.click();
             await more.scrollIntoViewIfNeeded();
           }
-          const gate = await hold(page, action === "error");
+          const error = action.endsWith("error");
+          const gate = await hold(page, error);
           try {
             await (second ? more : summary).tap();
             await gate.started;
-            const up = await press(loading, action === "mouse", action === "two fingers" ? 2 : 1);
+            const up = await press(
+              loading,
+              action.startsWith("pen") ? "pen" : action === "mouse" || action === "mouse error",
+              action === "two fingers" ? 2 : 1,
+            );
             if (action === "mouse and touch") await (await press(loading, true))();
             if (action === "Escape" || action === "menu") {
               await page.keyboard.press("Escape");
@@ -198,16 +212,23 @@ test("a press on Loading… cannot activate a replacement or a background contro
             const closed = ["Escape", "menu", "resize", "Back"].includes(action);
             if (closed) await expect(list).toHaveCount(0);
             gate.release();
-            if (action === "error") await expect(second ? more : retry).toBeVisible();
+            if (error) await expect(second ? more : retry).toBeVisible();
             else if (!closed) await expect(teams).toHaveCount(second ? 40 : 20);
             await up();
             await page.unrouteAll({ behavior: "wait" });
             await check(address, second ? 2 : 1);
+            if (error) {
+              const button = second ? more : retry;
+              if (action === "pen error") await button.press("Enter");
+              else await button.click();
+              await expect(teams).toHaveCount(second ? 40 : 20);
+              await check(address, second ? 3 : 2);
+            }
             if (!closed) await summary.click();
             if (!(await summary.isVisible())) await page.locator("#open-menu").click();
             await summary.click();
             await expect(teams).toHaveCount(20);
-            await check(address, second ? 3 : 2);
+            await check(address, (second ? 3 : 2) + Number(error));
           } finally {
             gate.release();
           }
@@ -311,101 +332,83 @@ test("the switch accepts normal, slow, double and modified presses", async ({ pa
   }
 });
 
-test("only the matching pointer can consume a switch press", async ({ page }) => {
+test("two fingers release independently and leave the next tap available", async ({ page }) => {
   await signUp(page, E2E_USERS.shellEvents);
-  const { summary, visit, check } = await picker(page);
+  const { session, summary, teams, list, visit, check, press } = await picker(page);
   await visit(1280);
   const loaded = page.waitForResponse(endpoint);
   await summary.click();
   await loaded;
   await expect(page.locator("aside details button")).toHaveCount(0);
   await expect(page.getByText("All Teams shown")).toHaveCount(0);
-  const results = await summary.evaluate((element) => {
-    const target = document.createElement("button");
-    document.body.append(target);
-    let actions = 0;
-    target.onclick = () => actions++;
-    const down = (pointerId: number, start: Element = element) =>
-      start.dispatchEvent(
-        new PointerEvent("pointerdown", { bubbles: true, pointerType: "pen", pointerId }),
-      );
-    const click = (pointerId?: number, detail = 1, type = "click") => {
-      const init = { bubbles: true, cancelable: true, detail };
-      return target.dispatchEvent(
-        pointerId === undefined
-          ? new MouseEvent(type, init)
-          : new PointerEvent(type, { ...init, pointerId }),
-      );
-    };
-    down(2);
-    down(3);
-    const keyboard = click(undefined, 0);
-    const legacy = click();
-    const consumed = click(3);
-    const pen = click(2);
-    down(4);
-    element.dispatchEvent(new PointerEvent("pointercancel", { pointerId: 4, bubbles: true }));
-    const cancelled = click(4);
-    down(5);
-    down(6, document.querySelector("#open-menu")!);
-    const outside = click();
-    const other = click(5, 1, "auxclick");
-    down(7);
-    down(7, target);
-    const reused = click(7);
-    const label = document.createElement("label");
-    label.append(target);
-    document.body.append(label);
-    element.setAttribute("aria-disabled", "true");
-    down(9);
-    element.removeAttribute("aria-disabled");
-    const labelClick = () =>
-      label.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
-    const blockedLabel = labelClick();
-    down(10, label);
-    const allowedLabel = labelClick();
-    label.remove();
-    down(8);
-    return {
-      keyboard,
-      legacy,
-      consumed,
-      pen,
-      cancelled,
-      outside,
-      other,
-      reused,
-      blockedLabel,
-      allowedLabel,
-      actions,
-    };
-  });
-  expect(results).toEqual({
-    keyboard: true,
-    legacy: false,
-    consumed: true,
-    pen: false,
-    cancelled: true,
-    outside: true,
-    other: false,
-    reused: true,
-    blockedLabel: false,
-    allowedLabel: true,
-    actions: 6,
-  });
   await check(address, 1);
+  await seedWorkspacePageTeams("shellEvents", "Collection", 20);
+  for (const width of [390, 1280]) {
+    await visit(width);
+    await summary.click();
+    await expect(teams).toHaveCount(20);
+    const team = teams.first();
+    const url = (await team.getAttribute("href"))!;
+    const { x, y } = (await team.boundingBox())!;
+    const second = { x: x + 60, y: y + 10, id: 1 };
+    const listeners = async () => {
+      const { result } = await session.send("Runtime.evaluate", {
+        expression: 'document.querySelector(".workspace-list a[id]")',
+      });
+      const { listeners } = await session.send("DOMDebugger.getEventListeners", {
+        objectId: result.objectId!,
+      });
+      return listeners
+        .map(({ type }) => type)
+        .filter((type) => type.startsWith("touch"))
+        .sort();
+    };
+    for (let i = 0; i < 16; i++) await (await press(team, false, 2))();
+    expect(await listeners()).toEqual([]);
+    const up = await press(team, false, 2);
+    await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [second] });
+    expect(await listeners()).toEqual(["touchcancel", "touchend"]);
+    await up();
+    expect(await listeners()).toEqual([]);
+    await press(team);
+    await session.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+    expect(await listeners()).toEqual([]);
+    await check(address, 1);
+    await expect(list).toBeVisible();
+    await team.tap();
+    await check(url, 1, 1);
+  }
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL("/sign-in");
-  expect(
-    await page
-      .locator("form")
-      .first()
-      .evaluate((form) =>
-        form.dispatchEvent(
-          new PointerEvent("click", { detail: 1, pointerId: 8, bubbles: true, cancelable: true }),
-        ),
-      ),
-  ).toBe(true);
+  await page.locator("label").filter({ hasText: "Email" }).click();
+  await expect(page.getByLabel("Email")).toBeFocused();
+});
+
+test("a held key on Loading… cannot start a request when the button changes", async ({ page }) => {
+  await signUp(page, E2E_USERS.shellKeys);
+  await seedWorkspacePageTeams("shellKeys", "Collection", 41);
+  const { summary, teams, loading, retry, more, visit, check } = await picker(page);
+  for (const width of [390, 1280]) {
+    for (const key of ["Space", "Enter"]) {
+      for (const error of [true, false]) {
+        await visit(width);
+        const gate = await hold(page, error);
+        await summary.press("Enter");
+        await gate.started;
+        for (let i = 0; i < 4; i++) await page.keyboard.press("Tab");
+        await expect(loading).toBeFocused();
+        await page.keyboard.down(key);
+        gate.release();
+        await expect(error ? retry : more).toBeFocused();
+        await page.keyboard.down(key);
+        await page.keyboard.up(key);
+        await check(address, 1);
+        await page.keyboard.press(key);
+        await expect(teams).toHaveCount(error ? 20 : 40);
+        await check(address, 2);
+      }
+    }
+  }
 });
 
 test("loading and retry pass accessibility checks in both themes", async ({ page }) => {

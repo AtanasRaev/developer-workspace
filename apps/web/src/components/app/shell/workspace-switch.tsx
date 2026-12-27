@@ -17,6 +17,8 @@ export function WorkspaceSwitch({
   const [items, setItems] = useState<Choice[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [status, setStatus] = useState<"idle" | "loading" | "error" | "end">("idle");
+  const loading = status === "loading";
+  const pressedWhileLoading = useRef(false);
   const focusTarget = useRef<string | null>(null);
   useEffect(() => () => request.current?.abort(), []);
   useLayoutEffect(() => {
@@ -92,13 +94,22 @@ export function WorkspaceSwitch({
           <button
             className="text-left text-accent-foreground"
             type="button"
-            aria-disabled={status === "loading"}
+            aria-disabled={loading}
+            onKeyDown={(event) => {
+              if ((loading || event.repeat) && (event.key === " " || event.key === "Enter"))
+                event.preventDefault();
+            }}
+            onMouseDown={() => {
+              // Mouse and pen can release on this same button after an error.
+              pressedWhileLoading.current = loading;
+            }}
             onClick={(event) =>
-              status !== "loading" &&
+              !loading &&
+              (!event.detail || !pressedWhileLoading.current) &&
               void load(cursor, event.detail === 0 ? event.currentTarget : undefined)
             }
           >
-            {status === "loading" ? "Loading…" : cursor ? "More Teams" : "Retry"}
+            {loading ? "Loading…" : cursor ? "More Teams" : "Retry"}
           </button>
         )
       )}

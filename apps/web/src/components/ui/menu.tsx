@@ -20,42 +20,35 @@ export function Menu({
     restore();
     const element = menu.current!;
     const events = new AbortController();
-    const options = { capture: true, signal: events.signal };
-    // A disabled control cannot start an action, even if it becomes enabled.
-    const presses = new Map<number, Element | null>();
-    let last: number;
-    function control(event: MouseEvent) {
-      return (event.target as Element).closest?.("a,button,summary");
-    }
+    const { signal } = events;
+    const options = { capture: true, passive: true, signal };
     function dismiss(event: Event) {
       if (!element.contains(event.target as Node)) element.open = false;
     }
     document.addEventListener("focusin", dismiss, options);
-    document.addEventListener(
-      "pointerdown",
-      (event) => {
-        dismiss(event);
-        last = event.pointerId;
-        presses.delete(last);
-        const start = control(event);
-        if (start && element.contains(start))
-          presses.set(last, start.getAttribute("aria-disabled") === "true" ? null : start);
-      },
-      options,
-    );
-    document.addEventListener("pointercancel", (event) => presses.delete(event.pointerId), options);
-    // A touch can produce a click on a different control after the disclosure closes.
-    function activate(event: PointerEvent) {
-      if (!event.detail) return;
-      const id = event.pointerId ?? last;
-      const start = presses.get(id);
-      if (presses.delete(id) && (!start || start !== control(event))) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
+    document.addEventListener("pointerdown", dismiss, options);
+    // Chromium can send a tap to a different control after the list changes.
+    const controls = "a,button,summary";
+    function start(event: TouchEvent) {
+      for (const { target, identifier } of event.changedTouches) {
+        const origin = target as HTMLElement;
+        const control = origin.closest(controls);
+        if (!control) continue;
+        const disabled = control.ariaDisabled === "true";
+        function finish(end: TouchEvent) {
+          const touch = Array.from(end.changedTouches).find((t) => t.identifier === identifier);
+          if (!touch) return;
+          origin.removeEventListener("touchend", finish);
+          origin.removeEventListener("touchcancel", finish);
+          if (end.type === "touchcancel") return;
+          const hit = document.elementFromPoint(touch.clientX, touch.clientY);
+          if (disabled || hit?.closest(controls) !== control) end.preventDefault();
+        }
+        origin.addEventListener("touchend", finish, { signal });
+        origin.addEventListener("touchcancel", finish, { passive: true, signal });
       }
     }
-    document.addEventListener("click", activate, options);
-    document.addEventListener("auxclick", activate, options);
+    element.addEventListener("touchstart", start, options);
     return () => events.abort();
   }, []);
   return (
