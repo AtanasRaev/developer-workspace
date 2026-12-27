@@ -36,7 +36,12 @@ type Occupant = {
   hints: Set<AgentObservation["status"]>;
 };
 
-function occupantIdentity({ workspace_id, terminal_id, agent, agent_session }: InventoryAgent) {
+export function occupantIdentity({
+  workspace_id,
+  terminal_id,
+  agent,
+  agent_session,
+}: InventoryAgent) {
   const reference = agent_session
     ? [agent_session.source, agent_session.agent, agent_session.kind, agent_session.value]
     : null;
@@ -371,7 +376,14 @@ export class HerdrConnector implements AgentProvider {
       durable: () => {
         const book = this.#delivery?.sessions;
         if (book)
-          return { key: book.key, owners: book.owners, finished: (slot) => book.finish(slot) };
+          return {
+            key: book.key,
+            owners: book.owners,
+            finished: (slot) => {
+              signature = "";
+              book.finish(slot);
+            },
+          };
       },
       now: () => this.#clock.now(),
       refreshIn: () => refresh,
@@ -414,9 +426,11 @@ export class HerdrConnector implements AgentProvider {
         const inventory: Sample[] = [];
         for (const reading of readings) {
           const { slot, session, agentType, status } = reading;
-          if (session === null && !reading.uncertain) {
+          if (session === null && !reading.client) {
             // Retry twice without an event. Never use a slot as a session.
-            pending.set(slot, (retries.get(slot) ?? 0) + 1);
+            const attempts = (retries.get(slot) ?? 0) + 1;
+            pending.set(slot, attempts);
+            if (attempts <= 2) book?.retry(slot);
             continue;
           }
           const durable = book?.identify(reading);
@@ -588,10 +602,12 @@ export class HerdrConnector implements AgentProvider {
         pendingHook?.cancel();
         const book = this.#delivery?.sessions;
         if (!book) upload?.abort();
-        if (book && exited)
+        if (book)
           for (const { paneId } of accepted) {
             const slot = occupants.get(paneId)?.slot;
-            if (slot) book.finish(slot);
+            if (!slot) continue;
+            if (exited) book.finish(slot);
+            else book.forget(slot);
           }
         deliveryBoundary = true;
         this.#health = "stale";
@@ -628,6 +644,7 @@ export class HerdrConnector implements AgentProvider {
         stopStatus();
         deliveryBoundary = true;
         occupants.clear();
+        this.#delivery?.interrupt(true);
         if (clockChanged()) {
           reconcileClockChange();
         } else {
@@ -662,6 +679,7 @@ export class HerdrConnector implements AgentProvider {
         const agent = current.get(pane);
         if (!agent || occupant.identity !== occupantIdentity(agent)) {
           pendingHook?.cancel();
+          if (occupant.slot) this.#delivery?.sessions?.forget(occupant.slot);
           occupants.delete(pane);
           deliveryBoundary = true;
         }
@@ -700,7 +718,7 @@ export class HerdrConnector implements AgentProvider {
       const reconciled =
         book && this.#delivery?.reconciled(!deliveryBoundary && next === signature);
       signature = next;
-      if (deliveryBoundary || (book && !reconciled && agents.length)) {
+      if (deliveryBoundary) {
         this.#delivery?.inventoryChanged();
         deliveryBoundary = false;
       }
@@ -779,11 +797,15 @@ export class HerdrConnector implements AgentProvider {
       // agent.list in protocol 22 has a terminal ID, but no process start or PID.
       const durable = book?.identify({
         slot: book.terminal(agent.terminal_id),
+        client: identity,
         session: null,
         agentType,
         since: new Date(this.#clock.now()).toISOString(),
       });
-      const same = !book && previous?.identity === identity;
+      const same =
+        previous?.identity === identity &&
+        (!durable || previous.sessionId === durable.agentSessionId);
+      if (durable && !same) this.#delivery?.inventoryChanged();
       const sessionId =
         durable?.agentSessionId ?? (same ? previous.sessionId : crypto.randomUUID());
       const changed = !same || previous.status !== status;

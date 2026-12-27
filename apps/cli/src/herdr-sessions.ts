@@ -92,6 +92,9 @@ export class Sessions {
   #check: string;
   readonly #boot: string | null;
   readonly #finished = new Set<string>();
+  // Temporary evidence lives for one uninterrupted series of inventories.
+  readonly #temporary = new Map<string, { client: string; type: AgentType; id: string }>();
+  readonly #retry = new Set<string>();
   readonly #present = new Map<string, Run>();
   readonly owners: CoreKeys["owners"] = new Map();
   constructor(
@@ -170,9 +173,28 @@ export class Sessions {
       }
   }
   startInventory() {
+    for (const slot of this.#temporary.keys())
+      if (!this.#present.has(slot) && !this.#retry.has(slot)) this.forget(slot);
+    this.#retry.clear();
     this.#present.clear();
   }
+  retry(slot: string) {
+    this.#retry.add(slot);
+  }
+  forget(slot: string) {
+    this.#temporary.delete(slot);
+  }
+  continuedTemporary() {
+    return this.#data.open.some(
+      (run) =>
+        this.#temporary.get(run.slotId)?.id === run.agentSessionId && this.#present.has(run.slotId),
+    );
+  }
+  interrupt() {
+    this.#temporary.clear();
+  }
   finish(slot: string) {
+    this.forget(slot);
     for (const run of [...this.#data.open, ...(this.pending?.after?.open ?? [])])
       if (run.slotId === slot) this.#finished.add(run.agentSessionId);
   }
@@ -187,7 +209,8 @@ export class Sessions {
     agentType,
     since,
     source,
-  }: Pick<CoreReading, "slot" | "session" | "agentType" | "source" | "since">) {
+    client,
+  }: Pick<CoreReading, "slot" | "session" | "agentType" | "source" | "since" | "client">) {
     if (this.#present.has(slot))
       throw new SessionError("Duplicate terminal slots. Check the local provider.");
     const previous = this.#data.open.find((r) => r.slotId === slot);
@@ -199,14 +222,18 @@ export class Sessions {
       previous.proof === proof &&
       previous.agentType === agentType &&
       !this.#finished.has(previous.agentSessionId);
-    const agentSessionId = same ? previous.agentSessionId : randomUUID();
+    const temporary = this.#temporary.get(slot);
+    const identity = client ?? session ?? source ?? "";
+    const continued = !proof && temporary?.type === agentType && temporary.client === identity;
+    const agentSessionId = same ? previous.agentSessionId : continued ? temporary.id : randomUUID();
+    if (proof) this.forget(slot);
+    else this.#temporary.set(slot, { client: identity, type: agentType, id: agentSessionId });
     this.#present.set(slot, {
       slotId: slot,
       agentSessionId,
       agentType,
       proof,
-      source,
-      since: Date.parse(since),
+      ...(proof ? { source, since: Date.parse(since) } : {}),
     });
     return { slotId: slot, agentSessionId };
   }

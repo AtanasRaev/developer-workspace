@@ -1,3 +1,4 @@
+import { proofLevel, shells } from "./herdr-proof.ts";
 import { createHmac } from "node:crypto";
 import type { AgentStatus, AgentType } from "./agent-observation.ts";
 import { CliError } from "./error.ts";
@@ -94,13 +95,22 @@ export function readCoreReply(line: Uint8Array, id: number) {
 
 export type CoreNotification = "change" | "missed" | "none";
 
-/** An event only starts a new reading of the list. Its data is never used. */
-export function readCoreNotification(line: Uint8Array): CoreNotification {
+/** A local exit ends continuity. Only a fresh list can supply a reading. */
+export function readCoreNotification(
+  line: Uint8Array,
+  exited?: (address: string) => void,
+): CoreNotification {
   const { id, method, params } = parseMessage(line);
   if (id !== undefined) unusable();
   if (method === "heartbeat") return "none";
   if (method === "missed") return "missed";
   if (method !== "event" || !isObject(params) || typeof params.type !== "string") unusable();
+  if (
+    (params.type === "finished" || params.type === "exit") &&
+    typeof params.terminal === "string" &&
+    isLocalAddress(params.terminal)
+  )
+    exited?.(params.terminal);
   return ignoredEvents.has(params.type) ? "none" : "change";
 }
 
@@ -117,7 +127,8 @@ export type CoreReading = Readonly<{
   /** Null if the running process cannot be proven. */
   session: string | null;
   source?: string;
-  uncertain?: true;
+  /** Only for unproven clients. Never part of the journal. */
+  client?: string;
   agentType: AgentType;
   status: AgentStatus;
   since: string;
@@ -133,6 +144,12 @@ export type CoreInventory = Readonly<{
   }>;
 }>;
 
+export function coreSlot(key: Uint8Array, coreId: string, address: string) {
+  return createHmac("sha256", key)
+    .update(JSON.stringify([coreId, address]))
+    .digest("hex");
+}
+
 export type CoreKeys = {
   finished?: (slot: string) => void;
   coreId: string;
@@ -147,8 +164,6 @@ function isCount(value: unknown): value is number {
 }
 
 // herdr-core 0.1.23 foreground.rs, shell_root. Also exclude nested interactive shells.
-const shells = new Set(["sh", "bash", "zsh", "fish", "nu", "dash", "ksh", "tcsh"]);
-
 function interactiveShell({ name, argv }: Record<string, unknown>) {
   if (
     typeof name !== "string" ||
@@ -213,11 +228,7 @@ export function readCoreTerminals(
     }
     if (!isLocalAddress(address) || addresses.has(address)) unusable();
     addresses.add(address);
-    const slot = finished
-      ? createHmac("sha256", key)
-          .update(JSON.stringify([coreId, address]))
-          .digest("hex")
-      : hash("slot", coreId, address);
+    const slot = finished ? coreSlot(key, coreId, address) : hash("slot", coreId, address);
     if (state === "finished") {
       finished?.(slot);
       leftOut.finished++;
@@ -239,12 +250,23 @@ export function readCoreTerminals(
     if (!isCount(status_ms) || Number.isNaN(new Date(status_ms).getTime())) unusable();
     const source = hash("source", slot, app);
     let session: string | null = null;
-    let uncertain = false;
+    const type = agentTypes.get(app) ?? "unknown";
+    let client: string | undefined;
     if (foreground !== undefined && foreground !== null) {
       if (!isObject(foreground) || !isCount(foreground.pid) || !foreground.pid) unusable();
-      const start = interactiveShell(foreground) ? undefined : processStart(foreground.pid);
-      if (start) {
-        const proof = hash("session", slot, app, String(foreground.pid), start);
+      const shell = interactiveShell(foreground);
+      const start = shell && !finished ? undefined : processStart(foreground.pid);
+      const proof = hash("session", slot, app, String(foreground.pid), start ?? "");
+      const level = finished
+        ? proofLevel(
+            type,
+            foreground.name as string,
+            foreground.argv as string[],
+            shell ? undefined : start,
+          )
+        : "process";
+      if (level === "occupant") client = proof;
+      else if (start) {
         // A foreground change alone cannot transfer the last report to another process.
         const owner = owners.get(source);
         if (
@@ -254,24 +276,16 @@ export function readCoreTerminals(
           (owner.time > now() && status_ms !== owner.time)
         ) {
           owners.set(source, { time: status_ms, session: proof });
-          // A container client identifies the wrapper only. The allowed calls give no inner PID.
-          const wrapper =
-            finished &&
-            [foreground.name, Array.isArray(foreground.argv) ? foreground.argv[0] : null].some(
-              (value) =>
-                typeof value === "string" && /(?:^|\/)(?:docker|podman|nerdctl)$/.test(value),
-            );
-          uncertain = !!(wrapper || (finished && !app));
-          session = uncertain ? null : proof;
+          session = proof;
         }
       }
-    }
+    } else if (finished) client = source;
     readings.push({
       slot,
       session,
       ...(finished ? { source } : {}),
-      ...(uncertain ? { uncertain: true } : {}),
-      agentType: agentTypes.get(app) ?? "unknown",
+      ...(client ? { client } : {}),
+      agentType: type,
       status: mapped,
       since: new Date(status_ms).toISOString(),
     });

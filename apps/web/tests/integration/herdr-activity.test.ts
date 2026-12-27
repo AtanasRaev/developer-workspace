@@ -1569,6 +1569,7 @@ it.each(Array.from({ length: 10 }, (_, i) => 62900 + i))(
     }
     const project = await connectorProject();
     for (let trial = 0; trial < 30; trial++) {
+      const kind = (["process", "direct", "shell"] as const)[trial % 3]!;
       const replace = pick(3) === 0;
       const block = pick(2) === 0;
       const network = pick(4);
@@ -1590,20 +1591,71 @@ it.each(Array.from({ length: 10 }, (_, i) => 62900 + i))(
           if (network === 3) control.delay = 60000;
           const active = await read(block ? "blocked" : "working", !neighbor, replace ? 2 : 1);
           const result = await snapshot();
-          expect(active === first).toBe(!replace);
-          expect(result.rows).toHaveLength(2 + Number(replace));
+          const split = replace || (kind === "shell" && network === 2);
+          expect(active === first).toBe(!split);
+          expect(result.rows).toHaveLength(2 + Number(split));
+          // Legacy links and counts start again for each changed set.
+          const legacySessions = 1 + Number(neighbor) + (1 + Number(!neighbor));
+          expect(result.rows.length).toBeLessThanOrEqual(legacySessions);
           expect(result.rows.filter((r) => r.ended).map((r) => r.agentSessionId)).toEqual(
-            replace ? [first] : [],
+            split ? [first] : [],
           );
           expect(result.link.agentSessionId).toBe(first);
-          expect(result.link.streamId).toBe(replace ? original : result.device.streamId);
+          expect(result.link.streamId).toBe(split ? original : result.device.streamId);
           expect(result.device.attention.map((a) => a.agentSessionId)).toEqual(
             block && !replace && network < 2 ? [first] : [],
           );
           expect(control.responses.every((s) => s === 204)).toBe(true);
         },
+        kind,
       );
     }
+  },
+);
+
+it.each(["shell", "herdr"] as const)(
+  "keeps one %s run through 200 inventories and starts new evidence after a gap",
+  async (kind) => {
+    await connectorTrial(
+      runtime,
+      userId,
+      workspaceId,
+      await connectorProject(),
+      0,
+      async ({ read, link, snapshot, clock, delivery, reopen, control, deviceId }) => {
+        const first = await read("working", false);
+        await link(first);
+        for (let n = 1; n < 200; n++) {
+          clock.advance(500);
+          const status = Math.floor(n / 4) % 2 ? "blocked" : "working";
+          expect(await read(status, Math.floor(n / 20) % 2 === 1)).toBe(first);
+        }
+        const result = await snapshot();
+        expect(result.device.attention.map((a) => a.agentSessionId)).toEqual([first]);
+        expect(result.device.activity.byAgentType).toMatchObject([{ attentionEvents: 25 }]);
+        expect(result.link.agentSessionId).toBe(first);
+        expect(result.link.streamId).toBe(result.device.streamId);
+        expect(result.rows.filter((row) => row.agentSessionId === first)).toHaveLength(1);
+        expect(result.rows.length).toBeLessThanOrEqual(1 + 5 * 2 + 4);
+        expect(control.attempts.join("")).not.toMatch(/SENSITIVE|PLANTED|docker|bash/);
+        delivery.interrupt(true);
+        clock.advance(500);
+        const second = await read("working", false);
+        expect(second).not.toBe(first);
+        expect((await snapshot()).device.attention).toEqual([]);
+        const current = await runtime.herdrAgentState.findFirstOrThrow({
+          where: { deviceId, agentSessionId: second },
+        });
+        expect(current.workingSince?.getTime()).toBe(clock.now());
+        clock.advance(500);
+        const restarted = await reopen();
+        const third = await restarted.read("blocked", false);
+        expect(third).not.toBe(second);
+        expect((await snapshot()).device.attention).toEqual([]);
+        expect(control.responses.every((s) => s === 204)).toBe(true);
+      },
+      kind,
+    );
   },
 );
 

@@ -245,9 +245,9 @@ test(
   "protocol 22 never treats a terminal or a private reference as process proof",
   { skip },
   async (t) => {
-    const { open, baselines, clock } = await setup(t, "herdr");
+    const { open, baselines, requests, clock } = await setup(t, "herdr");
     const fake = await fakeHerdr(t);
-    await open(fake.endpoint);
+    const connector = await open(fake.endpoint);
     let index = 0;
     const next = async (method: string, value: unknown) => {
       await until(() => fake.calls.length > index);
@@ -264,12 +264,83 @@ test(
     await until(() => clock.waits().includes(30000));
     clock.advance(30000);
     await next("agent.list", fixture.inventory.result);
-    await until(() => baselines().length === 2);
-    const [first, second] = baselines().map((b) =>
-      b.observations.find((o) => o.agentType === "codex")!,
+    await until(() => requests.length >= 3 && clock.waits().includes(30000));
+    assert.deepEqual(
+      requests.map((r) => r.kind),
+      ["baseline", "heartbeat", "heartbeat"],
     );
-    assert.equal(first!.slotId, second!.slotId);
-    assert.notEqual(first!.agentSessionId, second!.agentSessionId);
+    const id = () =>
+      baselines()
+        .at(-1)!
+        .observations.find((o) => o.agentType === "codex")!;
+    const first = id();
+    const [one, two] = fixture.inventory.result.agents;
+    const single = { type: "agent_list", agents: [{ ...one!, agent_status: "blocked" }] };
+    clock.advance(30000);
+    await next("agent.list", single);
+    const subscribe = () => next("events.subscribe", { type: "subscription_started" });
+    const baseline = async (rows: unknown) => {
+      await subscribe();
+      await next("agent.list", rows);
+      await next("agent.list", rows);
+      await until(() => clock.waits().includes(30000));
+    };
+    await baseline(single);
+    assert.equal(id().agentSessionId, first.agentSessionId);
+    assert.equal(baselines().at(-1)!.gapBeforeBaseline, false);
+    clock.advance(30000);
+    await next("agent.list", { ...single, agents: [one, two] });
+    await baseline(fixture.inventory.result);
+    assert.equal(id().agentSessionId, first.agentSessionId);
+    const change = async (rows: unknown, exit = false) => {
+      const before = id();
+      clock.advance(1000);
+      if (exit)
+        fake.calls[1]!.socket.write(
+          JSON.stringify({ event: "pane_exited", data: { ...one, type: "pane_exited" } }) + "\n",
+        );
+      else clock.advance(29000);
+      await next("agent.list", rows);
+      if (exit) await subscribe();
+      if (exit) await next("agent.list", rows);
+      await next("agent.list", rows);
+      await until(() => clock.waits().includes(30000));
+      return before;
+    };
+    const previous = await change(fixture.inventory.result, true);
+    assert.deepEqual(baselines().at(-1)!.endedSessionIds, [previous.agentSessionId]);
+    assert.notEqual(id().agentSessionId, previous.agentSessionId);
+    const other = { type: "agent_list", agents: [{ ...one!, agent: "claude" }, two] };
+    const beforeApp = await change(other);
+    assert.notEqual(
+      baselines()
+        .at(-1)!
+        .observations.find((o) => o.agentType === "claude")!.agentSessionId,
+      beforeApp.agentSessionId,
+    );
+    clock.advance(30000);
+    await next("agent.list", fixture.inventory.result);
+    await next("agent.list", fixture.inventory.result);
+    await until(() => clock.waits().includes(30000));
+    const beforeGap = id();
+    clock.jump(120000);
+    clock.advance(30000);
+    await until(() => clock.waits().includes(250));
+    clock.advance(250);
+    await next("agent.list", single);
+    await baseline(single);
+    assert.equal(baselines().at(-1)!.gapBeforeBaseline, true);
+    assert.notEqual(id().agentSessionId, beforeGap.agentSessionId);
+    const beforeRestart = id();
+    await connector.close();
+    clock.advance(1000);
+    await open(fake.endpoint);
+    await next("ping", fixture.ping.result);
+    await subscribe();
+    await next("agent.list", single);
+    await baseline(single);
+    assert.equal(id().slotId, first.slotId);
+    assert.notEqual(id().agentSessionId, beforeRestart.agentSessionId);
   },
 );
 
@@ -395,3 +466,82 @@ test("persistent unqualified conflicts stop with a fixed recovery action", { ski
   }
   assert.equal(baselines().length, 2);
 });
+
+for (const direct of [true, false])
+  test(
+    "the Docker " +
+      (direct ? "agent" : "shell") +
+      " follows the correct lifetime across gaps and restart",
+    { skip },
+    async (t) => {
+      const { core, change, requests, open, clock, baselines, messages } = await setup(t);
+      const row = (status: string) => ({
+        ...agent("t1", status, "codex", process.pid),
+        foreground: {
+          pid: process.pid,
+          name: "docker",
+          argv: [
+            "/usr/bin/docker",
+            "compose",
+            "-f",
+            PLANTED,
+            "exec",
+            "x",
+            direct ? "codex" : "bash",
+            PLANTED,
+          ],
+        },
+      });
+      const handled = t.mock.method(HerdrDelivery.prototype, "reconciled");
+      const settled = async (n: number) =>
+        until(() => baselines().length === n && handled.mock.calls.at(-1)?.result === true);
+      core.terminals = [row("working")];
+      const connector = await open();
+      await settled(1);
+      const id = () =>
+        baselines()
+          .at(-1)!
+          .observations.find((r) => r.agentType === "codex")!.agentSessionId;
+      const first = id();
+      change(row("blocked"));
+      await until(() => requests.at(-1)?.kind === "observations");
+      const observations = requests.at(-1)!;
+      assert.ok(observations.kind === "observations");
+      assert.equal(observations.observations[0]!.agentSessionId, first);
+      change(row("working"), aliceAtAnotherSlot());
+      await settled(2);
+      assert.equal(id(), first);
+      assert.equal(baselines()[1]!.gapBeforeBaseline, false);
+      clock.advance(58000);
+      change(row("working"));
+      await settled(3);
+      assert.equal(baselines()[2]!.gapBeforeBaseline, true);
+      assert.equal(id() === first, direct);
+      const next = id();
+      await connector.close();
+      clock.advance(3000);
+      await open();
+      await settled(4);
+      assert.equal(id() === next, direct);
+      const beforeExit = id();
+      clock.advance(1000);
+      core.notify({
+        method: "event",
+        params: { type: "finished", terminal: "t1", data: { title: PLANTED } },
+      });
+      await settled(5);
+      assert.notEqual(id(), beforeExit);
+      assert.deepEqual(baselines()[4]!.endedSessionIds, [beforeExit]);
+      assert.doesNotMatch(
+        JSON.stringify([
+          messages,
+          requests,
+          readFileSync(join(core.runtime, "state", "sessions.json"), "utf8"),
+        ]),
+        /PLANTED|docker|bash/,
+      );
+      function aliceAtAnotherSlot() {
+        return agent("t2", "working", "claude-code", process.pid);
+      }
+    },
+  );

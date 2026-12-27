@@ -11,6 +11,8 @@ import type { PrismaClient } from "@/generated/prisma/client";
 import * as database from "@/lib/db";
 import { getHerdrMonitoring } from "@/modules/herdr/monitoring";
 
+type ClientKind = "process" | "direct" | "shell" | "herdr";
+
 // Only replace HTTPS and the clock. Each retry goes through authentication,
 // receipt lookup and the PostgreSQL guards with the application role.
 export async function connectorTrial(
@@ -20,6 +22,7 @@ export async function connectorTrial(
   projectId: string,
   trial: number,
   run: (client: Awaited<ReturnType<typeof openDriver>>) => Promise<void>,
+  kind: ClientKind = "process",
 ) {
   const directory = mkdtempSync(join(tmpdir(), "b2-"));
   const clock = manualClock(Date.now() - 30000);
@@ -77,6 +80,7 @@ export async function connectorTrial(
         secret,
         clock,
         control,
+        kind,
       ),
     );
     expect(control.responses.length, "trial " + trial).toBeGreaterThan(0);
@@ -99,6 +103,7 @@ async function openDriver(
   secret: string,
   clock: ReturnType<typeof manualClock>,
   control: ReturnType<typeof controls>,
+  kind: ClientKind,
 ) {
   // Load the CLI in its own type environment. Next extends ProcessEnv for the web app.
   const cli = await vi.importActual<{
@@ -109,6 +114,7 @@ async function openDriver(
       secret: string,
       clock: ReturnType<typeof manualClock>,
       control: { revoked: boolean },
+      kind: ClientKind,
     ) => Promise<{
       read: (
         status: "working" | "blocked",
@@ -118,7 +124,7 @@ async function openDriver(
       delivery: { interrupt: (gap: boolean) => void; baselineRetryDelay?: number };
     }>;
   }>("../../../cli/src/fixtures/herdr-trial");
-  const reopen = () => cli.openTrial(directory, deviceId, server, secret, clock, control);
+  const reopen = () => cli.openTrial(directory, deviceId, server, secret, clock, control, kind);
   const { read, delivery } = await reopen();
   async function link(agentSessionId: string) {
     const { streamId } = await runtime.herdrDevice.findUniqueOrThrow({

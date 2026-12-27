@@ -117,6 +117,7 @@ export class HerdrDelivery {
   interrupt(gap = false) {
     this.#gap ||= gap || this.#stream !== undefined;
     this.#stream = undefined;
+    this.#sessions?.interrupt();
   }
 
   get minimumObservationTime() {
@@ -200,12 +201,12 @@ export class HerdrDelivery {
       return;
     this.#baselineRetryMinimum = undefined;
 
-    if (records.some((record) => "kind" in record)) {
-      this.interrupt();
+    const lost = records.some((record) => "kind" in record);
+    const stale =
+      this.#stream?.heartbeatAt !== undefined && monotonic - this.#stream.heartbeatAt >= 60_000;
+    if (lost || stale) {
+      this.#stream = undefined;
       this.#gap = true;
-    }
-    if (this.#stream?.heartbeatAt !== undefined && monotonic - this.#stream.heartbeatAt >= 60_000) {
-      this.interrupt();
     }
 
     try {
@@ -223,6 +224,16 @@ export class HerdrDelivery {
       const plan = book?.plan();
       if (plan?.endedSessionIds.length) this.inventoryChanged();
       if (!this.#stream) {
+        // Each request has three five-second attempts plus backoff.
+        if (book && this.#lastBeat !== undefined && monotonic - this.#lastBeat + 32000 >= 90000)
+          this.#gap = true;
+        // A queue loss or a late exchange can become known after identification.
+        // Re-read before publishing an ID based only on uninterrupted observation.
+        if (this.#gap && book?.continuedTemporary()) {
+          this.interrupt(true);
+          this.#refresh = true;
+          return;
+        }
         const start = Math.max(
           book?.minimum ?? 0,
           this.#state.nextDeliveryStart(this.#binding, now),
@@ -245,14 +256,7 @@ export class HerdrDelivery {
             ...this.#envelope(start),
             sequence: 0,
             kind: "baseline",
-            // Each request has three five-second attempts plus backoff.
-            gapBeforeBaseline:
-              this.#gap ||
-              !!(
-                book &&
-                this.#lastBeat !== undefined &&
-                monotonic - this.#lastBeat + 32000 >= 90000
-              ),
+            gapBeforeBaseline: this.#gap,
             ...(plan ? { durableSessions: true, endedSessionIds: plan.endedSessionIds } : {}),
             observations: inventory.map((agent, index) => ({
               ...agent,

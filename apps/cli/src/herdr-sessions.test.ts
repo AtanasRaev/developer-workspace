@@ -12,6 +12,7 @@ import {
   PLANTED,
 } from "./fixtures/herdr-core-server.ts";
 import { readCoreTerminals } from "./herdr-core-contract.ts";
+import { proofLevel } from "./herdr-proof.ts";
 import { processStart } from "./herdr-core-ipc.ts";
 import { HerdrLocalState } from "./herdr-local-state.ts";
 import { Sessions, bindingFor, bootIdentity, sessionStatus } from "./herdr-sessions.ts";
@@ -121,6 +122,9 @@ test("only complete matching process proof survives a restart and an ambiguous s
   const a = local.identify(unknown);
   assert.throws(() => local.identify(unknown), /Duplicate/);
   local.startInventory();
+  assert.equal(local.identify(unknown).agentSessionId, a.agentSessionId);
+  local.interrupt();
+  local.startInventory();
   assert.notEqual(local.identify(unknown).agentSessionId, a.agentSessionId);
 });
 test("absence alone keeps the slot, exits cover accepted runs only", async (t) => {
@@ -221,4 +225,146 @@ test("256 present and 256 exits fit one receipt, a missing slot and the history 
   assert.equal(atLimit.plan().after.stored, 65536);
   list(atLimit, [terminals[0]]);
   assert.throws(() => atLimit.plan(), /65,536/);
+});
+
+test("only an attached client with the agent at the command position proves its run", () => {
+  for (const [level, commands] of Object.entries({
+    direct: [
+      "docker compose --project-directory /invented/repo -f /invented/dev.yaml --env-file /invented/env exec -u dev -w /invented/repo app codex --sandbox read-only",
+      "/usr/bin/docker compose -p demo --profile dev exec -T --index 2 x /bin/codex",
+      "docker compose run --rm x codex",
+      "docker compose --file=codex run --rm --no-deps -e TEST=1 x codex",
+      "docker exec -it x codex",
+      "docker exec -ti --user=dev -- x /opt/bin/codex",
+      "docker --context dev exec -e codex x codex",
+      "docker run --rm -it -v left:right image codex",
+      "docker exec -- x codex -d",
+      "docker compose exec -- x codex",
+      "podman exec -it x codex",
+      "podman run --name demo --rm demo /opt/codex",
+      "nerdctl exec x codex",
+      "nerdctl run --rm image codex",
+    ],
+    occupant: [
+      "docker exec -it x bash",
+      "docker exec -it x sh -c codex",
+      "docker compose exec x env codex",
+      "docker compose run -d x codex",
+      "docker compose run --detach x codex",
+      "docker compose run --detach=true x codex",
+      "docker exec -itd x codex",
+      "docker run --entrypoint codex image codex",
+      "docker exec -e codex x bash",
+      "docker exec --env=codex x /bin/sh",
+      "docker exec --user codex x",
+      "docker exec --user -d x codex",
+      "docker exec x /bin/codex.sh",
+      "docker exec x --env=/bin/codex",
+      "docker-compose exec x codex",
+      "env docker exec x codex",
+      "sh -c codex",
+      "bash /opt/start.sh codex",
+      "/opt/start.sh codex",
+      "docker exec codex sh",
+      "docker compose -f codex exec x ./start.sh codex",
+      "docker compose exec --not-known x codex",
+      "docker exec -- -d x codex",
+      "docker exec x -- codex",
+      "docker compose run x node codex",
+      "docker run -d image codex",
+      "podman exec --detach x codex",
+      "nerdctl compose exec x codex",
+      "docker exec x claude",
+      "docker exec x",
+      "docker",
+    ],
+  }))
+    for (const line of commands) {
+      const argv = line.split(" ");
+      assert.equal(proofLevel("codex", argv[0]!, argv, "1"), level, line);
+    }
+  assert.equal(proofLevel("claude", "docker", ["docker", "exec", "x", "claude"], "1"), "direct");
+  assert.equal(
+    proofLevel("unknown", "docker", ["docker", "exec", "x", "unknown"], "1"),
+    "occupant",
+  );
+  assert.equal(proofLevel("codex", "docker", ["other", "exec", "x", "codex"], "1"), "occupant");
+  assert.equal(proofLevel("codex", "other", ["docker", "exec", "x", "codex"], "1"), "occupant");
+  assert.equal(proofLevel("codex", "docker", ["docker", "exec", "x", "codex"]), "occupant");
+  assert.equal(proofLevel("codex", "codex", ["codex"], "1"), "process");
+});
+
+function container(command: string, pid = 21, app = "codex", option = PLANTED) {
+  return {
+    ...agent("t1", "working", app, pid),
+    status_ms: 1000 + pid,
+    foreground: {
+      name: "docker",
+      pid,
+      argv: ["docker", "compose", "-f", option, "exec", "x", command, PLANTED],
+    },
+  };
+}
+test("a direct client survives connector restart, never client, boot, PID or app replacement", async (t) => {
+  const { load, file, approval, list, stage } = await setup(t);
+  const book = load();
+  const first = list(book, [container("codex")]);
+  stage(book, first);
+  book.resolve(approval, true);
+  assert.deepEqual(list(load(), [container("/opt/codex", 21, "codex", "different")]), first);
+  assert.ok(!readFileSync(file, "utf8").includes(PLANTED));
+  for (const [row, start, boot] of [
+    [container("codex", 22), "10", "boot"],
+    [{ ...container("codex"), status_ms: 2000 }, "11", "boot"],
+    [container("codex"), "10", "reboot"],
+    [container("claude", 21, "claude"), "10", "boot"],
+    [container("bash"), "10", "boot"],
+  ] as const) {
+    const next = load(boot);
+    assert.notEqual(list(next, [row], start)[0]!.agentSessionId, first[0]!.agentSessionId);
+    assert.deepEqual(next.plan().endedSessionIds, [first[0]!.agentSessionId]);
+  }
+});
+
+test("temporary runs last only through uninterrupted inventories with the same client and app", async (t) => {
+  const { load, file, approval, list, stage } = await setup(t);
+  const book = load();
+  const row = container("bash");
+  const first = list(book, [row]);
+  stage(book, first);
+  book.resolve(approval, true);
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).data.open[0].proof, null);
+  assert.ok(!readFileSync(file, "utf8").includes(PLANTED));
+  for (let n = 0; n < 200; n++) {
+    const r = { ...row, status: { state: n % 2 ? "blocked" : "working", app: "codex" } };
+    assert.equal(
+      list(book, n % 3 ? [r] : [r, agent("t2")]).find((a) => a.slotId === first[0]!.slotId)!
+        .agentSessionId,
+      first[0]!.agentSessionId,
+    );
+  }
+  book.startInventory();
+  book.retry(first[0]!.slotId);
+  assert.deepEqual(list(book, [row]), first);
+  assert.notDeepEqual(list(load(), [row]), first);
+  let id = first[0]!.agentSessionId;
+  function changed(r = row, start = "10") {
+    const next = list(book, [r], start)[0]!.agentSessionId;
+    assert.notEqual(next, id);
+    id = next;
+  }
+  book.interrupt();
+  changed();
+  list(book, []);
+  changed();
+  list(book, [{ address: "t1", state: "finished" }]);
+  changed();
+  changed(container("bash", 23));
+  changed(container("bash", 23), "11");
+  changed(container("bash", 23, "pi"), "11");
+  for (const unknown of [{ ...row, foreground: null }, container("codex", 21, "unknown-app")]) {
+    const a = list(book, [unknown]);
+    assert.deepEqual(list(book, [unknown]), a);
+    assert.notDeepEqual(list(load(), [unknown]), a);
+  }
 });

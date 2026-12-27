@@ -3,6 +3,7 @@ import timers from "node:timers/promises";
 import type { AgentProvider } from "./agent-provider.ts";
 import {
   CoreReadError,
+  coreSlot,
   readCoreId,
   readCoreTerminals,
   type CoreInventory,
@@ -123,6 +124,11 @@ export class HerdrCoreProvider implements AgentProvider {
     let wake = () => {};
     const open = () =>
       CoreConnection.open(this.#endpoint, signal, this.#limits, {
+        exited: (address) => {
+          const keys = this.#options.durable?.();
+          if (keys && eventCoreId && !signal.aborted)
+            keys.finished?.(coreSlot(keys.key, eventCoreId, address));
+        },
         notification: (notification) => {
           if (notification === "none") return;
           changed = true;
