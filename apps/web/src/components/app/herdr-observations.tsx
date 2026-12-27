@@ -223,9 +223,9 @@ export function HerdrObservations({
             <div className="mt-2 grid gap-2">
               <h4 className="font-semibold">Activity by agent type</h4>
               <p>
-                Last hour. Gaps and incomplete intervals can reduce coverage. The current connector
-                counts a run again when a new stream starts. This can happen when another agent
-                starts or stops.
+                Last hour. Gaps and incomplete intervals can reduce coverage.
+                {device.readings.some((reading) => !("firstStreamId" in reading)) &&
+                  " The current connector counts a run again when a new stream starts. This can happen when another agent starts or stops."}
               </p>
               {device.activity.limited && (
                 <p>

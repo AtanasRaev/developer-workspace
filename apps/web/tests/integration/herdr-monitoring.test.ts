@@ -1799,6 +1799,19 @@ it("bounds open and stored sessions without blocking a known session at capacity
   expect(await db.herdrAgentSession.count({ where: { workspaceId, deviceId } })).toBe(65536);
 });
 
+it("explains stream counts on a device without durable sessions", async () => {
+  const { credential } = await device();
+  const base = herdrBaseline();
+  await submit(credential, base);
+  await submit(credential, herdrSignal(base, 1));
+  const principal = { authMethod: "session", userId, sessionId: randomUUID() } as const;
+  const { data } = await getHerdrMonitoringPageData(principal, workspaceId, {});
+  const html = renderToStaticMarkup(
+    createElement(HerdrObservations, { data, names: new Map(), deviceFilter: {} }),
+  );
+  expect(html).toContain("The current connector counts a run again when a new stream starts.");
+});
+
 it("pages through 51 carried alerts in both directions and reports a lost boundary only on the page", async () => {
   const { id: deviceId, credential } = await device();
   const ids = Array.from({ length: 51 }, () => randomUUID());
@@ -1829,7 +1842,9 @@ it("pages through 51 carried alerts in both directions and reports a lost bounda
       }),
     );
     expect(html.includes("The alert list starts again at the newest alerts.")).toBe(restart);
-    expect(html).toContain("The current connector counts a run again when a new stream starts.");
+    expect(html).not.toContain(
+      "The current connector counts a run again when a new stream starts.",
+    );
     return result.data.devices[0]!;
   }
   const first = await page();

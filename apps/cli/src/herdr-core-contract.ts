@@ -158,6 +158,7 @@ export type CoreKeys = {
   coreId: string;
   key: Uint8Array;
   now?: () => number;
+  rolledBack?: boolean;
   owners: Map<string, { time: number; session: string; local?: string }>;
   processStart: (pid: number) => string | undefined;
 };
@@ -204,7 +205,7 @@ function interactiveShell({ name, argv }: Record<string, unknown>) {
 /** Keeps only the fields of CoreInventory. All other data ends here. */
 export function readCoreTerminals(
   { terminals, hidden_finished }: Record<string, unknown>,
-  { coreId, key, owners, processStart, finished, projects, now = Date.now }: CoreKeys,
+  { coreId, key, owners, processStart, finished, projects, now = Date.now, rolledBack }: CoreKeys,
 ): CoreInventory {
   if (!Array.isArray(terminals) || !isCount(hidden_finished)) unusable();
   if (terminals.length > MAX_TERMINALS) {
@@ -261,14 +262,27 @@ export function readCoreTerminals(
     const type = agentTypes.get(app) ?? "unknown";
     let client: string | undefined;
     const owner = owners.get(source);
+    const fresh =
+      !owner ||
+      status_ms > owner.time ||
+      (status_ms !== owner.time && (rolledBack || owner.time > now()));
     if (foreground !== undefined && foreground !== null) {
       if (!isObject(foreground) || !isCount(foreground.pid) || !foreground.pid) unusable();
       const shell = interactiveShell(foreground);
       const start = shell && !finished ? undefined : processStart(foreground.pid);
+      const { level, program, privateName } = finished
+        ? classify(type, foreground.name as string, foreground.argv as string[], start)
+        : { level: "process", program: "" };
+      // Reserve a first report for the visible program until its start time is available.
+      const waiting = () => hash("waiting", source, String(foreground.pid), program);
+      if (finished && !owner && !start) {
+        owners.set(source, {
+          time: status_ms,
+          session: waiting(),
+          ...(privateName !== undefined ? { local: privateName } : {}),
+        });
+      }
       if (start) {
-        const { level, program, privateName } = finished
-          ? classify(type, foreground.name as string, foreground.argv as string[], start)
-          : { level: "process", program: "" };
         const processKey = hash(
           "session",
           slot,
@@ -289,20 +303,24 @@ export function readCoreTerminals(
               : randomBytes(32).toString("base64url");
         // A foreground change alone cannot transfer the last report to another process.
         if (
-          !owner ||
+          fresh ||
           owner.session === proof ||
-          status_ms > owner.time ||
-          (owner.time > now() && status_ms !== owner.time)
+          (finished &&
+            status_ms === owner.time &&
+            owner.local === privateName &&
+            owner.session === waiting())
         ) {
           owners.set(source, { time: status_ms, session: proof, ...(local ? { local } : {}) });
           if (level === "occupant") client = proof;
           else session = proof;
         }
       }
+    } else if (finished && !owner) {
+      // No program was visible. None can claim this time later.
+      owners.set(source, { time: status_ms, session: randomBytes(32).toString("base64url") });
     }
     // A report first seen without process data predates any later foreground change.
-    if (finished && owner && !session && !client && (status_ms > owner.time || owner.time > now()))
-      owner.time = status_ms;
+    if (finished && owner && !session && !client && fresh) owner.time = status_ms;
     readings.push({
       slot,
       session,
