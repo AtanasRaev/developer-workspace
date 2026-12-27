@@ -190,11 +190,13 @@ export async function AppFrame({
               </span>
             )}
           </div>
-          {actions}
-          <a href="/beta" className="rounded-md hover:underline">
-            <Badge>Beta</Badge>
-          </a>
-          <SendFeedback icon={<Icon name="feedback" />} />
+          <div className="flex min-w-0 flex-wrap items-center gap-3">
+            {actions}
+            <a href="/beta" className="rounded-md hover:underline">
+              <Badge>Beta</Badge>
+            </a>
+            <SendFeedback icon={<Icon name="feedback" />} />
+          </div>
         </header>
         <div className="mx-auto w-full max-w-5xl px-gutter py-7 print:max-w-none print:p-0">
           {children}

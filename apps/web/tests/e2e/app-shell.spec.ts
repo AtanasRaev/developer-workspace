@@ -524,6 +524,9 @@ test("long names wrap and invoice figures stay intact in a scrolling table", asy
     const teamBox = (await name.boundingBox())!;
     expect(teamBox.width).toBeGreaterThanOrEqual(64);
     const titleBox = (await title.boundingBox())!;
+    const beta = (await header.getByRole("link", { name: "Beta" }).boundingBox())!;
+    const send = (await header.getByRole("button", { name: "Send feedback" }).boundingBox())!;
+    expect(Math.abs(beta.y + beta.height / 2 - send.y - send.height / 2)).toBeLessThan(1);
     for (const action of [
       header.getByRole("link", { name: "Beta" }),
       header.getByRole("button", { name: "Send feedback" }),
