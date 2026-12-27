@@ -1,4 +1,4 @@
-import { realpathSync, statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { ProjectId } from "@devws/contracts/project-values";
@@ -96,7 +96,8 @@ export async function runMapCommand(
     if (!(await confirmYes(io, message))) throw new CliError("Project rule cancelled.");
   }
   try {
-    const state = new HerdrLocalState(directory, Date.now, {}, "herdr-core");
+    if (!rule && !existsSync(directory)) throw new CliError("The state directory does not exist.");
+    const state = new HerdrLocalState(directory, Date.now, {}, "herdr-core", verb === "add");
     state.approval();
     if (verb === "list")
       return await list(readRules(state) ?? [], options.get("--endpoint"), output);

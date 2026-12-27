@@ -21,7 +21,7 @@ import {
 } from "./agent-observation.ts";
 import { CliError } from "./error.ts";
 import { isObject } from "./herdr-discovery-contract.ts";
-import { lockHerdrHandle } from "./herdr-endpoint-lock.ts";
+import { lockHerdrFile, lockHerdrHandle } from "./herdr-endpoint-lock.ts";
 import { checkPrivateDirectory, isHerdrEndpoint } from "./herdr-ipc.ts";
 
 export type HerdrSelection = Readonly<{
@@ -162,7 +162,7 @@ export class HerdrLocalState {
     }
   }
 
-  #read(name: string, maxBytes: number): unknown {
+  #read(name: string, maxBytes: number, retryUnlinked = false): unknown {
     const path = join(this.#directory, name);
     try {
       checkPrivateDirectory(this.#directory);
@@ -170,6 +170,8 @@ export class HerdrLocalState {
       const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       try {
         const stat = fstatSync(fd);
+        // An atomic replacement can unlink the previous file after open.
+        if (retryUnlinked && stat.nlink === 0) return this.#read(name, maxBytes);
         if (
           !stat.isFile() ||
           stat.nlink !== 1 ||
@@ -411,15 +413,17 @@ export class HerdrLocalState {
     return pin;
   }
   readProjectRules() {
-    return this.#read("project-map.json", 1024 * 1024);
+    return this.#read("project-map.json", 1024 * 1024, true);
   }
   updateProjectRules(update: () => readonly object[]) {
     // Writers serialize the read and rename. Readers never wait for the lock.
     checkPrivateDirectory(this.#directory);
-    this.#syncDirectory((directory) => {
-      lockHerdrHandle(directory, true);
+    const release = lockHerdrFile(join(this.#directory, "project-map.lock"), true);
+    try {
       this.#write("project-map.json", JSON.stringify(update()));
-    });
+    } finally {
+      release();
+    }
   }
   readSessions() {
     return this.#read("sessions.json", 512 * 1024);

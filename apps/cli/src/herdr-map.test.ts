@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -246,4 +248,74 @@ test("two processes that add rules keep both changes", { skip }, async (t) => {
       .sort(),
     [a, b].sort(),
   );
+});
+
+test(
+  "list and remove report a missing state directory without creating it",
+  { skip },
+  async (t) => {
+    const { state, run, list } = await setup(t);
+    await assert.rejects(list(), /state directory does not exist/);
+    assert.ok(!existsSync(state));
+    await assert.rejects(run(["remove", "1"]), /state directory does not exist/);
+    assert.ok(!existsSync(state));
+  },
+);
+
+test(
+  "a map writer leaves first approval and journal creation independent and checks the private lock",
+  { skip },
+  async (t) => {
+    const { state, core, run } = await setup(t);
+    const local = new HerdrLocalState(state, Date.now, {}, "herdr-core");
+    local.updateProjectRules(() => {
+      local.approve({ endpoint: core.endpoint, scope: "session" });
+      local.writeSessions({});
+      local.pinSessions(a);
+      return [];
+    });
+    const lock = join(state, "project-map.lock");
+    assert.equal(statSync(lock).mode & 0o777, 0o600);
+    assert.equal(statSync(lock).uid, process.geteuid!());
+    const add = ["add", "--tab", tab, "--project", a];
+    chmodSync(lock, 0o644);
+    await assert.rejects(run(add), /Cannot access/);
+    chmodSync(lock, 0o600);
+    const other = join(state, PLANTED);
+    linkSync(lock, other);
+    await assert.rejects(run(add), /Cannot access/);
+    unlinkSync(lock);
+    symlinkSync(other, lock);
+    await assert.rejects(run(add), /Cannot access/);
+  },
+);
+
+test("a concurrent rule replacement retries once and checks the new file", { skip }, async (t) => {
+  const { state, file } = await setup(t);
+  const local = new HerdrLocalState(state, Date.now, {}, "herdr-core");
+  writeFileSync(file, "[]", { mode: 0o600 });
+  const original = fs.fstatSync;
+  let changes = 0;
+  let limit = 1;
+  let mode = 0o600;
+  const mock = t.mock.method(fs, "fstatSync", (fd: number) => {
+    if (changes < limit) {
+      writeFileSync(file + ".new", JSON.stringify([++changes]), { mode });
+      fs.renameSync(file + ".new", file);
+    }
+    return original(fd);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.deepEqual(local.readProjectRules(), [1]);
+    limit = 4;
+    assert.throws(() => local.readProjectRules(), /HERDR_LOCAL_STATE_UNAVAILABLE/);
+    assert.equal(changes, 3);
+    mode = 0o644;
+    assert.throws(() => local.readProjectRules(), /HERDR_LOCAL_STATE_UNAVAILABLE/);
+    assert.equal(changes, 4);
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
 });
