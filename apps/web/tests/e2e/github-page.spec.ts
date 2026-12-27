@@ -220,6 +220,12 @@ async function capture(page: Page, name: string) {
     ) {
       for (const width of [1280, 390, 320]) {
         await page.setViewportSize({ width, height: 900 });
+        await page.evaluate(async () => {
+          const transitions = document
+            .getAnimations()
+            .filter((animation) => animation instanceof CSSTransition);
+          await Promise.allSettled(transitions.map((animation) => animation.finished));
+        });
         await expectNoHorizontalScroll(page);
         await axe(page);
       }
@@ -817,17 +823,18 @@ test("Team choice, consent, Member visibility, revoked assignment and ownership 
     await expect(add).toBeVisible();
     await assign(null);
     let saves = 0;
+    let refreshed = 0;
     member.on("request", (r) => {
       if (r.url().endsWith("/from-github")) saves++;
+      if (r.url().includes("/github-repository/pull-requests?")) refreshed++;
     });
-    const beforeRevocation = other.lists.length;
     await add.evaluate((button) => {
       (button as HTMLButtonElement).click();
       (button as HTMLButtonElement).click();
     });
     await expect(dialog.getByRole("alert")).toContainText("no longer allowed");
     expect(saves).toBe(1);
-    await expect.poll(() => other.lists.length).toBe(beforeRevocation + 1);
+    await expect.poll(() => refreshed).toBe(1);
     await member.keyboard.press("Escape");
     expect(
       (
@@ -1261,6 +1268,11 @@ test("Back restores the project summary after connect, choice and check in the s
     await expect(summary).toContainText(pilot.name);
     await expect(summary).toContainText("Connected");
     expect(await page.evaluate(() => performance.timeOrigin)).toBe(start);
+    const disconnect = await page.request.post(endpoint, {
+      headers,
+      data: { action: "disconnect", revision: 1 },
+    });
+    expect(disconnect.status()).toBe(200);
   }
   await deleteE2eUsers([E2E_USERS.githubPullRequests.email]);
 });
