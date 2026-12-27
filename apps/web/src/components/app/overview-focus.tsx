@@ -14,9 +14,9 @@ export function focusHeading(id: "get-started" | "team-workspaces", link?: HTMLA
     const heading = document.getElementById(id);
     if (!heading?.offsetHeight || getComputedStyle(heading).visibility !== "visible") return;
     cancel();
+    link?.closest<HTMLElement>("[popover]")?.hidePopover?.();
     heading.focus();
     if (document.activeElement !== heading) return;
-    link?.closest<HTMLElement>("[popover]")?.hidePopover?.();
     heading.scrollIntoView();
     if (link && id === "team-workspaces" && location.hash !== "#" + id)
       history.pushState(null, "", "#" + id);

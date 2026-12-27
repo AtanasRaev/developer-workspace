@@ -90,19 +90,29 @@ export function Sidebar({
       menu.hidePopover();
       menu.querySelector("details")?.removeAttribute("open");
     }
-    function sync(event?: Event) {
-      const shown = menu.matches(":popover-open");
-      menu.role = shown ? "dialog" : null;
-      menu.ariaLabel = shown ? "Navigation" : null;
-      menu.ariaModal = shown ? "true" : null;
-      // Only a new opening can move focus. Hydration keeps the native selection.
-      if (!event) return;
-      if (!shown) menu.querySelector("details")?.removeAttribute("open");
-      else if (!menu.contains(document.activeElement)) menu.querySelector("a")?.focus();
+    const trigger = document.getElementById("open-menu")!;
+    const first = menu.querySelector("a")!;
+    // Native popovers use autofocus as soon as the panel becomes visible.
+    first.autofocus = true;
+    function modal(open: boolean) {
+      for (const element of document.querySelectorAll<HTMLElement>(
+        "body > a, #open-menu, #server-menu + div",
+      ))
+        element.inert = open;
+      menu.role = open ? "dialog" : null;
+      menu.ariaLabel = open ? "Navigation" : null;
+      menu.ariaModal = open ? "true" : null;
+    }
+    function toggle(event: ToggleEvent) {
+      const open = event.newState === "open";
+      modal(open);
+      if (!open) {
+        menu.querySelector("details")?.removeAttribute("open");
+        trigger.focus({ preventScroll: true });
+      }
     }
     function containFocus(event: KeyboardEvent) {
       if (event.key !== "Tab" || !menu.matches(":popover-open")) return;
-      const first = menu.querySelector("a");
       const last =
         menu.querySelector<HTMLButtonElement>(".sidebar-profile button:enabled") ??
         menu.querySelector("#menu-get-started");
@@ -116,15 +126,22 @@ export function Sidebar({
     }
     // The viewport can change while the scripts load.
     if (!narrow.matches && menu.matches(":popover-open")) reset();
-    sync();
+    if (menu.matches(":popover-open")) {
+      modal(true);
+      if (!menu.contains(document.activeElement)) first.focus();
+    }
     const events = new AbortController();
     const options = { signal: events.signal };
     document.addEventListener("keydown", containFocus, options);
-    menu.addEventListener("toggle", sync, options);
+    menu.addEventListener("beforetoggle", toggle, options);
     narrow.addEventListener("change", reset, options);
     window.addEventListener("pagehide", reset, options);
     window.addEventListener("popstate", reset, options);
-    return () => events.abort();
+    return () => {
+      events.abort();
+      modal(false);
+      first.autofocus = false;
+    };
   }, []);
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const toggleLabel = collapsed ? "Expand sidebar" : "Collapse sidebar";

@@ -526,9 +526,28 @@ test.describe("narrow navigation", () => {
     const open = page.getByRole("button", { name: "Open menu" });
     const panel = page.getByRole("dialog", { name: "Navigation" });
     const feedback = page.getByRole("button", { name: "Send feedback" });
+    const session = await page.context().newCDPSession(page);
+    async function checkTree(modal: boolean) {
+      const { nodes } = await session.send("Accessibility.getFullAXTree");
+      const exposed = nodes.filter((node) => !node.ignored);
+      expect(
+        exposed.some(
+          (node) =>
+            node.role?.value === "dialog" &&
+            node.properties?.some((prop) => prop.name === "modal" && prop.value.value),
+        ),
+      ).toBe(modal);
+      expect(exposed.some((node) => node.role?.value === "main")).toBe(!modal);
+      for (const name of ["Open menu", "Beta", "Skip to main content"])
+        expect(
+          exposed.some((node) => node.name?.value === name),
+          name,
+        ).toBe(!modal);
+    }
     const position = await open.boundingBox();
     await open.tap();
     await expect(panel).toBeVisible();
+    await checkTree(true);
     await page.mouse.move(380, 200);
     await page.mouse.wheel(0, 500);
     await expect(page.locator("html")).toHaveCSS("overflow", "hidden");
@@ -551,16 +570,23 @@ test.describe("narrow navigation", () => {
       await expect(signOut).toBeVisible();
       await expect(signOut).toBeDisabled();
       await expect(signOut).toHaveJSProperty("form", null);
+      await expect(open).toBeFocused();
+      await checkTree(false);
     } finally {
       release();
     }
     await expect(panel).toBeVisible();
-    await expect(open).toBeFocused();
+    await expect(panel.getByRole("link", { name: "DevAxis" })).toBeFocused();
     await expect(panel.getByRole("button", { name: "Sign out" })).toBeEnabled();
+    await checkTree(true);
+    await page.locator('header a[href="/beta"]').focus();
+    await expect(panel.getByRole("link", { name: "DevAxis" })).toBeFocused();
     await page.keyboard.press("Shift+Tab");
     await expect(panel.getByRole("button", { name: "Sign out" })).toBeFocused();
     await panel.getByRole("button", { name: "Close menu" }).tap();
     await expect(feedback).toBeVisible();
+    await expect(open).toBeFocused();
+    await checkTree(false);
     expect(await open.boundingBox()).toEqual(position);
     const fallback = await browser.newPage({
       baseURL: BASE_URL,
@@ -792,6 +818,7 @@ test.describe("navigation during hydration", () => {
         await expect(page).toHaveURL(action === "back" ? "/app/settings" : "/app");
       }
       await expect(navigation(page)).toBeHidden();
+      await expect(page.locator("[inert], [aria-modal=true]")).toHaveCount(0);
       await expect(page.locator(":popover-open,details[open]")).toHaveCount(0);
       await expect(page.locator("html")).not.toHaveCSS("overflow", "hidden");
     }
