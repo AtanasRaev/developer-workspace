@@ -90,6 +90,7 @@ export async function connectorTrial(
     );
     expect(control.responses.length, "trial " + trial).toBeGreaterThan(0);
   } finally {
+    await control.close?.();
     post.mockRestore();
     schema.mockRestore();
     db.mockRestore();
@@ -127,11 +128,27 @@ async function openDriver(
         processNumber?: number,
         evidence?: "normal" | "missing" | "unchanged" | "old" | "exec",
       ) => Promise<string>;
+      socket: (legacy?: boolean) => Promise<{
+        close: () => Promise<void>;
+        restart: () => Promise<void>;
+        step: (
+          rows: [string, string | null, string?, number?][],
+          elapsed?: number,
+        ) => Promise<void>;
+      }>;
       delivery: { interrupt: (gap: boolean) => void; baselineRetryDelay?: number };
     }>;
   }>("../../../cli/src/fixtures/herdr-trial");
   const reopen = () => cli.openTrial(directory, deviceId, server, secret, clock, control, kind);
-  const { read, delivery } = await reopen();
+  const { read, delivery, socket: connect } = await reopen();
+  async function socket(legacy = false) {
+    const driver = await connect(legacy);
+    control.close = driver.close;
+    return driver;
+  }
+  const submissions = () =>
+    control.attempts.map((body) => HerdrSubmissionInput.parse(JSON.parse(body)));
+  const baselines = () => submissions().filter((r) => r.kind === "baseline");
   async function link(agentSessionId: string) {
     const { streamId } = await runtime.herdrDevice.findUniqueOrThrow({
       where: { id: deviceId },
@@ -170,11 +187,24 @@ async function openDriver(
     const rows = await runtime.herdrAgentSession.findMany({ where: { workspaceId, deviceId } });
     return { device: result.devices[0]!, link: result.associations[0]!.agent, rows };
   }
-  return { clock, control, read, link, snapshot, delivery, deviceId, reopen };
+  return {
+    socket,
+    submissions,
+    baselines,
+    clock,
+    control,
+    read,
+    link,
+    snapshot,
+    delivery,
+    deviceId,
+    reopen,
+  };
 }
 
 function controls() {
   return {
+    close: undefined as (() => Promise<void>) | undefined,
     stopAt: 0,
     offline: false,
     lose: false,

@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { readCoreTerminals } from "../herdr-core-contract.ts";
-import { occupantIdentity } from "../herdr-connector.ts";
+import { HerdrConnector, occupantIdentity } from "../herdr-connector.ts";
 import { parseAgentList, readHerdrResult } from "../herdr-discovery-contract.ts";
 import fixture from "./herdr-0.9.5.json" with { type: "json" };
-import { agent, CORE_ID, PLANTED } from "./herdr-core-server.ts";
-import { HerdrDelivery } from "../herdr-delivery.ts";
+import { agent, fakeHerdrCore, CORE_ID, PLANTED } from "./herdr-core-server.ts";
+import { HerdrDelivery, type HerdrDestination } from "../herdr-delivery.ts";
 import { HerdrLocalState } from "../herdr-local-state.ts";
 import { Sessions, bindingFor } from "../herdr-sessions.ts";
 import type { manualClock } from "./herdr-manual-clock.ts";
@@ -141,7 +141,11 @@ export async function openTrial(
     await delivery.deliver(approval, changes, inventory, signal, () => true);
     return target?.agentSessionId ?? "";
   }
-  return { read, delivery };
+  function socket(legacy = false) {
+    const credential = legacy ? "herdr1." + deviceId + "." + secret : "b2." + key + "." + secret;
+    return openSocket(directory, { server, deviceId, credential }, clock);
+  }
+  return { read, delivery, socket };
 }
 
 export function approveTrial(
@@ -157,4 +161,91 @@ export function approveTrial(
     "." +
     credential.split(".")[2]
   );
+}
+
+// Hold each list reply until the test supplies the next reading. The next
+// request confirms that delivery for the previous list finished.
+async function openSocket(
+  directory: string,
+  destination: HerdrDestination,
+  clock: ReturnType<typeof manualClock>,
+) {
+  const cleanups: (() => void | Promise<void>)[] = [];
+  const core = await fakeHerdrCore({ after: (fn) => cleanups.unshift(fn) });
+  type Reply = (rows: unknown[]) => void;
+  let receive: (reply: Reply) => void;
+  const waitForList = () =>
+    new Promise<Reply>((resolve) => {
+      receive = resolve;
+    });
+  let next = waitForList();
+  core.answer = (request, socket) => {
+    if (request.method !== "terminal.list") return false;
+    receive((rows) => {
+      core.event("status");
+      socket.write(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: { ...core.list, terminals: rows },
+        }) + "\n",
+      );
+    });
+    return true;
+  };
+  let connector: HerdrConnector;
+  async function start() {
+    connector = new HerdrConnector(directory, {
+      provider: "herdr-core",
+      destination,
+      coreLimits: { intervalMs: 1, processStart: () => "100" },
+      clock: { ...clock, wait: async () => {} },
+    });
+    connector.approve({ endpoint: core.endpoint, scope: "session" });
+    await connector.start();
+    await ready();
+  }
+  function ready() {
+    return Promise.race([
+      next,
+      connector.finished().then(() => {
+        throw new Error("Connector stopped before the next reading");
+      }),
+    ]);
+  }
+  async function close() {
+    await connector?.close();
+    for (const fn of cleanups) await fn();
+  }
+  try {
+    await start();
+  } catch (error) {
+    await close();
+    throw error;
+  }
+  return {
+    close,
+    async restart() {
+      await connector.close();
+      next = waitForList();
+      await start();
+    },
+    async step(rows: [string, string | null, string?, number?][], elapsed = 100) {
+      const respond = await ready();
+      next = waitForList();
+      clock.advance(elapsed);
+      respond(
+        rows.map(([address, command, status = "working", time = clock.now()]) => {
+          if (command === "finished") return { address, state: "finished" };
+          const argv = command?.split(" ");
+          return {
+            ...agent(address, status, "codex", 42),
+            status_ms: time,
+            foreground: argv ? { pid: 42, name: argv[0], argv: [...argv, PLANTED] } : null,
+          };
+        }),
+      );
+      await ready();
+    },
+  };
 }
