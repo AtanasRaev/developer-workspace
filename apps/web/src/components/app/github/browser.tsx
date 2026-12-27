@@ -34,7 +34,13 @@ function go(to: Parameters<typeof query>[0]) {
   if (query({ ...current, ...to }) !== query(current)) history.pushState(null, "", "?" + query(to));
 }
 
+function checkStatus(row: Row, ci: GitHubCiStatus) {
+  const id = sha(row);
+  return ci.status === "available" ? (ci.items.find((item) => item.sha === id)?.ci ?? null) : null;
+}
+
 type Recovery = {
+  updateDialog: (update: (current?: Selection) => Selection | undefined) => void;
   restrict: (error: unknown) => boolean;
   failedList?: { path: string; error: string };
   recheck: (failure?: Recovery["failedList"]) => void;
@@ -43,9 +49,10 @@ function useList(
   path: string,
   view: View,
   state: GitHubRepositoryState,
-  { failedList, recheck, restrict }: Recovery,
+  { failedList, recheck, restrict, updateDialog }: Recovery,
 ) {
   const { revision, canVerify: pilot } = state;
+  const update = useEffectEvent(updateDialog);
   const restricted = useEffectEvent(restrict);
   const invalidate = useEffectEvent(recheck);
   const [attempt, retry] = useState(0);
@@ -78,7 +85,14 @@ function useList(
             if (!signal.aborted) restricted(error);
             return { status: "unavailable" as const, items: [] };
           });
-        if (!signal.aborted) set({ key, list, ci });
+        if (signal.aborted) return;
+        set({ key, list, ci });
+        // Row identity ties the open panel to this list, even after a reload of the same URL.
+        update((current) =>
+          current && list.items.includes(current.row)
+            ? { ...current, ci: checkStatus(current.row, ci) }
+            : current,
+        );
       } catch (e) {
         if (signal.aborted || restricted(e)) return;
         const error = message(e, views[view] + " are temporarily unavailable. Try again later.");
@@ -100,22 +114,22 @@ export default function Browser({
   recheck,
   restrict,
   open,
+  updateDialog,
   ...props
 }: Props & Recovery & { open: (selection?: Selection) => void }) {
   const loadButton = useRef<HTMLButtonElement>(null);
   const current = readView(new URLSearchParams(useSearchParams()));
   const { view, page, branch, state: filter } = current;
   const path = props.api + "/github-repository/" + view + "?" + query(current, state.revision);
-  const { list, error, ci, reload } = useList(path, view, state, { failedList, recheck, restrict });
+  const { list, error, ci, reload } = useList(path, view, state, {
+    failedList,
+    recheck,
+    restrict,
+    updateDialog,
+  });
   function status(row: Row) {
-    const id = sha(row);
-    return !id || state.canVerify
-      ? null
-      : !ci
-        ? undefined
-        : ci.status === "available"
-          ? (ci.items.find((i) => i.sha === id)?.ci ?? null)
-          : null;
+    if (!sha(row) || state.canVerify) return null;
+    return ci ? checkStatus(row, ci) : undefined;
   }
   const pending = !list && !error;
   const name = views[view];

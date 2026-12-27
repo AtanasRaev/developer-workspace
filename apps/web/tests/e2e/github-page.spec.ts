@@ -1803,6 +1803,99 @@ test("Handles a changed connection and archive on dismissal and sign-out immedia
   await expect(main.getByText("Not connected", { exact: true })).toBeVisible();
 });
 
+test("Presence and feedback clear a loaded Team list on sign-out or workspace loss", async ({
+  page,
+}) => {
+  await deleteE2eUsers([E2E_USERS.githubOwner.email]);
+  await signUp(page, E2E_USERS.githubOwner);
+  const workspace = await create(page, "/api/v1/workspaces", { name: "Private workspace" });
+  const base = "/api/v1/workspaces/" + workspace;
+  const project = await create(page, base + "/projects", { name: "Private project" });
+  const path = "/app/workspaces/" + workspace;
+  await page.goto(path + "/presence");
+  await page.getByRole("button", { name: "Turn on sharing" }).click();
+  await expect(page.getByText("Sharing is on.")).toBeVisible();
+  await fake(page);
+
+  for (const source of ["presence", "feedback"]) {
+    for (const status of [401, 404]) {
+      await page.goto("about:blank");
+      const release = hold();
+      await page.route(
+        source === "presence" ? "**/workspaces/*/presence" : "**/api/v1/feedback",
+        async (route) => {
+          await release.wait;
+          await keepDeniedDocument(page);
+          if (status === 401) await route.fulfill({ status });
+          else await route.fulfill({ status, json: { error: { code: "WORKSPACE_NOT_FOUND" } } });
+        },
+        { times: 1 },
+      );
+      await page.goto(path + "/projects/" + project + "/github");
+      const row = page.getByRole("button", { name: /#84/ });
+      await expect(row).toBeVisible();
+      if (source === "feedback") {
+        await page.getByRole("button", { name: "Send feedback" }).click();
+        const dialog = page.getByRole("dialog");
+        await dialog.getByLabel("Message").fill("Test feedback");
+        await dialog.getByRole("button", { name: "Send", exact: true }).click();
+      }
+      const reload = page.waitForResponse(
+        (response) => response.request().isNavigationRequest() && response.status() === 204,
+      );
+      release.release();
+      await reload;
+      const alert = page.getByRole("main").getByRole("alert");
+      await expect(alert).toHaveText(
+        status === 401 ? "You are signed out. Sign in again." : "Checking access…",
+      );
+      await expect(alert).toBeFocused();
+      await expect(row).toHaveCount(0);
+      await expect(page.locator("dialog, aside")).toHaveCount(0);
+      await expect(page.locator("body")).not.toContainText(pr.title);
+    }
+  }
+});
+
+test("A repeated connection denial stops after one reload and permits manual retry", async ({
+  page,
+}) => {
+  const { path } = await personalPage(page);
+  await fake(page);
+  let reads = 0;
+  await page.route("**/github-repository", (route) => {
+    reads++;
+    return reads <= 2 ? route.fulfill({ status: 401 }) : route.fallback();
+  });
+  await page.goto(path);
+  const retry = page.getByRole("button", { name: "Retry" });
+  await expect(retry).toBeVisible();
+  await expect(page.getByRole("main").getByRole("alert")).toBeFocused();
+  await expect(page.locator("aside, dialog, main li")).toHaveCount(0);
+  expect(reads).toBe(2);
+  await retry.click();
+  await expect(page.getByRole("button", { name: /#84/ })).toBeVisible();
+  expect(reads).toBe(3);
+});
+
+test("Open pull request details receive the CI result with the row", async ({ page }) => {
+  const { path } = await personalPage(page);
+  await fake(page);
+  const release = hold();
+  await page.route("**/github-repository/ci-status?*", async (route) => {
+    await release.wait;
+    await route.fallback();
+  });
+  await page.goto(path);
+  await page.getByRole("button", { name: /#84/ }).click();
+  const panel = page.getByRole("dialog");
+  await expect(panel).toContainText("Loading…");
+  release.release();
+  await expect(panel).toContainText("Passed");
+  await expect(panel).not.toContainText("Loading…");
+  await expect(page.locator("main li").getByText("Passed").first()).toBeVisible();
+});
+
 test("A list or connection response can end access before a write", async ({ page }) => {
   const { path } = await personalPage(page);
   await fake(page);
@@ -1816,6 +1909,8 @@ test("A list or connection response can end access before a write", async ({ pag
       },
       { times: 1 },
     );
+    // Each synthetic denial must start with a new history entry.
+    await page.goto("about:blank");
     await page.goto(path + "?view=issues");
     await expect(main.getByRole("alert")).toHaveText("You are signed out. Sign in again.");
     await expect(main.getByRole("button")).toHaveCount(0);
@@ -2244,6 +2339,7 @@ test("Picker and CI sign-out remove the dialog and all GitHub controls", async (
       },
       { times: 1 },
     );
+    await page.goto("about:blank");
     await page.goto(ci ? path : path + "?view=issues");
     await main
       .getByRole("button", { name: ci ? /Manage links/ : "Link work", exact: true })

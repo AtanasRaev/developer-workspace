@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Select } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
+import { useWorkspaceDenial } from "./workspace-access";
 
 const categories = { BUG: "Bug", IDEA: "Idea", OTHER: "Other" };
 
@@ -43,6 +44,7 @@ const subscribeToHydration = () => () => {};
 
 export function SendFeedback({ icon }: { icon: React.ReactNode }) {
   const router = useRouter();
+  const denied = useWorkspaceDenial();
   const ready = useSyncExternalStore(
     subscribeToHydration,
     () => true,
@@ -134,9 +136,10 @@ export function SendFeedback({ icon }: { icon: React.ReactNode }) {
           submissionId: submissionId.current,
         }),
       });
+      if (await denied(response, controller.signal)) return;
       const replay: { data: { message: string; category: string } } | undefined =
         response.status === 200 ? await response.json() : undefined;
-      if (!replay) await response.text();
+      if (!replay && !response.bodyUsed) await response.text();
       if (activeRequest.current !== controller) return;
       if (response.ok) {
         if (

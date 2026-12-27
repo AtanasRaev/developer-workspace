@@ -1,21 +1,45 @@
 "use client";
 
-import { createContext, useCallback, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 
-export const AccessDenied = createContext<(notice: string) => void>(() => {
-  throw new Error("Missing workspace frame");
-});
+export const AccessDenied = createContext<((notice: string) => void) | null>(null);
+
+export function useWorkspaceDenial() {
+  const deny = useContext(AccessDenied);
+  return useCallback(
+    async (response: Response, signal: AbortSignal) => {
+      if (!deny || signal.aborted) return false;
+      if (response.status === 401) {
+        deny("You are signed out. Sign in again.");
+        return true;
+      }
+      if (response.status !== 404) return false;
+      const body = await response.json().catch(() => null);
+      if (signal.aborted || body?.error?.code !== "WORKSPACE_NOT_FOUND") return false;
+      deny("Checking access…");
+      return true;
+    },
+    [deny],
+  );
+}
 
 // The frame also holds private data, including the workspace and account names.
 export function WorkspaceAccess({ children }: { children: ReactNode }) {
   const [notice, setNotice] = useState("");
+  const [retry, setRetry] = useState(false);
   const deny = useCallback((text: string) => {
     // Unmount the frame and cancel its requests before navigation. A document
     // reload also discards the router's saved responses for Back and Forward.
     flushSync(() => setNotice(text));
     // Inline scripts from the initial server render can still contain private labels.
     for (const script of document.querySelectorAll("body script:not([src])")) script.remove();
+    // Keep the reload limit on this history entry, even if the API still denies access.
+    if (history.state?.workspaceAccessReloaded) {
+      setRetry(true);
+      return;
+    }
+    history.replaceState({ ...history.state, workspaceAccessReloaded: true }, "");
     location.reload();
   }, []);
   if (notice)
@@ -24,6 +48,11 @@ export function WorkspaceAccess({ children }: { children: ReactNode }) {
         <p role="alert" tabIndex={-1} ref={(node) => node?.focus()}>
           {notice}
         </p>
+        {retry && (
+          <button type="button" onClick={() => location.reload()}>
+            Retry
+          </button>
+        )}
       </main>
     );
   return <AccessDenied value={deny}>{children}</AccessDenied>;

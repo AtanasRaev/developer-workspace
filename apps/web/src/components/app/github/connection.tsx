@@ -191,6 +191,7 @@ export function Connection({
         action.current?.abort();
         action.current = null;
         refreshNeeded.current = undefined;
+        if (!deny) throw new Error("Missing workspace frame");
         deny(error.denial);
         return true;
       }
@@ -574,6 +575,7 @@ export function Connection({
       {state && url && !archived && !pending && !error && (
         <Suspense fallback={<p role="status">Loading GitHub items…</p>}>
           <Browser
+            updateDialog={open}
             open={(selection) => {
               if (refreshNeeded.current) refreshNeeded.current = "page";
               open(selection);
