@@ -283,8 +283,6 @@ Refer to [GitHub repository pilot](github-repository-pilot.md) for configuration
 
 ### GitHub list items and linked work (Implemented, G7)
 
-The GitHub project access check returns `404 WORKSPACE_NOT_FOUND` for a missing membership. If the project is outside that workspace, the check returns `404 NOT_FOUND` with the detail code `project_not_found`. A missing task, session or link can also give `404 NOT_FOUND`. It does not have this detail code.
-
 For pilot and saved App connections, pull requests and issues include `createdAt` and `updatedAt`. Times use UTC. Issues also include `author` with the GitHub `login` and `type` (`user` or `bot`). For issues and pull requests, GitHub type `Bot` gives `bot`. All other account types give `user`. A missing author or an invalid login gives null.
 
 Pull requests include `headBranch`, `baseBranch` and `isFork`. The branch names use the [attachment branch rules](github-attachments.md#slice-1--storage-and-export-implemented-in-the-repository). Different head and base repository IDs give `isFork: true`. Equal IDs give false. A missing or invalid value gives null for that field only. For example, a deleted head repository can leave a valid branch name. These fields use the existing GitHub REST responses.

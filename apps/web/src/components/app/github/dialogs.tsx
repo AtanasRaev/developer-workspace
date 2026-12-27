@@ -73,7 +73,7 @@ function Picker({
       try {
         const result = await request<Choice[]>(path, {
           signal,
-          scope: !tasks && cursor ? "item" : "project",
+          itemProject: !tasks && cursor ? api : undefined,
         });
         if (signal.aborted) return;
         const items =
@@ -90,7 +90,7 @@ function Picker({
     }
     void load();
     return () => controller.abort();
-  }, [path, owner, userId, restrict, tasks, cursor]);
+  }, [path, owner, userId, restrict, tasks, cursor, api]);
   function save(item: Choice) {
     const task = "title" in item;
     const path =
@@ -236,6 +236,7 @@ export default function Dialogs({
     return (
       <ChangeDialog
         archived={archived}
+        itemProject={api}
         restrict={props.restrict}
         change={change}
         close={(failure) => close(true, failure)}

@@ -5,18 +5,33 @@ export class Failure {
     readonly denial?: string,
   ) {}
 }
-export async function readFailure(res: Response, scope: "project" | "item") {
+export async function readFailure(
+  res: Response,
+  project?: string,
+  signal?: AbortSignal,
+): Promise<Failure> {
   const { status } = res;
   const body = await res.json().catch(() => null);
   const code = body?.error?.code;
   const detail = body?.error?.details?.[0]?.code;
   // A 401 also ends access when the response body could not be decoded.
   if (status === 401) return new Failure(status, code, "You are signed out. Sign in again.");
-  if (
-    code === "WORKSPACE_NOT_FOUND" ||
-    (code === "NOT_FOUND" && (scope === "project" || detail === "project_not_found"))
-  )
+  if (code === "WORKSPACE_NOT_FOUND" || (code === "NOT_FOUND" && !project))
     return new Failure(status, code, "Checking access…");
+  if (code === "NOT_FOUND" && project) {
+    // The API deliberately gives the same answer for a missing record and a
+    // missing project. Check the project once without repeating the write.
+    const check = await fetch(project, {
+      signal,
+      redirect: "error",
+      cache: "no-store",
+      credentials: "same-origin",
+    }).catch(() => null);
+    if (check && !check.ok) {
+      const failure = await readFailure(check);
+      if (failure.denial) return failure;
+    }
+  }
   return new Failure(status, typeof detail === "string" ? detail : undefined);
 }
 
@@ -26,7 +41,7 @@ export async function request<T>(
     method?: "DELETE" | "POST";
     body?: object;
     signal?: AbortSignal;
-    scope?: "project" | "item";
+    itemProject?: string;
   } = {},
 ) {
   const { method, body, signal } = options;
@@ -39,7 +54,7 @@ export async function request<T>(
     headers: body ? { "Content-Type": "application/json" } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (!res.ok) throw await readFailure(res, options.scope ?? "project");
+  if (!res.ok) throw await readFailure(res, options.itemProject, signal);
   const result = await res.json();
   if (result?.data == null) throw new Error();
   return result as {

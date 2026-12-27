@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   GitHubCommitQuery,
   GitHubPullRequestQuery,
@@ -234,7 +234,7 @@ describe("GitHub page access", () => {
         },
         { status },
       ),
-      scope,
+      scope === "item" ? "/project" : undefined,
     );
   }
 
@@ -247,9 +247,14 @@ describe("GitHub page access", () => {
       expect((await failure(401, "UNAUTHENTICATED", scope)).denial).toBe(
         "You are signed out. Sign in again.",
       );
-      expect((await readFailure(new Response(null, { status: 401 }), scope)).denial).toBe(
-        "You are signed out. Sign in again.",
-      );
+      expect(
+        (
+          await readFailure(
+            new Response(null, { status: 401 }),
+            scope === "item" ? "/project" : undefined,
+          )
+        ).denial,
+      ).toBe("You are signed out. Sign in again.");
       for (const [status, code, detail] of [
         [403, "FORBIDDEN", undefined],
         [409, "CONFLICT", "github_archived"],
@@ -268,11 +273,28 @@ describe("GitHub page access", () => {
 
   it("distinguishes a missing project from a missing task, session, cursor or link", async () => {
     expect((await failure(404, "NOT_FOUND", "project")).denial).toBe("Checking access…");
-    expect((await failure(404, "NOT_FOUND", "item", "project_not_found")).denial).toBe(
-      "Checking access…",
-    );
-    expect((await failure(404, "NOT_FOUND", "item")).denial).toBeUndefined();
-    expect((await failure(404, "NOT_FOUND", "item", "WORKSPACE_NOT_FOUND")).denial).toBeUndefined();
-    expect((await failure(404, "OTHER", "project", "project_not_found")).denial).toBeUndefined();
+    const check = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ error: { code: "NOT_FOUND" } }, { status: 404 }))
+      .mockResolvedValueOnce(Response.json({ data: {} }))
+      .mockResolvedValueOnce(Response.json({ error: { code: "RATE_LIMITED" } }, { status: 429 }))
+      .mockRejectedValueOnce(new Error());
+    vi.stubGlobal("fetch", check);
+    try {
+      expect((await failure(404, "NOT_FOUND", "item")).denial).toBe("Checking access…");
+      expect((await failure(404, "NOT_FOUND", "item")).denial).toBeUndefined();
+      expect(
+        (await failure(404, "NOT_FOUND", "item", "WORKSPACE_NOT_FOUND")).denial,
+      ).toBeUndefined();
+      expect((await failure(404, "NOT_FOUND", "item")).denial).toBeUndefined();
+      expect((await failure(404, "OTHER", "project", "project_not_found")).denial).toBeUndefined();
+      expect(check).toHaveBeenCalledTimes(4);
+      expect(check).toHaveBeenCalledWith(
+        "/project",
+        expect.objectContaining({ cache: "no-store" }),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

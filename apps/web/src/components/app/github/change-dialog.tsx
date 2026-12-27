@@ -16,11 +16,13 @@ type Result = { text: string; failure?: Failure; retry?: boolean };
 
 export default function ChangeDialog({
   change,
+  itemProject,
   restrict,
   archived,
   close,
 }: {
   change: Change;
+  itemProject?: string;
   restrict?: (error: unknown) => boolean;
   archived?: boolean;
   close: (failure?: Failure) => void;
@@ -62,7 +64,7 @@ export default function ChangeDialog({
           method,
           body,
           signal,
-          scope: "item",
+          itemProject,
         });
         if (!data.id) throw new Error();
         validate?.(data);
@@ -83,7 +85,7 @@ export default function ChangeDialog({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [saving, method, path, body, validate, restrict]);
+  }, [saving, method, path, body, validate, restrict, itemProject]);
   function dismiss() {
     if (!result) return;
     outstanding.current = false;
