@@ -62,10 +62,11 @@ export function requestLocalMonitoring(url: URL, cookie: string) {
 
 function requestBoundedJson(
   url: URL,
-  auth: { Authorization: string } | { Cookie: string },
-  service: "timer" | "task" | "monitoring",
+  auth: { Authorization: string } | { Cookie: string } | undefined,
+  service: "timer" | "task" | "monitoring" | "schema",
   maxResponse: number,
   body?: string,
+  signal?: AbortSignal,
 ) {
   const secure = url.protocol === "https:";
   const send = secure ? httpsRequest : httpRequest;
@@ -75,7 +76,9 @@ function requestBoundedJson(
       url,
       {
         agent: secure ? httpsAgent : httpAgent,
-        signal: AbortSignal.timeout(10_000),
+        signal: signal
+          ? AbortSignal.any([signal, AbortSignal.timeout(5000)])
+          : AbortSignal.timeout(10_000),
         ...(service === "monitoring" ? { maxHeaderSize: 8192 } : {}),
         method: body === undefined ? "GET" : "PATCH",
         headers: {
@@ -113,6 +116,34 @@ function requestBoundedJson(
     );
     outgoing.end(body);
   });
+}
+
+// Check the public schema without the device credential or any provider data.
+export async function supportsSessions(origin: URL, signal: AbortSignal) {
+  const result = await requestBoundedJson(
+    new URL("/api/v1/openapi.json", origin),
+    undefined,
+    "schema",
+    2 * 1024 * 1024,
+    undefined,
+    signal,
+  ).catch(() => undefined);
+  if (result?.status !== 200) return false;
+  const schema = field(field(field(result.body, "components"), "schemas"), "HerdrSubmissionInput");
+  const variants = field(schema, "oneOf");
+  return (
+    Array.isArray(variants) &&
+    variants.some((variant: unknown) => {
+      const props = field(variant, "properties");
+      const reading = field(field(field(props, "observations"), "items"), "properties");
+      return (
+        field(field(props, "kind"), "const") === "baseline" &&
+        field(field(props, "durableSessions"), "const") === true &&
+        field(field(reading, "slotId"), "type") === "string" &&
+        field(field(props, "endedSessionIds"), "type") === "array"
+      );
+    })
+  );
 }
 
 export function field(value: unknown, key: string): unknown {

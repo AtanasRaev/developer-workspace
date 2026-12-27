@@ -17,6 +17,7 @@ import { lockHerdrEndpoint } from "./herdr-endpoint-lock.ts";
 import type { HerdrEvent } from "./herdr-event-contract.ts";
 import { parseLocalObservation, type HookResult, type LocalObservation } from "./herdr-hooks.ts";
 import { endpointIdentity, exchangeHerdr } from "./herdr-ipc.ts";
+import { SessionError, SessionWriteError } from "./herdr-sessions.ts";
 import { HerdrLocalState, type HerdrSelection } from "./herdr-local-state.ts";
 
 type Sample = Omit<AgentObservation, "order" | "observedAt" | "observationId">;
@@ -30,11 +31,17 @@ type Health = "off" | "stale" | "current" | "confirmation-required" | "error";
 type Occupant = {
   status: AgentObservation["status"];
   sessionId: string;
+  slot?: string;
   identity: string;
   hints: Set<AgentObservation["status"]>;
 };
 
-function occupantIdentity({ workspace_id, terminal_id, agent, agent_session }: InventoryAgent) {
+export function occupantIdentity({
+  workspace_id,
+  terminal_id,
+  agent,
+  agent_session,
+}: InventoryAgent) {
   const reference = agent_session
     ? [agent_session.source, agent_session.agent, agent_session.kind, agent_session.value]
     : null;
@@ -194,6 +201,14 @@ export class HerdrConnector implements AgentProvider {
           if (!controller.signal.aborted) {
             this.#health = "error";
             if (error instanceof CliError) this.#failure = error;
+            if (error instanceof SessionWriteError) {
+              try {
+                if (!this.#state.permits(approval))
+                  this.#failure = new LostApprovalError(lostApproval, { cause: error });
+              } catch {
+                // An unreadable approval does not prove withdrawal. Keep the write error.
+              }
+            }
           }
         })
         .finally(() => {
@@ -285,6 +300,8 @@ export class HerdrConnector implements AgentProvider {
       clockGap = false;
     };
     this.#state.begin(approval, true);
+    await this.#delivery?.prepare(approval, this.#provider, signal);
+    if (!permitted()) return;
     if (this.#provider === "herdr-core") {
       return this.#observeCore(approval, signal, permitted, clockChanged, reconcileClockChange);
     }
@@ -317,6 +334,7 @@ export class HerdrConnector implements AgentProvider {
         );
       } catch (error) {
         if (!permitted()) break;
+        if (error instanceof SessionError) throw error;
         providerRejected = error instanceof Error && error.message === "HERDR_PROVIDER_ERROR";
         if (
           error instanceof Error &&
@@ -331,6 +349,8 @@ export class HerdrConnector implements AgentProvider {
         this.#offerHook = undefined;
         this.#delivery?.interrupt();
       }
+      // An acknowledged subscription can fail after exchangeHerdr has resolved.
+      if (segment.signal.reason instanceof SessionError) throw segment.signal.reason;
       if (!permitted()) break;
       if (clockChanged()) reconcileClockChange();
       this.#health = "stale";
@@ -354,7 +374,8 @@ export class HerdrConnector implements AgentProvider {
     clockChanged: () => boolean,
     reconcileClockChange: () => void,
   ) {
-    // Proof survives source gaps, but never a new connector run.
+    // Legacy IDs last only for this run.
+    let signature = "";
     const sessions = new Map<string, string>();
     let previous = new Map<string, AgentObservation["status"]>();
     let retries = new Map<string, number>();
@@ -362,6 +383,18 @@ export class HerdrConnector implements AgentProvider {
     let first = true;
     const reader = new HerdrCoreProvider(approval.endpoint, {
       limits: this.#coreLimits,
+      durable: () => {
+        const book = this.#delivery?.sessions;
+        if (book)
+          return {
+            key: book.key,
+            owners: book.owners,
+            finished: (slot) => {
+              signature = "";
+              book.finish(slot, approval);
+            },
+          };
+      },
       now: () => this.#clock.now(),
       refreshIn: () => refresh,
       beforeConnect: permitted,
@@ -381,25 +414,57 @@ export class HerdrConnector implements AgentProvider {
       onReading: async ({ readings }, segment): Promise<void> => {
         permitted();
         first = false;
+        const book = this.#delivery?.sessions;
+        book?.rememberReports(approval, readings);
         if (clockChanged()) {
           // A reading across a clock change has no reliable observation time.
           reconcileClockChange();
           refresh = 0;
           return;
         }
-        const current = new Map<string, AgentObservation["status"]>();
+        this.#delivery?.beforeInventory();
         const pending = new Map<string, number>();
+        for (const reading of readings)
+          if (book ? book.uncertain(reading) : !reading.session)
+            pending.set(reading.slot, (retries.get(reading.slot) ?? 0) + 1);
+        retries = pending;
+        const retry = [...pending.values()].some((count) => count <= 2);
+        // A retry can change the inventory even when the provider repeats the same list.
+        const next = book ? JSON.stringify([readings, [...pending].filter(([, n]) => n <= 2)]) : "";
+        if (
+          book &&
+          this.#delivery?.reconciled(next === signature && !book.plan().endedSessionIds.length)
+        ) {
+          refresh = retry ? 0 : refreshMs;
+          return;
+        }
+        signature = next;
+        book?.startInventory();
+        const current = new Map<string, AgentObservation["status"]>();
         const inventory: Sample[] = [];
-        for (const { slot, session, agentType, status } of readings) {
-          if (session === null) {
-            // Retry twice without an event. Never use a slot as a session.
-            pending.set(slot, (retries.get(slot) ?? 0) + 1);
+        for (const reading of readings) {
+          const { slot, session, agentType, status } = reading;
+          if (pending.has(slot)) {
+            // Carry only an acknowledged state. Other places still advance on this list.
+            const held = book?.retry(slot, pending.get(slot)! <= 2);
+            if (held) {
+              current.set(held.agentSessionId, held.status);
+              inventory.push({ provider: "herdr-core", ...held });
+            }
             continue;
           }
-          const agentSessionId = sessions.get(session) ?? crypto.randomUUID();
-          sessions.set(session, agentSessionId);
+          const durable = book?.identify(reading);
+          const agentSessionId =
+            durable?.agentSessionId ?? (session && sessions.get(session)) ?? crypto.randomUUID();
+          if (!book && session) sessions.set(session, agentSessionId);
           current.set(agentSessionId, status);
-          const sample = { provider: "herdr-core", agentSessionId, agentType, status } as const;
+          const sample = {
+            provider: "herdr-core",
+            agentSessionId,
+            agentType,
+            status,
+            ...durable,
+          } as const;
           inventory.push(sample);
         }
         if (inventory.length > HERDR_MAX_BATCH) {
@@ -412,7 +477,7 @@ export class HerdrConnector implements AgentProvider {
           current.size !== previous.size ||
           inventory.some(({ agentSessionId }) => !previous.has(agentSessionId))
         ) {
-          this.#delivery?.interrupt();
+          this.#delivery?.inventoryChanged();
         }
         // A slot must not determine a replacement session's position in a submission.
         inventory.sort((a, b) => a.agentSessionId.localeCompare(b.agentSessionId));
@@ -420,7 +485,6 @@ export class HerdrConnector implements AgentProvider {
           ({ agentSessionId, status }) => previous.get(agentSessionId) !== status,
         );
         previous = current;
-        retries = pending;
         const records = this.#state.queue(approval, changes);
         if (this.#health !== "current") this.#notice?.("Reading herdr-core on this machine.");
         this.#health = "current";
@@ -432,7 +496,7 @@ export class HerdrConnector implements AgentProvider {
           () => permitted() && !clockChanged(),
         );
         refresh = Math.min(refreshMs, this.#delivery?.baselineRetryDelay ?? refreshMs);
-        if (clockChanged() || [...pending.values()].some((count) => count <= 2)) refresh = 0;
+        if (clockChanged() || retry) refresh = 0;
       },
     });
     const stop = () => reader.stop();
@@ -459,11 +523,13 @@ export class HerdrConnector implements AgentProvider {
     const workspaces = new Set(sessionScope ? [] : approval.scope);
     const inScope = (id: string) => sessionScope || workspaces.has(id);
     const occupants = new Map<string, Occupant>();
+    let signature = "";
     let lifecycleRevision = 0;
     let dirty = false;
     let wake: AbortController | undefined;
     let paneStream: AbortController | undefined;
     let statusPanes: string[] = [];
+    let resubscribeRequired = false;
     let statusGap = false;
     let retryMs = 250;
     let upload: AbortController | undefined;
@@ -528,6 +594,7 @@ export class HerdrConnector implements AgentProvider {
                 return true;
               }
             } catch (error) {
+              if (error instanceof SessionError) throw error;
               if (error instanceof Error && error.message === "HERDR_LOCAL_STATE_UNAVAILABLE")
                 throw error;
               // Endpoint checks can fail if the local endpoint is replaced.
@@ -545,27 +612,44 @@ export class HerdrConnector implements AgentProvider {
     const stopStatus = () => {
       paneStream?.abort();
       statusPanes = [];
+      resubscribeRequired = false;
     };
 
-    const event = ({ panes, identityBoundary }: HerdrEvent) => {
+    const event = ({ panes, identityBoundary, exited }: HerdrEvent) => {
       checkContinuity();
       const accepted = panes.filter(({ workspaceId }) => inScope(workspaceId));
       if (!accepted.length) return;
       if (identityBoundary) {
         pendingHook?.cancel();
-        upload?.abort();
+        const book = this.#delivery?.sessions;
+        if (!book) upload?.abort();
+        if (book)
+          for (const { paneId } of accepted) {
+            const slot = occupants.get(paneId)?.slot;
+            if (!slot) continue;
+            if (exited) book.finish(slot, approval);
+            else book.forget(slot);
+          }
         deliveryBoundary = true;
         this.#health = "stale";
         lifecycleRevision++;
-        if (accepted.some(({ paneId }) => statusPanes.includes(paneId))) stopStatus();
+        if (accepted.some(({ paneId }) => statusPanes.includes(paneId))) {
+          if (!book) stopStatus();
+          else {
+            // Keep the live subscription for other panes until the next list.
+            // A move invalidates both the old and new addresses.
+            statusPanes = statusPanes.filter((id) => !accepted.some(({ paneId }) => paneId === id));
+            resubscribeRequired = true;
+          }
+        }
         for (const { paneId } of accepted) occupants.delete(paneId);
       }
       dirty = true;
       wake?.abort();
     };
-    const failed = () => {
+    const failed = (error?: unknown) => {
       this.#health = "stale";
-      segment.abort();
+      segment.abort(error);
     };
     const markStatusGap = () => {
       this.#health = "stale";
@@ -589,6 +673,7 @@ export class HerdrConnector implements AgentProvider {
         stopStatus();
         deliveryBoundary = true;
         occupants.clear();
+        this.#delivery?.interrupt(true);
         if (clockChanged()) {
           reconcileClockChange();
         } else {
@@ -615,7 +700,13 @@ export class HerdrConnector implements AgentProvider {
         continue;
       }
       if (signal.aborted || !permitted()) return;
-      if (!checkContinuity() || revision !== lifecycleRevision) continue;
+      if (!checkContinuity()) continue;
+      if (revision !== lifecycleRevision) {
+        // An event during agent.list invalidates only the affected addresses.
+        // Never subscribe to a new address from a possibly outdated list.
+        if (!this.#delivery?.sessions || !statusPanes.length) continue;
+        agents = agents.filter((agent) => statusPanes.includes(agent.pane_id));
+      }
 
       // Even an inventory used only to set up subscriptions can end occupant continuity.
       const current = new Map(agents.map((agent) => [agent.pane_id, agent]));
@@ -623,6 +714,7 @@ export class HerdrConnector implements AgentProvider {
         const agent = current.get(pane);
         if (!agent || occupant.identity !== occupantIdentity(agent)) {
           pendingHook?.cancel();
+          if (occupant.slot) this.#delivery?.sessions?.forget(occupant.slot);
           occupants.delete(pane);
           deliveryBoundary = true;
         }
@@ -631,9 +723,13 @@ export class HerdrConnector implements AgentProvider {
       if (new Set(panes).size !== panes.length || panes.some((pane) => !pane)) {
         throw new Error("HERDR_MALFORMED_REPLY");
       }
-      if (panes.length !== statusPanes.length || panes.some((pane, i) => pane !== statusPanes[i])) {
+      const resubscribe =
+        resubscribeRequired ||
+        panes.length !== statusPanes.length ||
+        panes.some((pane, i) => pane !== statusPanes[i]);
+      if (resubscribe) {
+        const subscribed = statusPanes;
         this.#health = "stale";
-        deliveryBoundary = true;
         pendingHook?.cancel();
         stopStatus();
         // Install the new set, then read a fresh baseline with both subscriptions running.
@@ -650,22 +746,42 @@ export class HerdrConnector implements AgentProvider {
             markStatusGap();
           }
         }
-        continue;
+        // Preserve changes on panes covered by both subscriptions. Only the
+        // next list can supply a first reading for a newly subscribed pane.
+        if (!this.#delivery?.sessions || !subscribed.length) {
+          deliveryBoundary = true;
+          continue;
+        }
+        if (signal.aborted || !permitted()) continue;
+        // A second event can arrive while the subscription starts.
+        agents = agents.filter(
+          ({ pane_id }) => subscribed.includes(pane_id) && statusPanes.includes(pane_id),
+        );
       }
       if (endpointIdentity(endpoint) !== identity) throw new Error("HERDR_ENDPOINT_CHANGED");
       if (!checkContinuity()) continue;
+      const book = this.#delivery?.sessions;
+      this.#delivery?.beforeInventory();
+      const next = book
+        ? JSON.stringify(agents.map((a) => [occupantIdentity(a), a.agent_status]))
+        : "";
+      const reconciled =
+        book && this.#delivery?.reconciled(!deliveryBoundary && next === signature);
+      signature = next;
       if (deliveryBoundary) {
-        this.#delivery?.interrupt();
+        this.#delivery?.inventoryChanged();
         deliveryBoundary = false;
       }
-      const accepted = this.#commitInventory(agents, occupants, approval, permitted);
+      const accepted = reconciled
+        ? { inventory: [], records: [] }
+        : this.#commitInventory(agents, occupants, approval, permitted);
       if (!accepted) return;
       if (!checkContinuity()) continue;
-      this.#health = "current";
+      if (!resubscribe) this.#health = "current";
       baseline();
       retryMs = 250;
 
-      if (this.#delivery) {
+      if (this.#delivery && !reconciled) {
         upload = new AbortController();
         const uploadSignal = AbortSignal.any([signal, upload.signal]);
         const uploadPermitted = () =>
@@ -684,6 +800,7 @@ export class HerdrConnector implements AgentProvider {
         if (!this.#delivery.canAuthorizeHint) pendingHook?.cancel();
       }
 
+      if (resubscribe) continue;
       const nextInventoryAt =
         this.#clock.monotonicNow() +
         Math.min(refreshMs, this.#delivery?.baselineRetryDelay ?? refreshMs);
@@ -721,17 +838,37 @@ export class HerdrConnector implements AgentProvider {
     normalized.sort(
       (a, b) => compareAgents(a, b) || a.agent.pane_id.localeCompare(b.agent.pane_id),
     );
+    const book = this.#delivery?.sessions;
+    book?.startInventory();
     const additions: Sample[] = [];
     const inventory: Sample[] = [];
     for (const { agent, agentType, status } of normalized) {
       const identity = occupantIdentity(agent);
       const previous = occupants.get(agent.pane_id);
-      const same = previous?.identity === identity;
-      const sessionId = same ? previous.sessionId : crypto.randomUUID();
+      // agent.list in protocol 22 has a terminal ID, but no process start or PID.
+      const durable = book?.identify({
+        slot: book.terminal(agent.terminal_id),
+        client: identity,
+        session: null,
+        agentType,
+        since: new Date(this.#clock.now()).toISOString(),
+      });
+      const same =
+        previous?.identity === identity &&
+        (!durable || previous.sessionId === durable.agentSessionId);
+      if (durable && !same) this.#delivery?.inventoryChanged();
+      const sessionId =
+        durable?.agentSessionId ?? (same ? previous.sessionId : crypto.randomUUID());
       const changed = !same || previous.status !== status;
       const hints = changed ? new Set<AgentObservation["status"]>() : previous.hints;
-      occupants.set(agent.pane_id, { sessionId, identity, status, hints });
-      const sample: Sample = { provider: "herdr", agentSessionId: sessionId, agentType, status };
+      occupants.set(agent.pane_id, { sessionId, identity, status, hints, slot: durable?.slotId });
+      const sample = {
+        provider: "herdr" as const,
+        agentSessionId: sessionId,
+        agentType,
+        status,
+        ...durable,
+      };
       inventory.push(sample);
       if (changed) additions.push(sample);
     }

@@ -99,6 +99,7 @@ export class CoreLines {
 }
 
 type Handlers = {
+  exited?: (address: string) => void;
   notification: (notification: CoreNotification) => void;
   failed: (error: unknown) => void;
 };
@@ -203,7 +204,7 @@ export class CoreConnection {
   #message(line: Buffer) {
     const pending = this.#pending;
     if (!pending) {
-      this.#handlers.notification(readCoreNotification(line));
+      this.#handlers.notification(readCoreNotification(line, this.#handlers.exited));
       return;
     }
     const result = readCoreReply(line, pending.id);

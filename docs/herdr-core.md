@@ -19,7 +19,7 @@ Use Linux with Node 24, pnpm, Linux Secret Service, `secret-tool`, `flock` and a
    ```
 
 3. Open **Herdr devices** in your Personal workspace. Read the consent statement. Select **Enroll device**. Copy the device ID and the credential.
-4. Replace `<https-origin>` and `<id>` with your server origin and device ID. Check both values in the login prompt. Enter the credential at the hidden prompt to agree.
+4. Replace `<https-origin>` and `<id>` with your server origin and device ID. Check both values in the login prompt. For the first login, enter the credential at the hidden prompt. For a saved login, type `AGREE` to confirm legacy mode. See [durable mode](#durable-sessions-implemented-b2-part-2) to keep links across streams.
 
    ```sh
    node apps/cli/src/workspace.ts herdr login --provider herdr-core --server <https-origin> --device <id>
@@ -87,22 +87,25 @@ journalctl --user -u devws-herdr-core -n 30
 
 The [systemd restart rule](https://man7.org/linux/man-pages/man5/systemd.service.5.html) sets a one-minute wait after failures. The unit disables the [start limit](https://man7.org/linux/man-pages/man5/systemd.unit.5.html). A stop command or exit code 0 ends collection without a restart. Correct a permanent problem before you use `start` or install again.
 
-| Service exit                 | Automatic retry | Reason and action                                                                                                |
-| ---------------------------- | --------------- | ---------------------------------------------------------------------------------------------------------------- |
-| 75                           | Yes             | Check the session bus, `busctl`, keyring and saved login. Unlock the keyring or use `herdr login` if necessary.  |
-| 76                           | Yes             | The socket is missing. Start herdr-core.                                                                         |
-| 77                           | Yes             | Another connector has the endpoint lock. A terminal run reports the conflict and exits with 1.                   |
-| 78                           | Yes             | Check free space, local files, permissions, locks and the journal connection. An unexpected error also gives 78. |
-| 79                           | Yes             | The server or a protection before it refused the request (HTTP 403). Check server access if this continues.      |
-| Crash, kill or other failure | Yes             | Check the journal if the problem continues.                                                                      |
-| 64                           | No              | Check the service settings.                                                                                      |
-| 65                           | No              | Check the protocol generation, data and limit of 256 proven agents.                                              |
-| 66                           | No              | The server refused the credential (HTTP 401). Check enrollment and login.                                        |
-| 67                           | No              | The run lost its approval. Check for another run in the same state directory.                                    |
-| 68                           | No              | The saved credential is invalid. Log in again.                                                                   |
-| 1 or 203                     | No              | Node or the CLI could not start correctly. Check the files. Install again from the new location.                 |
+| Service exit                 | Automatic retry | Reason and action                                                                                                                 |
+| ---------------------------- | --------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| 75                           | Yes             | Check the session bus, `busctl`, keyring and saved login. Unlock the keyring or use `herdr login` if necessary.                   |
+| 76                           | Yes             | The socket is missing. Start herdr-core.                                                                                          |
+| 77                           | Yes             | Another connector has the endpoint lock. A terminal run reports the conflict and exits with 1.                                    |
+| 78                           | Yes             | Check free space, local files, permissions, locks and the journal connection. An unexpected error also gives 78.                  |
+| 79                           | Yes             | The server or a protection before it refused the request (HTTP 403). Check server access if this continues.                       |
+| Crash, kill or other failure | Yes             | Check the journal if the problem continues.                                                                                       |
+| 64                           | No              | Check the service settings.                                                                                                       |
+| 65                           | No              | Check the protocol generation, data and limit of 256 proven agents.                                                               |
+| 66                           | No              | The server refused the credential (HTTP 401). Check enrollment and login.                                                         |
+| 67                           | No              | The run lost its approval. Check for another run in the same state directory.                                                     |
+| 68                           | No              | The saved credential is invalid. Log in again.                                                                                    |
+| 69                           | No              | Session fault. Check the journal and `herdr status`. Check the limits. For a lost key or map, revoke the device and enroll again. |
+| 1 or 203                     | No              | Node or the CLI could not start correctly. Check the files. Install again from the new location.                                  |
 
 Before each unattended lookup, [`busctl`](https://man7.org/linux/man-pages/man1/busctl.1.html) checks the saved login with [`SearchItems`](https://specifications.freedesktop.org/secret-service/latest/org.freedesktop.Secret.Service.html). The bus can start Secret Service. If one or more matches are unlocked, the service uses `secret-tool lookup`. Other matches can stay locked. If all matches are locked, the service sends their object paths to `Unlock`. A keyring without a password can unlock at once. The service reads the login only if the reply confirms an unlocked match without a prompt. It never calls `Prompt`.
+
+With KeePassXC, open the database first or turn off `UnlockBeforeSearch` to prevent a prompt at each search.
 
 The search, unlock and lookup share one ten-second limit. Each list can contain up to eight paths. If a prompt is necessary, the login is missing or the reply is invalid, the service ends with code 75. At boot, the user manager can start before the graphical session. The service retries until the bus, keyring and login are available. A lock between the check and the lookup can still cause a prompt. The manager can record each restart in the journal.
 
@@ -113,6 +116,8 @@ A new process starts with a fresh baseline after login or a computer restart. Af
 The CLI writes and synchronizes a temporary file before it stops the previous service. If installation fails, check `status`. A write failure leaves the previous service unchanged. A later failure can leave a complete file with collection stopped. Repeat `install` or use `remove`. If the last reload fails after removal, run `systemctl --user daemon-reload`. Check the status again. If the CLI refuses deletion, inspect the file and its directory before you delete the file yourself.
 
 ### Update (Implemented)
+
+To change the mode, follow the [update and rollback procedure](v0.7-herdr.md#update-the-connector-implemented). It includes the full Node path and the keyring confirmation. To keep the current mode, use these steps.
 
 1. Stop the service.
 2. Run `git fetch` in the service checkout.
@@ -134,15 +139,15 @@ Logout removes only the keyring entry for this provider, origin and device. It d
 
 ## Server intake (Implemented, A2 part 1)
 
-The server accepts version 1 readings from `herdr` and `herdr-core` for enrolled Personal devices. The [intake contract](v0.7-herdr.md#outbound-fields-implemented-part-v07) uses a random agent session ID. The installed connector excludes the local slot, terminal address, core ID, process ID and state change time. The observation time is the time of the reading.
+The server accepts version 1 readings from `herdr` and `herdr-core` for enrolled Personal devices. The [intake contract](v0.7-herdr.md#outbound-fields-implemented-part-v07) uses a random agent session ID. The connector excludes the raw slot, terminal address, core ID, process ID and state change time. The observation time is the time of the reading.
 
 The monitor returns the provider with each current reading and each observation in recent history. Both providers use the same coverage, attention, activity and link rules. The Personal export includes device records. The workspace export includes links. Neither export includes the readings.
 
 ## Connector uploads (Implemented, A2 part 2)
 
-Each reading contains only `herdr-core`, a random session ID, a random observation ID, the agent type, the state, the observation time and the order. The submission adds the version, random submission and stream IDs, send time, sequence, kind and a gap flag for a baseline. The device credential goes in the authorization header. The connector drops titles, folders and names in memory. The socket path stays in the local approval.
+In legacy mode each reading contains `herdr-core`, a random session ID, a random observation ID, the agent type, the state, the observation time and the order. The submission adds the version, random submission and stream IDs, send time, sequence, kind and a gap flag for a baseline. The device credential goes in the authorization header. The connector drops titles, folders and names in memory. The socket path stays in the local approval.
 
-The slot, session label, keyed hashes, time of the last state change and counts of omitted terminals stay local. The connector sorts each set of readings by random session ID before it assigns the order. The connector assigns the observation time when it records a reading. The same [clock and ordering rules](v0.7-herdr.md#device-clock-discontinuities-during-continuous-coverage-implemented) apply to both providers.
+The raw slot, session label, process proof, time of the last state change and counts of omitted terminals stay local. The connector sorts each set of readings by random session ID before it assigns the order. The connector assigns the observation time when it records a reading. The same [clock and ordering rules](v0.7-herdr.md#device-clock-discontinuities-during-continuous-coverage-implemented) apply to both providers.
 
 ## Check command (Implemented)
 
@@ -175,21 +180,21 @@ herdr-core has no read-only access. Each program that can use its socket can als
 | `terminal.list`    | Read the list. herdr-core also asks connected machines and can remove finished terminals after their retention time. |
 | `events.subscribe` | Learn that something changed (on its own connection, watch or run)                                                   |
 
-The CLI itself changes no terminal. An event never supplies a state. It only starts a new reading of the list.
+The CLI itself changes no terminal. An event never supplies a state. A local exit ends continuity for that terminal. The connector reads the list for current states.
 
 ## Agents, fields and states (Implemented)
 
-The check shows each live terminal on this machine with a root status. The run also requires process proof. The CLI counts the other terminals. The address of a terminal on another machine contains `/`. The number of finished terminals comes from herdr-core and can include other machines.
+The check shows each live terminal on this machine with a root status. A legacy run also requires process proof. The CLI counts the other terminals. The address of a terminal on another machine contains `/`. The number of finished terminals comes from herdr-core and can include other machines.
 
-| Data                                                                                                                                                      | Treatment                                                                      |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `status.app`                                                                                                                                              | Shown as a type from a fixed list                                              |
-| `status.state`                                                                                                                                            | Shown as a state from a fixed list                                             |
-| `status_ms`                                                                                                                                               | Shown as a UTC time                                                            |
-| Core ID, address, process ID                                                                                                                              | Read for the local slot and session keys. Not shown                            |
-| `generation`, terminal `state`, `reported`, `hidden_finished`, event type                                                                                 | Checked or counted                                                             |
-| Foreground process name and arguments                                                                                                                     | Used only to identify an interactive shell. Discarded in memory before hashing |
-| Titles, messages, other arguments, folders, names, labels, identity, records, `status.kind`, progress, turn, host name, core name, machines, all new data | Dropped directly after parsing. Not in the output, errors, logs or files       |
+| Data                                                                                                                                                      | Treatment                                                                                                                    |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `status.app`                                                                                                                                              | Shown as a type from a fixed list                                                                                            |
+| `status.state`                                                                                                                                            | Shown as a state from a fixed list                                                                                           |
+| `status_ms`                                                                                                                                               | Shown as a UTC time                                                                                                          |
+| Core ID, address, process ID                                                                                                                              | Read for the local slot and session keys. Not shown                                                                          |
+| `generation`, terminal `state`, `reported`, `hidden_finished`, event type                                                                                 | Checked or counted                                                                                                           |
+| Foreground process name and arguments                                                                                                                     | Checked in memory. Only the proof level and an allowed program or client name enter the process hash with the other evidence |
+| Titles, messages, other arguments, folders, names, labels, identity, records, `status.kind`, progress, turn, host name, core name, machines, all new data | Dropped directly after parsing. Not in the output, errors, logs or files                                                     |
 
 A [local address](https://github.com/herdrdev/herdr-core/blob/v0.1.23/crates/herdr-core/src/terminals.rs#L170-L209) starts with `t` and a digit from 1 to 9. Each subsequent symbol is a digit or a lowercase consonant other than `l`. For example, `t1b` follows `t19`, and `t20` follows `t1z`. The maximum value of the 32-bit counter gives `t6kf3jk5`.
 
@@ -212,38 +217,40 @@ The CLI checks the type of each field that it uses. Another protocol generation,
 ## Slots and sessions (Implemented)
 
 - **Slot**: the place. It is an HMAC of the core ID and the terminal address, for example `t7` or `t1b`.
-- **Session**: one run of one agent program. It is an HMAC of the slot, the reported app, the foreground process ID and the start time of this process from `/proc`. A different proof gives a new session only when the process can use the report.
+- **Session**: one run of one agent program. Its local process proof is an HMAC of the slot, the reported app, the foreground process ID and the start time of this process from `/proc`. A different proof gives a new session only when the process can use the report.
 - If there is no foreground process or no start time, the session is "not proven". There is no start time on a system without `/proc`.
-- The random key and the table that maps each proof to a random session ID stay in memory. A gap or a herdr-core restart keeps the ID if the proof stays the same. A new connector run assigns new IDs.
+- In legacy mode the random key and the table that maps each proof to a random session ID stay in memory. A gap or a herdr-core restart keeps the ID if the proof stays the same. A new connector run assigns new IDs.
 
 Both commands exclude interactive shells from process proof, including a second shell. The rule covers the startup options below. A separate value for another option can look like a script.
 
-The CLI excludes more interactive shells than [herdr-core 0.1.23](https://github.com/herdrdev/herdr-core/blob/v0.1.23/crates/herdr-core/src/foreground.rs#L147-L195). It skips the values of [Bash](https://man7.org/linux/man-pages/man1/bash.1.html) `--rcfile` and `--init-file` and [fish](https://fishshell.com/docs/current/cmds/fish.html) `-C` and `--init-command`, including `--init-command=value`. For fish, only `h`, `P`, `i`, `l`, `N`, `n` and `v` can precede `C` in the same group of flags. The option search ends at `--`. In Bash and [Zsh](https://zsh.sourceforge.io/Doc/Release/Options.html), `-C` takes no value. A script or a `-c` command still supplies proof.
+The CLI excludes more interactive shells than [herdr-core 0.1.23](https://github.com/herdrdev/herdr-core/blob/v0.1.23/crates/herdr-core/src/foreground.rs#L147-L195). It skips the values of [Bash](https://man7.org/linux/man-pages/man1/bash.1.html) `--rcfile` and `--init-file` and [fish](https://fishshell.com/docs/current/cmds/fish.html) `-C` and `--init-command`, including `--init-command=value`. For fish, only `h`, `P`, `i`, `l`, `N`, `n` and `v` can precede `C` in the same group of flags. The option search ends at `--`. In Bash and [Zsh](https://zsh.sourceforge.io/Doc/Release/Options.html), `-C` takes no value. For the check and legacy mode, a script or a `-c` command still supplies process proof. In durable mode a shell has level c.
 
-The first proven process owns the report for that slot and app. The owner always updates the saved `status_ms`. Another process needs a later time. If the clock moves back before the saved time, any different time is sufficient for another process. [herdr-core sets this time when the root state changes](https://github.com/herdrdev/herdr-core/blob/v0.1.23/crates/herdr-core/src/status.rs#L82-L127). A repeated state, a change to the message or app alone, or a child report does not advance it. If the old status remains, a new agent with the same app and state can stay absent until the state changes or the program clears the status and reports again.
+The first identified process owns the report for that slot and app. The owner always updates the saved `status_ms`. Another process needs a later time. If the clock moves back before the saved time, any different time is sufficient for another process. [herdr-core sets this time when the root state changes](https://github.com/herdrdev/herdr-core/blob/v0.1.23/crates/herdr-core/src/status.rs#L82-L127). A repeated state, a change to the message or app alone, or a child report does not advance it. If the old status remains, a new agent with the same app and state can stay absent until the state changes or the program clears the status and reports again.
 
-The check shows `session not proven` without proof. The connector omits an agent without proof. It tries two more lists at the normal one-second interval, even without events. If proof is still absent, it waits for an event or the regular refresh. It sends only a current reading with proof. It never gives a temporary ID to a slot. A short run can end before proof arrives.
+The check shows `session not proven` without proof. In legacy mode the connector omits an agent without proof. It tries two more lists at the normal one-second interval, even without events. If proof is still absent, it waits for an event or the regular refresh. It sends only a current reading with proof. It never gives a temporary ID to a slot. A short run can end before proof arrives.
 
-A change to the set of proven agents starts a new stream with a complete baseline. The next baseline removes an agent when the terminal ends, the status clears or the process loses proof. The connector does not wait for proof retries before it sends the smaller set. After Ctrl+Z and a return to the foreground, the agent can stay absent until it reports again. With this connector, links belong to the previous stream.
+A change to the set of agents starts a new stream with a complete baseline. The next baseline removes an agent when the terminal ends, the status clears or a legacy run loses process proof. The connector does not wait for proof retries before it sends the smaller set. After Ctrl+Z and a return to the foreground, the agent can stay absent until it reports again. In legacy mode, links belong to the previous stream.
 
 ### Session limits (Implemented)
 
 - `/new` in the same process stays the same session.
-- If an editor takes the foreground without a new report, the connector omits the agent. The original process keeps its ID when it returns.
+- In legacy mode, the connector omits the agent if an editor takes the foreground without a new report. The original process keeps its ID when it returns.
 - If another process group is in the foreground when the agent reports, that group can get the report. The agent can stay absent until its next state change.
 - If the CLI first reads the last report after the agent ends, the next editor or server can get that report. This can occur during a run.
-- The process ID identifies the leader of the foreground process group. A script, `docker exec`, `ssh` or a terminal multiplexer can keep this role after an agent ends or restarts. A killed agent can remain `working` while the leader and status stay the same. A replacement can keep the old ID.
-- A new run has no record of previous processes. If an agent ended before the first proof, an editor or server can already be in the foreground with the old status. The CLI cannot detect that exit. This limit also applies to a new check.
+- The process ID identifies the leader of the foreground process group. A script, `docker exec`, `ssh` or a terminal multiplexer can keep this role after an agent ends or restarts. A killed agent can remain `working` while the leader and status stay the same. In legacy mode a replacement can keep the old ID.
+- A new check or legacy run has no record of previous processes. If an agent ended before the first proof, an editor or server can already be in the foreground with the old status. The CLI cannot detect that exit. This limit also applies to a new check.
 
-### Durable sessions (Implemented, B2 server)
+### Durable sessions (Implemented, B2 part 2)
 
-The [server contract](api.md#durable-agent-sessions-implemented-b2-part-1) accepts a slot hash and the same random session ID across baselines. This release does not change connector uploads. Install the server first. An earlier server rejects the extra fields.
+With [local approval and server support](v0.7-herdr.md#durable-connector-mode-implemented-b2-part-2), each reading also contains the keyed slot hash. A baseline can report confirmed ends. The connector keeps its key and accepted session map in the private state directory. A matching boot identity and complete process proof can preserve the run and its links across restarts. A reboot requires a new run ID.
 
-### Saved sessions (Planned for B2 part 2)
+The connector can use an agent process or an attached container client as proof. The program name must match the reported agent. For Node.js and Bun the script name must match. Only attached `exec` commands that start the agent directly qualify for Docker, Docker Compose, Podman and nerdctl. Every container `run` has level c. A replacement inside the same command can go undetected.
 
-The connector will need local consent and a private key for the slot hash. It must keep the proof and UUID together across connector restarts. A computer restart ends the run. The same terminal can keep its slot. Codex in Docker can have a foreground process named docker. Use the reported app. A wrapper alone cannot prove that the agent still runs. Keep process details and the boot identity on the device.
+For a shell, a detached command or unknown options, only continuous observation can keep a run ID. A change of the visible program requires a fresh report. The connector compares unknown program names only in memory. After a restart, an unknown program needs a new report. A changing foreground title can look like repeated program replacements even when the arguments stay the same.
 
-Before the CLI saves sessions, it must detect a new agent when the group leader and app stay the same. This problem is open.
+At all three levels, each place has two retries for missing evidence or an old report. During continuous coverage, the connector keeps the last acknowledged status for these retries. A gap clears that status. The latest report owner and time stay separate from the pending request. A confirmed exit takes priority over a missing foreground. It processes all other places on each list. After two unsuccessful retries it omits the place and keeps the accepted run open. See [the results for each reading](v0.7-herdr.md#reading-one-terminal-place-implemented).
+
+At level c, a replacement inside the same shell can go undetected. A gap or a connector restart starts a new session. See the [three levels of proof](v0.7-herdr.md#durable-connector-mode-implemented-b2-part-2).
 
 ## Socket rule (Implemented)
 
@@ -271,7 +278,7 @@ The CLI collects the parts of each line in one buffer. The buffer grows to a max
 
 If events are missed, a connection ends or an answer is late during a watch, the command prints a gap. Then it prints a new snapshot. After a lost connection, the CLI waits 1 second before it tries again. The wait doubles after each failure to a maximum of 8 seconds. A successful reading resets the wait to 1 second. herdr-core can also report missed events when another machine connects again. The check ends with an error if its first connection fails.
 
-The run refreshes the list after 30 seconds without an event. It also reads the list for a baseline retry. All list requests use the same rate limit. A slow reply, missed events or a lost connection interrupt delivery. The next baseline has a gap flag. An unusable answer or more than 256 proven agents stops the run with an error.
+The run refreshes the list after 30 seconds without an event. It also reads the list for a baseline retry. All list requests use the same rate limit. A slow reply, missed events or a lost connection interrupt delivery. The next baseline has a gap flag. An unusable answer or more than 256 agents in a submission stops the run with an error.
 
 Both providers use the [same queue and delivery rules](v0.7-herdr.md#personal-device-enrollment-and-outbound-intake-implemented-v07-slice-3). The queue holds at most 1,024 records and 256 KiB. The connector discards readings aged 24 hours or more at the next queue check. A restart with a saved queue sends a fresh baseline with a gap. It does not replay old readings as current states.
 
