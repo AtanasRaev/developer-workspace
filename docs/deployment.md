@@ -62,15 +62,15 @@ CI does not test the PR head combined with later changes to `main`. A PR that is
 | `Classify changes`                     | Read the full PR diff from the merge base to the head. Select the full run for every push to `main`.                                                                                                                                                                                         |
 | `Fast checks`                          | Check the scanner checksums and scan for secrets. Install dependencies with `pnpm install --frozen-lockfile`. Run the audit, lint, type check, format check, migration check and OpenAPI check. Install age. Run `pnpm test`. Build without secrets. Check the first-load JavaScript budget. |
 | `Integration 1/4` to `Integration 4/4` | Each runner applies the migrations with `pnpm --filter @devws/web db:test:deploy`. It runs its share of the integration files in sequence. The suite includes the fresh-migration tests.                                                                                                     |
-| `E2E`                                  | Apply the migrations to a separate database. Install the Chromium headless shell and its dependencies. Run the default suite with billing off. Then run `billing.spec.ts` with synthetic billing on.                                                                                         |
+| `E2E 1/3` to `E2E 3/3`                 | Each runner applies the migrations to a separate database. It installs the Chromium headless shell and its dependencies. It runs its share of the E2E files with one worker and billing off. Then `E2E 1/3` runs `billing.spec.ts` with synthetic billing on.                                |
 | `Compose smoke`                        | Build and test a separate Compose project.                                                                                                                                                                                                                                                   |
-| `Verify`                               | Wait for all jobs. Check each result, including the result of the integration matrix.                                                                                                                                                                                                        |
+| `Verify`                               | Wait for all jobs. Check each result, including the results of both test matrices and the seven shard outputs.                                                                                                                                                                               |
 
 Only a PR with a nonempty diff can use the shorter run. Each change must affect only regular files in `docs/` or root files that end in `.md`. The app serves `docs/getting-started.md`, so this file always requires the full run. The classifier reads NUL-separated Git records. It checks both file modes and both paths of a rename. A symbolic link, a submodule, any other path or a diff error requires the full run.
 
-`Fast checks` runs in parallel with classification. The integration jobs, E2E and Compose start together after classification unless the classifier selects the shorter run. Each integration job and E2E run `.github/scripts/ci-images.sh postgres` on separate runners. The script starts a fresh PostgreSQL container on loopback port 5432. CI sends TERM to `docker run` after 30 seconds. If the command continues for 5 more seconds, CI sends KILL. The health check uses `pg_isready` over TCP. Migrations can start only if the container becomes healthy within 120 seconds. If startup fails, the script shows the exit code and the last 20 log lines from the test container, if available. See [Tests in CI](testing.md#tests-in-ci-implemented-v007).
+`Fast checks` runs in parallel with classification. The integration jobs, E2E and Compose start together after classification unless the classifier selects the shorter run. Each integration and E2E job runs `.github/scripts/ci-images.sh postgres` on separate runners. The script starts a fresh PostgreSQL container on loopback port 5432. CI sends TERM to `docker run` after 30 seconds. If the command continues for 5 more seconds, CI sends KILL. The health check uses `pg_isready` over TCP. Migrations can start only if the container becomes healthy within 120 seconds. If startup fails, the script shows the exit code and the last 20 log lines from the test container, if available. See [Tests in CI](testing.md#tests-in-ci-implemented-v007).
 
-`Verify` runs with `always()`. Classification and fast checks must succeed. For the shorter run, integration, E2E and Compose must have the result `skipped`. All four shard outputs must be empty. For the full run, the integration matrix, E2E and Compose must succeed. Each shard sets its own output to `success` after its tests pass. A missing output fails `Verify` even if the matrix reports success.
+`Verify` runs with `always()`. Classification and fast checks must succeed. For the shorter run, integration, E2E and Compose must have the result `skipped`. All seven shard outputs must be empty. For the full run, both test matrices and Compose must succeed. Each shard sets its own output to `success` after its tests pass. A billing test failure prevents the success output for `E2E 1/3`. A missing output fails `Verify` even if the matrix reports success.
 
 `Verify` checks only the results and outputs that GitHub sends to it. A late cancellation can leave a successful `Verify` on a cancelled run. Check both the run and the job before the merge. Keep the name `Verify` for the deploy guard and the review procedure.
 
@@ -938,7 +938,7 @@ GitHub Actions usage on standard hosted runners is free for public repositories.
 
 ### Estimate for one run
 
-On 21 December 2026, 15 successful serial `Verify` jobs took 21 to 26 minutes. The median was 21 minutes 45 seconds. Integration tests took the most time. The parallel workflow gives each integration job and E2E 45 minutes for tests and downloads.
+On 21 December 2026, 15 successful serial `Verify` jobs took 21 to 26 minutes. The median was 21 minutes 45 seconds. Integration tests took the most time. The parallel workflow gives each integration and E2E job 45 minutes for tests and downloads.
 
 In [run 50865321117, attempt 1](https://github.com/AtanasRaev/developer-workspace/actions/runs/50865321117/job/156997901181), the Chromium installation took 7 minutes 26 seconds. The job reached the previous 30-minute limit during the E2E tests. CI now installs only the Chromium headless shell and its dependencies.
 
@@ -953,7 +953,7 @@ The deployment estimates use the original 2-core runner without caches. Actual r
 
 The parallel jobs use more runners at the same time. In [run 50949877304](https://github.com/AtanasRaev/developer-workspace/actions/runs/50949877304), dependency installation took about 8 seconds. Chromium installation took about 20 seconds. These times give little scope for savings from a shared cache for fork PRs.
 
-The workflow keeps the `playwright-results` artifact for seven days after an E2E failure.
+The workflow keeps the Playwright results for seven days after an E2E failure. The artifact name includes the shard number, as in `playwright-results-1`.
 
 ## Limits and risks (Implemented, v0.0.7)
 

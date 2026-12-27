@@ -322,12 +322,12 @@ The plan made this check manual. `integration/api-logging.test.ts` ("one request
 
 The [CI workflow](deployment.md#ci-workflow-implemented-v007) runs unit tests for every PR and push to `main`. Only documentation-only PRs can skip integration, E2E and Compose. Changes to `docs/getting-started.md` require all tests because the app serves this file. The owner checks the final `Verify` result before a merge.
 
-- Each integration shard and the E2E job has a new PostgreSQL 17 container started by the CI script. The jobs use the same pinned image and synthetic settings on separate runners. Each job runs `pnpm --filter @devws/web db:test:deploy` with the test database guard. The database name ends with `_test`. CI sets only `TEST_DATABASE_URL` for these tests.
-- `.github/scripts/integration-shard.mjs` gets the full file list from Vitest. It assigns the longest files first to the shard with the lowest estimated time. New files get a default time. The script checks that the four lists cover each file once. It checks the Vitest path filters before the tests start. Each shard keeps `fileParallelism: false`.
-- To repeat one shard locally, migrate the guarded test database first. Run `pnpm --filter @devws/web exec node ../../.github/scripts/integration-shard.mjs 1`. Use a shard number from 1 to 4. Wait for the command to finish before you run another shard.
-- The browser job runs one worker. The default suite skips the billing case. The second run enables synthetic billing and runs that case.
+- Each integration and E2E shard has a new PostgreSQL 17 container started by the CI script. The jobs use the same pinned image and synthetic settings on separate runners. Each job runs `pnpm --filter @devws/web db:test:deploy` with the test database guard. The database name ends with `_test`. CI sets only `TEST_DATABASE_URL` for these tests.
+- `.github/scripts/integration-shard.mjs` gets the integration files from Vitest and the E2E files from Playwright. It assigns the longest files first to the shard with the lowest estimated time. New files get a default time. The script checks that the four integration shards and the three E2E shards each cover their files once. It uses the list command of each test runner to check the file selection before the tests start. Vitest keeps `fileParallelism: false`.
+- To repeat one shard locally, migrate the guarded test database first. Run `pnpm --filter @devws/web exec node ../../.github/scripts/integration-shard.mjs 1`. Use a shard number from 1 to 4. For an E2E shard, run `node apps/web/scripts/with-font-fixture.ts pnpm --filter @devws/web exec node ../../.github/scripts/integration-shard.mjs 1 e2e` with a shard number from 1 to 3. Wait for the command to finish before you run another shard.
+- Each E2E shard runs one worker with billing off. The default suite skips the billing case. After its regular tests pass, `E2E 1/3` runs `billing.spec.ts` once with synthetic billing on.
 - `CI=true` turns on `forbidOnly` in `playwright.config.ts`. A `test.only` then fails the run.
-- After a failure, the artifact `playwright-results` contains the screenshots and traces (synthetic users only) for 7 days.
+- After a failure, the artifact `playwright-results-1`, `playwright-results-2` or `playwright-results-3` contains the screenshots and traces (synthetic users only) for 7 days.
 
 ### Run the CI sequence locally (Implemented, v0.0.7)
 

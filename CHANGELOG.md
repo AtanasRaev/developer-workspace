@@ -78,7 +78,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 - Task pull request and completed session lists now read the session without creating preferences. A manual GitHub check uses the latest saved visibility for confirmation.
 - If a PostgreSQL or Node.js pull from Docker Hub fails, CI tries ECR Public once with the same tag and digest. CI stops if it cannot verify the local digest.
-- CI runs four integration jobs, E2E, Compose and fast checks in parallel. Documentation-only pull requests run fast checks and keep the final `Verify` result.
+- CI runs four integration jobs, three E2E jobs, Compose and fast checks in parallel. Documentation-only pull requests run fast checks and keep the final `Verify` result.
 
 ### Fixed
 
