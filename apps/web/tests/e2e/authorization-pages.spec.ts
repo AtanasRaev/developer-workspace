@@ -201,8 +201,30 @@ test("app and admin pages enforce the session boundary", async ({ browser, page 
 
     await setE2ePlatformRole("ADMIN", E2E_USERS.matrixOwner.email);
     const adminPaths = paths.filter(({ rule }) => rule === "platformAdmin");
-    for (const { path } of adminPaths) {
-      await expectVisible(page.request, path);
+    const off = await browser.newPage({
+      baseURL: BASE_URL,
+      storageState: await page.context().storageState(),
+      javaScriptEnabled: false,
+    });
+    try {
+      expect(adminPaths).toHaveLength(4);
+      for (const { path } of adminPaths) {
+        await expectVisible(page.request, path);
+        expect((await off.goto(path))?.status()).toBe(200);
+        await expect(off.getByRole("heading", { level: 1 })).toBeVisible();
+        await expect(off.getByRole("button", { name: "Sign out" })).toBeDisabled();
+      }
+      await off.goto("/admin");
+      await off.getByLabel("Email prefix").fill(E2E_USERS.matrixOwner.email);
+      await off.getByRole("button", { name: "Search users" }).click();
+      await off.getByRole("link", { name: E2E_USERS.matrixOwner.email }).click();
+      await expect(off.getByRole("heading", { level: 1 })).toHaveText(E2E_USERS.matrixOwner.name);
+      await off.goto("/admin");
+      await off.getByRole("link", { name: "Feedback", exact: true }).click();
+      await off.getByRole("link", { name: feedbackMessage }).click();
+      await expect(off.getByLabel("Admin note")).toBeVisible();
+    } finally {
+      await off.close();
     }
     await setE2ePlatformRole("USER", E2E_USERS.matrixOwner.email);
     expect(await countSessions(E2E_USERS.matrixOwner.email)).toBeGreaterThan(0);

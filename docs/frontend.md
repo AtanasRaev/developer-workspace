@@ -13,7 +13,7 @@ This document describes the web user interface of `apps/web`. The security rules
 | Unknown    | `src/app/not-found.tsx`                 | All             | "Page not found" (`404`) and a link to `/`                                                 |
 
 - The layout for `/app` (`src/app/(app)/app/layout.tsx`) checks the session on the server. Without a valid session, it redirects to `/sign-in`. The admin layout checks platform access.
-- The overview, workspace, settings, invitations and admin layouts show the application frame. Each segment has a loading message, a page error and a page for missing records. The frame stays available in each state. A frame error shows **Try again**, **Overview** and **Sign out**. Error pages do not show internal error details.
+- The overview, workspace, settings, invitations and admin layouts show the application frame. The app pages show a loading message. The server sends the admin content in the first response so that you can read it without JavaScript. Each segment has a page error and a page for missing records. The frame stays available in each state. A frame error shows **Try again**, **Overview** and **Sign out**. Error pages do not show internal error details.
 - The first page of the overview lists the 20 newest workspaces. Select **Next workspace page** to see more workspaces. On a later page, select **First workspace page** to return to the start. Your Personal workspace appears first on each page.
 
 ## Team workspace creation (Implemented, v0.4)
