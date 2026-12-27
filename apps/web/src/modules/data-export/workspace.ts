@@ -205,6 +205,30 @@ export async function writeWorkspaceRows(
       select: fields.CompletedTimerSessionPullRequest,
     }),
   );
+  const personal = await db.workspace.findFirst({
+    where: { id: workspaceId, type: "PERSONAL", ownerId: userId },
+    select: { id: true },
+  });
+  if (personal) {
+    await rows.json("herdrProfiles", (page) =>
+      db.herdrAgentProfile.findMany({
+        ...page,
+        where: { workspaceId, userId },
+        orderBy: { id: "asc" },
+        select: fields.HerdrAgentProfile,
+      }),
+    );
+    await rows.json(
+      "herdrProfileCounts",
+      ({ skip, take }) => db.$queryRaw<
+        { deviceId: string; profileId: string | null; sessions: number; open: number }[]
+      >`
+     SELECT s."deviceId",s."profileId", count(*)::int AS sessions,count(*) FILTER(WHERE NOT s.ended AND s."releasedAt" IS NULL)::int AS open
+     FROM "HerdrAgentSession" s JOIN "HerdrDevice" d ON d."workspaceId"=s."workspaceId" AND d.id=s."deviceId"
+     WHERE d."workspaceId"=${workspaceId}::uuid AND d."userId"=${userId}::uuid
+     GROUP BY s."deviceId",s."profileId" ORDER BY s."deviceId",s."profileId" LIMIT ${take} OFFSET ${skip}`,
+    );
+  }
   await rows.json("herdrAssociations", async (page) => {
     const links = await db.herdrAssociation.findMany({
       ...page,

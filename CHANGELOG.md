@@ -4,6 +4,12 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Agent profiles (Implemented, B3)
+
+- The Personal owner can [create and edit profiles](docs/api.md#agent-profiles-implemented-b3), assign durable sessions and confirm or dismiss suggestions. Replacements start unassigned. A move or archive keeps the previous label up to the release time. The workspace export includes profiles and session counts by device and profile. The API returns all matching profiles in one response. Session history uses cursor pagination. The profile pages are planned.
+
+<!-- api-breaking-change-approved: sha256:ad934c227f40ecfc933ad528aa26b1844611f3f5a4f75cde0b9f81e26d37c2cc Only the optional fields profile, releasedAt, suggestion, firstStreamId and assignmentRevision changed inside the monitor response union. The server sends them only with profiles=true. Existing requests and MCP responses keep their original format. -->
+
 ### Added
 
 - The [Herdr connector](docs/v0.7-herdr.md#durable-connector-mode-implemented-b2-part-2) can keep a run and its links when another agent starts or stops. A matching program name or an attached container `exec` command can prove the run. All container `run` commands use continuous observation. Missing process evidence leaves the accepted run open. Other agents continue to report during both retries and when a different pane closes or moves. A gap clears held statuses. The latest report owner and confirmed exits survive receipt recovery. A new foreground program needs a new report, even after a pending request. With a shell or Herdr 0.9.5, the run continues until a gap, restart or occupant change. Type `AGREE` to change modes with a saved login. Use `herdr login --durable` to approve the extra fields. Use `herdr status` to check the mode. The connector saves pending requests for recovery. Service installation, removal and shutdown now check the service state.

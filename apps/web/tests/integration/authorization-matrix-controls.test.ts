@@ -9,6 +9,7 @@ import { ensurePersonalWorkspace } from "@/modules/identity/bootstrap";
 import { assertConnectedToTestDatabase } from "../../prisma/db-target-guard";
 import {
   createPersonalResources,
+  profileFixture,
   createTeamResources,
   createWorkspaceFixture,
   date,
@@ -174,6 +175,12 @@ const pathDenialCodes: Record<string, Record<string, ErrorCode>> = {
   exportWorkspaceData: workspaceErrors(),
   exportTimesheetCsv: workspaceErrors(),
   getDevelopmentCostReport: workspaceErrors(),
+  listHerdrProfiles: workspaceErrors(),
+  createHerdrProfile: workspaceErrors(),
+  updateHerdrProfile: workspaceErrors("profileId"),
+  deleteHerdrProfile: workspaceErrors("profileId"),
+  listHerdrProfileSessions: workspaceErrors("profileId"),
+  changeHerdrAssignments: workspaceErrors(),
   listHerdrDevices: workspaceErrors(),
   enrollHerdrDevice: workspaceErrors(),
   renameHerdrDevice: workspaceErrors("deviceId"),
@@ -193,6 +200,7 @@ const pathDenialCodes: Record<string, Record<string, ErrorCode>> = {
 };
 
 const relatedBodyFields: Record<string, string[]> = {
+  changeHerdrAssignments: ["id"],
   updateProject: ["id"],
   createInvoice: ["id", "projectId"],
   setTeamTaskAssignee: ["id"],
@@ -388,6 +396,16 @@ async function prepare(operation: Operation) {
       : foreignBase;
   const params = paramsFor(fixture, operationId);
   const otherParams = paramsFor(foreignFixture, operationId);
+  const assignment =
+    rule.session === "profileOwner" ? await profileFixture(personal.id, owner) : undefined;
+  const otherAssignment =
+    rule.session === "profileOwner"
+      ? await profileFixture(otherWorkspaceId, otherOwner)
+      : undefined;
+  if (assignment && otherAssignment) {
+    params.profileId = assignment.profileId;
+    otherParams.profileId = otherAssignment.profileId;
+  }
   const headers: Record<string, string> = { ...writeHeaders, "x-request-id": randomUUID() };
   if (rule.session === "platformAdmin") {
     await db.user.update({ where: { id: owner.userId }, data: { platformRole: "ADMIN" } });
@@ -1225,6 +1243,57 @@ async function prepare(operation: Operation) {
         { table: "HerdrSubmission", fields: { workspaceId: personal.id, deviceId: device.id } },
       ],
     },
+    listHerdrProfiles: { data: includes({ id: params.profileId }) },
+    listHerdrProfileSessions: { data: [] },
+    createHerdrProfile: {
+      body: { name: newName },
+      status: 201,
+      data: newId,
+      changes: ["HerdrAgentProfile"],
+      effects: [
+        {
+          table: "HerdrAgentProfile",
+          fields: { workspaceId: id, name: newName },
+          responseId: true,
+        },
+      ],
+    },
+    updateHerdrProfile: {
+      body: { revision: 1, name: newName },
+      data: record({ id: params.profileId, name: newName }),
+      changes: ["HerdrAgentProfile"],
+      effects: [
+        {
+          table: "HerdrAgentProfile",
+          fields: { workspaceId: id, id: params.profileId, name: newName, revision: 2 },
+        },
+      ],
+    },
+    deleteHerdrProfile: {
+      body: { revision: 1 },
+      data: { id: params.profileId },
+      changes: ["HerdrAgentProfile"],
+      effects: [
+        { table: "HerdrAgentProfile", fields: { workspaceId: id, id: params.profileId }, count: 0 },
+      ],
+    },
+    changeHerdrAssignments: {
+      body: assignment,
+      foreignBody: otherAssignment,
+      data: record({ items: includes({ profileId: params.profileId }) }),
+      changes: ["HerdrAgentSession"],
+      effects: [
+        {
+          table: "HerdrAgentSession",
+          fields: {
+            workspaceId: id,
+            deviceId: assignment?.deviceId,
+            agentSessionId: assignment?.agentSessionId,
+            profileId: params.profileId,
+          },
+        },
+      ],
+    },
     listHerdrDevices: { data: includes({ id: params.deviceId }) },
     enrollHerdrDevice: {
       body: { enroll: true },
@@ -1410,12 +1479,12 @@ afterAll(() => db.$disconnect());
 it("keeps the single-field and parent-field denial pairs", () => {
   const pairs = operations.map(pathDenialPairs);
   const parentPairs = pairs.map((items) => items.filter((pair) => pair.foreignFields.length > 1));
-  expect(parentPairs.flat()).toHaveLength(97);
-  expect(parentPairs.filter((items) => items.length > 0)).toHaveLength(59);
+  expect(parentPairs.flat()).toHaveLength(100);
+  expect(parentPairs.filter((items) => items.length > 0)).toHaveLength(62);
   expect(
     pairs.flat().filter((pair) => pair.foreignFields.length === 1 && !pair.relatedBody),
-  ).toHaveLength(186);
-  expect(pairs.flat().filter((pair) => pair.relatedBody)).toHaveLength(7);
+  ).toHaveLength(195);
+  expect(pairs.flat().filter((pair) => pair.relatedBody)).toHaveLength(8);
 });
 
 it.each(operations)(
