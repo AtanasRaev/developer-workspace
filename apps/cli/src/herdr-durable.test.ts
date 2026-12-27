@@ -1,0 +1,325 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import type { ServerResponse } from "node:http";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { getCACertificates, setDefaultCACertificates } from "node:tls";
+import { HerdrSubmissionInput } from "@devws/contracts/herdr-values";
+import fixture from "./fixtures/herdr-0.9.5.json" with { type: "json" };
+import { agent, fakeHerdrCore, PLANTED } from "./fixtures/herdr-core-server.ts";
+import { syntheticHttps } from "./fixtures/herdr-https.ts";
+import { manualClock } from "./fixtures/herdr-manual-clock.ts";
+import { fakeHerdr, reply } from "./fixtures/herdr-server.ts";
+import { runHerdrCommand } from "./herdr-command.ts";
+import { HerdrConnector } from "./herdr-connector.ts";
+import { HerdrLocalState } from "./herdr-local-state.ts";
+import { Sessions, bindingFor } from "./herdr-sessions.ts";
+
+async function until(test: () => boolean) {
+  const end = performance.now() + 8000;
+  while (!test()) {
+    assert.ok(performance.now() < end, "Expected provider or intake call");
+    await sleep(5);
+  }
+}
+const schema = {
+  components: {
+    schemas: {
+      HerdrSubmissionInput: {
+        oneOf: [
+          {
+            properties: {
+              kind: { const: "baseline" },
+              durableSessions: { const: true },
+              endedSessionIds: { type: "array" },
+              observations: { items: { properties: { slotId: { type: "string" } } } },
+            },
+          },
+        ],
+      },
+    },
+  },
+};
+const alice = (status = "working") => agent("t1", status, "claude-code", process.pid);
+const bob = agent("t2", "idle", "codex", process.pid);
+const skip = process.platform !== "linux" || process.geteuid?.() === 0;
+async function setup(
+  t: TestContext,
+  provider: "herdr-core" | "herdr" = "herdr-core",
+  consent = true,
+) {
+  const core = await fakeHerdrCore(t);
+  core.terminals = [alice()];
+  const deviceId = randomUUID();
+  const token = "herdr1." + deviceId + "." + "A".repeat(43);
+  const clock = manualClock();
+  const requests: HerdrSubmissionInput[] = [];
+  const baselines = () => requests.filter((r) => r.kind === "baseline");
+  const bodies: string[] = [];
+  const messages: string[] = [];
+  const directory = join(core.runtime, "state");
+  const state = new HerdrLocalState(directory, clock.now, {}, provider);
+  const control = {
+    old: false,
+    checks: 0,
+    status: 204,
+    hold: "",
+    minimum: "",
+    held: undefined as ServerResponse | undefined,
+  };
+  const { origin, cert } = await syntheticHttps(t, core.runtime, (req, res) => {
+    if (req.method === "GET") {
+      assert.equal(req.url, "/api/v1/openapi.json");
+      assert.equal(req.headers.authorization, undefined);
+      control.checks++;
+      return res.end(JSON.stringify(control.old ? {} : schema));
+    }
+    assert.equal(req.url, "/api/v1/herdr/intake");
+    assert.equal(req.headers.authorization, "Bearer " + token);
+    assert.equal(req.headers["herdr-baseline-bound"], "1");
+    let body = "";
+    req
+      .setEncoding("utf8")
+      .on("data", (s) => (body += s))
+      .on("end", () => {
+        const value = HerdrSubmissionInput.parse(JSON.parse(body));
+        assert.doesNotMatch(
+          body + JSON.stringify(req.headers),
+          /SENSITIVE|PLANTED|default\.sock|Bearer b2\./,
+        );
+        if (value.kind === "baseline" && value.durableSessions) {
+          const file = JSON.parse(readFileSync(join(directory, "sessions.json"), "utf8"));
+          assert.equal(file.data.pending.body, body);
+        }
+        requests.push(value);
+        bodies.push(body);
+        if (value.kind === control.hold) {
+          control.held = res;
+          return;
+        }
+        if (control.minimum) res.setHeader("Herdr-Minimum-Baseline-At", control.minimum);
+        res.writeHead(control.status).end(control.status === 204 ? undefined : PLANTED);
+      });
+  });
+  const ca = getCACertificates();
+  setDefaultCACertificates([...ca, readFileSync(cert, "utf8")]);
+  t.after(() => setDefaultCACertificates(ca));
+  const credential = consent
+    ? "b2." +
+      Sessions.approve(state, bindingFor(origin, deviceId), provider) +
+      "." +
+      token.split(".")[2]
+    : token;
+  async function open(endpoint = core.endpoint) {
+    const connector = new HerdrConnector(directory, {
+      clock,
+      provider,
+      coreLimits: { intervalMs: 10 },
+      destination: { server: origin, deviceId, credential },
+      notice: (s) => messages.push(s),
+    });
+    t.after(() => connector.close());
+    connector.approve({ endpoint, scope: "session" });
+    await connector.start();
+    return connector;
+  }
+  const status = async () => {
+    const output: string[] = [];
+    await runHerdrCommand(["status", "--state", directory], (s) => output.push(s));
+    assert.equal(output.length, 1);
+    assert.doesNotMatch(output[0]!, /\n|PLANTED|herdr1\.|https|devws-core-/);
+    return output[0]!;
+  };
+  const change = (...rows: unknown[]) => {
+    clock.advance(10);
+    core.terminals = rows;
+    core.event("status", { msg: PLANTED });
+  };
+  return { open, core, requests, bodies, control, clock, baselines, change, status, messages };
+}
+test(
+  "a second inventory waits for the first heartbeat and preserves proven neighbors and exits",
+  { skip },
+  async (t) => {
+    const { open, core, requests, control, baselines, change, status, messages, clock } =
+      await setup(t);
+    control.hold = "heartbeat";
+    const connector = await open();
+    await until(() => !!control.held);
+    assert.match(await status(), /^Durable/);
+    const first = baselines()[0]!.observations[0]!;
+    change(alice(), bob);
+    assert.equal(core.count("terminal.list"), 1);
+    control.hold = "";
+    control.held!.writeHead(204).end();
+    await until(() => core.count("terminal.list") >= 3);
+    assert.deepEqual(
+      requests.map((r) => r.kind),
+      ["baseline", "heartbeat", "baseline", "heartbeat"],
+    );
+    const second = baselines()[1]!;
+    assert.equal(second.gapBeforeBaseline, false);
+    const other = second.observations.find((r) => r.agentType === "codex")!;
+    assert.ok(second.observations.some((r) => r.agentSessionId === first.agentSessionId));
+    change(alice(), { address: "t2", state: "finished" });
+    await until(() => core.count("terminal.list") >= 5);
+    assert.deepEqual(baselines()[2]!.endedSessionIds, [other.agentSessionId]);
+    change(alice("blocked"));
+    await until(() => requests.at(-1)?.kind === "observations");
+    const last = requests.at(-1)!;
+    assert.ok(last.kind === "observations");
+    assert.equal(last.observations[0]!.slotId, first.slotId);
+    assert.equal(last.observations[0]!.agentSessionId, first.agentSessionId);
+    await connector.close();
+    clock.advance(3000);
+    await open();
+    await until(() => baselines().length === 4);
+    assert.equal(baselines()[3]!.observations[0]!.agentSessionId, first.agentSessionId);
+    assert.equal(baselines()[3]!.gapBeforeBaseline, true);
+    assert.doesNotMatch(JSON.stringify([messages, connector.health]), /PLANTED/);
+    for (const line of core.lines)
+      assert.ok(["hello", "terminal.list", "events.subscribe"].includes(JSON.parse(line).method));
+  },
+);
+for (const hold of ["baseline", "heartbeat", "observations"]) {
+  test("a restart replays exact " + hold + " bytes before reading changes", { skip }, async (t) => {
+    const { open, control, requests, bodies, change, clock, core, baselines } = await setup(t);
+    control.hold = hold;
+    const connector = await open();
+    if (hold === "observations") {
+      await until(() => core.count("terminal.list") >= 2);
+      change(alice("blocked"));
+    }
+    await until(() => !!control.held);
+    const index = requests.length - 1;
+    await connector.close();
+    control.hold = "";
+    clock.advance(180000);
+    core.terminals = [alice("idle"), bob];
+    await open();
+    await until(() => baselines().at(-1)?.observations.length === 2);
+    assert.equal(bodies[index], bodies[index + 1]);
+    assert.equal(baselines().at(-1)!.gapBeforeBaseline, true);
+    assert.ok(
+      baselines()
+        .at(-1)!
+        .observations.some(
+          (r) => r.agentSessionId === baselines()[0]!.observations[0]!.agentSessionId,
+        ),
+    );
+  });
+}
+for (const mode of ["old", "no consent", "strict"]) {
+  test("legacy compatibility with " + mode, { skip }, async (t) => {
+    const { open, requests, control, status, clock, core } = await setup(
+      t,
+      "herdr-core",
+      mode !== "no consent",
+    );
+    control.old = mode === "old";
+    if (mode === "strict") control.status = 400;
+    await open();
+    if (mode === "strict") {
+      await until(() => core.count("terminal.list") >= 2);
+      control.status = 204;
+      clock.advance(10000);
+      core.event("status");
+    }
+    await until(() => requests.at(-1)?.kind === "heartbeat");
+    assert.equal(control.checks, mode === "no consent" ? 0 : 1);
+    assert.doesNotMatch(
+      JSON.stringify(requests.slice(-2)),
+      /durableSessions|slotId|endedSessionIds/,
+    );
+    assert.match(await status(), /^Legacy/);
+  });
+}
+test(
+  "protocol 22 never treats a terminal or a private reference as process proof",
+  { skip },
+  async (t) => {
+    const { open, baselines, clock } = await setup(t, "herdr");
+    const fake = await fakeHerdr(t);
+    await open(fake.endpoint);
+    let index = 0;
+    const next = async (method: string, value: unknown) => {
+      await until(() => fake.calls.length > index);
+      const call = fake.calls[index++]!;
+      assert.equal(call.request.method, method);
+      reply(call, value, method === "events.subscribe");
+    };
+    await next("ping", fixture.ping.result);
+    await next("events.subscribe", { type: "subscription_started" });
+    await next("agent.list", fixture.inventory.result);
+    await next("events.subscribe", { type: "subscription_started" });
+    await next("agent.list", fixture.inventory.result);
+    await next("agent.list", fixture.inventory.result);
+    await until(() => clock.waits().includes(30000));
+    clock.advance(30000);
+    await next("agent.list", fixture.inventory.result);
+    await until(() => baselines().length === 2);
+    const [first, second] = baselines().map((b) =>
+      b.observations.find((o) => o.agentType === "codex")!,
+    );
+    assert.equal(first!.slotId, second!.slotId);
+    assert.notEqual(first!.agentSessionId, second!.agentSessionId);
+  },
+);
+
+test(
+  "an aged bound after a five-second lead uses a fresh inventory and fresh IDs",
+  { skip },
+  async (t) => {
+    const { open, core, control, clock, baselines } = await setup(t);
+    control.minimum = new Date(clock.now() + 5001).toISOString();
+    control.status = 409;
+    await open();
+    await until(() => baselines().length === 1);
+    const first = baselines()[0]!;
+    clock.advance(5000);
+    core.event("status");
+    await until(() => core.count("terminal.list") >= 2);
+    assert.equal(baselines().length, 1);
+    clock.advance(90000);
+    core.terminals = [alice("blocked")];
+    control.status = 204;
+    control.minimum = "";
+    core.event("status");
+    await until(() => baselines().length === 2);
+    const second = baselines()[1]!;
+    assert.notEqual(second.submissionId, first.submissionId);
+    assert.notEqual(second.streamId, first.streamId);
+    assert.notEqual(second.observations[0]!.observationId, first.observations[0]!.observationId);
+    assert.equal(second.observations[0]!.status, "blocked");
+    assert.equal(Date.parse(second.sentAt), clock.now());
+  },
+);
+test(
+  "a long exchange, suspend, rollback and an empty stream require a gap",
+  { skip },
+  async (t) => {
+    const { open, core, clock, baselines, change } = await setup(t);
+    await open();
+    await until(() => core.count("terminal.list") >= 2);
+    clock.advance(58000);
+    change(alice(), bob);
+    await until(() => core.count("terminal.list") >= 4);
+    assert.equal(baselines()[1]!.gapBeforeBaseline, true);
+    clock.jump(-5000);
+    change(alice());
+    await until(() => core.count("terminal.list") >= 5);
+    assert.equal(baselines().length, 2);
+    clock.advance(6000);
+    change(alice());
+    await until(() => core.count("terminal.list") >= 7);
+    assert.equal(baselines()[2]!.gapBeforeBaseline, true);
+    clock.jump(120000);
+    change();
+    await until(() => baselines().length === 4);
+    assert.deepEqual(baselines()[3]!.observations, []);
+    assert.equal(baselines()[3]!.durableSessions, true);
+    assert.equal(baselines()[3]!.gapBeforeBaseline, true);
+  },
+);

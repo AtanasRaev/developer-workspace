@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import {
   agent,
+  address,
   CORE_ID,
   foreground,
   temporaryRuntime,
@@ -155,4 +156,45 @@ test("damage, deletion or a different enrollment stops before the next write", a
   unlinkSync(file);
   assert.throws(() => load(), /Enroll/);
   assert.throws(() => book.mode(approval, "legacy"), /Enroll/);
+});
+
+test("the pin refuses automatic key replacement and an incomplete login resumes with the same key", async (t) => {
+  const { load, file, state, expected, binding } = await setup(t);
+  unlinkSync(join(file, "..", "sessions.pin"));
+  assert.equal(Sessions.approve(state, binding, "herdr-core"), expected);
+  unlinkSync(file);
+  assert.throws(() => sessionStatus(state), /Enroll/);
+  assert.throws(() => Sessions.approve(state, binding, "herdr-core"), /Enroll/);
+  assert.throws(() => load(), /Enroll/);
+});
+
+test("256 present and 256 exits fit one receipt, a missing slot and the history limit both stop new runs", async (t) => {
+  const { load, file, state, list, stage, approval } = await setup(t);
+  const book = load();
+  book.mode(approval, "durable");
+  const terminals = Array.from({ length: 256 }, (_, i) => agent(address(i + 1)));
+  stage(book, list(book, terminals));
+  book.resolve(approval, true);
+  assert.match(sessionStatus(state), /256/);
+  list(book, [agent(address(257))]);
+  assert.throws(() => book.plan(), /256/);
+  const replacements = list(
+    book,
+    terminals.map((r) => ({ ...r, status: { app: "pi", state: "idle" } })),
+  );
+  assert.equal(book.plan().endedSessionIds.length, 256);
+  const body = stage(book, replacements);
+  assert.ok(Buffer.byteLength(body) <= 96 * 1024);
+  book.resolve(approval, true);
+  assert.throws(() => book.stage(approval, "x".repeat(96 * 1024 + 1)));
+  const saved = JSON.parse(readFileSync(file, "utf8"));
+  saved.data.stored = 65536;
+  saved.check = createHmac("sha256", book.key).update(JSON.stringify(saved.data)).digest("hex");
+  writeFileSync(file, JSON.stringify(saved));
+  assert.match(sessionStatus(state), /65,536/);
+  const atLimit = load();
+  list(atLimit, [{ ...terminals[0], status: { app: "pi", state: "working" } }]);
+  assert.equal(atLimit.plan().after.stored, 65536);
+  list(atLimit, [terminals[0]]);
+  assert.throws(() => atLimit.plan(), /65,536/);
 });

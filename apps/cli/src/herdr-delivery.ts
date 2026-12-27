@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
   HERDR_INTAKE_PATH,
   HERDR_MAX_BATCH,
@@ -8,7 +8,8 @@ import {
   HerdrSubmissionInput,
 } from "@devws/contracts/herdr-values";
 import type { AgentObservation } from "./agent-observation.ts";
-import { postAcknowledgment } from "./api.ts";
+import { bindingFor, SessionError, Sessions } from "./herdr-sessions.ts";
+import { postAcknowledgment, supportsSessions } from "./api.ts";
 import type { Clock } from "./herdr-connector.ts";
 import {
   baselineClockAllowanceMs,
@@ -20,9 +21,13 @@ import { parseOrigin } from "./state.ts";
 
 export type HerdrDestination = { server: string; deviceId: string; credential: string };
 type Approval = NonNullable<ReturnType<HerdrLocalState["approval"]>>;
-type Agent = Omit<AgentObservation, "order" | "observationId" | "observedAt">;
+type Agent = Omit<AgentObservation, "order" | "observationId" | "observedAt"> & { slotId?: string };
 
-export function checkHerdrCredential(deviceId: string, credential: string) {
+export function checkHerdrCredential(deviceId: string, saved: string) {
+  // Secret Service keys already include the device ID. Keep the saved
+  // credential and key fingerprint within the original 100-byte limit.
+  const match = /^b2\.([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]{43})$/.exec(saved);
+  const credential = match ? "herdr1." + deviceId + "." + match[2] : saved;
   if (
     !HerdrId.safeParse(deviceId).success ||
     !HerdrCredential.safeParse(credential).success ||
@@ -30,9 +35,15 @@ export function checkHerdrCredential(deviceId: string, credential: string) {
   ) {
     throw new Error("HERDR_INVALID_CREDENTIAL");
   }
+  return { credential, expected: match?.[1] };
 }
 
 export class HerdrDelivery {
+  readonly #expected?: string;
+  #sessions?: Sessions;
+  #refresh = false;
+  #lastBeat?: number;
+  #conflicts = 0;
   readonly #url: URL;
   readonly #credential: string;
   readonly #binding: string;
@@ -62,12 +73,11 @@ export class HerdrDelivery {
   ) {
     requirePrivateDiagnostics();
     const origin = parseOrigin(destination.server, false);
-    checkHerdrCredential(destination.deviceId, destination.credential);
+    const login = checkHerdrCredential(destination.deviceId, destination.credential);
     this.#url = new URL(HERDR_INTAKE_PATH, origin);
-    this.#credential = destination.credential;
-    this.#binding = createHash("sha256")
-      .update(JSON.stringify([origin, destination.deviceId]))
-      .digest("hex");
+    this.#credential = login.credential;
+    this.#expected = login.expected;
+    this.#binding = bindingFor(origin, destination.deviceId);
     this.#state = state;
     this.#clock = clock;
     this.#onBlocked = onBlocked;
@@ -78,6 +88,29 @@ export class HerdrDelivery {
     return this.#state.bindDelivery(approval, this.#binding);
   }
 
+  async prepare(approval: Approval, provider: AgentObservation["provider"], signal: AbortSignal) {
+    if (!this.#expected) return;
+    const book = new Sessions(this.#state, this.#binding, provider, this.#expected);
+    const supported = await supportsSessions(this.#url, signal);
+    if (signal.aborted) return;
+    // Never replay an upload after withdrawal or a change of scope.
+    if (book.pending && book.pending.approvalId !== approval.id) book.resolve(approval, false);
+    this.#sessions = supported || book.pending ? book : undefined;
+    book.mode(approval, this.#sessions ? "durable" : "legacy");
+    if (book.minimum) this.#gap = true;
+  }
+  get sessions() {
+    return this.#sessions;
+  }
+  reconciled(unchanged: boolean) {
+    if (!this.#refresh || !this.#stream || !unchanged) return false;
+    this.#refresh = false;
+    return true;
+  }
+  inventoryChanged() {
+    if (!this.#sessions) this.interrupt();
+    else this.#stream = undefined;
+  }
   interrupt(gap = false) {
     this.#gap ||= gap || this.#stream !== undefined;
     this.#stream = undefined;
@@ -85,14 +118,21 @@ export class HerdrDelivery {
 
   get minimumObservationTime() {
     // Advance ordered state even while wall time catches up with the baseline.
-    return this.#stream ? Math.max(this.#stream.lastObservationAt + 1, this.#stream.lastSentAt) : 0;
+    return Math.max(
+      this.#sessions?.minimum ?? 0,
+      this.#stream ? Math.max(this.#stream.lastObservationAt + 1, this.#stream.lastSentAt) : 0,
+    );
   }
 
   get baselineRetryDelay() {
+    if (this.#blocked) return;
+    if (this.#refresh) return 0;
     if (this.#baselineRetryMinimum === undefined) return undefined;
     return Math.max(
       0,
-      this.#baselineRetryMinimum - this.#clock.now() - baselineClockAllowanceMs,
+      this.#baselineRetryMinimum -
+        this.#clock.now() -
+        (this.#sessions ? 0 : baselineClockAllowanceMs),
       this.#retryAt - this.#clock.monotonicNow(),
     );
   }
@@ -124,12 +164,16 @@ export class HerdrDelivery {
         permitted,
         1,
       );
-      stream.heartbeatAt = now;
+      this.#lastBeat = stream.heartbeatAt = now;
       return true;
     } catch (error) {
       // The server might have saved this heartbeat. Start a new stream at the next inventory.
       this.interrupt();
-      if (error instanceof Error && error.message === "HERDR_LOCAL_STATE_UNAVAILABLE") throw error;
+      if (
+        error instanceof SessionError ||
+        (error instanceof Error && error.message === "HERDR_LOCAL_STATE_UNAVAILABLE")
+      )
+        throw error;
       return false;
     }
   }
@@ -141,12 +185,14 @@ export class HerdrDelivery {
     signal: AbortSignal,
     permitted: () => boolean,
   ) {
+    this.#refresh = false;
+    const book = this.#sessions;
     const monotonic = this.#clock.monotonicNow();
     if (this.#blocked || monotonic < this.#retryAt || signal.aborted || !permitted()) return;
     const now = this.#clock.now();
     if (
       this.#baselineRetryMinimum !== undefined &&
-      this.#baselineRetryMinimum > now + baselineClockAllowanceMs
+      this.#baselineRetryMinimum > now + (book ? 0 : baselineClockAllowanceMs)
     )
       return;
     this.#baselineRetryMinimum = undefined;
@@ -160,9 +206,25 @@ export class HerdrDelivery {
     }
 
     try {
+      if (book?.pending) {
+        // A saved baseline and its first beat form a barrier. A restart can
+        // find either half here, even if the server saved it before the crash.
+        while (book.pending) {
+          const input = HerdrSubmissionInput.parse(JSON.parse(book.pending.body));
+          await this.#submit(approval, input, signal, permitted);
+        }
+        this.interrupt(true);
+        this.#refresh = true;
+        return;
+      }
+      const plan = book?.plan();
+      if (plan?.endedSessionIds.length) this.inventoryChanged();
       if (!this.#stream) {
-        const start = this.#state.nextDeliveryStart(this.#binding, now);
-        if (start > now + baselineClockAllowanceMs) {
+        const start = Math.max(
+          book?.minimum ?? 0,
+          this.#state.nextDeliveryStart(this.#binding, now),
+        );
+        if (start > now + (book ? 0 : baselineClockAllowanceMs)) {
           this.#baselineRetryMinimum = start;
           return;
         }
@@ -180,7 +242,15 @@ export class HerdrDelivery {
             ...this.#envelope(start),
             sequence: 0,
             kind: "baseline",
-            gapBeforeBaseline: this.#gap,
+            // Each request has three five-second attempts plus backoff.
+            gapBeforeBaseline:
+              this.#gap ||
+              !!(
+                book &&
+                this.#lastBeat !== undefined &&
+                monotonic - this.#lastBeat + 32000 >= 90000
+              ),
+            ...(plan ? { durableSessions: true, endedSessionIds: plan.endedSessionIds } : {}),
             observations: inventory.map((agent, index) => ({
               ...agent,
               order: index + 1,
@@ -206,7 +276,12 @@ export class HerdrDelivery {
             {
               ...this.#envelope(Math.max(now, lastObservationAt)),
               kind: "observations",
-              observations: batch,
+              observations: book
+                ? batch.map((r) => ({
+                    ...r,
+                    slotId: inventory.find((a) => a.agentSessionId === r.agentSessionId)?.slotId,
+                  }))
+                : batch,
             },
             signal,
             permitted,
@@ -237,12 +312,28 @@ export class HerdrDelivery {
           signal,
           permitted,
         );
-        this.#stream.heartbeatAt = heartbeatAt;
+        if (book && this.#stream.heartbeatAt === undefined) this.#refresh = true;
+        const late =
+          book &&
+          this.#lastBeat !== undefined &&
+          this.#clock.monotonicNow() - this.#lastBeat >= 90000;
+        this.#lastBeat = this.#stream.heartbeatAt = heartbeatAt;
+        if (late) {
+          this.interrupt(true);
+          this.#refresh = true;
+        }
       }
     } catch (error) {
-      this.interrupt();
-      if (error instanceof Error && error.message === "HERDR_LOCAL_STATE_UNAVAILABLE") throw error;
-      if (error instanceof Error && error.message === "HERDR_BASELINE_CONFLICT") return;
+      if (
+        error instanceof SessionError ||
+        (error instanceof Error && error.message === "HERDR_LOCAL_STATE_UNAVAILABLE")
+      )
+        throw error;
+      if (error instanceof Error && error.message === "HERDR_BASELINE_CONFLICT") {
+        this.inventoryChanged();
+        return;
+      }
+      this.interrupt(true);
       if (!this.#blocked && !signal.aborted && permitted()) {
         this.#retryAt = this.#clock.monotonicNow() + 8_000;
       }
@@ -267,15 +358,20 @@ export class HerdrDelivery {
     permitted: () => boolean,
     attempts = 3,
   ) {
-    const body = JSON.stringify(HerdrSubmissionInput.parse(input));
+    const book = this.#sessions;
+    const body = book?.pending?.body ?? JSON.stringify(HerdrSubmissionInput.parse(input));
+    // On the first beat use the saved envelope, including its original send time.
+    if (book?.pending) input = HerdrSubmissionInput.parse(JSON.parse(body));
     if (Buffer.byteLength(body) > HERDR_MAX_BODY_BYTES) throw new Error("HERDR_INTAKE_LIMIT");
+    if (book && !book.pending)
+      book.stage(approval, body, input.kind === "baseline" ? book.plan().after : undefined);
     const sentAt = Date.parse(input.sentAt);
     const minimum = sentAt + (input.kind === "baseline" ? 1 : 0);
     for (let attempt = 0; attempt < attempts; attempt++) {
       if (signal.aborted || !permitted()) break;
       // A request can reach the server without an acknowledgment.
       const restore =
-        attempt === 0
+        !book && attempt === 0
           ? this.#state.recordDeliveryAttempt(approval, this.#binding, minimum)
           : undefined;
       if (signal.aborted || !permitted()) {
@@ -295,10 +391,31 @@ export class HerdrDelivery {
       }
       if (signal.aborted || !permitted()) break;
       if (status === 204) {
-        this.#state.confirmDelivery(approval, this.#binding, minimum);
+        if (book) {
+          const beat =
+            input.kind === "baseline"
+              ? JSON.stringify({
+                  version: 1,
+                  submissionId: randomUUID(),
+                  streamId: input.streamId,
+                  sequence: 1,
+                  sentAt: new Date(Math.max(sentAt, this.#clock.now())).toISOString(),
+                  kind: "heartbeat",
+                })
+              : undefined;
+          book.resolve(approval, true, 0, beat);
+          this.#conflicts = 0;
+        } else this.#state.confirmDelivery(approval, this.#binding, minimum);
         this.#baselineConflictBackoffMs = 0;
-        this.#stream!.lastSentAt = sentAt;
+        if (this.#stream) this.#stream.lastSentAt = sentAt;
         return;
+      }
+      if (status === 400 && book && input.kind === "baseline") {
+        book.resolve(approval, false);
+        book.mode(approval, "legacy");
+        this.#sessions = undefined;
+        this.#refresh = true;
+        throw new Error("HERDR_INTAKE_UNAVAILABLE");
       }
       if (status === 409) {
         if (
@@ -307,7 +424,8 @@ export class HerdrDelivery {
           minimumBaselineAt > sentAt
         ) {
           // Intake checked the actual bound under the device lock.
-          this.#state.confirmDelivery(approval, this.#binding, minimumBaselineAt);
+          if (book) book.resolve(approval, false, minimumBaselineAt);
+          else this.#state.confirmDelivery(approval, this.#binding, minimumBaselineAt);
           this.#baselineRetryMinimum = minimumBaselineAt;
           // Permit the first prompt retry. Repeated conflicts require a monotonic wait.
           this.#retryAt = this.#clock.monotonicNow() + this.#baselineConflictBackoffMs;
@@ -317,6 +435,17 @@ export class HerdrDelivery {
           );
           throw new Error("HERDR_BASELINE_CONFLICT");
         } else {
+          if (book) {
+            book.resolve(approval, false);
+            if (
+              input.kind === "baseline" &&
+              this.#clock.now() - sentAt <= 60000 &&
+              ++this.#conflicts > 1
+            )
+              throw new SessionError(
+                "The server refused the session map. Check the clock and the session limits. Enroll a new device if necessary.",
+              );
+          }
           // A conflict on the first attempt means this submission did not commit.
           restore?.();
         }

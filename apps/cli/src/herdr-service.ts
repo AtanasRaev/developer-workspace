@@ -30,6 +30,7 @@ import { checkCoreEndpoint, CoreSocketError } from "./herdr-core-ipc.ts";
 import { checkHerdrCredential } from "./herdr-delivery.ts";
 import { lockHerdrEndpoint, lockHerdrHandle } from "./herdr-endpoint-lock.ts";
 import { isHerdrEndpoint, isLocalPath } from "./herdr-ipc.ts";
+import { SessionError } from "./herdr-sessions.ts";
 import { HerdrLocalState } from "./herdr-local-state.ts";
 import { requirePrivateDiagnostics } from "./private-diagnostics.ts";
 import { parseOrigin } from "./state.ts";
@@ -613,6 +614,10 @@ async function collectService(settings: Installation, output: Output, signal: Ab
     if (error instanceof Error && error.message === "HERDR_CONNECTOR_ACTIVE") {
       output(busy);
       return 77;
+    }
+    if (error instanceof SessionError) {
+      output(error.message);
+      return 68;
     }
     if (error instanceof LostApprovalError) {
       output(error.message);

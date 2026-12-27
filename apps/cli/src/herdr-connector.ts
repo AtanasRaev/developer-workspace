@@ -17,6 +17,7 @@ import { lockHerdrEndpoint } from "./herdr-endpoint-lock.ts";
 import type { HerdrEvent } from "./herdr-event-contract.ts";
 import { parseLocalObservation, type HookResult, type LocalObservation } from "./herdr-hooks.ts";
 import { endpointIdentity, exchangeHerdr } from "./herdr-ipc.ts";
+import { SessionError } from "./herdr-sessions.ts";
 import { HerdrLocalState, type HerdrSelection } from "./herdr-local-state.ts";
 
 type Sample = Omit<AgentObservation, "order" | "observedAt" | "observationId">;
@@ -30,6 +31,7 @@ type Health = "off" | "stale" | "current" | "confirmation-required" | "error";
 type Occupant = {
   status: AgentObservation["status"];
   sessionId: string;
+  slot?: string;
   identity: string;
   hints: Set<AgentObservation["status"]>;
 };
@@ -285,6 +287,8 @@ export class HerdrConnector implements AgentProvider {
       clockGap = false;
     };
     this.#state.begin(approval, true);
+    await this.#delivery?.prepare(approval, this.#provider, signal);
+    if (!permitted()) return;
     if (this.#provider === "herdr-core") {
       return this.#observeCore(approval, signal, permitted, clockChanged, reconcileClockChange);
     }
@@ -317,6 +321,7 @@ export class HerdrConnector implements AgentProvider {
         );
       } catch (error) {
         if (!permitted()) break;
+        if (error instanceof SessionError) throw error;
         providerRejected = error instanceof Error && error.message === "HERDR_PROVIDER_ERROR";
         if (
           error instanceof Error &&
@@ -354,7 +359,8 @@ export class HerdrConnector implements AgentProvider {
     clockChanged: () => boolean,
     reconcileClockChange: () => void,
   ) {
-    // Proof survives source gaps, but never a new connector run.
+    // Legacy IDs last only for this run.
+    let signature = "";
     const sessions = new Map<string, string>();
     let previous = new Map<string, AgentObservation["status"]>();
     let retries = new Map<string, number>();
@@ -362,6 +368,11 @@ export class HerdrConnector implements AgentProvider {
     let first = true;
     const reader = new HerdrCoreProvider(approval.endpoint, {
       limits: this.#coreLimits,
+      durable: () => {
+        const book = this.#delivery?.sessions;
+        if (book)
+          return { key: book.key, owners: book.owners, finished: (slot) => book.finish(slot) };
+      },
       now: () => this.#clock.now(),
       refreshIn: () => refresh,
       beforeConnect: permitted,
@@ -387,19 +398,39 @@ export class HerdrConnector implements AgentProvider {
           refresh = 0;
           return;
         }
+        const book = this.#delivery?.sessions;
+        const next = book ? JSON.stringify(readings) : "";
+        if (
+          book &&
+          this.#delivery?.reconciled(next === signature && !book.plan().endedSessionIds.length)
+        ) {
+          refresh = refreshMs;
+          return;
+        }
+        signature = next;
+        book?.startInventory();
         const current = new Map<string, AgentObservation["status"]>();
         const pending = new Map<string, number>();
         const inventory: Sample[] = [];
-        for (const { slot, session, agentType, status } of readings) {
-          if (session === null) {
+        for (const reading of readings) {
+          const { slot, session, agentType, status } = reading;
+          if (session === null && !reading.uncertain) {
             // Retry twice without an event. Never use a slot as a session.
             pending.set(slot, (retries.get(slot) ?? 0) + 1);
             continue;
           }
-          const agentSessionId = sessions.get(session) ?? crypto.randomUUID();
-          sessions.set(session, agentSessionId);
+          const durable = book?.identify(reading);
+          const agentSessionId =
+            durable?.agentSessionId ?? (session && sessions.get(session)) ?? crypto.randomUUID();
+          if (!book && session) sessions.set(session, agentSessionId);
           current.set(agentSessionId, status);
-          const sample = { provider: "herdr-core", agentSessionId, agentType, status } as const;
+          const sample = {
+            provider: "herdr-core",
+            agentSessionId,
+            agentType,
+            status,
+            ...durable,
+          } as const;
           inventory.push(sample);
         }
         if (inventory.length > HERDR_MAX_BATCH) {
@@ -412,7 +443,7 @@ export class HerdrConnector implements AgentProvider {
           current.size !== previous.size ||
           inventory.some(({ agentSessionId }) => !previous.has(agentSessionId))
         ) {
-          this.#delivery?.interrupt();
+          this.#delivery?.inventoryChanged();
         }
         // A slot must not determine a replacement session's position in a submission.
         inventory.sort((a, b) => a.agentSessionId.localeCompare(b.agentSessionId));
@@ -459,6 +490,7 @@ export class HerdrConnector implements AgentProvider {
     const workspaces = new Set(sessionScope ? [] : approval.scope);
     const inScope = (id: string) => sessionScope || workspaces.has(id);
     const occupants = new Map<string, Occupant>();
+    let signature = "";
     let lifecycleRevision = 0;
     let dirty = false;
     let wake: AbortController | undefined;
@@ -528,6 +560,7 @@ export class HerdrConnector implements AgentProvider {
                 return true;
               }
             } catch (error) {
+              if (error instanceof SessionError) throw error;
               if (error instanceof Error && error.message === "HERDR_LOCAL_STATE_UNAVAILABLE")
                 throw error;
               // Endpoint checks can fail if the local endpoint is replaced.
@@ -547,13 +580,19 @@ export class HerdrConnector implements AgentProvider {
       statusPanes = [];
     };
 
-    const event = ({ panes, identityBoundary }: HerdrEvent) => {
+    const event = ({ panes, identityBoundary, exited }: HerdrEvent) => {
       checkContinuity();
       const accepted = panes.filter(({ workspaceId }) => inScope(workspaceId));
       if (!accepted.length) return;
       if (identityBoundary) {
         pendingHook?.cancel();
-        upload?.abort();
+        const book = this.#delivery?.sessions;
+        if (!book) upload?.abort();
+        if (book && exited)
+          for (const { paneId } of accepted) {
+            const slot = occupants.get(paneId)?.slot;
+            if (slot) book.finish(slot);
+          }
         deliveryBoundary = true;
         this.#health = "stale";
         lifecycleRevision++;
@@ -654,18 +693,27 @@ export class HerdrConnector implements AgentProvider {
       }
       if (endpointIdentity(endpoint) !== identity) throw new Error("HERDR_ENDPOINT_CHANGED");
       if (!checkContinuity()) continue;
-      if (deliveryBoundary) {
-        this.#delivery?.interrupt();
+      const book = this.#delivery?.sessions;
+      const next = book
+        ? JSON.stringify(agents.map((a) => [occupantIdentity(a), a.agent_status]))
+        : "";
+      const reconciled =
+        book && this.#delivery?.reconciled(!deliveryBoundary && next === signature);
+      signature = next;
+      if (deliveryBoundary || (book && !reconciled && agents.length)) {
+        this.#delivery?.inventoryChanged();
         deliveryBoundary = false;
       }
-      const accepted = this.#commitInventory(agents, occupants, approval, permitted);
+      const accepted = reconciled
+        ? { inventory: [], records: [] }
+        : this.#commitInventory(agents, occupants, approval, permitted);
       if (!accepted) return;
       if (!checkContinuity()) continue;
       this.#health = "current";
       baseline();
       retryMs = 250;
 
-      if (this.#delivery) {
+      if (this.#delivery && !reconciled) {
         upload = new AbortController();
         const uploadSignal = AbortSignal.any([signal, upload.signal]);
         const uploadPermitted = () =>
@@ -721,17 +769,33 @@ export class HerdrConnector implements AgentProvider {
     normalized.sort(
       (a, b) => compareAgents(a, b) || a.agent.pane_id.localeCompare(b.agent.pane_id),
     );
+    const book = this.#delivery?.sessions;
+    book?.startInventory();
     const additions: Sample[] = [];
     const inventory: Sample[] = [];
     for (const { agent, agentType, status } of normalized) {
       const identity = occupantIdentity(agent);
       const previous = occupants.get(agent.pane_id);
-      const same = previous?.identity === identity;
-      const sessionId = same ? previous.sessionId : crypto.randomUUID();
+      // agent.list in protocol 22 has a terminal ID, but no process start or PID.
+      const durable = book?.identify({
+        slot: book.terminal(agent.terminal_id),
+        session: null,
+        agentType,
+        since: new Date(this.#clock.now()).toISOString(),
+      });
+      const same = !book && previous?.identity === identity;
+      const sessionId =
+        durable?.agentSessionId ?? (same ? previous.sessionId : crypto.randomUUID());
       const changed = !same || previous.status !== status;
       const hints = changed ? new Set<AgentObservation["status"]>() : previous.hints;
-      occupants.set(agent.pane_id, { sessionId, identity, status, hints });
-      const sample: Sample = { provider: "herdr", agentSessionId: sessionId, agentType, status };
+      occupants.set(agent.pane_id, { sessionId, identity, status, hints, slot: durable?.slotId });
+      const sample = {
+        provider: "herdr" as const,
+        agentSessionId: sessionId,
+        agentType,
+        status,
+        ...durable,
+      };
       inventory.push(sample);
       if (changed) additions.push(sample);
     }

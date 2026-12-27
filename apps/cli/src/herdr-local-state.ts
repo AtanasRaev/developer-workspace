@@ -400,6 +400,15 @@ export class HerdrLocalState {
     });
   }
 
+  sessionPin() {
+    return this.#read("sessions.pin", 128);
+  }
+  pinSessions(pin: string) {
+    // Publish the journal first. A crash before this marker is safe to resume at login.
+    if (this.sessionPin() === undefined)
+      this.#write("sessions.pin", JSON.stringify(pin), undefined, true);
+    return pin;
+  }
   readSessions() {
     return this.#read("sessions.json", 512 * 1024);
   }

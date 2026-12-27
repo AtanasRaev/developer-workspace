@@ -4,6 +4,8 @@ import { herdrConsent } from "@devws/contracts/herdr-consent";
 import { HerdrId, HerdrProvider } from "@devws/contracts/herdr-values";
 import { createHerdrCredentialStore } from "./credential-store.ts";
 import { CliError, ProtocolOutputAbandonedError } from "./error.ts";
+import { bindingFor, Sessions, sessionStatus } from "./herdr-sessions.ts";
+import { HerdrLocalState } from "./herdr-local-state.ts";
 import { HerdrConnector } from "./herdr-connector.ts";
 import { coreEndpoint, runHerdrCoreCheck } from "./herdr-core-check.ts";
 import { checkHerdrCredential } from "./herdr-delivery.ts";
@@ -21,6 +23,8 @@ import { promptToken } from "./prompt.ts";
 import { parseOrigin } from "./state.ts";
 
 const usage = `Use workspace herdr with one of these commands.
+  workspace herdr status --state <directory>
+  workspace herdr login --durable --state <directory> [--provider herdr-core] --server <https-origin> --device <id>
   workspace herdr login|logout [--provider herdr-core] --server <https-origin> --device <id>
   workspace herdr run --server <https-origin> --device <id> --state <directory> --endpoint <socket> --scope <session|workspace-ids> [--hooks]
   workspace herdr run --provider herdr-core --server <https-origin> --device <id> --state <directory> [--endpoint <socket>]
@@ -108,6 +112,11 @@ export async function runHerdrCommand(
   io: ProtocolIO = { input: process.stdin, stdout: process.stdout, stderr: process.stderr },
 ) {
   const [verb, ...values] = args;
+  if (verb === "status") {
+    if (values.length !== 2 || values[0] !== "--state" || !isAbsolute(values[1]!))
+      throw new CliError(usage);
+    return output(sessionStatus(new HerdrLocalState(values[1]!, Date.now)));
+  }
   const installing = verb === "service" && values[0] === "install";
   if (verb === "service" && !installing) {
     if (!values.length && process.env.DEVWS_HERDR_SERVICE) {
@@ -128,7 +137,8 @@ export async function runHerdrCommand(
     return manageService(values[0]!, output);
   }
   const command = installing ? "run" : verb;
-  const commandArgs = installing ? values.slice(1) : values;
+  const durable = verb === "login" && values[0] === "--durable";
+  const commandArgs = installing || durable ? values.slice(1) : values;
   if (command === "mcp") {
     await withProtocolOutput(io, (write, signal) =>
       runHerdrMcp(commandArgs, write, addAbortSignal(signal, io.input)),
@@ -151,7 +161,9 @@ export async function runHerdrCommand(
   const allowed =
     command === "run"
       ? ["--server", "--device", "--state", "--endpoint", "--scope"]
-      : ["--server", "--device"];
+      : durable
+        ? ["--server", "--device", "--state"]
+        : ["--server", "--device"];
   const options = new Map<string, string>();
   for (let index = 0; index < rest.length; index += 2) {
     const key = rest[index]!;
@@ -190,12 +202,26 @@ export async function runHerdrCommand(
     return;
   }
   if (command === "login") {
+    const directory = options.get("--state");
+    if (durable && (!directory || !isAbsolute(directory))) throw new CliError(usage);
+    const extra = durable
+      ? "With durable sessions, the connector sends an irreversible identifier for each terminal place and a random ID for each agent run. It reports confirmed ends. The server can link a run across restarts. A pending request stays on this device for recovery.\n"
+      : "";
+
     io.stderr.write(
-      `${core ? "Provider herdr-core on this machine\n" : ""}Server ${server}\nDevice ${target.deviceId}\n\n${herdrConsent}\nEnter the device credential to agree.\n`,
+      `${core ? "Provider herdr-core on this machine\n" : ""}Server ${server}\nDevice ${target.deviceId}\n\n${herdrConsent}\n${extra}Enter the device credential to agree.\n`,
     );
     const credential = await promptToken("Herdr device credential");
-    checkHerdrCredential(target.deviceId, credential);
-    await store.save(target, credential);
+    if (checkHerdrCredential(target.deviceId, credential).expected)
+      throw new CliError("Enter the original device credential.");
+    let saved = credential;
+    if (directory) {
+      const state = new HerdrLocalState(directory, Date.now, {}, provider);
+      state.approval();
+      const marker = Sessions.approve(state, bindingFor(server, id.data), provider);
+      saved = "b2." + marker + "." + credential.split(".")[2];
+    }
+    await store.save(target, saved);
     output("Saved the device credential in your keyring.");
     return;
   }

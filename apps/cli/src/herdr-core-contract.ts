@@ -117,6 +117,7 @@ export type CoreReading = Readonly<{
   /** Null if the running process cannot be proven. */
   session: string | null;
   source?: string;
+  uncertain?: true;
   agentType: AgentType;
   status: AgentStatus;
   since: string;
@@ -238,13 +239,13 @@ export function readCoreTerminals(
     if (!isCount(status_ms) || Number.isNaN(new Date(status_ms).getTime())) unusable();
     const source = hash("source", slot, app);
     let session: string | null = null;
+    let uncertain = false;
     if (foreground !== undefined && foreground !== null) {
       if (!isObject(foreground) || !isCount(foreground.pid) || !foreground.pid) unusable();
       const start = interactiveShell(foreground) ? undefined : processStart(foreground.pid);
       if (start) {
         const proof = hash("session", slot, app, String(foreground.pid), start);
         // A foreground change alone cannot transfer the last report to another process.
-
         const owner = owners.get(source);
         if (
           !owner ||
@@ -260,7 +261,8 @@ export function readCoreTerminals(
               (value) =>
                 typeof value === "string" && /(?:^|\/)(?:docker|podman|nerdctl)$/.test(value),
             );
-          session = wrapper || (finished && !app) ? null : proof;
+          uncertain = !!(wrapper || (finished && !app));
+          session = uncertain ? null : proof;
         }
       }
     }
@@ -268,6 +270,7 @@ export function readCoreTerminals(
       slot,
       session,
       ...(finished ? { source } : {}),
+      ...(uncertain ? { uncertain: true } : {}),
       agentType: agentTypes.get(app) ?? "unknown",
       status: mapped,
       since: new Date(status_ms).toISOString(),

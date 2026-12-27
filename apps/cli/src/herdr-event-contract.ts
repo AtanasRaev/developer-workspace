@@ -22,6 +22,7 @@ type PaneIds = { workspace_id: string; pane_id: string };
 export type HerdrEvent = {
   panes: { workspaceId: string; paneId: string }[];
   identityBoundary: boolean;
+  exited?: true;
 };
 
 function hasPaneIds(data: Fields): data is Fields & PaneIds {
@@ -142,7 +143,11 @@ export function readHerdrEvent(
             (data.final_status == null || isStatus(data.final_status)) &&
             (data.released === undefined || typeof data.released === "boolean")))
       ) {
-        return { panes: [paneIds(data)], identityBoundary: true };
+        return {
+          panes: [paneIds(data)],
+          identityBoundary: true,
+          ...(event === "pane_exited" ? { exited: true as const } : {}),
+        };
       }
     }
     if (

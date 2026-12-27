@@ -41,7 +41,7 @@ export function bindingFor(server: string, deviceId: string) {
     .digest("hex");
 }
 function fingerprint(key: string) {
-  return createHash("sha256").update(key).digest("hex");
+  return createHash("sha256").update(key).digest("base64url");
 }
 function seal(data: Ledger) {
   return createHmac("sha256", Buffer.from(data.key, "hex"))
@@ -51,9 +51,14 @@ function seal(data: Ledger) {
 function read(state: HerdrLocalState) {
   try {
     const file = state.readSessions() as { data: Ledger; check: string } | undefined;
-    if (file === undefined) return;
+    if (file === undefined) {
+      if (state.sessionPin() !== undefined) throw new SessionError(lost);
+      return;
+    }
     const { data, check } = file;
     if (!hex.test(data.key) || !Array.isArray(data.open) || check !== seal(data)) throw new Error();
+    const pin = state.sessionPin();
+    if (pin !== undefined && pin !== fingerprint(data.key)) throw new SessionError(lost);
     return data;
   } catch {
     throw new SessionError(lost);
@@ -114,7 +119,7 @@ export class Sessions {
     if (previous) {
       if (previous.binding !== binding || previous.provider !== provider)
         throw new SessionError(lost);
-      return fingerprint(previous.key);
+      return state.pinSessions(fingerprint(previous.key));
     }
     const data: Ledger = {
       key: randomBytes(32).toString("hex"),
@@ -127,7 +132,7 @@ export class Sessions {
       mode: "checking",
     };
     state.writeSessions({ data, check: seal(data) });
-    return fingerprint(data.key);
+    return state.pinSessions(fingerprint(data.key));
   }
   get key() {
     return Buffer.from(this.#data.key, "hex");
@@ -228,7 +233,7 @@ export class Sessions {
     this.#data.pending = { body, approvalId: approval.id, after };
     this.#save(approval);
   }
-  resolve(approval: Approval, accepted: boolean, minimum = 0) {
+  resolve(approval: Approval, accepted: boolean, minimum = 0, firstHeartbeat?: string) {
     const pending = this.pending;
     if (!pending) throw new SessionError(lost);
     if (accepted) {
@@ -239,10 +244,11 @@ export class Sessions {
           if (!this.#data.open.some((r) => r.slotId === slot)) this.#finished.delete(slot);
         this.#restoreOwners();
       }
-      minimum = Date.parse(input.sentAt) + 1;
+      minimum = Date.parse(input.sentAt) + (input.kind === "heartbeat" ? 0 : 1);
     }
     this.#data.minimum = Math.max(this.minimum, minimum);
-    delete this.#data.pending;
+    if (firstHeartbeat) this.#data.pending = { body: firstHeartbeat, approvalId: approval.id };
+    else delete this.#data.pending;
     this.#save(approval);
   }
 }
