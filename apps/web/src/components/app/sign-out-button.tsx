@@ -1,20 +1,15 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, useSyncExternalStore } from "react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { postAuth } from "@/modules/identity/auth-client";
-
-const subscribeToHydration = () => () => {};
+import { useHydrated } from "./use-hydrated";
 
 /** Signs out with `POST /api/auth/sign-out`, then goes to `/sign-in`. */
 export function SignOutButton({ children }: { children: React.ReactNode }) {
   const router = useRouter();
-  const ready = useSyncExternalStore(
-    subscribeToHydration,
-    () => true,
-    () => false,
-  );
+  const ready = useHydrated();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

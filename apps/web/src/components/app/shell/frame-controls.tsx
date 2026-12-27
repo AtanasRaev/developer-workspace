@@ -1,6 +1,7 @@
 "use client";
 import { usePathname } from "next/navigation";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { useHydrated } from "../use-hydrated";
 import { Tooltip } from "@/components/ui/tooltip";
 
 const titles: Record<string, string> = {
@@ -79,7 +80,9 @@ export function Sidebar({
   secure: boolean;
   toggle: ReactNode;
 }) {
+  const ready = useHydrated();
   const panel = useRef<HTMLDivElement>(null);
+  // Repeat after hydration to include the Next.js route announcer.
   useLayoutEffect(() => {
     const menu = panel.current!;
     if (!menu.showPopover || !CSS.supports("selector(:popover-open)")) return;
@@ -149,7 +152,7 @@ export function Sidebar({
       modal(false);
       first.autofocus = false;
     };
-  }, []);
+  }, [ready]);
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const toggleLabel = collapsed ? "Expand sidebar" : "Collapse sidebar";
   function change() {
@@ -185,6 +188,7 @@ export function Sidebar({
                   type="button"
                   className="rounded-md p-2 text-muted-foreground hover:bg-muted"
                   aria-label={toggleLabel}
+                  disabled={!ready}
                   onClick={change}
                 >
                   {toggle}

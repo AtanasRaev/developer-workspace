@@ -612,6 +612,7 @@ test.describe("narrow navigation", () => {
         ),
       ).toBe(modal);
       expect(exposed.some((node) => node.role?.value === "main")).toBe(!modal);
+      if (modal) expect(exposed.some((node) => node.role?.value === "alert")).toBe(false);
       for (const name of ["Open menu", "Beta", "Skip to main content"])
         expect(
           exposed.some((node) => node.name?.value === name),
@@ -652,6 +653,7 @@ test.describe("narrow navigation", () => {
     await expect(panel).toBeVisible();
     await expect(panel.getByRole("link", { name: "DevAxis" })).toBeFocused();
     await expect(panel.getByRole("button", { name: "Sign out" })).toBeEnabled();
+    await expect(page.locator("next-route-announcer")).toHaveJSProperty("inert", true);
     await checkTree(true);
     await page.locator('header a[href="/beta"]').focus();
     await expect(panel.getByRole("link", { name: "DevAxis" })).toBeFocused();
@@ -661,6 +663,7 @@ test.describe("narrow navigation", () => {
     await expect(feedback).toBeVisible();
     await expect(open).toBeFocused();
     await checkTree(false);
+    await expect(page.locator("next-route-announcer")).toHaveJSProperty("inert", false);
     // Inspect the state in the same task as the native open and close.
     expect(
       await page.evaluate(() => {
@@ -829,6 +832,7 @@ test.describe("navigation during hydration", () => {
           }
           release();
           await expect(choices.getByRole("link", { name: /Team · Owner/ })).toHaveCount(20);
+          await expect(page.locator("next-route-announcer")).toHaveJSProperty("inert", true);
           expect(await before.evaluate((node) => node === document.activeElement)).toBe(true);
           expect(await link.boundingBox()).toEqual(box);
           if (touch)
