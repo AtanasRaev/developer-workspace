@@ -134,7 +134,7 @@ Logout removes only the keyring entry for this provider, origin and device. It d
 
 ## Server intake (Implemented, A2 part 1)
 
-The server accepts version 1 readings from `herdr` and `herdr-core` for enrolled Personal devices. The [intake contract](v0.7-herdr.md#outbound-fields-implemented-part-v07) uses a random agent session ID. It excludes the local slot, terminal address, core ID, process ID and state change time. The observation time is the time of the reading.
+The server accepts version 1 readings from `herdr` and `herdr-core` for enrolled Personal devices. The [intake contract](v0.7-herdr.md#outbound-fields-implemented-part-v07) uses a random agent session ID. The installed connector excludes the local slot, terminal address, core ID, process ID and state change time. The observation time is the time of the reading.
 
 The monitor returns the provider with each current reading and each observation in recent history. Both providers use the same coverage, attention, activity and link rules. The Personal export includes device records. The workspace export includes links. Neither export includes the readings.
 
@@ -224,7 +224,7 @@ The first proven process owns the report for that slot and app. The owner always
 
 The check shows `session not proven` without proof. The connector omits an agent without proof. It tries two more lists at the normal one-second interval, even without events. If proof is still absent, it waits for an event or the regular refresh. It sends only a current reading with proof. It never gives a temporary ID to a slot. A short run can end before proof arrives.
 
-A change to the set of proven agents starts a new stream with a complete baseline. The next baseline removes an agent when the terminal ends, the status clears or the process loses proof. The connector does not wait for proof retries before it sends the smaller set. After Ctrl+Z and a return to the foreground, the agent can stay absent until it reports again. Links belong to the previous stream.
+A change to the set of proven agents starts a new stream with a complete baseline. The next baseline removes an agent when the terminal ends, the status clears or the process loses proof. The connector does not wait for proof retries before it sends the smaller set. After Ctrl+Z and a return to the foreground, the agent can stay absent until it reports again. With this connector, links belong to the previous stream.
 
 ### Session limits (Implemented)
 
@@ -235,7 +235,13 @@ A change to the set of proven agents starts a new stream with a complete baselin
 - The process ID identifies the leader of the foreground process group. A script, `docker exec`, `ssh` or a terminal multiplexer can keep this role after an agent ends or restarts. A killed agent can remain `working` while the leader and status stay the same. A replacement can keep the old ID.
 - A new run has no record of previous processes. If an agent ended before the first proof, an editor or server can already be in the foreground with the old status. The CLI cannot detect that exit. This limit also applies to a new check.
 
-### Saved sessions (Planned for B2)
+### Durable sessions (Implemented, B2 server)
+
+The [server contract](api.md#durable-agent-sessions-implemented-b2-part-1) accepts a slot hash and the same random session ID across baselines. This release does not change connector uploads. Install the server first. An earlier server rejects the extra fields.
+
+### Saved sessions (Planned for B2 part 2)
+
+The connector will need local consent and a private key for the slot hash. It must keep the proof and UUID together across connector restarts. A computer restart ends the run. The same terminal can keep its slot. Codex in Docker can have a foreground process named docker. Use the reported app. A wrapper alone cannot prove that the agent still runs. Keep process details and the boot identity on the device.
 
 Before the CLI saves sessions, it must detect a new agent when the group leader and app stay the same. This problem is open.
 

@@ -25,9 +25,11 @@ const timestamp = z.iso.datetime({ precision: 3 }).refine((value) => {
   const ms = Date.parse(value);
   return Number.isFinite(ms) && new Date(ms).toISOString() === value;
 });
+export const HerdrSlotId = z.string().regex(/^[0-9a-f]{64}$/);
 const observation = z.strictObject({
   provider: HerdrProvider,
   agentSessionId: HerdrId,
+  slotId: HerdrSlotId.optional(),
   observationId: HerdrId,
   agentType: z.enum(herdrAgentTypes),
   status: z.enum(herdrAgentStatuses),
@@ -51,6 +53,8 @@ export const HerdrSubmissionInput = z
       kind: z.literal("baseline"),
       sequence: z.literal(0),
       gapBeforeBaseline: z.boolean(),
+      durableSessions: z.literal(true).optional(),
+      endedSessionIds: HerdrId.array().max(HERDR_MAX_BATCH).optional(),
       observations,
     }),
     envelope.extend({ kind: z.literal("observations"), observations: observations.min(1) }),
@@ -59,12 +63,21 @@ export const HerdrSubmissionInput = z
   ])
   .refine((input) => {
     if (!("observations" in input)) return true;
+    const durable =
+      input.kind === "baseline"
+        ? input.durableSessions === true
+        : input.observations[0]?.slotId !== undefined;
     const ids = new Set<string>();
+    if (input.kind === "baseline" && input.endedSessionIds !== undefined) {
+      if (!durable || new Set(input.endedSessionIds).size !== input.endedSessionIds.length)
+        return false;
+    }
     let order = 0;
     for (const record of input.observations) {
       const age = Date.parse(input.sentAt) - Date.parse(record.observedAt);
       if (
         record.provider !== input.observations[0]!.provider ||
+        (record.slotId !== undefined) !== durable ||
         ids.has(record.observationId) ||
         record.order <= order ||
         age < 0 ||
@@ -88,11 +101,16 @@ const HerdrDeviceName = z
   .refine((value) => Array.from(value).length <= 60)
   .meta({ maxLength: 60 });
 
+// Keep historical names readable even when they have no visible base character.
+const NewDeviceName = HerdrDeviceName.refine((value) =>
+  /[^\p{Default_Ignorable_Code_Point}\p{C}\p{M}\p{Z}\u2800]/u.test(value),
+);
+
 export const HerdrEnrollmentInput = z.strictObject({
   enroll: z.literal(true),
-  name: HerdrDeviceName.optional(),
+  name: NewDeviceName.optional(),
 });
-export const RenameHerdrDeviceInput = z.strictObject({ name: HerdrDeviceName.nullable() });
+export const RenameHerdrDeviceInput = z.strictObject({ name: NewDeviceName.nullable() });
 
 export const HerdrDeviceItem = z.object({
   name: HerdrDeviceName.nullable().optional(),

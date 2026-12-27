@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
   type HerdrLinkInput,
+  HerdrMonitoringDetailResponse,
+  HerdrMonitoringDetailReader,
   type HerdrMonitoring,
   HerdrMonitoringQuery,
   herdrDeviceListLimit,
@@ -14,6 +16,8 @@ import {
 import { agent, fakeHerdrCore, PLANTED } from "../../../cli/src/fixtures/herdr-core-server";
 import { startCoreCli } from "../../../cli/src/fixtures/herdr-core-run";
 import { syntheticHttps } from "../../../cli/src/fixtures/herdr-https";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { GET as accountExport } from "@/app/api/v1/account/export.zip/route";
 import { POST as intake } from "@/app/api/v1/herdr/intake/route";
@@ -27,6 +31,7 @@ import { DELETE as unlink } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/
 import { POST as link } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/associations/route";
 import { GET as monitor } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/route";
 import { GET as targets } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/targets/route";
+import { HerdrObservations } from "@/components/app/herdr-observations";
 import type { PrismaClient } from "@/generated/prisma/client";
 import * as database from "@/lib/db";
 import { getHerdrMonitoring, getHerdrMonitoringPageData } from "@/modules/herdr/monitoring";
@@ -146,6 +151,9 @@ it.each(["monitor_devices", "monitor_device"])(
   "%s leaves a browser session due for refresh to expire at its original time",
   async (tool) => {
     const enrolled = await device();
+    const run = randomUUID();
+    await submit(enrolled.credential, durableBaseline([run], Date.now() - 4000));
+    await submit(enrolled.credential, durableBaseline([run], Date.now() - 2000, true));
     const { sessionId } = await requireAuth(cookieHeaders(cookie), { refresh: false });
     const now = Date.now();
     const expiresAt = new Date(now + 4_000);
@@ -223,7 +231,12 @@ it.each(["monitor_devices", "monitor_device"])(
       isError: false,
       structuredContent: list
         ? { devices: [{ id: enrolled.id }] }
-        : { device: { id: enrolled.id } },
+        : {
+            device: {
+              id: enrolled.id,
+              activity: { byAgentType: { items: [{ sessions: 1, observations: 2 }] } },
+            },
+          },
     });
     expect
       .soft((await db.session.findUniqueOrThrow({ where })).expiresAt.getTime())
@@ -1504,5 +1517,425 @@ it(
     run.child.kill("SIGINT");
     expect(await run.ended).toBe(0);
     expect(run.stderr).toBe("");
+  },
+);
+
+it("checks extra fields separately on the reading, agent and target", async () => {
+  const { id: deviceId, credential } = await device();
+  const baseline = herdrBaseline();
+  await submit(credential, baseline);
+  await submit(credential, herdrSignal(baseline, 1));
+  const agent = {
+    deviceId,
+    streamId: baseline.streamId,
+    agentSessionId: baseline.observations[0]!.agentSessionId,
+  };
+  const target = { type: "project", projectId: (await project()).id };
+  expect((await link(browser("POST", { agent, target }), context())).status).toBe(201);
+  const { data } = await snapshot();
+  const valid = HerdrMonitoringDetailResponse.parse({ data });
+  for (const path of ["reading", "agent", "target"] as const) {
+    const reply = structuredClone(valid);
+    const field =
+      path === "reading" ? reply.data.devices[0]!.readings[0]! : reply.data.associations[0]![path];
+    Object.assign(field, { unexpected: true });
+    expect(HerdrMonitoringDetailResponse.safeParse(reply).success).toBe(false);
+    expect(HerdrMonitoringDetailReader.parse(reply)).toEqual(valid);
+  }
+});
+
+function durableBaseline(ids: string[], at: number, gapBeforeBaseline = false) {
+  const base = herdrBaseline(ids, new Date(at).toISOString());
+  base.durableSessions = true;
+  base.gapBeforeBaseline = gapBeforeBaseline;
+  for (const [index, reading] of base.observations.entries()) {
+    reading.provider = "herdr-core";
+    reading.slotId = index.toString(16).padStart(64, "0");
+  }
+  return base;
+}
+
+it("keeps the original project and attention receipt across inventory changes", async () => {
+  const { id: deviceId, credential } = await device();
+  const a = randomUUID(),
+    b = randomUUID();
+  const t = Date.now() - 15000;
+  const open = async (base: ReturnType<typeof durableBaseline>) => {
+    await submit(credential, base);
+    await submit(credential, { ...herdrSignal(base, 1), sentAt: base.sentAt });
+  };
+  const initial = durableBaseline([a], t);
+  await open(initial);
+  const target = { type: "project", projectId: (await project()).id };
+  const attach = (streamId: string) =>
+    link(browser("POST", { agent: { deviceId, streamId, agentSessionId: a }, target }), context());
+  expect((await attach(initial.streamId)).status).toBe(201);
+  const together = durableBaseline([a, b], t + 1000);
+  await open(together);
+  const state = () =>
+    db.herdrAgentState.findFirstOrThrow({ where: { workspaceId, deviceId, agentSessionId: a } });
+  expect((await state()).workingSince?.toISOString()).toBe(initial.sentAt);
+  expect((await snapshot()).data.devices[0]!.history.some((row) => row.kind === "gap")).toBe(false);
+  expect((await attach(together.streamId)).status).toBe(409);
+  const alone = durableBaseline([a], t + 2000);
+  alone.endedSessionIds = [b];
+  alone.observations[0]!.status = "blocked";
+  await open(alone);
+  const alert = (await snapshot()).data.devices[0]!.attention;
+  expect(alert).toMatchObject([{ agentSessionId: a, observedAt: alone.sentAt }]);
+  expect((await state()).workingSince).toBeNull();
+  const repeated = durableBaseline([a], t + 3000);
+  repeated.observations[0]!.status = "blocked";
+  await open(repeated);
+  await submit(credential, repeated);
+  expect((await snapshot()).data.devices[0]!.attention).toEqual(alert);
+  await submit(credential, { ...herdrSignal(repeated, 2, "gap"), sentAt: repeated.sentAt });
+  const missing = durableBaseline([], t + 4000, true);
+  await open(missing);
+  const restart = durableBaseline([a], t + 5000, true);
+  restart.observations[0]!.status = "blocked";
+  await open(restart);
+  expect((await snapshot()).data.devices[0]!.attention).toEqual([]);
+  const change = (seq: number, status: "idle" | "blocked") =>
+    herdrObservationBatch(
+      restart,
+      restart.observations,
+      seq,
+      status,
+      new Date(t + 5000 + 1000 * seq).toISOString(),
+    );
+  await submit(credential, change(2, "idle"));
+  const blocked = change(3, "blocked");
+  await submit(credential, blocked);
+  await submit(credential, blocked);
+  const { raw, data } = await snapshot();
+  expect(raw).not.toContain("slotId");
+  expect(data.associations).toMatchObject([
+    { agent: { agentSessionId: a, streamId: restart.streamId } },
+  ]);
+  expect(data.devices[0]).toMatchObject({
+    attention: [{ observedAt: blocked.sentAt }],
+    activity: {
+      byAgentType: [{ sessions: 2, attentionEvents: 2 }],
+      byProject: [{ byAgentType: [{ sessions: 1, observations: 7, attentionEvents: 2 }] }],
+    },
+  });
+  const replacement = durableBaseline([randomUUID()], t + 10000);
+  await open(replacement);
+  expect((await snapshot()).data.associations[0]!.agent.streamId).toBe(initial.streamId);
+  await submit(credential, durableBaseline([a], t + 11000), 409);
+  await submit(
+    credential,
+    durableBaseline([replacement.observations[0]!.agentSessionId, b], t + 12000),
+    409,
+  );
+  const personal = await exportFiles(await accountExport(browser("GET")));
+  const workspace = await exportFiles(await workspaceExport(browser("GET"), context()));
+  const saved = JSON.parse(personal["herdrDevices.json"]!)[0];
+  expect(saved).toMatchObject({ id: deviceId, storedSessions: 3 });
+  expect(saved).not.toHaveProperty("agentSessions");
+  expect(personal["herdrDevices.json"]).not.toContain(initial.observations[0]!.slotId!);
+  expect(JSON.parse(workspace["herdrAssociations.json"]!)).toMatchObject([
+    { durable: true, agentSessionId: a, streamId: initial.streamId },
+  ]);
+  expect(
+    (
+      await revoke(browser("DELETE", {}), {
+        params: Promise.resolve({ id: workspaceId, deviceId }),
+      })
+    ).status,
+  ).toBe(200);
+  await submit(credential, replacement, 401);
+  const next = await db.user.create({ data: { name: "New", email: "next@example.com" } });
+  await db.workspace.update({ where: { id: workspaceId }, data: { ownerId: next.id } });
+  const former = await exportFiles(await accountExport(browser("GET")));
+  const devices = JSON.parse(former["herdrDevices.json"]!);
+  expect(devices).toMatchObject([{ id: deviceId }]);
+  expect(devices[0]).not.toHaveProperty("storedSessions");
+  // Account authentication creates a new Personal workspace after transfer.
+  const personalSetup = await db.workspace.findFirstOrThrow({
+    where: { ownerId: userId, type: "PERSONAL" },
+  });
+  expect(personalSetup.id).not.toBe(workspaceId);
+  await db.workspace.delete({ where: { id: personalSetup.id } });
+  expect(await db.herdrAgentSession.count({ where: { workspaceId, deviceId } })).toBe(3);
+  await db.user.delete({ where: { id: userId } });
+  expect(await db.herdrAgentSession.count({ where: { workspaceId, deviceId } })).toBe(0);
+});
+
+it("isolates old links and identical durable IDs on two devices and refuses conflicting proof", async () => {
+  const one = await device(),
+    two = await device(),
+    id = randomUUID();
+  const t = Date.now() - 12000;
+  const old = herdrBaseline([id], new Date(t).toISOString());
+  await submit(one.credential, old);
+  await submit(one.credential, { ...herdrSignal(old, 1), sentAt: old.sentAt });
+  const target = { type: "project", projectId: (await project()).id };
+  const agent = { deviceId: one.id, streamId: old.streamId, agentSessionId: id };
+  expect((await link(browser("POST", { agent, target }), context())).status).toBe(201);
+  const base = durableBaseline([id], t + 1000);
+  for (const d of [one, two]) {
+    await submit(d.credential, base);
+    await submit(d.credential, { ...herdrSignal(base, 1), sentAt: base.sentAt });
+  }
+  const row = base.observations[0]!;
+  const before = await db.herdrDevice.findUnique({ where: { id: one.id } });
+  for (const patch of [
+    { slotId: "b".repeat(64) },
+    { agentType: "claude" },
+    { provider: "herdr" },
+  ]) {
+    const wrong = durableBaseline([id], t + 2000);
+    Object.assign(wrong.observations[0]!, patch);
+    await submit(one.credential, wrong, 409);
+    await submit(
+      one.credential,
+      herdrObservationBatch(base, [{ ...row, ...patch } as typeof row], 2, "done"),
+      409,
+    );
+  }
+  await submit(
+    one.credential,
+    herdrObservationBatch(base, [{ ...row, slotId: undefined }], 2, "idle"),
+    409,
+  );
+  await submit(one.credential, durableBaseline([id, id], t + 3000), 409);
+  const unknownExit = durableBaseline([], t + 3000);
+  unknownExit.endedSessionIds = [randomUUID()];
+  await submit(one.credential, unknownExit, 409);
+  const duplicateSlot = durableBaseline([id, randomUUID()], t + 4000);
+  duplicateSlot.observations[1]!.slotId = row.slotId;
+  await submit(one.credential, duplicateSlot, 409);
+  expect(await db.herdrDevice.findUnique({ where: { id: one.id } })).toEqual(before);
+  const data = (await snapshot()).data;
+  expect(data.associations).toMatchObject([{ agent }]);
+  expect(data.devices.find((d) => d.id === one.id)?.activity).toMatchObject({
+    byAgentType: [{ sessions: 2 }],
+    byProject: [{ byAgentType: [{ observations: 1 }] }],
+  });
+  expect(data.devices.find((d) => d.id === two.id)?.activity).toMatchObject({
+    byAgentType: [{ sessions: 1 }],
+    byProject: [],
+  });
+  await db.workspace.delete({ where: { id: workspaceId } });
+  expect(await db.herdrAgentSession.count({ where: { workspaceId } })).toBe(0);
+});
+
+it("serializes competing replacements and a link against a submission", async () => {
+  const { id: deviceId, credential } = await device();
+  const a = randomUUID(),
+    t = Date.now() - 5000;
+  const base = durableBaseline([a], t);
+  await submit(credential, base);
+  await submit(credential, herdrSignal(base, 1));
+  const target = { type: "project", projectId: (await project()).id };
+  const agent = { deviceId, streamId: base.streamId, agentSessionId: a };
+  const [created] = await Promise.all([
+    link(browser("POST", { agent, target }), context()),
+    submit(credential, herdrObservationBatch(base, base.observations, 2, "idle")),
+  ]);
+  expect(created.status).toBe(201);
+  const next = Date.now();
+  const send = (input: unknown) =>
+    intake(
+      new Request(BASE_URL + "/api/v1/herdr/intake", {
+        method: "POST",
+        headers: { authorization: "Bearer " + credential, "content-type": "application/json" },
+        body: JSON.stringify(input),
+      }),
+    );
+  const replies = await Promise.all([
+    send(durableBaseline([randomUUID()], next)),
+    send(durableBaseline([randomUUID()], next)),
+  ]);
+  expect(replies.map((r) => r.status).sort()).toEqual([204, 409]);
+  expect(await db.herdrAgentSession.count({ where: { workspaceId, deviceId } })).toBe(2);
+  expect(await db.herdrAgentSession.count({ where: { workspaceId, deviceId, ended: false } })).toBe(
+    1,
+  );
+  expect((await snapshot()).data.associations).toMatchObject([{ agent }]);
+});
+
+it("bounds open and stored sessions without blocking a known session at capacity", async () => {
+  const { id: deviceId, credential } = await device();
+  const t = Date.now() - 10000;
+  const full = durableBaseline(
+    Array.from({ length: 256 }, () => randomUUID()),
+    t,
+  );
+  await submit(credential, full);
+  await submit(
+    credential,
+    durableBaseline(
+      Array.from({ length: 257 }, () => randomUUID()),
+      t + 100,
+    ),
+    400,
+  );
+  const extra = durableBaseline([randomUUID()], t + 1000, true);
+  extra.observations[0]!.slotId = "f".repeat(64);
+  await submit(credential, extra, 409);
+  extra.endedSessionIds = [full.observations[0]!.agentSessionId];
+  await submit(credential, extra);
+  // Fill the archived part directly. Exercise the boundary through intake.
+  await db.$executeRaw`INSERT INTO "HerdrAgentSession" ("workspaceId","deviceId","agentSessionId","slotId",provider,"agentType","firstStreamId",ended)
+      SELECT ${workspaceId}::uuid,${deviceId}::uuid,gen_random_uuid(),repeat('0',64),'herdr-core','codex',gen_random_uuid(),true FROM generate_series(1,65536-257)`;
+  await db.$executeRaw`UPDATE "HerdrDevice" SET "storedSessions"=65536 WHERE "workspaceId"=${workspaceId}::uuid AND id=${deviceId}::uuid`;
+  // Replace an occupied slot so only the stored count would increase.
+  const replacement = durableBaseline([randomUUID()], t + 2000);
+  replacement.observations[0]!.slotId = full.observations[1]!.slotId;
+  await submit(credential, replacement, 409);
+  const files = await exportFiles(await accountExport(browser("GET")));
+  expect(JSON.parse(files["herdrDevices.json"]!)).toMatchObject([
+    { id: deviceId, storedSessions: 65536 },
+  ]);
+  expect(files["herdrDevices.json"]).not.toContain("agentSessions");
+  const resume = durableBaseline([extra.observations[0]!.agentSessionId], t + 3000);
+  resume.observations[0]!.slotId = extra.observations[0]!.slotId;
+  await submit(credential, resume);
+  expect(await db.herdrAgentSession.count({ where: { workspaceId, deviceId } })).toBe(65536);
+});
+
+it("pages through 51 carried alerts in both directions and reports a lost boundary only on the page", async () => {
+  const { id: deviceId, credential } = await device();
+  const ids = Array.from({ length: 51 }, () => randomUUID());
+  const start = Date.now() - 40000;
+  const open = async (offset: number, blocked: boolean, gap = false) => {
+    const base = durableBaseline(ids, start + offset * 1000, gap);
+    for (const r of base.observations) r.status = blocked ? "blocked" : "working";
+    await submit(credential, base);
+    await submit(credential, { ...herdrSignal(base, 1), sentAt: base.sentAt });
+    return base;
+  };
+  const unrelated = await open(0, false);
+  await open(1, true);
+  const principal = { authMethod: "session", userId, sessionId: randomUUID() } as const;
+  async function page(cursor?: string | null, newer = false, restart = false) {
+    const query = HerdrMonitoringQuery.parse(
+      cursor ? { [newer ? "newerAlerts" : "olderAlerts"]: cursor } : {},
+    );
+    const result = await getHerdrMonitoringPageData(principal, workspaceId, query);
+    expect(result.restartedAlerts).toBe(restart ? deviceId : undefined);
+    HerdrMonitoringDetailResponse.parse({ data: result.data });
+    const html = renderToStaticMarkup(
+      createElement(HerdrObservations, {
+        data: result.data,
+        deviceFilter: {},
+        names: new Map(),
+        restartedAlerts: result.restartedAlerts,
+      }),
+    );
+    expect(html.includes("The alert list starts again at the newest alerts.")).toBe(restart);
+    expect(html).toContain("The current connector counts a run again when a new stream starts.");
+    return result.data.devices[0]!;
+  }
+  const first = await page();
+  const secondStream = await open(2, true);
+  const second = await page(first.olderAlertCursor);
+  expect(second.olderAlertCursor?.split("~")[1]).toBe(secondStream.streamId);
+  await open(3, true);
+  const last = await page(second.olderAlertCursor);
+  expect(last.olderAlertCursor).toBeNull();
+  expect(
+    [...first.attention, ...second.attention, ...last.attention].map((a) => a.agentSessionId),
+  ).toEqual([...ids].reverse());
+  await open(4, true);
+  const back = await page(last.newerAlertCursor, true);
+  expect(back.attention).toEqual(second.attention);
+  const fifth = await open(5, true);
+  expect((await page(back.newerAlertCursor, true)).attention).toEqual(first.attention);
+  for (const stream of [unrelated.streamId, randomUUID()]) {
+    const key = first.olderAlertCursor!.split("~");
+    key[1] = stream;
+    expect((await page(key.join("~"), false, true)).attention).toEqual(first.attention);
+  }
+  for (const [field, value] of [
+    [2, new Date(start + 1500).toISOString()],
+    [3, "2"],
+    [4, "31"],
+    [5, ids[0]!],
+  ] as const) {
+    const key = first.olderAlertCursor!.split("~");
+    key[field] = value;
+    expect((await page(key.join("~"), false, true)).attention).toEqual(first.attention);
+  }
+  await submit(
+    credential,
+    herdrObservationBatch(
+      fifth,
+      [fifth.observations.at(-1)!],
+      2,
+      "idle",
+      new Date(start + 5500).toISOString(),
+    ),
+  );
+  expect((await page(second.newerAlertCursor, true)).attention).toEqual(first.attention.slice(1));
+  const pending = durableBaseline(ids, start + 6000);
+  for (const r of pending.observations) r.status = "blocked";
+  await submit(credential, pending);
+  expect((await page(first.olderAlertCursor)).attention).toEqual([]);
+  await submit(credential, { ...herdrSignal(pending, 1), sentAt: pending.sentAt });
+  expect((await page(first.olderAlertCursor)).attention).toEqual(second.attention);
+  await open(7, true, true);
+  expect((await page(first.olderAlertCursor)).attention).toEqual([]);
+});
+
+it.each([51, 91])(
+  "returns adjacent live rows when an older page empties among %i alerts",
+  async (count) => {
+    const { credential } = await device();
+    const ids = Array.from({ length: count }, () => randomUUID());
+    const start = Date.now() - 10000;
+    const base = durableBaseline(ids, start);
+    for (const r of base.observations) r.status = "working";
+    await submit(credential, base);
+    await submit(credential, { ...herdrSignal(base, 1), sentAt: base.sentAt });
+    const change = async (seq: number, from: number, to: number, status: "idle" | "blocked") =>
+      submit(
+        credential,
+        herdrObservationBatch(
+          base,
+          base.observations.slice(from, to),
+          seq,
+          status,
+          new Date(start + seq * 1000).toISOString(),
+        ),
+      );
+    await change(2, 0, count, "blocked");
+    const principal = { authMethod: "session", userId, sessionId: randomUUID() } as const;
+    const page = async (cursor?: string | null, newer = false, restart = false) => {
+      const query = HerdrMonitoringQuery.parse(
+        cursor ? { [newer ? "newerAlerts" : "olderAlerts"]: cursor } : {},
+      );
+      const result = await getHerdrMonitoringPageData(principal, workspaceId, query);
+      HerdrMonitoringDetailResponse.parse({ data: result.data });
+      const device = result.data.devices[0]!;
+      expect(result.restartedAlerts).toBe(restart ? device.id : undefined);
+      return device;
+    };
+    let before = await page();
+    for (let remaining = count - 20; remaining > 31; remaining -= 20)
+      before = await page(before.olderAlertCursor);
+    expect(before.attention.at(-1)?.agentSessionId).toBe(ids[31]);
+    const border = await page(before.olderAlertCursor);
+    expect(border.attention.at(-1)?.agentSessionId).toBe(ids[11]);
+    if (count === 91) {
+      // Clear all newer rows while a full page and an older page remain.
+      await change(3, 31, count, "idle");
+      const newest = await page(border.newerAlertCursor, true, true);
+      expect(newest.attention).toEqual(border.attention);
+      expect((await page(newest.olderAlertCursor)).attention).toHaveLength(11);
+      await change(4, 31, count, "blocked");
+      before = await page(border.newerAlertCursor, true);
+    }
+    const sequence = count === 91 ? 5 : 3;
+    await change(sequence, 0, 11, "idle");
+    const returned = await page(border.olderAlertCursor);
+    expect(returned.attention).toEqual(border.attention);
+    expect(returned.olderAlertCursor).toBeNull();
+    expect((await page(returned.newerAlertCursor, true)).attention).toEqual(before.attention);
+    await change(sequence + 1, 31, count, "idle");
+    expect((await page(border.newerAlertCursor, true, true)).attention).toEqual(border.attention);
   },
 );

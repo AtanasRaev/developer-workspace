@@ -6,6 +6,10 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Added
 
+- The [Herdr server](docs/api.md#durable-agent-sessions-implemented-b2-part-1) can keep one session and its links across streams. Existing connectors still use stream IDs. New device names must contain a visible character. Continuous heartbeats keep durable alerts and the start of Working valid between readings. The first new heartbeat must arrive before the previous coverage expires. A conflicting known state needs a later observation time. Alert pages can continue across a stream change and show the adjacent alerts when a page clears. The account export includes the stored session count for each eligible device.
+
+<!-- api-breaking-change-approved: sha256:e20943bdc1c40e7c515aafbce96835f446532929d68fe20cba325bbc6ea6c1ef The baseline and observation alternatives accept optional session fields. Existing submissions and monitor responses keep their format. Install the server before enabling durable submissions. -->
+
 - The four GitHub lists now include [linked tasks and visible completed sessions](docs/api.md#github-list-items-and-linked-work-implemented-g7). Pull requests and issues include creation and update times. Pull requests also include branch names and a fork flag. Issues include the GitHub author.
 
 - Personal owners can name Herdr devices at enrollment. They can change or clear a name with `PATCH /api/v1/workspaces/{id}/herdr-devices/{deviceId}`.

@@ -15,6 +15,7 @@ import {
   type WorkspaceAccess,
 } from "@/modules/workspaces/authorization";
 import {
+  alertCursorScope,
   groupDeviceRows,
   readInitialHerdrAlerts,
   readRecentHerdrRows,
@@ -83,7 +84,8 @@ async function listDevices(
   const historyFetchLimit = historyLimit + 1;
 
   const selected = devices.slice(0, deviceLimit);
-  if (!selected.length) return { items: [], truncated };
+  let restartedAlerts: string | undefined;
+  if (!selected.length) return { items: [], truncated, restartedAlerts };
   const deviceIds = selected.map(({ id }) => id).join(",");
   const liveDeviceIds = selected
     .filter(({ coverage, streamId }) => coverage === "current" && streamId !== null)
@@ -117,7 +119,7 @@ async function listDevices(
       FROM "HerdrDevice" device
       CROSS JOIN LATERAL (
         WITH streams AS (
-          SELECT b."streamId", b."sentAt"
+          SELECT b."streamId", b."sentAt", b."durableSessions"
           FROM "HerdrSubmission" b
           WHERE b."workspaceId" = ${workspaceId}::uuid AND b."deviceId" = device.id
               AND b.kind = 'baseline'
@@ -125,7 +127,7 @@ async function listDevices(
           LIMIT ${historyFetchLimit}
         ), activity AS (
           SELECT s.kind, s."streamId", s.sequence, s."receivedAt", s.observations,
-              s."gapBeforeBaseline", b."sentAt" AS "baselineAt"
+              s."gapBeforeBaseline", b."durableSessions", b."sentAt" AS "baselineAt"
           FROM streams b
           CROSS JOIN LATERAL (
             SELECT s.kind, s."streamId", s.sequence, s."receivedAt", s.observations, s."gapBeforeBaseline"
@@ -139,7 +141,7 @@ async function listDevices(
           LIMIT ${historyFetchLimit}
         )
         SELECT a.kind, a."streamId", a."receivedAt", a.observations, a."baselineAt", a.sequence,
-          a."gapBeforeBaseline" OR (a.kind = 'baseline' AND EXISTS (
+          a."gapBeforeBaseline" OR (a.kind = 'baseline' AND NOT a."durableSessions" AND EXISTS (
             SELECT FROM "HerdrSubmission" previous
             WHERE previous."workspaceId" = ${workspaceId}::uuid AND previous."deviceId" = device.id
                 AND previous.kind = 'baseline' AND previous."sentAt" < a."baselineAt"
@@ -169,19 +171,26 @@ async function listDevices(
         if (row.kind === "gap" || row.gapBeforeBaseline) history.push({ kind: "gap", ...marker });
         if (history.length > historyLimit) break;
       }
-      const recent = await summarizeRecentHerdrActivity(
+      const liveStream = device.coverage === "current" ? device.streamId : null;
+      const scope =
+        cursor && cursor[0] === device.id
+          ? await alertCursorScope(db, workspaceId, liveStream, checkedAt, cursor)
+          : undefined;
+      const { restarted, ...recent } = await summarizeRecentHerdrActivity(
         db,
         workspaceId,
         device.id,
-        device.coverage === "current" ? device.streamId : null,
+        liveStream,
         checkedAt,
         associations,
         recentRows.get(device.id) ?? [],
         alerts.get(device.id) ?? [],
-        cursor && cursor[0] === device.id && cursor[1] === device.streamId
-          ? { cursor, newer: newerAlerts !== undefined }
+        cursor && scope && scope !== "restart"
+          ? { cursor, newer: newerAlerts !== undefined, durable: scope === "durable" }
           : undefined,
       );
+      if ((scope === "restart" || restarted) && recent.attention.length)
+        restartedAlerts = device.id;
       return {
         ...deviceStatus(device),
         ...recent,
@@ -192,7 +201,7 @@ async function listDevices(
       };
     }),
   );
-  return { items, truncated };
+  return { items, truncated, restartedAlerts };
 }
 
 async function loadHerdrMonitoring(
@@ -239,7 +248,7 @@ async function loadHerdrMonitoring(
             associations.flatMap(({ id, agentType }) => (agentType ? [[id, agentType]] : [])),
           )
         : {};
-      return { data, linkAgentTypes };
+      return { data, linkAgentTypes, restartedAlerts: devices.restartedAlerts };
     },
     { isolationLevel: "RepeatableRead" },
   );

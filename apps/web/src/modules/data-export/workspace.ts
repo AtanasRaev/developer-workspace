@@ -205,14 +205,40 @@ export async function writeWorkspaceRows(
       select: fields.CompletedTimerSessionPullRequest,
     }),
   );
-  await rows.json("herdrAssociations", (page) =>
-    db.herdrAssociation.findMany({
+  await rows.json("herdrAssociations", async (page) => {
+    const links = await db.herdrAssociation.findMany({
       ...page,
       where: { workspaceId, userId },
       orderBy: { id: "asc" },
       select: fields.HerdrAssociation,
-    }),
-  );
+    });
+    if (!links.length) return links;
+    const runs = await db.herdrAgentSession.findMany({
+      where: {
+        workspaceId,
+        device: {
+          userId,
+          member: { role: "OWNER", workspace: { type: "PERSONAL", ownerId: userId } },
+        },
+        OR: links.map(({ deviceId, agentSessionId, streamId }) => ({
+          deviceId,
+          agentSessionId,
+          firstStreamId: streamId,
+        })),
+      },
+      select: { deviceId: true, agentSessionId: true, firstStreamId: true },
+    });
+    return links.map((link) =>
+      runs.some(
+        (run) =>
+          run.deviceId === link.deviceId &&
+          run.agentSessionId === link.agentSessionId &&
+          run.firstStreamId === link.streamId,
+      )
+        ? { ...link, durable: true }
+        : link,
+    );
+  });
 
   await rows.json("budgets", (page) =>
     db.project.findMany({

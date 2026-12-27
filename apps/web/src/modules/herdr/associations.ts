@@ -58,6 +58,7 @@ export async function listAssociations(
       agentSessionId: string;
       agentType: string | null;
       archived: boolean;
+      durable: boolean;
     })[]
   >`
     WITH links AS MATERIALIZED (
@@ -67,15 +68,21 @@ export async function listAssociations(
       ORDER BY "deviceId", "streamId", "agentSessionId", "projectId", "taskId", "workSessionId"
       LIMIT ${limit ?? null}::int
     )
-    SELECT a.id, a."deviceId", a."streamId", a."agentSessionId", a."projectId", a."taskId", a."workSessionId",
+    SELECT a.id, a."deviceId",
+        CASE WHEN run."agentSessionId" IS NOT NULL AND state."latestReading" ? 'slotId'
+             THEN c."streamId" ELSE a."streamId" END AS "streamId",
+        run."agentSessionId" IS NOT NULL AS durable, a."agentSessionId", a."projectId", a."taskId", a."workSessionId",
         coalesce(state."latestReading"->>'agentType', a."agentType") AS "agentType",
         p.name AS "projectName", t.title AS "taskTitle", s."stoppedAt",
         (p."archivedAt" IS NOT NULL OR t."archivedAt" IS NOT NULL) AS archived
     FROM links a
+    LEFT JOIN "HerdrAgentSession" run ON run."workspaceId" = a."workspaceId" AND run."deviceId" = a."deviceId"
+        AND run."agentSessionId" = a."agentSessionId" AND run."firstStreamId" = a."streamId"
     LEFT JOIN "HerdrCoverage" c ON c."workspaceId" = a."workspaceId" AND c."deviceId" = a."deviceId"
-        AND c."streamId" = a."streamId"
+        AND (c."streamId" = a."streamId" OR run."agentSessionId" IS NOT NULL)
     LEFT JOIN "HerdrAgentState" state ON state."workspaceId" = c."workspaceId" AND state."deviceId" = c."deviceId"
         AND state."agentSessionId" = a."agentSessionId"::text
+        AND (run."agentSessionId" IS NULL OR state."latestReading" ? 'slotId')
     JOIN "Project" p ON p."workspaceId" = a."workspaceId" AND p.id = a."projectId"
     LEFT JOIN "Task" t ON t."workspaceId" = a."workspaceId" AND t."projectId" = p.id AND t.id = a."taskId"
     LEFT JOIN "CompletedTimerSession" s ON s."workspaceId" = a."workspaceId" AND s."projectId" = p.id
@@ -83,14 +90,17 @@ export async function listAssociations(
     WHERE (a."taskId" IS NULL OR t.id IS NOT NULL) AND (a."workSessionId" IS NULL OR s.id IS NOT NULL)
     ORDER BY a.id
   `;
-  return rows.map(({ id, deviceId, streamId, agentSessionId, agentType, archived, ...target }) => ({
-    id,
-    agent: { deviceId, streamId, agentSessionId },
-    agentType: herdrAgentTypes.find((type) => type === agentType),
-    archived,
-    projectLabel: target.projectName,
-    ...targetDetails(target),
-  }));
+  return rows.map(
+    ({ id, deviceId, streamId, agentSessionId, agentType, archived, durable, ...target }) => ({
+      id,
+      agent: { deviceId, streamId, agentSessionId },
+      agentType: herdrAgentTypes.find((type) => type === agentType),
+      archived,
+      durable,
+      projectLabel: target.projectName,
+      ...targetDetails(target),
+    }),
+  );
 }
 
 export async function listHerdrTargets(

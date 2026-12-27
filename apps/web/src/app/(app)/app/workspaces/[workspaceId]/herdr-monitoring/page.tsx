@@ -28,7 +28,7 @@ export default async function HerdrMonitoringPage({
 
   const { workspaceId } = await params;
   const query = parsed.data;
-  const [{ data, linkAgentTypes }, devices] = await loadProjectPage(() =>
+  const [{ data, linkAgentTypes, restartedAlerts }, devices] = await loadProjectPage(() =>
     Promise.all([
       getHerdrMonitoringPageData(principal, workspaceId, query),
       listHerdrDevices(principal, workspaceId),
@@ -58,7 +58,12 @@ export default async function HerdrMonitoringPage({
         linkAgentTypes={linkAgentTypes}
         apiPath={`/api/v1/workspaces/${workspaceId}/herdr-monitoring`}
       >
-        <HerdrObservations names={names} data={data} deviceFilter={deviceFilter} />
+        <HerdrObservations
+          restartedAlerts={restartedAlerts}
+          names={names}
+          data={data}
+          deviceFilter={deviceFilter}
+        />
       </HerdrMonitoring>
     </main>
   );
