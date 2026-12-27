@@ -1458,7 +1458,7 @@ async function saving(page: Page) {
   const dialog = page.getByRole("dialog");
   const status = dialog.getByRole("status");
   await expect(status).toHaveText(
-    "Saving… This dialog will show the result as soon as GitHub and DevAxis answer.",
+    "Saving… Close is unavailable while saving. This dialog will show the result as soon as GitHub and DevAxis answer.",
   );
   await expect(dialog.getByRole("button")).toHaveText(["Close"]);
   await expect(dialog.getByRole("button")).toBeDisabled();

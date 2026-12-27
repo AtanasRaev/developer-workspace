@@ -105,7 +105,7 @@ export default function ChangeDialog({
           }}
         >
           {result?.text ??
-            "Saving… This dialog will show the result as soon as GitHub and DevAxis answer."}
+            "Saving… Close is unavailable while saving. This dialog will show the result as soon as GitHub and DevAxis answer."}
         </p>
         <div className="flex flex-wrap justify-end gap-2">
           {result?.retry && (
