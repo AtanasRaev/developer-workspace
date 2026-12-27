@@ -44,9 +44,9 @@ export function lockHerdrEndpoint(endpoint: string): () => void {
   }
 }
 
-export function lockHerdrHandle(handle: number) {
+export function lockHerdrHandle(handle: number, wait = false) {
   // The child locks the inherited open file description. This process keeps it open.
-  const lock = spawnSync("/usr/bin/flock", ["-n", "-E", "75", "3"], {
+  const lock = spawnSync("/usr/bin/flock", [...(wait ? ["-w", "5"] : ["-n"]), "-E", "75", "3"], {
     stdio: ["ignore", "ignore", "ignore", handle],
     env: {},
   });

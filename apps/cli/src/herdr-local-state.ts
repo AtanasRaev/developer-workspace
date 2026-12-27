@@ -410,6 +410,17 @@ export class HerdrLocalState {
       this.#write("sessions.pin", JSON.stringify(pin), undefined, true);
     return pin;
   }
+  readProjectRules() {
+    return this.#read("project-map.json", 1024 * 1024);
+  }
+  updateProjectRules(update: () => readonly object[]) {
+    // Writers serialize the read and rename. Readers never wait for the lock.
+    checkPrivateDirectory(this.#directory);
+    this.#syncDirectory((directory) => {
+      lockHerdrHandle(directory, true);
+      this.#write("project-map.json", JSON.stringify(update()));
+    });
+  }
   readSessions() {
     return this.#read("sessions.json", 512 * 1024);
   }

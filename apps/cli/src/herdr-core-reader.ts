@@ -30,6 +30,7 @@ type Options = {
   refreshIn?: () => number;
   beforeConnect?: () => void;
   durable?: () => Pick<CoreKeys, "key" | "owners" | "finished"> | undefined;
+  projects?: () => CoreKeys["projects"];
   beforeList?: () => void;
   onReading: (inventory: CoreInventory, signal: AbortSignal) => Promise<void>;
   /** Events were lost. No state is known until the next reading. */
@@ -167,6 +168,7 @@ export class HerdrCoreProvider implements AgentProvider {
         owners: this.#owners,
         now: this.#options.now,
         processStart: this.#limits.processStart,
+        projects: this.#options.projects?.(),
         ...this.#options.durable?.(),
       });
       signal.throwIfAborted();

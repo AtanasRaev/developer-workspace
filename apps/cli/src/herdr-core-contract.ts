@@ -1,3 +1,4 @@
+import { matchProject, type ProjectMap } from "./herdr-project-rules.ts";
 import { classify, shells } from "./herdr-proof.ts";
 import { createHmac, randomBytes } from "node:crypto";
 import type { AgentStatus, AgentType } from "./agent-observation.ts";
@@ -136,6 +137,7 @@ export type CoreReading = Readonly<{
 
 export type CoreInventory = Readonly<{
   readings: readonly CoreReading[];
+  proposals?: ReadonlyMap<string, string>;
   leftOut: Readonly<{
     otherMachine: number;
     finished: number;
@@ -151,6 +153,7 @@ export function coreSlot(key: Uint8Array, coreId: string, address: string) {
 }
 
 export type CoreKeys = {
+  projects?: ProjectMap;
   finished?: (slot: string) => void;
   coreId: string;
   key: Uint8Array;
@@ -201,7 +204,7 @@ function interactiveShell({ name, argv }: Record<string, unknown>) {
 /** Keeps only the fields of CoreInventory. All other data ends here. */
 export function readCoreTerminals(
   { terminals, hidden_finished }: Record<string, unknown>,
-  { coreId, key, owners, processStart, finished, now = Date.now }: CoreKeys,
+  { coreId, key, owners, processStart, finished, projects, now = Date.now }: CoreKeys,
 ): CoreInventory {
   if (!Array.isArray(terminals) || !isCount(hidden_finished)) unusable();
   if (terminals.length > MAX_TERMINALS) {
@@ -218,6 +221,7 @@ export function readCoreTerminals(
     noCurrentStatus: 0,
   };
   const readings: CoreReading[] = [];
+  const proposals = new Map<string, string>();
   const addresses = new Set<string>();
   for (const terminal of terminals as unknown[]) {
     if (!isObject(terminal) || typeof terminal.address !== "string") unusable();
@@ -235,6 +239,10 @@ export function readCoreTerminals(
       continue;
     }
     if (state !== "live" || typeof reported !== "boolean") unusable();
+    if (projects) {
+      const id = matchProject(projects, terminal, reported && status != null);
+      if (id) proposals.set(slot, id);
+    }
     if (status === undefined || status === null) {
       if (reported) leftOut.noCurrentStatus++;
       else leftOut.neverReported++;
@@ -307,5 +315,5 @@ export function readCoreTerminals(
   }
   // The random key sets the order, so the order does not show the addresses.
   readings.sort((a, b) => (a.slot < b.slot ? -1 : 1));
-  return { readings, leftOut };
+  return { readings, leftOut, ...(proposals.size ? { proposals } : {}) };
 }

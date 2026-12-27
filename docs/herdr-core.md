@@ -1,4 +1,4 @@
-# herdr-core connector (Implemented, AI Agents phase A3)
+# herdr-core connector (Implemented, AI Agents stage C)
 
 Use the CLI to monitor agents that report a state to herdr-core on this computer. The local check sends nothing. The upload command needs a separate login. The [Herdr 0.9.5 connector](v0.7-herdr.md) remains the default.
 
@@ -32,6 +32,37 @@ Use Linux with Node 24, pnpm, Linux Secret Service, `secret-tool`, `flock` and a
    ```
 
 The check and the run use the same default socket. To select a different socket, add `--endpoint <absolute-socket-path>` to both commands. The connector refuses `--scope` and `--hooks` for herdr-core. Only one connector can use an endpoint at a time. Use a separate private state directory and device enrollment for each active run. If another run replaces the approval in this directory, the first run reports the loss and exits with code 1. The CLI creates the state directory if necessary. Keep the directory outside the worktree. The first approval requires a file system that supports directory locks.
+
+## Local project rules (Implemented, C)
+
+Use [durable mode](#durable-sessions-implemented-b2-part-2) for herdr-core. Use the same private state directory for the commands below and for collection. The commands make no request to the Devaxis server. Existing enrollments stay valid. A rule needs its own approval. You do not need to log in again to add a rule to a durable enrollment.
+
+1. List the rules and current tabs and agent folders. Add `--endpoint <absolute-socket-path>` for a different socket. If herdr-core does not answer, the command shows only the saved rules.
+
+   ```sh
+   node apps/cli/src/workspace.ts herdr map list --state "$HOME/.devaxis-core"
+   ```
+
+2. Find the UUID of an open project in your Personal workspace. Replace `<uuid>` with that ID. Select one command below. For a tab, use the exact space and tab names, including the spaces around `/`. For a folder, use an existing absolute path.
+
+   ```sh
+   node apps/cli/src/workspace.ts herdr map add --state "$HOME/.devaxis-core" --tab "example / tools" --project <uuid>
+   node apps/cli/src/workspace.ts herdr map add --state "$HOME/.devaxis-core" --folder "$HOME/example" --project <uuid>
+   ```
+
+3. Check the rule and project ID. Type `yes` in the terminal to save the rule.
+4. Run `map list` again. Check the rule numbers next to each tab and folder. Start a new agent run. Check **Herdr monitoring** for an **Automatic** link.
+5. To remove a rule, use its current number. This example removes rule 1.
+
+   ```sh
+   node apps/cli/src/workspace.ts herdr map remove --state "$HOME/.devaxis-core" 1
+   ```
+
+The connector reads `project-map.json` in the private state directory with each supported durable inventory. The file can hold 128 rules. Each tab name or folder path can have up to 1,024 UTF-8 bytes. The command saves the real folder path. The local list shows escaped control characters. Keep this output private. If the file is missing, damaged or unsafe, the connector gives one local message. Monitoring continues without proposals.
+
+A tab rule uses `labels.where`, including on a terminal that an agent starts. A folder rule includes all folders below it. The connector checks agent paths of up to 4,096 UTF-8 bytes. It uses `foreground.cwd` when available. Otherwise it uses the start folder `cwd`. It compares path components in memory. Different tabs can use the same folder. If no rule matches or the matching rules specify different projects, the connector omits the proposal.
+
+Changes apply to new runs without a connector restart. They do not start a new stream or change existing links. Only the project ID from the rules can enter the first baseline for a new run. The server must [support proposals](api.md#agent-session-links-implemented-c-server). If the baseline exceeds 96 KiB, the connector removes all proposals before it saves the request. A retry uses the exact saved request, even after a rule change. To correct a link, use the [manual link controls](v0.7-herdr.md#agent-session-links-implemented-c-server).
 
 ## User service (Implemented, A3)
 
@@ -194,7 +225,8 @@ The check shows each live terminal on this machine with a root status. A legacy 
 | Core ID, address, process ID                                                                                                                              | Read for the local slot and session keys. Not shown                                                                          |
 | `generation`, terminal `state`, `reported`, `hidden_finished`, event type                                                                                 | Checked or counted                                                                                                           |
 | Foreground process name and arguments                                                                                                                     | Checked in memory. Only the proof level and an allowed program or client name enter the process hash with the other evidence |
-| Titles, messages, other arguments, folders, names, labels, identity, records, `status.kind`, progress, turn, host name, core name, machines, all new data | Dropped directly after parsing. Not in the output, errors, logs or files                                                     |
+| `labels.where`, `foreground.cwd`, `cwd`                                                                                                                   | Used locally for [project rules](#local-project-rules-implemented-c). Only `map list` shows the current values               |
+| Titles, messages, other arguments, other names and labels, identity, records, `status.kind`, progress, turn, host name, core name, machines, all new data | Dropped directly after parsing. Not in the output, errors, logs or files                                                     |
 
 A [local address](https://github.com/herdrdev/herdr-core/blob/v0.1.23/crates/herdr-core/src/terminals.rs#L170-L209) starts with `t` and a digit from 1 to 9. Each subsequent symbol is a digit or a lowercase consonant other than `l`. For example, `t1b` follows `t19`, and `t20` follows `t1z`. The maximum value of the 32-bit counter gives `t6kf3jk5`.
 

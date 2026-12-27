@@ -4,9 +4,10 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
-### Agent session links (Implemented, C server)
+### Agent session links (Implemented, C)
 
-- A [durable baseline](docs/api.md#agent-session-links-implemented-c-server) can propose a Personal project for a new session. The owner can replace or remove an automatic link. Manual links work across streams and after a session ends. The monitor, history and workspace export show the link origin. The local mapping command is planned.
+- A [durable baseline](docs/api.md#agent-session-links-implemented-c-server) can propose a Personal project for a new session. The owner can replace or remove an automatic link. Manual links work across streams and after a session ends. The monitor, history and workspace export show the link origin. Use [`workspace herdr map`](docs/herdr-core.md#local-project-rules-implemented-c) to approve a tab or folder rule for new herdr-core runs. The names and folders stay on the device.
+- Herdr 0.9.5 keeps the journal write error if approval changes during a write. The hidden token prompt explains why an unsupported key cancels entry.
 - Single durable readings and continuous baselines now require the same ordered evidence for a new Blocked alert after a late Unknown.
 
 <!-- api-breaking-change-approved: sha256:08ecd94ed63d4a694106d8108f73f25e08c791803b51957676f9c00f56e6b38d A durable baseline accepts an optional projectId. With profiles=true the monitor can return origin and firstStreamId on durable links. Earlier requests and MCP responses keep their format. Install the server first. -->

@@ -37,7 +37,10 @@ export function terminal(address: string, fields: Fields = {}): Fields {
     address,
     argv: [`${PLANTED}_argv`],
     cwd: `/${PLANTED}/start`,
-    labels: { [`${PLANTED}_label`]: `${PLANTED}_value` },
+    labels: {
+      where: `${PLANTED}_space / ${PLANTED}_tab`,
+      [`${PLANTED}_label`]: `${PLANTED}_value`,
+    },
     name: `${PLANTED}_terminal_name`,
     title: `${PLANTED}_title`,
     identity: `${PLANTED}_identity`,

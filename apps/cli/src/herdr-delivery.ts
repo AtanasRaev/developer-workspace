@@ -42,6 +42,7 @@ export class HerdrDelivery {
   readonly #expected?: string;
   #sessions?: Sessions;
   #supported = false;
+  #projects = false;
   #refresh = false;
   #lastBeat?: number;
   #conflicts = 0;
@@ -95,13 +96,18 @@ export class HerdrDelivery {
       return;
     }
     const book = new Sessions(this.#state, this.#binding, provider, this.#expected);
-    this.#supported = await supportsSessions(this.#url, signal);
+    const support = await supportsSessions(this.#url, signal);
+    this.#supported = !!support;
+    this.#projects = provider === "herdr-core" && support === "projects";
     if (signal.aborted) return;
     // Never replay an upload after withdrawal or a change of scope.
     if (book.pending && book.pending.approvalId !== approval.id) book.resolve(approval, false);
     this.#sessions = this.#supported || book.pending ? book : undefined;
     book.mode(approval, this.#supported ? "durable" : "legacy");
     if (book.minimum) this.#gap = true;
+  }
+  get supportsProjects() {
+    return this.#projects;
   }
   get sessions() {
     return this.#sessions;
@@ -199,6 +205,7 @@ export class HerdrDelivery {
     inventory: readonly Agent[],
     signal: AbortSignal,
     permitted: () => boolean,
+    proposals?: ReadonlyMap<string, string>,
   ) {
     this.#refresh = false;
     const book = this.#sessions;
@@ -265,6 +272,13 @@ export class HerdrDelivery {
             ...(plan ? { durableSessions: true, endedSessionIds: plan.endedSessionIds } : {}),
             observations: inventory.map((agent, index) => ({
               ...agent,
+              ...(this.#projects &&
+              book &&
+              agent.slotId &&
+              proposals?.has(agent.slotId) &&
+              !book.accepted(agent.agentSessionId)
+                ? { projectId: proposals.get(agent.slotId) }
+                : {}),
               order: index + 1,
               observationId: randomUUID(),
               observedAt: sentAt,
@@ -381,7 +395,11 @@ export class HerdrDelivery {
     const book = this.#sessions;
     const saved = book?.pending?.body;
     const input = HerdrSubmissionInput.parse(saved ? JSON.parse(saved) : next);
-    const body = saved ?? JSON.stringify(input);
+    let body = saved ?? JSON.stringify(input);
+    if (!saved && input.kind === "baseline" && Buffer.byteLength(body) > HERDR_MAX_BODY_BYTES) {
+      for (const observation of input.observations) delete observation.projectId;
+      body = JSON.stringify(input);
+    }
     if (Buffer.byteLength(body) > HERDR_MAX_BODY_BYTES) throw new Error("HERDR_INTAKE_LIMIT");
     if (book && !saved) book.stage(approval, body, after);
     const sentAt = Date.parse(input.sentAt);

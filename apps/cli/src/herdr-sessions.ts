@@ -455,6 +455,9 @@ export class Sessions {
     if (proof && !same) this.#provisional.set(slot, run);
     return { slotId: slot, agentSessionId };
   }
+  accepted(id: string) {
+    return this.#data.open.some((run) => run.agentSessionId === id);
+  }
   plan() {
     const endedSessionIds: string[] = [];
     const open = [...this.#present.values()];
