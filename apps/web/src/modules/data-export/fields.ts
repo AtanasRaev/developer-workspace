@@ -159,6 +159,7 @@ export const exportSelect = {
     expiresAt: true,
     revokedAt: true,
   },
+  HerdrAgentProfile: { id: true, name: true, role: true, createdAt: true, archivedAt: true },
   HerdrDevice: {
     id: true,
     name: true,

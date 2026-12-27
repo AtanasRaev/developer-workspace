@@ -1779,8 +1779,8 @@ it("bounds open and stored sessions without blocking a known session at capacity
   extra.endedSessionIds = [full.observations[0]!.agentSessionId];
   await submit(credential, extra);
   // Fill the archived part directly. Exercise the boundary through intake.
-  await db.$executeRaw`INSERT INTO "HerdrAgentSession" ("workspaceId","deviceId","agentSessionId","slotId",provider,"agentType","firstStreamId",ended)
-      SELECT ${workspaceId}::uuid,${deviceId}::uuid,gen_random_uuid(),repeat('0',64),'herdr-core','codex',gen_random_uuid(),true FROM generate_series(1,65536-257)`;
+  await db.$executeRaw`INSERT INTO "HerdrAgentSession" ("workspaceId","deviceId","agentSessionId","slotId",provider,"agentType","firstStreamId",ended,"firstAcceptedAt","firstBaselineAt")
+      SELECT ${workspaceId}::uuid,${deviceId}::uuid,gen_random_uuid(),repeat('0',64),'herdr-core','codex',gen_random_uuid(),true,now(),now() FROM generate_series(1,65536-257)`;
   await db.$executeRaw`UPDATE "HerdrDevice" SET "storedSessions"=65536 WHERE "workspaceId"=${workspaceId}::uuid AND id=${deviceId}::uuid`;
   // Replace an occupied slot so only the stored count would increase.
   const replacement = durableBaseline([randomUUID()], t + 2000);

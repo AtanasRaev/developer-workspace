@@ -1,4 +1,5 @@
 import "server-only";
+import { openProfileSessions } from "./profiles";
 import { createHash, randomBytes } from "node:crypto";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
@@ -21,17 +22,36 @@ function serialize(device: {
   };
 }
 
-export async function listHerdrDevices(principal: Principal, requestedWorkspace: string) {
-  const { workspaceId, userId } = await requirePersonalWorkspaceOwner(
-    principal,
-    requestedWorkspace,
+export async function listHerdrDevices(
+  principal: Principal,
+  requestedWorkspace: string,
+  includeProfiles = false,
+) {
+  return getDb().$transaction(
+    async (db) => {
+      const { workspaceId, userId } = await requirePersonalWorkspaceOwner(
+        principal,
+        requestedWorkspace,
+        db,
+      );
+      const devices = await db.herdrDevice.findMany({
+        where: { workspaceId, userId },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        select: summary,
+      });
+      if (!includeProfiles) return devices.map(serialize);
+      const groups = await openProfileSessions(
+        db,
+        { workspaceId, userId },
+        devices.map((d) => d.id),
+      );
+      return devices.map((device) => ({
+        ...serialize(device),
+        profileSessions: groups.get(device.id),
+      }));
+    },
+    { isolationLevel: "RepeatableRead" },
   );
-  const devices = await getDb().herdrDevice.findMany({
-    where: { workspaceId, userId },
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    select: summary,
-  });
-  return devices.map(serialize);
 }
 
 export async function enrollHerdrDevice(

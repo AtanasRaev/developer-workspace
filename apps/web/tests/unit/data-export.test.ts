@@ -32,6 +32,7 @@ const excluded = {
   TeamProjectTimerSegment: [],
   CompletedTimerSession: ["startRequestKey"],
   ProjectTerminalToken: ["digest", "userId"],
+  HerdrAgentProfile: ["workspaceId", "userId", "revision"],
   HerdrDevice: [
     "credentialDigest",
     "lastReceiptAt",

@@ -219,6 +219,7 @@ export function submitBaseline(
   credential: string,
   streamId = randomUUID(),
   agentSessionId?: string,
+  durable = false,
 ) {
   const sentAt = new Date().toISOString();
   return operationRequest("receiveHerdrSubmission", {
@@ -231,10 +232,12 @@ export function submitBaseline(
       kind: "baseline",
       sentAt,
       gapBeforeBaseline: false,
+      durableSessions: durable ? true : undefined,
       observations: agentSessionId
         ? [
             {
               provider: "herdr",
+              slotId: durable ? "b".repeat(64) : undefined,
               agentSessionId,
               observationId: randomUUID(),
               observedAt: sentAt,
@@ -246,6 +249,26 @@ export function submitBaseline(
         : [],
     }),
   });
+}
+
+export async function profileFixture(id: string, owner: TestUser) {
+  const device = await enrollDevice(id, owner);
+  const firstStreamId = randomUUID();
+  const agentSessionId = randomUUID();
+  expect(
+    (await submitBaseline(device.credential, firstStreamId, agentSessionId, true)).status,
+  ).toBe(204);
+  const { id: profileId } = await db.herdrAgentProfile.create({
+    data: { workspaceId: id, userId: owner.userId, name: randomUUID(), role: "REVIEWER" },
+  });
+  return {
+    action: "assign",
+    deviceId: device.id,
+    firstStreamId,
+    agentSessionId,
+    assignmentRevision: 0,
+    profileId,
+  };
 }
 
 export async function expectDenied(response: Response, code: ErrorCode) {

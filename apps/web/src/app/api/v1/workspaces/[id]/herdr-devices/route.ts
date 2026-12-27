@@ -3,6 +3,7 @@ import {
   HerdrDeviceItem,
   HerdrEnrollmentInput,
 } from "@devws/contracts/herdr-values";
+import { HerdrDeviceWithProfiles } from "@devws/contracts/herdr-profiles";
 import { z } from "zod";
 import { getRouteFallbackHandlers } from "@/lib/api/fallback";
 import { apiHandler } from "@/lib/api/handler";
@@ -17,9 +18,9 @@ export const GET = apiHandler({
   auth: true,
   readOnlySession: true,
   logRequest: false,
-  response: HerdrDeviceItem.array(),
+  response: HerdrDeviceWithProfiles.array(),
   async handle({ principal, params }) {
-    return { data: await listHerdrDevices(principal, params.id) };
+    return { data: await listHerdrDevices(principal, params.id, true) };
   },
 });
 
