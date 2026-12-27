@@ -114,8 +114,14 @@ export async function runHerdrCommand(
       // Keep these handlers through the last asynchronous journal write.
       const fail = () => process.exit(78);
       process.once("uncaughtException", fail);
-      io.stdout.once("error", fail);
-      process.exitCode = await runService(process.env.DEVWS_HERDR_SERVICE, output).catch(fail);
+      let stopped = false;
+      io.stdout.once("error", () => {
+        if (!stopped) fail();
+      });
+      process.exitCode = await runService(process.env.DEVWS_HERDR_SERVICE, (message) => {
+        stopped = message === "herdr-core collection stopped.";
+        output(message);
+      }).catch(fail);
       return;
     }
     if (values.length !== 1) throw new CliError(usage);

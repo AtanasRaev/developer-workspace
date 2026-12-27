@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { fakeHerdrCore } from "./fixtures/herdr-core-server.ts";
-import { userManager } from "./herdr-service.ts";
+import { userManager, withRunSignals } from "./herdr-service.ts";
 import { runHerdrCommand } from "./herdr-command.ts";
 
 const skip = process.platform !== "linux" || process.geteuid?.() === 0;
@@ -149,6 +149,9 @@ test(
     await rejected();
     parent = {};
     await call("service", "start");
+    inspected = join(config, "systemd");
+    parent = { uid, mode: fs.constants.S_IFDIR | 0o777 };
+    await rejected();
     inspected = config;
     process.env.XDG_CONFIG_HOME = config;
     parent = { uid: 0, mode: fs.constants.S_IFDIR | 0o1777 };
@@ -172,3 +175,20 @@ test(
     assert.deepEqual(fs.readdirSync(dirname(unit)), []);
   },
 );
+
+test("the signal handlers remain until stop completes", async () => {
+  await withRunSignals(async (signal) => {
+    for (const name of ["SIGINT", "SIGTERM"] as const) {
+      const handlers = process.listeners(name);
+      process.emit(name, name);
+      assert.ok(signal.aborted);
+      assert.deepEqual(process.listeners(name), handlers);
+    }
+  });
+});
+test("the keyring instructions cover KeePassXC search prompts", () => {
+  assert.match(
+    fs.readFileSync(new URL("../../../docs/herdr-core.md", import.meta.url), "utf8"),
+    /KeePassXC.*UnlockBeforeSearch/,
+  );
+});

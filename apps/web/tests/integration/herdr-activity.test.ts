@@ -1479,7 +1479,7 @@ it("matches ordered state, alert, deadlines and Working in 300 durable histories
     });
     for (const [index, row] of rows.entries()) {
       const where = `trial ${trial}, receipt ${index}`;
-      const [saved] = await runtime.$queryRaw<{ markers: number[] }[]>`
+      const insert = (row: (typeof rows)[number]) => runtime.$queryRaw<{ markers: number[] }[]>`
         INSERT INTO "HerdrSubmission" ("workspaceId","deviceId","submissionId","streamId",
           sequence,kind,"sentAt",digest,observations,"gapBeforeBaseline","durableSessions","endedSessionIds")
         SELECT ${workspaceId}::uuid,${id}::uuid,${row.id}::uuid,${row.streamId}::uuid,
@@ -1488,14 +1488,23 @@ it("matches ordered state, alert, deadlines and Working in 300 durable histories
         FROM set_config('herdr_test.received_at', ${row.receivedAt.toISOString()}, true)
         RETURNING "attentionPositions" || "baselineAttention" AS markers
       `;
-      expect(saved?.markers, where).toEqual(row.attentionPositions);
-      const state = await runtime.$queryRaw`
+      const state = () => runtime.$queryRaw`
         SELECT a.status,a."workingSince",a."attentionAt" AS "alertAt",c."carryUntil",
           c."heartbeatReceivedAt"+interval '90 seconds' AS "heartbeatDeadline"
         FROM "HerdrCoverage" c LEFT JOIN "HerdrAgentState" a USING ("workspaceId","deviceId","periodSequence")
         WHERE c."workspaceId"=${workspaceId}::uuid AND c."deviceId"=${id}::uuid
       `;
-      expect(state, where).toEqual([snapshots[index]]);
+      if (row.conflict) {
+        const events = () =>
+          runtime.$queryRaw`SELECT count(*),sum(cardinality("attentionPositions")+cardinality("baselineAttention")) FROM "HerdrSubmission" WHERE "workspaceId"=${workspaceId}::uuid AND "deviceId"=${id}::uuid`;
+        const before = await events();
+        expect(await insert(row.conflict), where).toEqual([]);
+        expect(await state(), where).toEqual([snapshots[index - 1]]);
+        expect(await events(), where).toEqual(before);
+      }
+      const [saved] = await insert(row);
+      expect(saved?.markers, where).toEqual(row.attentionPositions);
+      expect(await state(), where).toEqual([snapshots[index]]);
     }
   }
 });

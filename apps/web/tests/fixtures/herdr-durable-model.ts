@@ -15,6 +15,7 @@ type Step = {
   gapBeforeBaseline: boolean;
   endedSessionIds: string[];
   attentionPositions: number[];
+  conflict?: Step;
 };
 
 // One occupied slot. Each inventory can keep, end or replace its occupant.
@@ -97,6 +98,21 @@ export function durableTrials(seed: number, count: number) {
       if (mode === "expired") time = beat + 90000;
       const next = mode === "tie" ? "unknown" : mode === "same" ? status : pick(herdrAgentStatuses);
       add("baseline", time, next, time, mode === "restart");
+      if (mode === "same") {
+        const accepted = rows.at(-1)!;
+        accepted.conflict = {
+          ...accepted,
+          id: randomUUID(),
+          streamId: randomUUID(),
+          observations: [
+            {
+              ...accepted.observations[0]!,
+              observationId: randomUUID(),
+              status: status === "blocked" ? "working" : "blocked",
+            },
+          ],
+        };
+      }
       time =
         mode === "expired"
           ? time + 1000

@@ -104,6 +104,8 @@ The [systemd restart rule](https://man7.org/linux/man-pages/man5/systemd.service
 
 Before each unattended lookup, [`busctl`](https://man7.org/linux/man-pages/man1/busctl.1.html) checks the saved login with [`SearchItems`](https://specifications.freedesktop.org/secret-service/latest/org.freedesktop.Secret.Service.html). The bus can start Secret Service. If one or more matches are unlocked, the service uses `secret-tool lookup`. Other matches can stay locked. If all matches are locked, the service sends their object paths to `Unlock`. A keyring without a password can unlock at once. The service reads the login only if the reply confirms an unlocked match without a prompt. It never calls `Prompt`.
 
+With KeePassXC, open the database first or turn off `UnlockBeforeSearch` to prevent a prompt at each search.
+
 The search, unlock and lookup share one ten-second limit. Each list can contain up to eight paths. If a prompt is necessary, the login is missing or the reply is invalid, the service ends with code 75. At boot, the user manager can start before the graphical session. The service retries until the bus, keyring and login are available. A lock between the check and the lookup can still cause a prompt. The manager can record each restart in the journal.
 
 A network failure does not end the service. The connector retries delivery with the existing delay and queue limits. A lost socket during collection uses the [connection retry limits](#limits-and-gaps-implemented). Neither failure needs a new login.

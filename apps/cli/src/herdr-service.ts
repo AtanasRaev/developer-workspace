@@ -342,7 +342,7 @@ function install(path: string, settings: Installation) {
     } finally {
       closeSync(fd);
     }
-    if (previous) stopUnit(path);
+    stopUnit(path);
     // Check again under the directory lock, including on the first install.
     if (readUnit(path)?.contents !== previous?.contents) throw new CliError(unsafe);
     renameSync(tmp, path);
@@ -383,12 +383,12 @@ function stopUnit(path: string, disable = false) {
   const fragment = info?.get("FragmentPath") || "";
   const inactive = info && stopped(info);
   const errors =
-    disableError || (failure && !inactive)
+    (disableError && !(inactive && !fragment)) || (failure && !inactive)
       ? [failure?.message, disableError?.message].join(" ").trim()
       : "";
   let missing = false;
   try {
-    if (inactive && !fragment) {
+    if (inactive && (!fragment || disable)) {
       checkParents(dirname(path));
       missing = !lstatSync(path, { throwIfNoEntry: false });
     }

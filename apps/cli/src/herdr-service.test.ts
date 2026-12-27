@@ -187,7 +187,7 @@ test(
     assert.ok(text.includes(herdrConsent));
     assert.ok(text.includes(`Server ${server.origin}\nDevice ${id}`));
     assert.match(text, /every login.*\nType yes/);
-    assert.deepEqual(calls(), ["show", "daemon-reload", "show", "enable", "start"]);
+    assert.deepEqual(calls(), ["show", "stop", "daemon-reload", "show", "enable", "start"]);
     assert.deepEqual(readdirSync(dirname(path)), [unit]);
     assert.equal(statSync(path).mode & 0o777, 0o600);
     const first = contents();
@@ -934,6 +934,11 @@ test(
     const closed = worker();
     closed.child.stdout!.destroy();
     await closed.end(78);
+    const stopped = worker();
+    await until(() => stopped.messages.includes("idle"));
+    stopped.child.stdout!.destroy();
+    stopped.child.kill("SIGTERM");
+    await stopped.end();
     const failure = worker({ TEST_UNCAUGHT: "yes" });
     await until(() => failure.messages.includes("idle"));
     failure.child.send("throw");
@@ -1026,8 +1031,8 @@ test("an inactive unit can be repaired or removed after stop fails", options, as
   const { install, path, command, start, contents, calls, home } = await setup(t);
   const missing = { TEST_FAIL: "stop", TEST_FRAGMENT: "", TEST_INFO: "ActiveState=inactive" };
   assert.match(
-    await command("remove", { ...missing, TEST_FAIL: "stop disable" }).end(1),
-    /not installed.*stop failed.*disable failed/,
+    await command("remove", { ...missing, TEST_FAIL: "stop disable" }).end(),
+    /not installed/,
   );
   for (const action of ["stop", "remove"]) {
     assert.match(await command(action, missing).end(), /not installed/);
@@ -1065,6 +1070,9 @@ test("an inactive unit can be repaired or removed after stop fails", options, as
   const status = await command("status", { TEST_FRAGMENT: elsewhere }).end();
   assert.ok(status.includes(path) && status.includes(elsewhere));
   assert.match(status, /Running.*XDG_CONFIG_HOME/);
+  const running = await command("remove", { TEST_FRAGMENT: elsewhere, TEST_FAIL: "stop" }).end(1);
+  assert.match(running, /stop failed.*loaded another/);
+  assert.doesNotMatch(running, /stopped and disabled/);
   const mismatch = await command("remove", { TEST_FRAGMENT: elsewhere }).end(1);
   assert.ok(mismatch.includes(path) && mismatch.includes(elsewhere));
   assert.match(mismatch, /loaded another unit file.*XDG_CONFIG_HOME/);
@@ -1077,6 +1085,24 @@ test("an inactive unit can be repaired or removed after stop fails", options, as
   assert.match(refused, /unrecognized.*delete it manually/);
   assert.equal(contents(), "foreign");
   writeFileSync(path, damaged);
-  assert.match(await command("remove", missing).end(), /Removed/);
+  assert.match(await command("remove", { ...missing, TEST_FAIL: "stop disable" }).end(), /Removed/);
   assert.ok(!existsSync(path));
 });
+
+test(
+  "install stops a loaded service after manual deletion and remove handles the missing file",
+  options,
+  async (t) => {
+    const { install, start, path, calls, command } = await setup(t);
+    await start(install).end();
+    unlinkSync(path);
+    const before = calls().length;
+    await start(install).end();
+    assert.deepEqual(calls().slice(before), ["stop", "daemon-reload", "show", "enable", "start"]);
+    unlinkSync(path);
+    assert.match(
+      await command("remove", { TEST_INFO: "ActiveState=inactive" }).end(),
+      /not installed/,
+    );
+  },
+);

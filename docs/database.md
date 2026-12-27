@@ -447,7 +447,7 @@ The session guard rejects a conflicting known state at the same observation time
 
 The link guard checks the current stream under the same device lock. For a durable run the next trigger saves the first stream ID in the existing unique key. All links to that run use that fixed value. The monitor supplies the current stream ID when the run is present. This keeps the existing index and the earlier links. A legacy ID cannot select a durable link.
 
-Apply the SQL first. Constant defaults keep earlier receipts in legacy mode. There is no receipt rewrite, backfill or new index on an existing table. Install the new server before enabling durable submissions. For rollback, stop durable submissions first. Restore the earlier server and use legacy submissions. Keep the migration and data. The earlier server shows links under their saved streams and counts each stream separately.
+Apply the SQL first. Constant defaults keep earlier receipts in legacy mode. There is no receipt rewrite, backfill or new index on an existing table. Install the new server before enabling durable submissions. For rollback, stop durable submissions first. Restore the earlier server and use legacy submissions. Keep the migration and data. For self-hosted Compose, keep the B2 migration image and runtime grants when you restore the earlier web image. The earlier role check rejects the B2 grants. The earlier server shows links under their saved streams and counts each stream separately.
 
 ### Lock order and recovery (Implemented)
 
