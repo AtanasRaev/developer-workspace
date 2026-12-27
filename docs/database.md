@@ -232,7 +232,7 @@ Enums: `WorkspaceType` (`PERSONAL`, `TEAM`), `WorkspaceRole` (`OWNER`, `ADMIN`, 
 
 ### Authentication tables (Implemented, v0.0.3)
 
-- Better Auth reads and writes `User`, `Session`, `Account`, `Verification` and `RateLimit` through the Prisma adapter. Do not change these tables without a check against Better Auth 1.7.30.
+- Better Auth reads and writes `User`, `Session`, `Account`, `Verification` and `RateLimit` through the Prisma adapter. Do not change these tables without a check against Better Auth 1.7.31.
 - Better Auth stores `User.email` in lower case.
 - Prisma makes the ids of the authentication tables with `@default(uuid(7))`. Better Auth does not make the ids (`generateId: "uuid"`).
 - `RateLimit.lastRequest` is a `BIGINT` with the time in epoch milliseconds. Better Auth uses this format. This column is an exception to the `timestamptz(3)` convention.
@@ -451,7 +451,15 @@ The migration waits up to 500 ms for `SHARE ROW EXCLUSIVE` on `WorkspaceMember`.
 
 Keep the previous server in service. Wait for the failed process to stop. Follow the [deployment recovery procedure](deployment.md). Check the target database, schema, failed `_prisma_migrations` row, checksum and PostgreSQL error in private. Get owner approval before repair. Use the migration login on the same target for all commands.
 
-**Nonempty session table.** SQLSTATE `55000` and `HerdrAgentSession must be empty before the agent profile migration` mean that the target already contains at least one durable session. The migration rolls back. It deletes nothing. Prisma can report only an aborted transaction. Check the PostgreSQL error and run `pnpm --filter @devws/web db:status`. Expect a failed entry for `20261227070000_herdr_profiles`. Verify the rollback as in step 1. Keep the previous application in service. Stop the upgrade and preserve the rows. Check the target and the source of the sessions with the owner. Do not mark the migration as applied. If the rows must remain, obtain a separate migration plan. Only after an approved repair, check that `SELECT count(*) FROM "HerdrAgentSession";` returns zero. Then go to step 4.
+**Nonempty session table.** SQLSTATE `55000` and `HerdrAgentSession must be empty before the agent profile migration` mean that the target already contains at least one durable session. The migration rolls back. It deletes nothing. Prisma can report only an aborted transaction. Run `pnpm --filter @devws/web db:status`. The command can list only the later pending migrations. To identify the failed migration, run this query in the verified schema.
+
+```sql
+SELECT migration_name, checksum
+FROM "_prisma_migrations"
+WHERE finished_at IS NULL AND rolled_back_at IS NULL;
+```
+
+Confirm that the ledger shows `20261227070000_herdr_profiles`. Check its checksum against the migration file. Confirm the PostgreSQL error. Verify the rollback as in step 1. Keep the previous application in service. Stop the upgrade and preserve the rows. Check the target and the source of the sessions with the owner. Do not mark the migration as applied. If the rows must remain, obtain a separate migration plan. Only after an approved repair, check that `SELECT count(*) FROM "HerdrAgentSession";` returns zero. Then go to step 4.
 
 1. For a lock failure in `20261227070000_herdr_profiles`, confirm SQLSTATE `55P03` and `Could not lock Herdr profile tables within 20 seconds`. Check that the transaction rolled back. The table `HerdrAgentProfile`, function `guard_herdr_profile_owner()` and session columns `firstAcceptedAt`, `firstBaselineAt`, `profileId`, `releasedAt`, `assignmentRevision` and `suggestionDismissed` must be absent. The B2 session table and original `mark_herdr_attention()` must remain. Stop if these checks fail. Wait for the conflicting transaction to finish. Go to step 4.
 2. For a failed concurrent build, identify the pair in the table below. Wait until the builder stops. Run the catalog query below. Check the schema, table, index definition, uniqueness, predicate and `indisvalid` against the migration SQL. If the index is valid, keep it. Stop for a separate ledger review. Stop also for a different definition or an unexpected object.

@@ -170,9 +170,15 @@ body:has(.workspace-menu[open]) > a[href="#main-content"] {
 }
 
 @media (width >= 64rem) {
-  aside[data-collapsed="true"] {
+  /* Give the error room to wrap without changing the saved sidebar preference. */
+  aside[data-collapsed="true"]:not(:has(.sidebar-profile [role="alert"])) {
     width: 4.375rem;
     --switch-left: 4.375rem;
+  }
+
+  aside[data-collapsed="true"]:has(.sidebar-profile [role="alert"])
+    :is(.sidebar-top, .sidebar-profile) {
+    align-items: flex-start;
   }
 
   aside[data-collapsed="true"] .sidebar-content {

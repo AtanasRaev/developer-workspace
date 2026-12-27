@@ -29,7 +29,7 @@ type AuthLogLevel = "debug" | "info" | "warn" | "error";
 
 /**
  * The Better Auth log messages that are written as they are. Each one is fixed text without
- * request data. Source: the `logger.warn` and `logger.error` calls in Better Auth 1.7.30
+ * request data. Source: the `logger.warn` and `logger.error` calls in Better Auth 1.7.31
  * (`better-auth/dist/api/**`, `better-auth/dist/utils/password.mjs`,
  * `better-auth/dist/utils/validate-user-info.mjs`).
  */
@@ -130,7 +130,7 @@ const AUTH_BASE_PATH = "/api/auth";
 
 /**
  * The public methods of the enabled authentication routes.
- * `/get-session` also accepts POST in Better Auth, but Better Auth 1.7.30 rejects it with
+ * `/get-session` also accepts POST in Better Auth, but Better Auth 1.7.31 rejects it with
  * 405 METHOD_NOT_ALLOWED_DEFER_SESSION_REQUIRED when `session.deferSessionRefresh` is off
  * (better-auth/dist/api/routes/session.mjs). Thus only GET is enabled.
  */
@@ -148,7 +148,7 @@ export const ENABLED_AUTH_ROUTES: Readonly<Record<string, readonly string[]>> = 
 export const ENABLED_AUTH_PATHS: readonly string[] = Object.keys(ENABLED_AUTH_ROUTES);
 
 /**
- * All other HTTP endpoints of Better Auth 1.7.30 with this configuration (the router endpoint
+ * All other HTTP endpoints of Better Auth 1.7.31 with this configuration (the router endpoint
  * map in `better-auth/dist/api/index.mjs`, `getEndpoints`). They return 404.
  * The reset link goes directly to the reset form. The token callback and error routes stay disabled.
  * tests/unit/auth-endpoints.test.ts fails when a Better Auth upgrade adds an endpoint that is
@@ -331,6 +331,7 @@ type ScheduleMail = (task: () => Promise<void>) => void;
 interface AuthRequestState {
   scheduleMail?: ScheduleMail;
   verifiedPassword?: string;
+  signOutToken?: string;
 }
 
 /** Creates a Better Auth instance. Call `getAuth()` in application code. */
@@ -497,6 +498,18 @@ export function createAuth(env: AuthEnv, db: PrismaClient, readOnlySession?: tru
       // Runs before the duplicate-email check of the endpoint, so a rejected email
       // gets the same response whether it exists or not (no account enumeration).
       before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path === "/sign-out") {
+          const state = requestState.getStore();
+          if (state) {
+            // Use the same signed cookie as Better Auth's sign-out endpoint.
+            const token = await ctx.getSignedCookie(
+              ctx.context.authCookies.sessionToken.name,
+              ctx.context.secret,
+            );
+            if (token) state.signOutToken = token;
+          }
+          return;
+        }
         const email: unknown = ctx.body?.email;
         if (typeof email !== "string" || ctx.path === "/send-verification-email") {
           return;
@@ -575,6 +588,14 @@ export function createAuth(env: AuthEnv, db: PrismaClient, readOnlySession?: tru
             })
           : trusted;
       response = await requestState.run(state, () => handler(bounded));
+      // Better Auth catches deletion errors. Discard its cookie headers on failure
+      // so the browser can retry with the same token. A read error also returns 500.
+      if (response.ok && state.signOutToken) {
+        const active = await db.session.count({
+          where: { token: state.signOutToken, expiresAt: { gte: new Date() } },
+        });
+        if (active) response = internalServerError();
+      }
       if ((mailRequest || path === "/sign-up/email") && response.ok) {
         let remaining = deadline - performance.now();
         while (remaining > 0) {
