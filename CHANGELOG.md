@@ -64,6 +64,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Fixed
 
+- [Sign-out](docs/security.md#sessions-implemented-v003) now checks that the session is no longer active. If the check fails, the browser keeps the cookie so you can try again.
+
 - [Recent observed activity](docs/v0.7-herdr.md#recent-observed-activity-and-attention-implemented-v07-slice-5) now counts the current agent state and long intervals during continuous heartbeat coverage.
 
 ### Documentation

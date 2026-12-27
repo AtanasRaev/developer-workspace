@@ -799,6 +799,30 @@ test.describe("narrow navigation", () => {
   });
 });
 
+test("a sign-out that the server cannot confirm stays on the page and can be repeated", async ({
+  page,
+}) => {
+  await signUp(page, E2E_USERS.shellSignOut);
+  await page.goto("/app");
+  const button = page.getByRole("button", { name: "Sign out" });
+  let failures = 1;
+  await page.route("**/api/auth/sign-out", async (route) => {
+    if (failures-- > 0) await route.fulfill({ status: 500, json: { message: "Internal" } });
+    else await route.continue();
+  });
+  await button.focus();
+  await page.keyboard.press("Enter");
+  const alert = page.getByRole("alert").filter({ hasText: "sign-out" });
+  await expect(alert).toHaveText("Could not confirm the sign-out. Try again.");
+  await expect(page).toHaveURL(/\/app$/);
+  expect((await page.request.get("/api/v1/me")).status()).toBe(200);
+  await expect(button).toBeEnabled();
+  await scanFrame(page, "failed sign-out");
+  await button.click();
+  await expect(page).toHaveURL("/sign-in");
+  expect((await page.request.get("/api/v1/me")).status()).toBe(401);
+});
+
 async function scanFrame(page: Page, state: string) {
   const original = page.viewportSize()!;
   for (const width of [1280, 390, 320]) {
