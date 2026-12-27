@@ -1,0 +1,67 @@
+.results {
+  container-type: inline-size;
+}
+.row {
+  display: grid;
+  gap: 0.75rem;
+  align-items: center;
+  padding: 1rem;
+  border-top: 1px solid var(--color-border);
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+.row > * {
+  min-width: 0;
+}
+.row[data-view] strong {
+  font-weight: 500;
+}
+.row[aria-hidden] {
+  display: none;
+}
+.row:hover {
+  background: var(--color-muted);
+}
+.row > div:before {
+  content: attr(data-label);
+  display: block;
+  font-size: 0.75rem;
+  color: var(--color-muted-foreground);
+  margin-bottom: 0.2rem;
+}
+@container (min-width: 29rem) {
+  .row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .row > div:first-child {
+    grid-column: 1/-1;
+  }
+}
+@container (min-width: 52rem) {
+  .row[aria-hidden] {
+    display: grid;
+    background: var(--color-muted);
+    font-size: 0.75rem;
+    color: var(--color-muted-foreground);
+    padding-block: 0.55rem;
+  }
+  .row {
+    padding-block: 0.9rem;
+    grid-template-columns: 2.5fr 1.15fr 1.2fr 1.12fr 0.85fr 1.2fr 0.84fr;
+  }
+  .row[data-view="commits"] {
+    grid-template-columns: 3fr 0.8fr 1.3fr 1fr 1.3fr 1fr;
+  }
+  .row[data-view="issues"] {
+    grid-template-columns: 2.4fr 1fr 1.15fr 1.25fr 1.16fr 0.88fr;
+  }
+  .row[data-view="branches"] {
+    grid-template-columns: 2fr 2fr 1.2fr 1.2fr 1fr;
+  }
+  .row > div:first-child {
+    grid-column: auto;
+  }
+  .row > div:before {
+    display: none;
+  }
+}

@@ -1,0 +1,83 @@
+import { readIssueCode } from "@/components/app/resource-mutation";
+
+export class Failure {
+  constructor(
+    readonly status: number,
+    readonly code?: string,
+  ) {}
+}
+export async function request<T>(
+  path: string,
+  options: { method?: "DELETE" | "POST"; body?: object; signal?: AbortSignal } = {},
+) {
+  const { method, body, signal } = options;
+  const res = await fetch(path, {
+    method,
+    signal,
+    redirect: "error",
+    cache: "no-store",
+    credentials: "same-origin",
+    headers: body ? { "Content-Type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) throw new Failure(res.status, await readIssueCode(res));
+  const result = await res.json();
+  if (result?.data == null) throw new Error();
+  return result as {
+    data: T;
+    pagination?: { nextCursor: string | null };
+    rights?: { canAdd: boolean; canRemove: boolean };
+  };
+}
+
+export function message(error: unknown, fallback: string) {
+  if (!(error instanceof Failure)) return fallback;
+  if (error.status === 429) return "Request limit reached. Try again later.";
+  if ([401, 403, 404].includes(error.status))
+    return "This action is no longer allowed. Reload the page.";
+  switch (error.code) {
+    case "github_binding_unavailable":
+      return "The GitHub App is not configured for this connection.";
+    case "github_archived":
+    case "link_archived":
+      return "This project is archived. You cannot change its links.";
+    case "github_pr_permission":
+      return "The GitHub App needs Pull requests: Read-only permission.";
+    case "github_commit_permission":
+    case "github_branch_permission":
+      return "The GitHub App needs Contents: Read-only permission.";
+    case "github_issue_permission":
+      return "The GitHub App needs Issues: Read-only permission.";
+    case "github_confirmation_changed":
+      return "The repository changed. Start again to confirm the new details.";
+    case "github_repository_already_connected":
+      return "This repository is already connected to another project in this workspace.";
+    case "github_revision":
+    case "github_connection_changed":
+    case "link_stale":
+      return "The connection or link changed. Reload the page.";
+    case "github_branch_unavailable":
+      return "The branch is no longer available. Try the default branch.";
+    case "github_pr_unavailable":
+      return "This pull request is no longer available as an open pull request.";
+    case "github_attachment_unavailable":
+    case "attachment_target_mismatch":
+      return "The GitHub item is no longer available.";
+    case "github_owner_unsupported":
+      return "This GitHub owner name cannot be saved.";
+    case "link_limit":
+    case "attachment_limit":
+      return "Limit reached. Remove a link before you add another.";
+    case "session_pr_exists":
+      return "This session is already linked to a pull request.";
+    case "attachment_exists":
+    case "link_duplicate":
+      return "Already linked.";
+    case "link_create_removed":
+    case "attachment_create_removed":
+      return "This link was saved and then removed.";
+  }
+  if (error.code?.endsWith("_access_lost"))
+    return "GitHub did not confirm access to this repository.";
+  return fallback;
+}
