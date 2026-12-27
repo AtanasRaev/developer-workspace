@@ -209,11 +209,19 @@ jobs:
           echo "shard_${SHARD}=success" >> "$GITHUB_OUTPUT"
 
   e2e:
-    name: E2E
+    name: E2E ${{ matrix.shard }}/3
     needs: changes
     if: >-
       !cancelled() && (github.event_name != 'pull_request' ||
       needs.changes.result != 'success' || needs.changes.outputs.docs_only != 'true')
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    outputs:
+      shard_1: ${{ steps.tests.outputs.shard_1 }}
+      shard_2: ${{ steps.tests.outputs.shard_2 }}
+      shard_3: ${{ steps.tests.outputs.shard_3 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
 
@@ -263,18 +271,28 @@ jobs:
       - name: E2E tests (after migration of the E2E database)
         env:
           DEVWS_E2E_BILLING_ENABLED: "0"
-        run: node apps/web/scripts/with-font-fixture.ts pnpm test:e2e
+          SHARD: ${{ matrix.shard }}
+        run: >-
+          node apps/web/scripts/with-font-fixture.ts pnpm --filter @devws/web exec
+          node ../../.github/scripts/integration-shard.mjs "$SHARD" e2e
 
       - name: E2E billing controls (synthetic configuration)
+        if: matrix.shard == 1
         env:
           DEVWS_E2E_BILLING_ENABLED: "1"
         run: node apps/web/scripts/with-font-fixture.ts pnpm test:e2e billing.spec.ts
+
+      - name: Report the successful E2E shard
+        id: tests
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: echo "shard_${SHARD}=success" >> "$GITHUB_OUTPUT"
 
       - name: Keep the Playwright results of a failed run
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-results
+          name: playwright-results-${{ matrix.shard }}
           # Screenshots and traces show synthetic users only (docs/testing.md).
           path: apps/web/test-results/
           if-no-files-found: ignore
@@ -450,6 +468,9 @@ jobs:
           SHARD_3: ${{ needs.integration.outputs.shard_3 }}
           SHARD_4: ${{ needs.integration.outputs.shard_4 }}
           E2E: ${{ needs.e2e.result }}
+          E2E_1: ${{ needs.e2e.outputs.shard_1 }}
+          E2E_2: ${{ needs.e2e.outputs.shard_2 }}
+          E2E_3: ${{ needs.e2e.outputs.shard_3 }}
           COMPOSE: ${{ needs.compose-smoke.result }}
         run: |
           set -euo pipefail
@@ -466,4 +487,7 @@ jobs:
             test "$output" = "$shard_output"
           done
           test "$E2E" = "$expected"
+          for output in "$E2E_1" "$E2E_2" "$E2E_3"; do
+            test "$output" = "$shard_output"
+          done
           test "$COMPOSE" = "$expected"
