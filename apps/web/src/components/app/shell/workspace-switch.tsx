@@ -31,6 +31,15 @@ export function WorkspaceSwitch({
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
+    const top = button?.parentElement?.scrollTop;
+    if (button) {
+      const cancel = () => {
+        button = undefined;
+        focusTarget.current = null;
+      };
+      for (const type of ["pointerdown", "keydown", "focusin", "wheel"])
+        window.addEventListener(type, cancel, { capture: true, signal: controller.signal });
+    }
     setStatus("loading");
     try {
       const query = new URLSearchParams({ limit: "20" });
@@ -52,9 +61,13 @@ export function WorkspaceSwitch({
       setItems(after ? [...items, ...next] : next);
       setCursor(pagination.nextCursor);
       setStatus("idle");
-      if (button && document.activeElement === button) {
-        focusTarget.current = next[0] ? "choice-" + next[0].id : "team-invitations";
-      }
+      if (
+        button &&
+        document.activeElement === button &&
+        button.parentElement?.scrollTop === top &&
+        next[0]
+      )
+        focusTarget.current = "choice-" + next[0].id;
     } catch {
       if (!controller.signal.aborted) setStatus("error");
     }
@@ -75,7 +88,7 @@ export function WorkspaceSwitch({
           Personal
         </a>
       )}
-      <a id="team-invitations" className={link} href="/app/invitations">
+      <a className={link} href="/app/invitations">
         Team invitations
       </a>
       <a
@@ -116,7 +129,10 @@ export function WorkspaceSwitch({
           className={link + " text-left text-accent-foreground"}
           type="button"
           aria-disabled={status === "loading"}
-          onClick={(event) => status !== "loading" && void load(cursor, event.currentTarget)}
+          onClick={(event) =>
+            status !== "loading" &&
+            void load(cursor, event.detail === 0 ? event.currentTarget : undefined)
+          }
         >
           {status === "loading" ? "Loading…" : cursor ? "More Teams" : "Retry"}
         </button>

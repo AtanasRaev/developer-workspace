@@ -909,3 +909,102 @@ test("a later action cancels focus on arrival from Projects", async ({ page }) =
     await expect(page.locator("details[open]")).toBeVisible();
   }
 });
+
+test.describe("paging the workspace switch", () => {
+  test.use({ hasTouch: true });
+  test("a press keeps its Team across the next response", async ({ page }) => {
+    await signUp(page, E2E_USERS.shellPaging);
+    await seedWorkspacePageTeams("shellPaging", "Collection", 45);
+    const session = await page.context().newCDPSession(page);
+    const list = page.locator("details[open] > div");
+    const more = list.getByRole("button", { name: "More Teams" });
+    const touchAt = (type: "touchStart" | "touchMove" | "touchEnd", x?: number, y?: number) =>
+      session.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: x === undefined ? [] : [{ x, y: y! }],
+      });
+    for (const width of [390, 1280]) {
+      await page.setViewportSize({ width, height: 820 });
+      for (const mode of ["touch", "mouse", "keyboard"]) {
+        for (const scroll of [false, true]) {
+          await page.goto("/app/settings");
+          if (width === 390) await page.locator("#open-menu").click();
+          await workspaceSwitch(page).click();
+          // The second response keeps the button. The last response removes it.
+          if (!scroll) {
+            await more.click();
+            await expect(list.locator("a[id]")).toHaveCount(40);
+          }
+          let release!: () => void;
+          const gate = new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          await page.route(
+            /\/api\/v1\/workspaces\?.*cursor=/,
+            async (route) => {
+              const response = await route.fetch();
+              await gate;
+              await route.fulfill({ response });
+            },
+            { times: 1 },
+          );
+          try {
+            await more.scrollIntoViewIfNeeded();
+            if (mode === "touch") await more.tap();
+            else if (mode === "mouse") await more.click();
+            else await more.press("Enter");
+            await expect(list.getByRole("button", { name: "Loading…" })).toBeVisible();
+            const bottom = await list.evaluate((el) => el.scrollTop);
+            if (scroll) {
+              const box = (await list.boundingBox())!;
+              const x = box.x + 60,
+                y = box.y + 55;
+              if (mode === "touch") {
+                await touchAt("touchStart", x, y);
+                for (const dy of [20, 40, 60, 80, 100]) await touchAt("touchMove", x, y + dy);
+                await page.waitForTimeout(150);
+                await touchAt("touchEnd");
+              } else {
+                await page.mouse.move(x, y);
+                await page.mouse.wheel(0, -90);
+              }
+              await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeLessThan(bottom);
+            }
+            const link = list.getByRole("link", {
+              name: "Collection " + (scroll ? 16 : 39) + " Team · Owner",
+              exact: true,
+            });
+            const href = (await link.getAttribute("href"))!;
+            const box = (await link.boundingBox())!;
+            const x = box.x + 45,
+              y = box.y + box.height - 3;
+            const top = await list.evaluate((el) => el.scrollTop);
+            const hit = () =>
+              page.evaluate(
+                ([x, y]) => document.elementFromPoint(x!, y!)?.closest("a")?.getAttribute("href"),
+                [x, y],
+              );
+            expect(await hit()).toBe(href);
+            if (mode === "touch") await touchAt("touchStart", x, y);
+            else {
+              await page.mouse.move(x, y);
+              if (mode === "keyboard" && !scroll) await page.keyboard.press("ArrowLeft");
+              else await page.mouse.down();
+            }
+            release();
+            await expect(list.locator("a[id]")).toHaveCount(scroll ? 40 : 45);
+            expect(await list.evaluate((el) => el.scrollTop)).toBe(top);
+            expect(await link.boundingBox()).toEqual(box);
+            expect(await hit()).toBe(href);
+            if (mode === "touch") await touchAt("touchEnd");
+            else if (mode === "keyboard" && !scroll) continue;
+            else await page.mouse.up();
+            await expect(page).toHaveURL(href);
+          } finally {
+            release();
+          }
+        }
+      }
+    }
+  });
+});

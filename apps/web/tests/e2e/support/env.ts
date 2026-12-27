@@ -32,6 +32,7 @@ export const E2E_USERS = {
   shellAxe: { name: "Alex Morgan", email: "e2e-shell-axe@example.test" },
   shellOwner: { name: "Alex Morgan", email: "e2e-shell-owner@example.test" },
   shellMember: { name: "Sam Lee", email: "e2e-shell-member@example.test" },
+  shellPaging: { name: "Alex Morgan", email: "e2e-shell-paging@example.test" },
   shellPages: { name: "N".repeat(200), email: "e2e-shell-pages@example.test" },
   matrixOwner: { name: "Matrix Owner", email: "e2e-matrix-owner@example.test" },
   matrixOutsider: { name: "Matrix Outsider", email: "e2e-matrix-outsider@example.test" },
