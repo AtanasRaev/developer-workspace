@@ -1166,10 +1166,12 @@ test.describe("paging the workspace switch", () => {
               }
               await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeLessThan(bottom);
             }
-            if (mode === "keyboard" && scenario === "edge")
-              await list.evaluate((el) => {
-                el.scrollTop -= 10;
-              });
+            if (mode === "keyboard" && scenario === "edge") {
+              // Use the wheel so that the switch can distinguish input from a layout change.
+              await list.hover();
+              await page.mouse.wheel(0, -10);
+              await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBe(bottom - 10);
+            }
             const link = list.getByRole("link", {
               name: "Collection " + (scroll ? 16 : last ? 39 : 19) + " Team · Owner",
               exact: true,

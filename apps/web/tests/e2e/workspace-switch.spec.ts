@@ -411,6 +411,44 @@ test("a held key on Loading… cannot start a request when the button changes", 
   }
 });
 
+test("keyboard paging keeps focus after text wraps or an error disappears", async ({ page }) => {
+  await signUp(page, E2E_USERS.shellZoom);
+  await seedWorkspacePageTeams("shellZoom", "Collection", 40);
+  const { summary, more, teams, list, end, loading, visit, check } = await picker(page);
+  for (const width of [320, 390, 1280]) {
+    for (const size of [100, 175, 200]) {
+      await test.step(width + "px at " + size + "%", async () => {
+        await visit(width);
+        await page.evaluate((size) => {
+          document.documentElement.style.fontSize = size + "%";
+        }, size);
+        await summary.press("Enter");
+        await expect(teams).toHaveCount(20);
+        await page.route(endpoint, (route) => route.fulfill({ status: 503, body: "" }), {
+          times: 1,
+        });
+        await more.press("Enter");
+        await expect(list.getByRole("alert")).toBeVisible();
+        await expect(more).toBeFocused();
+        for (const target of [teams.nth(20), end]) {
+          await more.focus();
+          await list.evaluate((el) => {
+            el.scrollTop = el.scrollHeight;
+          });
+          const gate = await hold(page);
+          await page.keyboard.press("Enter");
+          await gate.started;
+          await expect(loading).toBeFocused();
+          gate.release();
+          await expect(target).toBeFocused();
+          await expect(target).toBeInViewport();
+        }
+        await check(address, 4);
+      });
+    }
+  }
+});
+
 test("loading and retry pass accessibility checks in both themes", async ({ page }) => {
   await signUp(page, E2E_USERS.shellAxeLoading);
   const { summary, retry, loading, visit } = await picker(page);

@@ -25,19 +25,22 @@ export function WorkspaceSwitch({
     if (focusTarget.current) document.getElementById(focusTarget.current)?.focus();
     focusTarget.current = null;
   }, [items]);
-  async function load(after: string | null, button?: HTMLButtonElement) {
+  async function load(after: string | null, keyboard = false) {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
-    const active = document.activeElement;
-    const top = button?.parentElement?.scrollTop;
-    if (button) {
+    let active = keyboard ? document.activeElement : null;
+    if (active) {
       const cancel = () => {
-        button = undefined;
+        active = null;
         focusTarget.current = null;
       };
       for (const type of ["pointerdown", "keydown", "focusin", "wheel"])
-        window.addEventListener(type, cancel, { capture: true, signal: controller.signal });
+        window.addEventListener(type, cancel, {
+          capture: true,
+          passive: true,
+          signal: controller.signal,
+        });
     }
     setStatus("loading");
     try {
@@ -60,7 +63,7 @@ export function WorkspaceSwitch({
       setItems(after ? [...items, ...next] : next);
       setCursor(pagination.nextCursor);
       setStatus(after && !pagination.nextCursor ? "end" : "idle");
-      if (button && document.activeElement === active && button.parentElement?.scrollTop === top)
+      if (active && document.activeElement === active)
         focusTarget.current = next[0] ? "choice-" + next[0].id : "teams-end";
     } catch {
       if (!controller.signal.aborted) setStatus("error");
@@ -106,7 +109,7 @@ export function WorkspaceSwitch({
             onClick={(event) =>
               !loading &&
               (!event.detail || !pressedWhileLoading.current) &&
-              void load(cursor, event.detail === 0 ? event.currentTarget : undefined)
+              void load(cursor, event.detail === 0)
             }
           >
             {loading ? "Loading…" : cursor ? "More Teams" : "Retry"}

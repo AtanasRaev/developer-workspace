@@ -40,6 +40,7 @@ export const E2E_USERS = {
   shellInterrupt: { name: "Alex Morgan", email: "e2e-shell-interrupt@example.test" },
   shellEvents: { name: "Alex Morgan", email: "e2e-shell-events@example.test" },
   shellKeys: { name: "Alex Morgan", email: "e2e-shell-keys@example.test" },
+  shellZoom: { name: "Alex Morgan", email: "e2e-shell-zoom@example.test" },
   shellPress: { name: "Alex Morgan", email: "e2e-shell-press@example.test" },
   shellAxeLoading: { name: "Alex Morgan", email: "e2e-shell-axeloading@example.test" },
   shellPaging: { name: "Alex Morgan", email: "e2e-shell-paging@example.test" },
