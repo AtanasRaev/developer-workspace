@@ -25,6 +25,7 @@ const seconds = {
   "auth-client-ip.test.ts": 25,
   "billing-sessions.test.ts": 24,
   "github-webhook.test.ts": 21,
+  "herdr-alerts.test.ts": 21, // Local run with 12 cases.
   "github-team-items.test.ts": 20,
   "team-project-timers.test.ts": 20,
   "projects.test.ts": 20,

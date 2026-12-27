@@ -388,7 +388,10 @@ describe("fresh migration", () => {
         'ALTER TABLE "HerdrAssociation" ALTER COLUMN "automatic" SET DEFAULT false;',
         'ALTER TABLE "HerdrDevice" ALTER COLUMN "needsBaseline" SET DEFAULT true;',
         `ALTER TABLE "User" ALTER COLUMN "platformRole" SET DEFAULT 'USER'::"PlatformRole";`,
-        'ALTER TABLE "UserPreferences" ALTER COLUMN "onboardingHidden" SET DEFAULT false;',
+        'ALTER TABLE "UserPreferences" ALTER COLUMN "onboardingHidden" SET DEFAULT false,',
+        'ALTER COLUMN "notifyAttention" SET DEFAULT true,',
+        'ALTER COLUMN "notifyErrors" SET DEFAULT true,',
+        'ALTER COLUMN "notifyFinished" SET DEFAULT false;',
         'ALTER TABLE "WorkspaceMember" ALTER COLUMN "shareWorkStatus" SET DEFAULT false,',
         'ALTER COLUMN "shareOnlinePresence" SET DEFAULT false,',
         'ALTER COLUMN "shareWorkProject" SET DEFAULT false;',
@@ -445,6 +448,7 @@ describe("fresh migration", () => {
           "HerdrAgentProfile",
           "HerdrAgentSession",
           "HerdrAgentState",
+          "HerdrAlert",
           "HerdrAssociation",
           "HerdrCoverage",
           "HerdrDevice",
@@ -901,7 +905,14 @@ describe("v0.0.7 migration upgrade", () => {
             where: { email },
             omit: { addressVersion: true, platformRole: true },
             include: {
-              preferences: { omit: { onboardingHidden: true } },
+              preferences: {
+                omit: {
+                  notifyAttention: true,
+                  notifyErrors: true,
+                  notifyFinished: true,
+                  onboardingHidden: true,
+                },
+              },
               memberships: { select: baselineMembership },
               ownedWorkspaces: true,
             },
@@ -926,9 +937,19 @@ describe("v0.0.7 migration upgrade", () => {
         expect(
           await client.userPreferences.findUniqueOrThrow({
             where: { userId },
-            select: { onboardingHidden: true },
+            select: {
+              notifyAttention: true,
+              notifyErrors: true,
+              notifyFinished: true,
+              onboardingHidden: true,
+            },
           }),
-        ).toEqual({ onboardingHidden: false });
+        ).toEqual({
+          notifyAttention: true,
+          notifyErrors: true,
+          notifyFinished: false,
+          onboardingHidden: false,
+        });
         expect(await client.project.count()).toBe(0);
         expect(await client.projectRate.count()).toBe(0);
 
@@ -1314,7 +1335,14 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
           include: {
             accounts: { orderBy: { id: "asc" } },
             memberships: { orderBy: { workspaceId: "asc" }, select: baselineMembership },
-            preferences: { omit: { onboardingHidden: true } },
+            preferences: {
+              omit: {
+                notifyAttention: true,
+                notifyErrors: true,
+                notifyFinished: true,
+                onboardingHidden: true,
+              },
+            },
             ownedWorkspaces: {
               orderBy: { id: "asc" },
               include: {
@@ -1439,7 +1467,13 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
             AND has_column_privilege('devws_app_runtime', attrelid, attnum, 'UPDATE')
           ORDER BY name
         `,
-        ).toEqual([{ name: "onboardingHidden" }, { name: "updatedAt" }]);
+        ).toEqual([
+          { name: "notifyAttention" },
+          { name: "notifyErrors" },
+          { name: "notifyFinished" },
+          { name: "onboardingHidden" },
+          { name: "updatedAt" },
+        ]);
       }
       if (projectClientsUpgrade) {
         const verificationTable = `"${schema}"."Verification"`;
@@ -3807,7 +3841,7 @@ it(
         data: { workspaceId, userId, credentialDigest: Buffer.alloc(32) },
         select: { id: true },
       });
-      const sendOld = async (sequence: number, status?: "working" | "done") => {
+      const sendOld = async (sequence: number, status?: "working" | "done" | "blocked") => {
         const sentAt = sequence ? new Date().toISOString() : durable.sentAt;
         const change =
           status && herdrObservation(durable, durable.observations[0]!, sequence, status, sentAt);
@@ -3917,6 +3951,24 @@ it(
       ).toEqual([
         ...original.map(({ sequence }) => ({ sequence, finishedPositions: [] })),
         { sequence: sequence + 1, finishedPositions: [1] },
+      ]);
+      await sendOld(sequence + 2, "blocked");
+      expect(
+        await ownerDb.herdrAgentState.findFirst({ where: { deviceId: oldDevice.id } }),
+      ).toMatchObject({ attentionReceiptId: expect.any(String) });
+      const alertsSql = await readFile(
+        "prisma/migrations/20261227140000_herdr_alerts/migration.sql",
+        "utf8",
+      );
+      const end = alertsSql.lastIndexOf("COMMIT;");
+      await migrator.query(alertsSql.slice(0, end));
+      await Promise.all([sendOld(sequence + 3, "working"), migrator.query(alertsSql.slice(end))]);
+      expect(await ownerDb.herdrAlert.count()).toBe(0);
+      await sendOld(sequence + 4, "blocked");
+      await writer.query("SELECT pg_sleep(0.005)");
+      await sendOld(sequence + 5, "working");
+      expect(await ownerDb.herdrAlert.findMany()).toMatchObject([
+        { kind: "attention", resolvedAt: expect.any(Date) },
       ]);
       const result = await getHerdrMonitoringForUpgrade();
       expect(result.associations).toMatchObject([

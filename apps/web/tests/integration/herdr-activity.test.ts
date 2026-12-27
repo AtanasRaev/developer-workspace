@@ -1268,6 +1268,16 @@ it("saves finished turns by batch position and keeps attention separate", async 
   const saved = await submit(batch);
   expect(saved.attentionPositions).toEqual([8]);
   expect(
+    await runtime.herdrAlert.findMany({
+      where: { receiptId: saved.id },
+      orderBy: { position: "asc" },
+    }),
+  ).toMatchObject([
+    { position: 4, kind: "finished", resolvedAt: null },
+    { position: 7, kind: "finished", resolvedAt: null },
+    { position: 8, kind: "attention", resolvedAt: null },
+  ]);
+  expect(
     await runtime.$queryRaw`SELECT "finishedPositions" FROM "HerdrSubmission" WHERE id=${saved.id}::uuid`,
   ).toEqual([{ finishedPositions: [4, 7] }]);
   expect((await monitor()).activity.byAgentType).toMatchObject([
@@ -1367,8 +1377,136 @@ it.each([
     } else next.observations[1]!.status = "done";
     await submit(next, next.sentAt);
   }
+  expect(await runtime.herdrAlert.count({ where: { workspaceId, kind: "finished" } })).toBe(
+    Number(form === "reading" || form === "baseline"),
+  );
   expect((await monitor(reviewTime(151000))).activity.byAgentType).toMatchObject([
     { finishedTurns: Number(form === "reading" || form === "baseline"), attentionEvents: 0 },
+  ]);
+});
+
+it("resolves only the matching position before the receipt exists", async () => {
+  const base = durableInventory([randomUUID()], 0);
+  const { submit } = await startReviewStream(base);
+  await submit(timedSignal(base, 1, 1000), reviewTime(1000));
+  const batch = {
+    ...timedSignal(base, 2, 6000),
+    kind: "observations",
+    observations: (["blocked", "working", "blocked"] as const).map((status, i) => ({
+      ...base.observations[0]!,
+      order: i + 1,
+      status,
+      observationId: randomUUID(),
+      observedAt: reviewTime(2000 + i * 1000),
+    })),
+  };
+  const receipt = await submit(batch, batch.sentAt);
+  expect(receipt.attentionPositions).toEqual([1, 3]);
+  expect(
+    await runtime.herdrAlert.findMany({
+      where: { receiptId: receipt.id },
+      orderBy: { position: "asc" },
+    }),
+  ).toMatchObject([
+    { position: 1, resolvedAt: new Date(reviewTime(3000)) },
+    { position: 3, resolvedAt: null },
+  ]);
+});
+
+it("carries the exact baseline alert through quiet streams until each agent resumes", async () => {
+  const ids = [randomUUID(), randomUUID()];
+  const base = durableInventory(ids, 0);
+  const { submit, monitor, id } = await startReviewStream(base);
+  await submit(timedSignal(base, 1, 1000), reviewTime(1000));
+  const blocked = durableInventory(ids, 2000, "blocked");
+  const receipt = await submit(blocked, blocked.sentAt);
+  await submit(blocked, blocked.sentAt);
+  await submit(timedSignal(blocked, 1, 3000), reviewTime(3000));
+  await submit(timedSignal(blocked, 2, 60000), reviewTime(60000));
+  await submit(
+    timedReading(blocked, blocked.observations[1]!, 3, "blocked", 100000),
+    reviewTime(100000),
+  );
+  const next = durableInventory(ids, 110000, "blocked");
+  next.observations[0]!.status = "working";
+  await submit(next, next.sentAt);
+  await submit(timedSignal(next, 1, 111000), reviewTime(111000));
+  expect((await monitor(reviewTime(111500))).attention).toEqual([]);
+  const where = { deviceId: id };
+  expect(
+    await runtime.herdrAgentState.findFirst({ where: { ...where, agentSessionId: ids[1] } }),
+  ).toMatchObject({ attentionReceiptId: receipt.id, attentionPosition: 2, attentionAt: null });
+  const alerts = () => runtime.herdrAlert.findMany({ where, orderBy: { position: "asc" } });
+  expect(await alerts()).toMatchObject(
+    ids.map((agentSessionId, i) => ({
+      agentSessionId,
+      kind: "attention",
+      receiptId: receipt.id,
+      position: i + 1,
+      observedAt: new Date(blocked.sentAt),
+      resolvedAt: i ? null : new Date(next.sentAt),
+    })),
+  );
+  const resume = timedReading(next, next.observations[1]!, 2, "working", 112000, 113000);
+  await submit(resume, resume.sentAt);
+  await submit(resume, resume.sentAt);
+  await submit(timedSignal(next, 3, 114000, "gap"), reviewTime(114000));
+  expect((await alerts()).map((a) => a.resolvedAt?.toISOString())).toEqual([
+    next.sentAt,
+    reviewTime(112000),
+  ]);
+});
+
+it.each([
+  "idle",
+  "done",
+  "unknown",
+  "gap",
+  "expired",
+  "carry expired",
+  "ended",
+  "replaced",
+  "late",
+  "tie",
+] as const)("leaves attention historical after %s", async (reason) => {
+  const ids = [randomUUID(), randomUUID()];
+  const base = durableInventory(ids, 0);
+  const { submit, id } = await startReviewStream(base);
+  await submit(timedSignal(base, 1, 1000), reviewTime(1000));
+  const a = base.observations[1]!;
+  const event = timedReading(base, a, 2, "blocked", 3000);
+  await submit(event, event.sentAt);
+  await submit(event, event.sentAt);
+  if (reason === "late" || reason === "tie") {
+    await submit(
+      timedReading(base, a, 3, "working", reason === "late" ? 2000 : 3000, 4000),
+      reviewTime(4000),
+    );
+  } else if (reason === "idle" || reason === "unknown" || reason === "done") {
+    await submit(timedReading(base, a, 3, reason, 4000), reviewTime(4000));
+    await submit(timedReading(base, a, 4, "working", 5000), reviewTime(5000));
+  } else if (reason === "expired") {
+    await submit(timedSignal(base, 3, 91000), reviewTime(91000));
+    await submit(timedReading(base, a, 4, "working", 92000), reviewTime(92000));
+  } else {
+    if (reason === "gap") await submit(timedSignal(base, 3, 4000, "gap"), reviewTime(4000));
+    const next = durableInventory([ids[0]!, reason === "replaced" ? randomUUID() : ids[1]!], 5000);
+    next.gapBeforeBaseline = reason === "gap";
+    if (reason === "ended") {
+      next.observations.pop();
+      next.endedSessionIds = [ids[1]!];
+    }
+    if (reason === "carry expired") next.observations[1]!.status = "blocked";
+    await submit(next, next.sentAt);
+    await submit(timedSignal(next, 1, 91000), reviewTime(91000));
+    if (reason === "carry expired")
+      await submit(
+        timedReading(next, next.observations[1]!, 2, "working", 92000),
+        reviewTime(92000),
+      );
+  }
+  expect(await runtime.herdrAlert.findMany({ where: { deviceId: id } })).toMatchObject([
+    { kind: "attention", resolvedAt: null },
   ]);
 });
 

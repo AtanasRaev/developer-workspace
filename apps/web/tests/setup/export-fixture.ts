@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { PrismaClient } from "@/generated/prisma/client";
-import { herdrBaseline, herdrSignal } from "../fixtures/herdr-monitoring";
+import { herdrBaseline, herdrSignal, herdrObservation } from "../fixtures/herdr-monitoring";
 import { createTeamWorkspace } from "./users";
 
 export async function populateExport(db: PrismaClient, userId: string) {
@@ -167,7 +167,14 @@ export async function populateExport(db: PrismaClient, userId: string) {
   const agentSessionId = randomUUID();
   const baseline = herdrBaseline([agentSessionId]);
   const heartbeat = herdrSignal(baseline, 1);
-  for (const submission of [baseline, heartbeat]) {
+  const blocked = herdrObservation(
+    baseline,
+    baseline.observations[0]!,
+    2,
+    "blocked",
+    heartbeat.sentAt,
+  );
+  for (const submission of [baseline, heartbeat, blocked]) {
     await db.herdrSubmission.create({
       data: {
         workspaceId: personalId,
@@ -178,7 +185,7 @@ export async function populateExport(db: PrismaClient, userId: string) {
         kind: submission.kind,
         sentAt: new Date(submission.sentAt),
         digest: Buffer.alloc(32, 65),
-        observations: submission.kind === "baseline" ? baseline.observations : [],
+        observations: "observations" in submission ? submission.observations : [],
         gapBeforeBaseline: false,
       },
     });

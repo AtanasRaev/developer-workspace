@@ -1,4 +1,12 @@
 import {
+  HerdrAlert,
+  HerdrAlertsQuery,
+  HerdrAlertSummary,
+  ReadHerdrAlerts,
+  HerdrAlertPreferences,
+  ChangeHerdrAlertPreferences,
+} from "./herdr-alerts";
+import {
   CreateHerdrProfile,
   DeleteHerdrProfile,
   DeletedHerdrProfile,
@@ -316,6 +324,10 @@ const components = {
   HerdrDeviceEnvelope: dataEnvelope(HerdrDeviceItem.omit({ name: true })),
   RenamedHerdrDeviceEnvelope: dataEnvelope(HerdrDeviceItem),
   HerdrEnrollmentEnvelope: dataEnvelope(HerdrDeviceItem.extend({ credential: HerdrCredential })),
+  HerdrAlertListEnvelope: listEnvelope(HerdrAlert),
+  HerdrAlertSummaryEnvelope: dataEnvelope(HerdrAlertSummary),
+  ReadHerdrAlertsEnvelope: dataEnvelope(ReadHerdrAlerts),
+  HerdrAlertPreferencesEnvelope: dataEnvelope(HerdrAlertPreferences),
   HerdrMonitoringEnvelope: dataEnvelope(z.union([HerdrMonitoringSummary, HerdrMonitoring])),
   HerdrTargetsEnvelope: dataEnvelope(HerdrTargetOptions),
   HerdrAssociationEnvelope: dataEnvelope(z.object({ id: HerdrId })),
@@ -355,6 +367,8 @@ const writeSchemas = {
   WorkStatusPreference,
   PresencePreference,
   PresenceActivity,
+  ReadHerdrAlerts,
+  ChangeHerdrAlertPreferences,
   SetOnboardingPreferenceInput: OnboardingPreference,
   AccountEmailVerificationInput,
   IssueTeamInvitation,
@@ -1286,6 +1300,28 @@ export function buildOpenApiDocument(sessionCookieName: string) {
             "409": errorResponse("This grant source does not support admin revocation."),
             "413": payloadTooLarge,
             ...ADMIN_WRITE_ERRORS,
+          },
+        },
+      },
+      "/api/v1/account/herdr-alerts": {
+        get: {
+          operationId: "getHerdrAlertPreferences",
+          summary: "Read the Personal owner's unread count preferences.",
+          security: SESSION_SECURITY,
+          responses: {
+            "200": successResponse("Alert preferences.", "HerdrAlertPreferencesEnvelope"),
+            ...HERDR_ERRORS,
+          },
+        },
+        patch: {
+          operationId: "changeHerdrAlertPreferences",
+          summary: "Select the kinds that count as unread.",
+          security: SESSION_SECURITY,
+          parameters: [originParameter],
+          requestBody: writeBody("ChangeHerdrAlertPreferences"),
+          responses: {
+            "200": successResponse("Saved preferences.", "HerdrAlertPreferencesEnvelope"),
+            ...HERDR_WRITE_ERRORS,
           },
         },
       },
@@ -2792,6 +2828,45 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           requestBody: writeBody("EmptyObject"),
           responses: {
             "200": successResponse("Revoked device.", "HerdrDeviceEnvelope"),
+            ...HERDR_WRITE_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/herdr-alerts": {
+        get: {
+          operationId: "listHerdrAlerts",
+          summary: "List Personal agent alerts from the last 30 days.",
+          description:
+            "Returns up to 50 alerts in descending receipt time and ID order. Current alerts ignore the inclusive from and to bounds. Use the next cursor with the same filters.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, ...queryParameters(HerdrAlertsQuery.shape)],
+          responses: {
+            "200": successResponse("Agent alerts.", "HerdrAlertListEnvelope"),
+            ...HERDR_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/herdr-alerts/summary": {
+        get: {
+          operationId: "getHerdrAlertSummary",
+          summary: "Count unread and current alerts and get the newest alert ID.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter],
+          responses: {
+            "200": successResponse("Alert summary.", "HerdrAlertSummaryEnvelope"),
+            ...HERDR_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/herdr-alerts/read": {
+        put: {
+          operationId: "readHerdrAlerts",
+          summary: "Mark the selected alert and older alerts in the last 30 days as read.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, originParameter],
+          requestBody: writeBody("ReadHerdrAlerts"),
+          responses: {
+            "200": successResponse("Read through this ID.", "ReadHerdrAlertsEnvelope"),
             ...HERDR_WRITE_ERRORS,
           },
         },
