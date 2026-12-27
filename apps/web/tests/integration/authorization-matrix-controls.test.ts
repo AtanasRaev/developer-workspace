@@ -8,6 +8,7 @@ import { uuidv7 } from "@/lib/uuidv7";
 import { ensurePersonalWorkspace } from "@/modules/identity/bootstrap";
 import { assertConnectedToTestDatabase } from "../../prisma/db-target-guard";
 import {
+  alertFixture,
   createPersonalResources,
   profileFixture,
   createTeamResources,
@@ -185,6 +186,9 @@ const pathDenialCodes: Record<string, Record<string, ErrorCode>> = {
   enrollHerdrDevice: workspaceErrors(),
   renameHerdrDevice: workspaceErrors("deviceId"),
   revokeHerdrDevice: workspaceErrors("deviceId"),
+  listHerdrAlerts: workspaceErrors(),
+  getHerdrAlertSummary: workspaceErrors(),
+  readHerdrAlerts: workspaceErrors(),
   getHerdrMonitoring: workspaceErrors(),
   listHerdrTargets: workspaceErrors(),
   createHerdrAssociation: workspaceErrors(),
@@ -253,6 +257,9 @@ const extendedOperations = new Set([
   "listHerdrDevices",
   "renameHerdrDevice",
   "revokeHerdrDevice",
+  "listHerdrAlerts",
+  "getHerdrAlertSummary",
+  "readHerdrAlerts",
   "getHerdrMonitoring",
   "createHerdrAssociation",
   "removeHerdrAssociation",
@@ -310,14 +317,14 @@ async function prepare(operation: Operation) {
   );
   const ownPersonal = extendedOperations.has(operationId)
     ? await createPersonalResources(personal, owner)
-    : personal;
+    : undefined;
   const isTeam = ["teamOwner", "teamMember", "leaveTeam", "teamAssignment", "assigned"].includes(
     rule.session,
   );
   const invitationAccount = ["acceptTeamInvitation", "listIncomingTeamInvitations"].includes(
     operationId,
   );
-  let fixture = ownPersonal;
+  let fixture = ownPersonal ?? personal;
   let caller = owner;
   let memberId = owner.userId;
   let membershipVersion: string | null = null;
@@ -394,6 +401,11 @@ async function prepare(operation: Operation) {
     !isTeam && extendedOperations.has(operationId)
       ? await createPersonalResources(foreignBase, otherOwner)
       : foreignBase;
+  const alertId =
+    ["listHerdrAlerts", "getHerdrAlertSummary", "readHerdrAlerts"].includes(operationId) &&
+    ownPersonal
+      ? await alertFixture(ownPersonal)
+      : undefined;
   const params = paramsFor(fixture, operationId);
   const otherParams = paramsFor(foreignFixture, operationId);
   const assignment =
@@ -1329,6 +1341,29 @@ async function prepare(operation: Operation) {
           fields: { workspaceId: id, id: params.deviceId },
           nonNull: "revokedAt",
         },
+      ],
+    },
+    listHerdrAlerts: { data: includes({ id: alertId, kind: "attention" }) },
+    getHerdrAlertSummary: { data: { current: 1, unread: 1, newestId: alertId } },
+    readHerdrAlerts: {
+      body: { through: alertId },
+      data: { through: alertId },
+      changes: ["HerdrAlert"],
+      effects: [
+        {
+          table: "HerdrAlert",
+          fields: { workspaceId: id, deviceId: params.deviceId },
+          nonNull: "readAt",
+        },
+      ],
+    },
+    getHerdrAlertPreferences: { data: { attention: true, errors: true, finished: false } },
+    changeHerdrAlertPreferences: {
+      body: { finished: true },
+      data: { attention: true, errors: true, finished: true },
+      changes: ["UserPreferences"],
+      effects: [
+        { table: "UserPreferences", fields: { userId: owner.userId, notifyFinished: true } },
       ],
     },
     getHerdrMonitoring: {

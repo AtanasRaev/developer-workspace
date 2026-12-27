@@ -41,6 +41,7 @@ const excluded = {
     "streamId",
     "streamStartedAt",
   ],
+  HerdrAlert: [],
   HerdrAssociation: [],
   Invoice: [],
   InvoiceLine: [],

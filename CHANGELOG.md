@@ -4,6 +4,11 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### In-app agent alerts (Implemented, D3 API)
+
+- Personal owners can list agent alerts for 30 days, get the unread count and mark alerts as read. Account preferences select which kinds count as unread. The Personal export includes the alerts and preferences.
+- Alerts depend on observed readings. The server does not create alerts for earlier receipts or report errors yet. The connector and the monitoring response stay the same.
+
 ### Herdr finished turns (Implemented, D1)
 
 <!-- api-breaking-change-approved: sha256:d0ca7cca0e934264f2abd994d49355a387fc8f83d13591dda701d19603065b37 The Herdr monitoring response adds finishedTurns. Existing fields keep their names, types and meanings. The client reader accepts responses without finishedTurns. Clients need no migration. -->

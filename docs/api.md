@@ -468,6 +468,22 @@ HTTP 200 returns `items` in request order. Each result includes the four session
 | `active_profile_limit`, `profile_limit`                               | Archive an active profile or delete an unused profile as applicable.                                   |
 | `profile_archived`, `profile_has_sessions`                            | Restore before assignment. Archive a profile with history.                                             |
 
+## Herdr agent alerts (Implemented, D3)
+
+Use the verified web session of the Personal owner. The [monitoring access rules](#herdr-monitoring-routes-implemented-v07-slices-45) apply. Device and project credentials have no access. PUT and PATCH require the permitted Origin and a JSON body. Requests do not extend the session or repair Personal setup.
+
+The workspace routes start with `/api/v1/workspaces/{id}/herdr-alerts`. The time limit includes receipts exactly 720 hours old. Earlier receipts are outside the list, summary and read operation.
+
+- `GET` returns up to 50 items, newest first by receipt time and then ID. Pass `pagination.nextCursor` as `cursor` with the same filters. A null cursor indicates the last page. IDs are decimal strings.
+- Filter by `kind` (`attention`, `finished`, `error`), `state` (`current`, `resolved`, `historical`), `deviceId`, `agentSessionId` or `profileId`. Use inclusive UTC receipt times with milliseconds for `from` and `to`. Current alerts ignore these two filters within the 30-day limit. Use `state=current` for current alerts only.
+- Each item includes `id`, `kind`, `state`, `observedAt`, `receivedAt`, `resolvedAt` (or null), `read`, the device ID, name and revocation flag, and the agent session ID, type and provider. The current profile and linked project contain only ID and name. Each is null if unavailable. If several projects qualify, the first by project ID appears.
+- `GET /summary` gives `unread` (0 through 100 or `"more"`), `current` (count) and `newestId` (null for an empty list). Only the unread count uses preferences.
+- `PUT /read` accepts and returns `{"through":"123"}`. Use the ID of an alert you have seen. The operation marks that alert and all older alerts as read, including disabled kinds. Repeating it has no effect. An unknown, expired or foreign ID gives HTTP 404 `NOT_FOUND`.
+
+Use `GET /api/v1/account/herdr-alerts` for preferences. The defaults are `{"attention":true,"errors":true,"finished":false}`. Send one or more of these booleans with PATCH to the same route. The response includes all three values. A change does not hide, remove or mark alerts.
+
+The Personal export includes saved rows in `herdrAlerts.json` and the switches in `preferences.json`. See [alert states and limits](v0.7-herdr.md#in-app-agent-alerts-implemented-d3-api).
+
 ## Herdr monitoring routes (Implemented, v0.7 slices 4–5)
 
 Each route starts with `/api/v1/workspaces/{id}/herdr-monitoring`. Use a browser session with current Personal owner access. Write requests require the permitted Origin. GET requests do not extend the session or repair the Personal setup. A missing workspace or membership gives `404 WORKSPACE_NOT_FOUND`. A member without the Owner role gets `403 FORBIDDEN`. These checks also apply to the device list.

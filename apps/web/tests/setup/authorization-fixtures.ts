@@ -1,3 +1,4 @@
+import { herdrBaseline, herdrObservation } from "../fixtures/herdr-monitoring";
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -486,3 +487,28 @@ export async function createTeamResources(
 
 export type PersonalResources = Awaited<ReturnType<typeof createPersonalResources>>;
 export type TeamResources = Awaited<ReturnType<typeof createTeamResources>>;
+
+export async function alertFixture(fixture: PersonalResources) {
+  const { deviceId, streamId, agentSessionId } = fixture.agent;
+  const base = herdrBaseline([agentSessionId]);
+  const sentAt = new Date().toISOString();
+  const blocked = herdrObservation(base, base.observations[0]!, 2, "blocked", sentAt);
+  const receipt = await db.herdrSubmission.create({
+    data: {
+      kind: blocked.kind,
+      sequence: blocked.sequence,
+      observations: blocked.observations,
+      submissionId: blocked.submissionId,
+      workspaceId: fixture.id,
+      deviceId,
+      streamId,
+      sentAt: new Date(sentAt),
+      gapBeforeBaseline: false,
+      digest: Buffer.alloc(32),
+    },
+  });
+  const alert = await db.herdrAlert.findFirstOrThrow({
+    where: { deviceId, receiptId: receipt.id },
+  });
+  return String(alert.id);
+}

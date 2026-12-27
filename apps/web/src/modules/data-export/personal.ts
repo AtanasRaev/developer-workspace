@@ -200,6 +200,14 @@ export async function writePersonalRows(
       select: fields.ProjectTerminalToken,
     }),
   );
+  await rows.json("herdrAlerts", (page) =>
+    db.herdrAlert.findMany({
+      ...page,
+      where: { device: { userId, member: { role: "OWNER", workspace: personalWorkspace } } },
+      orderBy: { id: "asc" },
+      select: fields.HerdrAlert,
+    }),
+  );
   await rows.json("herdrDevices", async (page) => {
     const devices = await db.herdrDevice.findMany({
       ...page,
