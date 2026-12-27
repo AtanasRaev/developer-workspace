@@ -2,6 +2,34 @@ import type { AgentType } from "./agent-observation.ts";
 
 export const shells = new Set(["sh", "bash", "zsh", "fish", "nu", "dash", "ksh", "tcsh"]);
 const clients = new Set(["docker", "podman", "nerdctl"]);
+const wrappers = new Set([
+  "python",
+  "python3",
+  "ruby",
+  "perl",
+  "deno",
+  "npx",
+  "npm",
+  "pnpm",
+  "yarn",
+  "sudo",
+  "env",
+  "ssh",
+  "mosh",
+  "telnet",
+  "kubectl",
+  "docker-compose",
+  "tmux",
+  "screen",
+  "zellij",
+  "vi",
+  "vim",
+  "nvim",
+  "nano",
+  "emacs",
+  "code",
+  "hx",
+]);
 const program = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
 // Only consume options with known arity, in their own command context.
@@ -87,5 +115,8 @@ export function classify(app: AgentType, name: string, argv: string[], start?: s
     : names.find((value) => allowed(app, value));
   if (candidate && allowed(app, candidate))
     return { level: "process", program: runtime ? runtime + "/" + candidate : candidate };
-  return { level: "occupant", program: runtime ?? "" };
+  const foreground = client || executable;
+  if (runtime || wrappers.has(foreground))
+    return { level: "occupant", program: runtime ?? foreground };
+  return { level: "occupant", program: "", privateName: foreground };
 }

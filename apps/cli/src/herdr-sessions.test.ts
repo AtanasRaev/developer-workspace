@@ -187,7 +187,7 @@ test("an exit during an outage cannot end the next run in the same slot", async 
 test("a restart remembers the time of the latest report before an incremental upload", async (t) => {
   const { load, list, approval, stage } = await setup(t);
   const book = load();
-  const row = report("t1");
+  const row = native();
   stage(book, list(book, [row]));
   accept(book, approval);
   list(book, [{ ...row, status_ms: Number(row.status_ms) + 1 }]);
@@ -595,4 +595,35 @@ test("a report during missing evidence still belongs to the pending run after a 
   const restarted = load();
   accept(restarted, approval);
   assert.deepEqual(list(load(), [native("codex", 22, future - 5000, "bash")]), []);
+});
+
+test("level c recognizes fixed labels and compares private program names only in memory", async (t) => {
+  for (const [from, to] of [
+    ["python", "ssh"],
+    ["ssh", "vim"],
+    ["vim", "tmux"],
+    ["bash", "zsh"],
+    [PLANTED + "one", PLANTED + "two"],
+  ] as const) {
+    const { load, list, approval, stage, file } = await setup(t);
+    const book = load();
+    const row = native("codex", 42, 1000, "/private/" + from);
+    const other = native("codex", 42, 1000, "/private/" + to);
+    const first = list(book, [row]);
+    stage(book, first);
+    accept(book, approval);
+    const fixed = !from.includes(PLANTED);
+    assert.equal(classify("codex", from, [from], "10").program, fixed ? from : "");
+    assert.deepEqual(list(book, [row]), first);
+    assert.deepEqual(list(book, [other]), []);
+    assert.deepEqual(book.plan().endedSessionIds, []);
+    const fresh = list(book, [{ ...other, status_ms: 1001 }]);
+    assert.notEqual(fresh[0]!.agentSessionId, first[0]!.agentSessionId);
+    assert.deepEqual(book.plan().endedSessionIds, [first[0]!.agentSessionId]);
+    stage(book, fresh);
+    assert.doesNotMatch(readFileSync(file, "utf8"), /PLANTED|private/);
+    const restored = load();
+    assert.equal(list(restored, [row]).length, 0);
+    assert.equal(list(restored, [{ ...other, status_ms: 1001 }]).length, Number(fixed));
+  }
 });

@@ -1,5 +1,5 @@
 import { classify, shells } from "./herdr-proof.ts";
-import { createHmac } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import type { AgentStatus, AgentType } from "./agent-observation.ts";
 import { CliError } from "./error.ts";
 import { isObject } from "./herdr-discovery-contract.ts";
@@ -155,7 +155,7 @@ export type CoreKeys = {
   coreId: string;
   key: Uint8Array;
   now?: () => number;
-  owners: Map<string, { time: number; session: string }>;
+  owners: Map<string, { time: number; session: string; local?: string }>;
   processStart: (pid: number) => string | undefined;
 };
 
@@ -258,10 +258,27 @@ export function readCoreTerminals(
       const shell = interactiveShell(foreground);
       const start = shell && !finished ? undefined : processStart(foreground.pid);
       if (start) {
-        const { level, program } = finished
+        const { level, program, privateName } = finished
           ? classify(type, foreground.name as string, foreground.argv as string[], start)
           : { level: "process", program: "" };
-        const proof = hash("session", slot, app, String(foreground.pid), start, level, program);
+        const processKey = hash(
+          "session",
+          slot,
+          app,
+          String(foreground.pid),
+          start,
+          level,
+          program,
+        );
+        // Keep arbitrary names out of fingerprints and the journal. After restart
+        // the random owner token alone cannot establish a match.
+        const local = privateName === undefined ? undefined : processKey + privateName;
+        const proof =
+          local === undefined
+            ? processKey
+            : owner?.local === local
+              ? owner.session
+              : randomBytes(32).toString("base64url");
         // A foreground change alone cannot transfer the last report to another process.
         if (
           !owner ||
@@ -269,7 +286,7 @@ export function readCoreTerminals(
           status_ms > owner.time ||
           (owner.time > now() && status_ms !== owner.time)
         ) {
-          owners.set(source, { time: status_ms, session: proof });
+          owners.set(source, { time: status_ms, session: proof, ...(local ? { local } : {}) });
           if (level === "occupant") client = proof;
           else session = proof;
         }
