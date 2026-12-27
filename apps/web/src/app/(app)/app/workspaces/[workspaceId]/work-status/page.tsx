@@ -7,7 +7,7 @@ import { withPageErrors } from "@/lib/page-errors";
 import { requirePageSession } from "@/lib/page-session";
 import { getWorkStatusSharing, listSharedWorkStatuses } from "@/modules/workspaces/work-status";
 
-export const metadata: Metadata = { title: "Work status · Developer Workspace" };
+export const metadata: Metadata = { title: "Work status · DevAxis" };
 
 export default async function TeamWorkStatusPage({
   params,

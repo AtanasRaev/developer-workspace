@@ -543,7 +543,7 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
         page.getByLabel("Project name", { exact: true }),
         page.getByRole("button", { name: "Create project" }),
       ],
-      page.getByRole("link", { name: "Clients", exact: true }),
+      page.getByRole("main").getByRole("link", { name: "Clients", exact: true }),
     );
     await page.goto(`${project}/invoices/new`);
     await expectTabOrder(

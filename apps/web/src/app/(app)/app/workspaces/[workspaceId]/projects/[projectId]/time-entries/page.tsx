@@ -16,7 +16,7 @@ import { listTimeEntries } from "@/modules/time-tracking";
 import { getProjectTimer } from "@/modules/time-tracking/timer";
 import { loadProjectPage } from "../../page-data";
 
-export const metadata: Metadata = { title: "Time · Developer Workspace" };
+export const metadata: Metadata = { title: "Time · DevAxis" };
 
 interface TimeEntriesPageProps {
   params: Promise<{ workspaceId: string; projectId: string }>;

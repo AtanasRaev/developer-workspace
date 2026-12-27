@@ -137,7 +137,14 @@ test("the owner prepares billing from saved time and reconciles the report", asy
     });
     await page.getByRole("button", { name: "Print invoice" }).click();
     await expect(page.locator("body")).toHaveAttribute("data-printed", "true");
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect(page.locator("header")).toBeVisible();
+    await expect(page.locator("aside")).toBeVisible();
     await page.emulateMedia({ media: "print" });
+    await expect(page.locator("header")).toBeHidden();
+    await expect(page.locator("aside")).toBeHidden();
+    await page.setViewportSize({ width: 320, height: 640 });
+    await expect(page.locator("#open-menu")).toBeHidden();
     await expect(page.getByRole("button", { name: "Print invoice" })).toBeHidden();
     await expect(page.getByRole("heading", { name: "Draft invoice" })).toBeVisible();
     await expect(page.getByRole("row", { name: "Total 0.02 EUR" })).toBeVisible();
@@ -148,7 +155,34 @@ test("the owner prepares billing from saved time and reconciles the report", asy
     await expect(page.getByRole("listitem").filter({ hasText: "18.1234" })).toHaveText(
       /18\.1234\s*3 s · 0\.02 EUR/,
     );
-    await page.emulateMedia({ media: "screen" });
+    await page.emulateMedia({ media: null });
+    const invoiceText = async () => {
+      const pdf = await page.pdf({ format: "A4" });
+      return (await extractText(new Uint8Array(pdf), { mergePages: true })).text;
+    };
+    const closed = await invoiceText();
+    expect(closed).toContain("Draft invoice");
+    await page.getByRole("button", { name: "Open menu" }).click();
+    const menu = page.getByRole("dialog", { name: "Navigation" });
+    await expect(menu).toBeVisible();
+    await expect(menu).toContainText(E2E_USERS.invoiceOwner.name);
+    await expect(menu).toContainText("E2E Invoice Team");
+    await expect(page.locator("html")).toHaveCSS("overflow", "hidden");
+    const printed = await invoiceText();
+    expect(printed).toEqual(closed);
+    expect(printed).not.toContain(E2E_USERS.invoiceOwner.name);
+    expect(printed).not.toMatch(
+      /Owner|E2E Invoice Team|DevAxis|Overview|Projects|Account settings|Sign out/i,
+    );
+    await page.emulateMedia({ media: "print" });
+    await expect(page.locator("html")).not.toHaveCSS("overflow", "hidden");
+    await expect(menu).toBeHidden();
+    await page.emulateMedia({ media: null });
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Send feedback" }).click();
+    await expect(page.getByRole("dialog", { name: "Send feedback" })).toBeVisible();
+    expect(await invoiceText()).toEqual(closed);
+    await page.keyboard.press("Escape");
     const printPath = new URL(page.url()).pathname;
 
     await expect((await teammate.request.get(project.path)).text()).resolves.not.toContain(
@@ -263,6 +297,34 @@ test("the owner prepares billing from saved time and reconciles the report", asy
     await expect(reportTab.getByText("2.00% of 1.00 EUR")).toBeVisible();
     await expect(reportTab.getByText("0.01 EUR", { exact: true })).toHaveCount(2);
     await expectNoHorizontalScroll(reportTab);
+
+    const cutoff = reportTab.locator("main time");
+    const end = await reportTab.getByLabel("End date (UTC)").inputValue();
+    await expect(cutoff).toHaveText(end);
+    await expect(cutoff).toHaveAttribute("datetime", end);
+    await expect(payments.locator("time")).toHaveCount(2);
+    for (const width of [320, 360, 390]) {
+      for (const tab of [page, reportTab]) {
+        await tab.setViewportSize({ width, height: 640 });
+        await expectNoHorizontalScroll(tab);
+      }
+      for (const field of ["Start date (UTC)", "End date (UTC)"]) {
+        const input = reportTab.getByLabel(field);
+        expect(await input.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      }
+      for (const date of [cutoff, ...(await payments.locator("time").all())]) {
+        await expect(date).toHaveCSS("white-space", "nowrap");
+        expect(
+          await date.evaluate((el) => {
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            return range.getClientRects().length;
+          }),
+        ).toBe(1);
+      }
+    }
+    await page.setViewportSize({ width: 320, height: 640 });
+    await reportTab.setViewportSize({ width: 320, height: 640 });
 
     const query = new URL(reportTab.url()).search;
     const reportPath = `/app/workspaces/${workspaceId}/development-cost-report${query}`;

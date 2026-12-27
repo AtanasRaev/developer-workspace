@@ -5,7 +5,7 @@ import { withPageErrors } from "@/lib/page-errors";
 import { requirePageSession } from "@/lib/page-session";
 import { listOwnFeedback } from "@/modules/feedback/queries";
 
-export const metadata: Metadata = { title: "My feedback · Developer Workspace" };
+export const metadata: Metadata = { title: "My feedback · DevAxis" };
 
 const path = "/app/settings/feedback";
 

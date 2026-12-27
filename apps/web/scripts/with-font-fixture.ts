@@ -12,11 +12,11 @@ async function main() {
   if (!command) throw new Error("Specify a build or test command.");
   const require = createRequire(import.meta.url);
   const font = await readFile(
-    require.resolve("next/dist/next-devtools/server/font/geist-latin.woff2"),
+    require.resolve("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2"),
   );
   const directory = await mkdtemp(join(tmpdir(), "devws-font-"));
   const server = createServer((request, response) => {
-    if (request.url !== "/geist.woff2") {
+    if (request.url !== "/inter.woff2") {
       response.writeHead(404).end();
       return;
     }
@@ -29,13 +29,13 @@ async function main() {
     const fixture = join(directory, "fixture.cjs");
     const css = `/* latin */
 @font-face {
-  font-family: 'Geist';
+  font-family: 'Inter';
   font-style: normal;
   font-weight: 100 900;
   font-display: swap;
-  src: url(http://127.0.0.1:${port}/geist.woff2) format('woff2');
+  src: url(http://127.0.0.1:${port}/inter.woff2) format('woff2');
 }`;
-    const url = "https://fonts.googleapis.com/css2?family=Geist:wght@100..900&display=swap";
+    const url = "https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap";
     await writeFile(fixture, `module.exports = ${JSON.stringify({ [url]: css })};\n`);
     const child = spawn(command, args, {
       stdio: "inherit",

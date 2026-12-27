@@ -114,7 +114,7 @@ The `Compose smoke` job builds the images and starts a separate Compose project 
 
 ### Build without secrets (Implemented, v0.0.7)
 
-The step `Build without secrets` starts the local font fixture and `pnpm build` with `env -i`. The step passes only `PATH`, `HOME`, `CI`, `NEXT_TELEMETRY_DISABLED`, and `COREPACK_ENABLE_DOWNLOAD_PROMPT`. The fixture supplies the installed Geist font over loopback. The build receives no test database URL or credentials.
+The step `Build without secrets` starts the local font fixture and `pnpm build` with `env -i`. The step passes only `PATH`, `HOME`, `CI`, `NEXT_TELEMETRY_DISABLED`, and `COREPACK_ENABLE_DOWNLOAD_PROMPT`. The fixture supplies the installed Inter font over loopback. The build receives no test database URL or credentials.
 
 Each `pnpm test:e2e` run makes a build with the synthetic E2E values (refer to [docs/testing.md](testing.md)). This build replaces `apps/web/.next`. The default browser run has billing disabled. The enabled billing run intercepts the session requests and uses a synthetic API key that the server refuses before it creates a Stripe client. The unit and integration tests use fake Stripe clients and the local webhook signature functions. CI makes no Stripe API calls.
 

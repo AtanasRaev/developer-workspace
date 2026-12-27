@@ -6,7 +6,7 @@ import { listHerdrDevices } from "@/modules/herdr/devices";
 import { getHerdrMonitoringPageData } from "@/modules/herdr/monitoring";
 import { loadProjectPage } from "../projects/page-data";
 
-export const metadata = { title: "Herdr monitoring · Developer Workspace" };
+export const metadata = { title: "Herdr monitoring · DevAxis" };
 
 export default async function HerdrMonitoringPage({
   params,

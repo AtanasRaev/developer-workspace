@@ -15,7 +15,7 @@ import { readOnboardingPreference, readOnboardingSteps } from "@/modules/onboard
 import { getMonthlyDashboard } from "@/modules/time-tracking/monthly-dashboard";
 import { listWorkspacesForUser } from "@/modules/workspaces/queries";
 
-export const metadata: Metadata = { title: "Overview · Developer Workspace" };
+export const metadata: Metadata = { title: "Overview · DevAxis" };
 
 const TYPE_LABELS = { PERSONAL: "Personal", TEAM: "Team" } as const;
 
@@ -55,7 +55,7 @@ export default async function OverviewPage({
         </h1>
         <p className="text-sm text-muted-foreground">Your workspaces</p>
       </div>
-      {steps && <OnboardingChecklist steps={steps} focusHeading={help === "get-started"} />}
+      {steps && <OnboardingChecklist steps={steps} restore={preference.hidden} />}
       <a href="/app/invitations" className="w-fit text-sm underline underline-offset-4">
         Team invitations
       </a>
@@ -179,7 +179,7 @@ export default async function OverviewPage({
       </ul>
       <WorkspacePageLinks path="/app" after={after} nextCursor={workspaces.pagination.nextCursor} />
       <section aria-labelledby="team-workspaces" className="grid gap-3">
-        <h2 id="team-workspaces" className="font-semibold">
+        <h2 id="team-workspaces" tabIndex={-1} className="font-semibold">
           Team workspaces
         </h2>
         {!after && workspaceCards.length === 1 && (

@@ -10,7 +10,7 @@ import { getDevelopmentCostReport } from "@/modules/finance/development-cost-rep
 import { MAX_SAVED_ENTRY_RANGE_DAYS } from "@/modules/time-tracking/saved-entry-range";
 import { loadProjectPage } from "../projects/page-data";
 
-export const metadata: Metadata = { title: "Development cost report · Developer Workspace" };
+export const metadata: Metadata = { title: "Development cost report · DevAxis" };
 
 function duration(seconds: number) {
   return formatDuration(seconds) || "0 s";
@@ -49,17 +49,17 @@ export default async function DevelopmentCostReportPage({
   });
 
   return (
-    <main id="main-content" tabIndex={-1} className="grid min-w-0 gap-5">
+    <main id="main-content" tabIndex={-1} className="grid min-w-0 grid-cols-1 gap-5">
       <OverviewLink className="w-fit text-sm underline underline-offset-4">
         Back to overview
       </OverviewLink>
-      <h1 className="text-2xl font-semibold">Development cost report</h1>
+      <h1 className="text-2xl font-semibold wrap-anywhere">Development cost report</h1>
       <form method="get" className="flex flex-wrap items-end gap-3">
-        <label className="grid gap-1 text-sm font-medium">
+        <label className="grid min-w-0 gap-1 text-sm font-medium">
           Start date (UTC)
           <Input name="start" type="date" defaultValue={dates.start} required />
         </label>
-        <label className="grid gap-1 text-sm font-medium">
+        <label className="grid min-w-0 gap-1 text-sm font-medium">
           End date (UTC)
           <Input name="end" type="date" defaultValue={dates.end} required />
         </label>
@@ -70,8 +70,11 @@ export default async function DevelopmentCostReportPage({
         <>
           <p className="text-sm text-muted-foreground">
             Both dates are included. Time uses the saved entry start date. Balances cover only
-            invoices finalized in this range. They include payments dated through {report.end} and
-            reversals recorded by the end of that UTC date.
+            invoices finalized in this range. They include payments dated through{" "}
+            <time className="whitespace-nowrap" dateTime={report.end}>
+              {report.end}
+            </time>{" "}
+            and reversals recorded by the end of that UTC date.
           </p>
           {report.projects.length ? (
             <ul className="grid min-w-0 gap-4">

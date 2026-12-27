@@ -1,3 +1,4 @@
+import { ProjectMark } from "@/components/ui/project-mark";
 import { ListProjectRatesQuery, ProjectCurrency, type ProjectRateItem } from "@devws/contracts";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -19,7 +20,7 @@ import { getProjectTimer } from "@/modules/time-tracking/timer";
 import { listProjectTerminalTokens } from "@/modules/terminal-tokens";
 import { loadProjectPage } from "../page-data";
 
-export const metadata: Metadata = { title: "Project · Developer Workspace" };
+export const metadata: Metadata = { title: "Project · DevAxis" };
 
 const RATE_TIME = new Intl.DateTimeFormat("en", {
   dateStyle: "medium",
@@ -106,7 +107,9 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
         Back to projects
       </Link>
       <header className="grid gap-1">
-        <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">{project.name}</h1>
+        <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">
+          <ProjectMark id={project.id} name={project.name} />
+        </h1>
         {!personal ? (
           <p className="text-sm wrap-anywhere text-muted-foreground">{workspace.name}</p>
         ) : null}

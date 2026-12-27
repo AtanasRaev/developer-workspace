@@ -3,7 +3,7 @@ import { formatDuration } from "@/components/app/time-entries/duration";
 
 function WorkTime({ value }: { value: string }) {
   return (
-    <time dateTime={value}>
+    <time className="whitespace-nowrap" dateTime={value}>
       {value.slice(0, 10)} {value.slice(11, 19)}
     </time>
   );
@@ -15,14 +15,14 @@ export function InvoiceDocument({ invoice }: { invoice: InvoiceItem }) {
       <h1 className="text-2xl font-semibold">
         {invoice.number ? `Invoice #${invoice.number}` : "Draft invoice"}
       </h1>
-      <dl className="grid gap-3 wrap-anywhere">
+      <dl className="grid gap-3">
         <div>
           <dt className="font-medium">Client</dt>
-          <dd>{invoice.clientName}</dd>
+          <dd className="wrap-anywhere">{invoice.clientName}</dd>
         </div>
         <div>
           <dt className="font-medium">Project</dt>
-          <dd>{invoice.projectName}</dd>
+          <dd className="wrap-anywhere">{invoice.projectName}</dd>
         </div>
         {invoice.finalizedAt ? (
           <div>
@@ -33,8 +33,13 @@ export function InvoiceDocument({ invoice }: { invoice: InvoiceItem }) {
           </div>
         ) : null}
       </dl>
-      <div className="overflow-x-auto print:overflow-visible">
-        <table className="w-full border-collapse text-sm">
+      <div
+        role="region"
+        aria-label="Invoice lines"
+        tabIndex={0}
+        className="min-w-0 overflow-x-auto print:overflow-visible"
+      >
+        <table className="w-full border-collapse text-sm wrap-normal [&_td:not(:first-child)]:whitespace-nowrap">
           <caption className="sr-only">Invoice lines</caption>
           <thead className="text-left">
             {!invoice.number ? (

@@ -12,7 +12,7 @@ import { requirePageSession } from "@/lib/page-session";
 import { getTimeSummary } from "@/modules/time-tracking/summary";
 import { loadProjectPage } from "../projects/page-data";
 
-export const metadata: Metadata = { title: "Time overview · Developer Workspace" };
+export const metadata: Metadata = { title: "Time overview · DevAxis" };
 
 const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 

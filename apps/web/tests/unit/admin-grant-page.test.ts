@@ -1,13 +1,15 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
-import AdminUserPage from "@/app/admin/users/[userId]/page";
+import AdminUserPage from "@/app/(app)/admin/users/[userId]/page";
 import { getAdminUserGrantHistory } from "@/modules/plans/admin";
 import { STRIPE_SYSTEM_ACTOR_ID } from "@/modules/plans/stripe-grants";
 
-vi.mock("@/app/admin/require-admin-page", () => ({ requireAdminPage: vi.fn(async () => {}) }));
+vi.mock("@/app/(app)/admin/require-admin-page", () => ({
+  requireAdminPage: vi.fn(async () => {}),
+}));
 vi.mock("@/modules/plans/admin", () => ({ getAdminUserGrantHistory: vi.fn() }));
-vi.mock("@/app/admin/plan-form", () => ({
+vi.mock("@/app/(app)/admin/plan-form", () => ({
   PlanForm: ({ grantId }: { grantId?: string }) =>
     createElement("button", { type: "button" }, grantId ? `Revoke ${grantId}` : "Grant plan"),
 }));

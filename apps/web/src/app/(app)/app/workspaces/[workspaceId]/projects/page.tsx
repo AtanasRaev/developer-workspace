@@ -1,3 +1,5 @@
+import { buttonVariants } from "@/components/ui/button";
+import { ProjectMark } from "@/components/ui/project-mark";
 import { ListProjectsQuery } from "@devws/contracts";
 import { TASK_STATUSES } from "@devws/contracts/task-values";
 import type { Metadata } from "next";
@@ -6,12 +8,12 @@ import { notFound } from "next/navigation";
 import { OverviewLink } from "@/components/app/overview-link";
 import { CreateProjectForm } from "@/components/app/projects/create-project-form";
 import { TASK_STATUS_LABELS } from "@/components/app/tasks/task-labels";
-import { buttonVariants } from "@/components/ui/button";
+import { EmptyState, Tabs } from "@/components/ui/surfaces";
 import { requirePageSession } from "@/lib/page-session";
 import { listProjects } from "@/modules/projects";
 import { loadProjectPage } from "./page-data";
 
-export const metadata: Metadata = { title: "Projects · Developer Workspace" };
+export const metadata: Metadata = { title: "Projects · DevAxis" };
 
 interface ProjectListPageProps {
   params: Promise<{ workspaceId: string }>;
@@ -43,32 +45,19 @@ export default async function ProjectListPage({ params, searchParams }: ProjectL
       {workspace.type === "TEAM" ? (
         <p className="text-sm wrap-anywhere text-muted-foreground">{workspace.name}</p>
       ) : null}
-      <nav aria-label="Project lists" className="flex flex-wrap gap-2">
-        <Link
-          href={path}
-          aria-current={isArchived ? undefined : "page"}
-          className={buttonVariants({ variant: isArchived ? "outline" : "default" })}
-        >
+      <Tabs label="Project lists">
+        <Link href={path} aria-current={isArchived ? undefined : "page"}>
           Active projects
         </Link>
-        <Link
-          href={`${path}?archived=true`}
-          aria-current={isArchived ? "page" : undefined}
-          className={buttonVariants({ variant: isArchived ? "default" : "outline" })}
-        >
+        <Link href={`${path}?archived=true`} aria-current={isArchived ? "page" : undefined}>
           Archived projects
         </Link>
         {workspace.isOwner ? (
-          <Link
-            href={`/app/workspaces/${workspaceId}/clients`}
-            className={buttonVariants({ variant: "outline" })}
-          >
-            Clients
-          </Link>
+          <Link href={`/app/workspaces/${workspaceId}/clients`}>Clients</Link>
         ) : null}
-      </nav>
+      </Tabs>
       {!items.length && !query.data.cursor && (
-        <p className="text-sm text-muted-foreground">
+        <EmptyState>
           {isArchived ? (
             <>
               No archived projects. Open{" "}
@@ -82,7 +71,7 @@ export default async function ProjectListPage({ params, searchParams }: ProjectL
           ) : (
             "No active projects. Ask the workspace owner to create a project."
           )}
-        </p>
+        </EmptyState>
       )}
       {!isArchived && workspace.isOwner ? (
         <CreateProjectForm pagePath={path} workspaceId={workspaceId} />
@@ -98,7 +87,7 @@ export default async function ProjectListPage({ params, searchParams }: ProjectL
                 href={`${path}/${project.id}`}
                 className="block rounded-lg px-4 py-3 text-sm font-medium wrap-anywhere hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring"
               >
-                {project.name}
+                <ProjectMark id={project.id} name={project.name} />
               </Link>
               {taskStatusCounts ? (
                 <dl className="flex flex-wrap gap-x-4 gap-y-1 px-4 pb-3 text-sm text-muted-foreground">
