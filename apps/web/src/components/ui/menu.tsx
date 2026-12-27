@@ -57,6 +57,17 @@ export function Menu({
       ref={menu}
       onToggle={(event) => onToggle(event.currentTarget.open)}
       className="workspace-menu relative my-4 text-sm"
+      onAuxClick={(event) => {
+        if (
+          event.currentTarget.open &&
+          (event.button === 1 || event.button === 2) &&
+          event.target instanceof HTMLElement &&
+          event.target.matches("summary")
+        ) {
+          event.currentTarget.open = false;
+          event.target.focus();
+        }
+      }}
       onClick={(event) => {
         if (
           event.target instanceof Element &&
@@ -75,7 +86,9 @@ export function Menu({
     >
       {summary}
       {/* On wide screens the layer is fixed beside the sidebar. */}
-      <div className="workspace-list">{children}</div>
+      <div className="workspace-list" tabIndex={-1}>
+        {children}
+      </div>
     </details>
   );
 }

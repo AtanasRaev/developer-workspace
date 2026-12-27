@@ -1419,3 +1419,65 @@ test("the first switch has one Personal link while the workspace is repaired", a
   await expect(choices.getByRole("link", { name: /Studio 1/ })).toBeVisible();
   await expect(personal).toHaveCount(1);
 });
+
+test("the open switch blocks pointer input on the skip link but keeps Enter before scripts start", async ({
+  page,
+  browser,
+}) => {
+  await signUp(page, E2E_USERS.shellSkip);
+  // The admin page renders the focus target even without scripts.
+  await setE2ePlatformRole("ADMIN", E2E_USERS.shellSkip.email);
+  const address = "/admin";
+  for (const javaScriptEnabled of [true, false]) {
+    const tab = await browser.newPage({
+      baseURL: BASE_URL,
+      storageState: await page.context().storageState(),
+      hasTouch: true,
+      javaScriptEnabled,
+      viewport: { width: 1280, height: 820 },
+    });
+    const release = javaScriptEnabled ? await delayScripts(tab, address) : undefined;
+    try {
+      if (!javaScriptEnabled) await tab.goto(address);
+      const skip = tab.getByRole("link", { name: "Skip to main content" });
+      const open = tab.locator(".workspace-menu[open]");
+      for (const input of ["mouse", "touch", "keyboard"]) {
+        await workspaceSwitch(tab).click();
+        await expect(open).toBeVisible();
+        await tab.keyboard.press("Shift+Tab");
+        await tab.keyboard.press("Shift+Tab");
+        await expect(skip).toBeFocused();
+        await expect(skip).toBeInViewport();
+        if (input === "keyboard") {
+          await tab.keyboard.press("Enter");
+          await expect(tab).toHaveURL(address + "#main-content");
+          await expect(tab.locator("#main-content")).toBeFocused();
+        } else {
+          const { x, y, width, height } = (await skip.boundingBox())!;
+          if (input === "touch") await tab.touchscreen.tap(x + width / 2, y + height / 2);
+          else await tab.mouse.click(x + width / 2, y + height / 2);
+          await expect(open).toHaveCount(0);
+          await expect(tab).toHaveURL(address);
+        }
+      }
+      if (!javaScriptEnabled) {
+        await tab.setViewportSize({ width: 390, height: 820 });
+        await tab.goto(address);
+        await tab.locator("#open-menu").click();
+        await workspaceSwitch(tab).click();
+        await expect(open).toBeVisible();
+        await tab.keyboard.press("Escape");
+        await expect(open).toBeHidden();
+        await tab.keyboard.press("Shift+Tab");
+        await expect(skip).toBeFocused();
+        await expect(skip).toHaveCSS("pointer-events", "auto");
+        await skip.click();
+        await expect(tab).toHaveURL(address + "#main-content");
+        await expect(tab.locator("#main-content")).toBeFocused();
+      }
+    } finally {
+      release?.();
+      await tab.close();
+    }
+  }
+});

@@ -882,3 +882,101 @@ test("the cover blocks the header and the narrow menu backdrop until the next pr
     }
   }
 });
+
+test("the outer sidebar cannot intercept presses on the list or cover", async ({ page }) => {
+  await signUp(page, E2E_USERS.shellScroll);
+  await seedWorkspacePageTeams("shellScroll", "Collection", 20);
+  const { summary, list, teams, visit, check } = await picker(page);
+  for (const touch of [false, true]) {
+    const press = (x: number, y: number) =>
+      touch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y);
+    await visit(390);
+    await page.setViewportSize({ width: 390, height: 520 });
+    await summary.click();
+    await expect(teams).toHaveCount(20);
+    // The outer popover used to have a second scroll bar over the backdrop.
+    await press(384, 489);
+    await expect(list).toHaveCount(0);
+    await expect(summary).toBeFocused();
+    await expect(page.locator("#server-menu")).toHaveJSProperty("scrollTop", 0);
+    await check(address, 1);
+
+    await visit(1280);
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = "200%";
+    });
+    await summary.click();
+    await expect(teams).toHaveCount(20);
+    const box = (await list.boundingBox())!;
+    await press(box.x + 5, box.y + box.height - 39);
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    await expect(list).toBeVisible();
+    for (const area of ["#server-menu", "aside", ".workspace-list"])
+      await expect(page.locator(area)).toHaveJSProperty("scrollTop", 0);
+    await check(address, 1);
+
+    await visit(1280);
+    await page.setViewportSize({ width: 1280, height: 520 });
+    await summary.click();
+    const team = list.getByRole("link", { name: "Collection 5 Team · Owner" });
+    await expect(team).toBeInViewport({ ratio: 1 });
+    expect(await list.evaluate((el) => el.getBoundingClientRect().width - el.clientWidth > 2)).toBe(
+      true,
+    );
+    const url = (await team.getAttribute("href"))!;
+    const link = (await team.boundingBox())!;
+    await press(link.x + 4, link.y + 18);
+    await check(url, 1, 1);
+  }
+});
+
+test("Escape after a completed padding press closes only the switch", async ({ page }) => {
+  await signUp(page, E2E_USERS.shellPadding);
+  await seedWorkspacePageTeams("shellPadding", "Collection", 20);
+  const { summary, list, teams, visit, check } = await picker(page);
+  for (const width of [1280, 390]) {
+    for (const touch of [true, false]) {
+      await visit(width);
+      await summary.click();
+      await expect(teams).toHaveCount(20);
+      await page.keyboard.press("Tab");
+      await expect(list.getByRole("link").first()).toBeFocused();
+      const { x, y } = (await list.boundingBox())!;
+      if (touch) await page.touchscreen.tap(x + 45, y + 4);
+      else await page.mouse.click(x + 45, y + 4);
+      await expect(list).toBeFocused();
+      await expect(list).toHaveCSS("outline-style", "none");
+      await page.keyboard.press("Escape");
+      await expect(list).toHaveCount(0);
+      await expect(summary).toBeFocused();
+      await expect(summary).toBeVisible();
+      await check(address, 1);
+    }
+  }
+});
+
+test("middle and right clicks on the cover do not follow the link below it", async ({ page }) => {
+  await signUp(page, E2E_USERS.shellAux);
+  const { summary, list, visit, check } = await picker(page);
+  for (const width of [1280, 390]) {
+    for (const button of ["middle", "right"] as const) {
+      await visit(width);
+      const overview = page.locator('aside nav a[href="/app"]');
+      const { x, y } = (await overview.boundingBox())!;
+      const loaded = page.waitForResponse(endpoint);
+      await summary.click();
+      expect((await loaded).ok()).toBe(true);
+      await expect(list).toBeVisible();
+      await page.mouse.click(x + 12, y + 20, { button });
+      await expect(list).toHaveCount(0);
+      await expect(summary).toBeFocused();
+      await check(address, 1);
+      expect(page.context().pages()).toHaveLength(1);
+    }
+  }
+});
