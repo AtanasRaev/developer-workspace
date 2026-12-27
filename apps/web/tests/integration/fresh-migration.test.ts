@@ -448,6 +448,8 @@ describe("fresh migration", () => {
           "HerdrAssociation",
           "HerdrCoverage",
           "HerdrDevice",
+          "HerdrHistoryDay",
+          "HerdrHistorySession",
           "HerdrObservationId",
           "HerdrSubmission",
           "InvoicePayment",
@@ -3918,6 +3920,18 @@ it(
         ...original.map(({ sequence }) => ({ sequence, finishedPositions: [] })),
         { sequence: sequence + 1, finishedPositions: [1] },
       ]);
+      const history = await readFile(
+        "prisma/migrations/20261227150000_herdr_history/migration.sql",
+        "utf8",
+      );
+      await migrator.query(history);
+      expect(await receipts()).toEqual(original);
+      expect(await ownerDb.herdrHistoryDay.count()).toBe(0);
+      // The former writer still sends only receipt columns.
+      await sendOld(sequence + 2, "working");
+      expect(await ownerDb.herdrSubmission.count({ where: { deviceId: oldDevice.id } })).toBe(
+        original.length + 2,
+      );
       const result = await getHerdrMonitoringForUpgrade();
       expect(result.associations).toMatchObject([
         { id: link.id, agent: { deviceId, streamId: base.streamId } },

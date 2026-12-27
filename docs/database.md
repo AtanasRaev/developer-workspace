@@ -604,6 +604,18 @@ Migration `20261227130000_herdr_finished_turns` adds `HerdrSubmission.finishedPo
 
 The migration keeps the function signatures, owners, search paths and permissions. The runtime and backup roles can read the new column. The runtime cannot insert or update it. Apply the migration before the new server. For an application rollback, keep the migration and grants. The earlier server can still insert receipts without the column.
 
+## Herdr daily totals (Implemented, E1b)
+
+Migration `20261227150000_herdr_history` adds two empty tables. It does not change existing receipts. `HerdrHistoryDay` uses the workspace, device and start time as its key. It keeps the local date, time zone, exclusive end and save time. The same date can occur twice after a time zone change. The foreign key to the device removes its days on deletion.
+
+`HerdrHistorySession` includes the end time in the day reference. This lets PostgreSQL check both time limits. The last time can equal the exclusive end. The unique constraint treats null stream IDs as equal for durable sessions. A legacy session needs its stream ID. Counts and durations cannot be negative. Deletion of a day removes its sessions. No foreign key depends on a receipt.
+
+The server waits for pending intake on the device before it reads history. It releases the device lock before calculation. The intake trigger sets receipt time from the database clock under that lock. It rejects a decrease for the device. The ten-minute delay exceeds the 125-second limit for later evidence. A separate advisory lock serializes saves for the device. Each transaction reads the last saved end and saves one day with all its sessions. A failed transaction leaves that day available for another attempt.
+
+The migration tries to lock `HerdrDevice` in `SHARE ROW EXCLUSIVE` mode for up to 500 ms per attempt. It waits 150 ms between attempts and stops after 20 seconds. Other locks have a two-second timeout. The migration removes default grants on the new tables. If the roles exist, it grants the runtime role `SELECT` and `INSERT` only. It grants the backup role `SELECT` only. Role setup applies the same grants.
+
+Apply the migration before the new server. For an application rollback, keep both tables and the grants. The earlier server can continue to insert receipts. It does not save daily totals. The new server resumes at the first missing day.
+
 ## Onboarding preference (Implemented, v0.8)
 
 The migration adds `UserPreferences.onboardingHidden` with a default of `false`. The app derives checklist status from Personal workspace records. The runtime can update only `onboardingHidden` and `updatedAt` on this table. The role setup scripts apply the same grants.

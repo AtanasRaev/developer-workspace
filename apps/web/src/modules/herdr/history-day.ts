@@ -98,6 +98,7 @@ function timeline(evidence: Evidence[], boundaries: number[]) {
   let lastAt = firstAt;
   let lastEvidence = firstAt;
   let noData = 0;
+  const observationTimes: number[] = [];
   const intervals: (Interval | { state: "noData"; start: number; end: number })[] = [];
   for (const point of evidence) {
     if (point.start > lastAt && !boundaries.some((at) => lastEvidence < at && at <= point.start)) {
@@ -105,11 +106,12 @@ function timeline(evidence: Evidence[], boundaries: number[]) {
       noData += point.start - lastAt;
     }
     if ("state" in point) intervals.push(point);
+    else observationTimes.push(point.start);
     // An interval ends at an exclusive limit. A reading is a single instant.
     lastEvidence = Math.max(lastEvidence, point.start, point.end - 1);
     lastAt = Math.max(lastAt, point.end);
   }
-  return { firstAt, lastAt, intervals, noData };
+  return { firstAt, lastAt, intervals, noData, observationTimes };
 }
 
 export function summarizeHerdrDay(

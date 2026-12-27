@@ -4,6 +4,10 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Saved Herdr daily totals (Implemented, E1b)
+
+- After a new baseline, the server saves up to two finished local days per device. Session totals remain available without the raw readings. This change adds no page and deletes no readings.
+
 ### Herdr daily totals (Implemented, E1a)
 
 - The internal daily total calculation uses the same duration rules as the Herdr monitor. The monitor output stays the same.

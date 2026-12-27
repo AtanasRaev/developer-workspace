@@ -4,10 +4,10 @@ import { summarizeHerdrActivity } from "@/modules/herdr/activity-core";
 import {
   dayBounds,
   evidenceStart,
-  historyLookaheadMs,
   type HistoryRow,
   summarizeHerdrDay,
 } from "@/modules/herdr/history-day";
+import { readDay, shiftTrial } from "../fixtures/herdr-history";
 import { durableTrials } from "../fixtures/herdr-durable-model";
 
 const today = dayBounds("2026-12-15", "UTC");
@@ -259,16 +259,6 @@ function checkIntervals(session: Session) {
   expect(session.marks.filter((m) => m.kind === "attention")).toHaveLength(session.attentionEvents);
 }
 
-function readDay(rows: HistoryRow[], bounds: typeof today, checkedAt: Date) {
-  const from = evidenceStart(
-    bounds.start,
-    rows.filter((r) => r.kind === "baseline"),
-  );
-  const until = bounds.end.getTime() + historyLookaheadMs;
-  const input = rows.filter((r) => r.receivedAt >= from && r.receivedAt.getTime() <= until);
-  return summarizeHerdrDay(input.reverse(), bounds, checkedAt);
-}
-
 it.each([true, false])(
   "preserves time, marks and order at every cut (seed 69201, durable=%s)",
   (durable) => {
@@ -286,19 +276,7 @@ it.each([true, false])(
         time,
         Math.floor((time + (times[i + 1] ?? trial.checkedAt.getTime())) / 2),
       ])) {
-        const shift = (date: Date) => new Date(midnight + date.getTime() - cut);
-        const checkedAt = shift(trial.checkedAt);
-        const rows = trial.rows.map((r) => ({
-          ...r,
-          durableSessions: durable && r.kind === "baseline",
-          receivedAt: shift(r.receivedAt),
-          sentAt: shift(r.sentAt),
-          observations: r.observations.map((o) => ({
-            ...o,
-            slotId: durable ? o.slotId : undefined,
-            observedAt: shift(new Date(o.observedAt)).toISOString(),
-          })),
-        }));
+        const { rows, checkedAt } = shiftTrial(trial, cut, midnight, durable);
         const whole = summarizeHerdrDay(rows, both, checkedAt);
         const monitor = summarizeHerdrActivity(rows, both.start, checkedAt).sessions;
         const left = readDay(rows, yesterday, checkedAt);
