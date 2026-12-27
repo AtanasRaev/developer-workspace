@@ -676,6 +676,7 @@ test("Team choice, consent, Member visibility, revoked assignment and ownership 
 }) => {
   test.setTimeout(180000);
   await signUp(page, E2E_USERS.githubOwner);
+  const personal = (await (await page.request.get("/api/v1/workspaces")).json()).data[0].id;
   const workspace = await create(page, "/api/v1/workspaces", { name: "Northwind" });
   const base = "/api/v1/workspaces/" + workspace;
   const id = await create(page, base + "/projects", { name: "Atlas" });
@@ -776,6 +777,25 @@ test("Team choice, consent, Member visibility, revoked assignment and ownership 
     const { userId, membershipVersion } = (
       await (await page.request.get(base + "/members")).json()
     ).data.find((item: { role: string }) => item.role === "MEMBER");
+    const noScripts = await browser.newContext({
+      javaScriptEnabled: false,
+      storageState: await context.storageState(),
+      baseURL: BASE_URL,
+    });
+    try {
+      const off = await noScripts.newPage();
+      const replies = [];
+      for (const workspaceId of [personal, randomUUID()]) {
+        const response = await off.goto(path.replace(workspace, workspaceId));
+        await expect(off.getByText("Enable JavaScript to use DevAxis.")).toBeVisible();
+        const text = (await off.locator("body").innerText()).trim();
+        expect(text).toBe("Enable JavaScript to use DevAxis.");
+        replies.push([response?.status(), text]);
+      }
+      expect(replies[0]).toEqual(replies[1]);
+    } finally {
+      await noScripts.close();
+    }
     const other = await fake(member);
     await stateChecks(member, path, other, false);
     const received: string[] = [];
