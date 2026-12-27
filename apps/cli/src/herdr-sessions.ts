@@ -245,7 +245,7 @@ function saveSessions(state: HerdrLocalState, data: Ledger, check: string, appro
     state.writeSessions({ data, check }, approval);
   } catch {
     throw new SessionWriteError(
-      "Cannot save the session journal. Check free space and write permission for the state directory.",
+      "Cannot save the session journal (HERDR_LOCAL_STATE_UNAVAILABLE). Check free space and write permission for the state directory.",
     );
   }
 }
