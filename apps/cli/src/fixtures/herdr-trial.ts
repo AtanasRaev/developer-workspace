@@ -43,7 +43,9 @@ export async function openTrial(
     if (++writes === control.stopAt) throw new Error("HERDR_LOCAL_STATE_UNAVAILABLE");
   };
   const sessions = delivery.sessions!;
-  function identify(index: number, status: string, pid: number) {
+  type Evidence = "normal" | "missing" | "unchanged" | "old" | "exec";
+  let reportAt = clock.now();
+  function identify(index: number, status: string, pid: number, evidence: Evidence) {
     if (kind === "herdr") {
       const row = {
         ...fixture.inventory.result.agents[index]!,
@@ -63,22 +65,22 @@ export async function openTrial(
       });
     }
     const row = agent(index ? "t2" : "t1", status, "codex", pid);
-    row.status_ms = clock.now();
-    if (kind !== "process")
-      row.foreground = {
-        pid,
-        name: "docker",
-        argv: [
-          "docker",
-          "compose",
-          "-f",
-          PLANTED,
-          "exec",
-          "x",
-          kind === "direct" ? "codex" : "bash",
-          PLANTED,
-        ],
-      };
+    if (!index && (evidence === "normal" || evidence === "exec")) reportAt = clock.now();
+    row.status_ms = index ? clock.now() : reportAt;
+    const changed = evidence === "old" || evidence === "exec";
+    const argv =
+      kind === "process"
+        ? changed
+          ? ["node", "/bin/codex"]
+          : ["codex"]
+        : [
+            ...(changed ? ["podman"] : ["docker", "compose", "-f", PLANTED]),
+            "exec",
+            "x",
+            kind === "direct" ? "codex" : "bash",
+          ];
+    row.foreground =
+      evidence === "missing" ? null : { pid, name: argv[0], argv: [...argv, PLANTED] };
     const { readings } = readCoreTerminals(
       { terminals: [row], hidden_finished: 0 },
       {
@@ -90,24 +92,40 @@ export async function openTrial(
         finished: (s) => sessions.finish(s),
       },
     );
-    return sessions.identify(readings[0]!);
+    const reading = readings[0]!;
+    if (!reading.session && !reading.client) {
+      sessions.retry(reading.slot);
+      return;
+    }
+    return sessions.identify(reading);
   }
-  let last = "";
+  let last: string | undefined;
   let previous = "";
   let order = 0;
-  async function read(status: "working" | "blocked", neighbor: boolean, processNumber = 1) {
+  async function read(
+    status: "working" | "blocked",
+    neighbor: boolean,
+    processNumber = 1,
+    evidence: Evidence = "normal",
+  ) {
     sessions.startInventory();
-    const inventory = Array.from({ length: neighbor ? 2 : 1 }, (_, index) => ({
-      ...identify(index, index ? "idle" : status, index ? 9 : processNumber),
+    const target = identify(0, status, processNumber, evidence);
+    const other = neighbor ? identify(1, "idle", 9, "normal") : undefined;
+    const sample = (id: NonNullable<typeof target>, state: "idle" | "blocked" | "working") => ({
+      ...id,
       provider: provider as "herdr" | "herdr-core",
       agentType: "codex" as const,
-      status: index ? ("idle" as const) : status,
-    }));
+      status: state,
+    });
+    const inventory = [
+      ...(target ? [sample(target, status)] : []),
+      ...(other ? [sample(other, "idle")] : []),
+    ];
     const ids = inventory.map((r) => r.agentSessionId).join(",");
     if (last !== ids) delivery.inventoryChanged();
     last = ids;
     const changes =
-      previous !== status
+      target && previous !== status
         ? [
             {
               ...inventory[0]!,
@@ -119,9 +137,9 @@ export async function openTrial(
             },
           ]
         : [];
-    previous = status;
+    previous = target ? status : "";
     await delivery.deliver(approval, changes, inventory, signal, () => true);
-    return inventory[0]!.agentSessionId;
+    return target?.agentSessionId ?? "";
   }
   return { read, delivery };
 }

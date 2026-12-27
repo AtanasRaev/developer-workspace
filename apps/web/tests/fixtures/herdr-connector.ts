@@ -24,7 +24,12 @@ export async function connectorTrial(
   run: (client: Awaited<ReturnType<typeof openDriver>>) => Promise<void>,
   kind: ClientKind = "process",
 ) {
-  const directory = mkdtempSync(join(tmpdir(), "b2-"));
+  let directory: string;
+  try {
+    directory = mkdtempSync("/dev/shm/b2-");
+  } catch {
+    directory = mkdtempSync(join(tmpdir(), "b2-"));
+  }
   const clock = manualClock(Date.now() - 30000);
   const secret = Buffer.alloc(32).toString("base64url");
   const { id: deviceId } = await runtime.herdrDevice.create({
@@ -120,6 +125,7 @@ async function openDriver(
         status: "working" | "blocked",
         neighbor: boolean,
         processNumber?: number,
+        evidence?: "normal" | "missing" | "unchanged" | "old" | "exec",
       ) => Promise<string>;
       delivery: { interrupt: (gap: boolean) => void; baselineRetryDelay?: number };
     }>;

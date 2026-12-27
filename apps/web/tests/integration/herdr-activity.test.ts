@@ -1559,21 +1559,69 @@ it("keeps a linked run through two inventory changes and more than 90 seconds of
   );
 });
 
-it.each(Array.from({ length: 10 }, (_, i) => 62900 + i))(
-  "matches sessions, alerts and links for 30 connector histories with seed %i",
-  async (seed) => {
-    let value = seed;
-    function pick(n: number) {
-      value = (Math.imul(value, 1664525) + 1013904223) >>> 0;
-      return Math.floor((value / 2 ** 32) * n);
-    }
+// Keep each seed's original sequence of 30 trials. A group has its own time and rate limits.
+const connectorGroups = Array.from({ length: 10 }, (_, i) => {
+  const seed = 62900 + i;
+  let value = seed;
+  function pick(n: number) {
+    value = (Math.imul(value, 1664525) + 1013904223) >>> 0;
+    return Math.floor((value / 2 ** 32) * n);
+  }
+  return Array.from({ length: 6 }, (_, group) => ({
+    seed,
+    group,
+    trials: Array.from({ length: 5 }, (_, index) => ({
+      trial: group * 5 + index,
+      replace: pick(3) === 0,
+      block: pick(2) === 0,
+      network: pick(4),
+      neighbor: pick(2) === 0,
+    })),
+  }));
+}).flat();
+
+it.each(["process", "direct", "shell"] as const)(
+  "keeps one linked %s run and one real alert after a missing foreground",
+  async (kind) => {
+    await connectorTrial(
+      runtime,
+      userId,
+      workspaceId,
+      await connectorProject(),
+      0,
+      async ({ read, clock, link, snapshot, control }) => {
+        const id = await read("working", false);
+        await link(id);
+        clock.advance(500);
+        expect(await read("working", false, 1, "missing")).toBe("");
+        clock.advance(500);
+        expect(await read("working", false, 1, "unchanged")).toBe(id);
+        const returned = await snapshot();
+        expect(returned.rows).toHaveLength(1);
+        expect(returned.link).toMatchObject({
+          agentSessionId: id,
+          streamId: returned.device.streamId,
+        });
+        expect(returned.device.attention).toEqual([]);
+        clock.advance(500);
+        expect(await read("blocked", false)).toBe(id);
+        const result = await snapshot();
+        expect(result.rows).toHaveLength(1);
+        expect(result.device.attention.map((a) => a.agentSessionId)).toEqual([id]);
+        expect(result.device.activity.byAgentType).toMatchObject([{ attentionEvents: 1 }]);
+        expect(control.responses.every((s) => s === 204)).toBe(true);
+      },
+      kind,
+    );
+  },
+);
+
+it.each(connectorGroups)(
+  "matches sessions, alerts and links for connector histories with seed $seed, group $group",
+  async ({ trials }) => {
     const project = await connectorProject();
-    for (let trial = 0; trial < 30; trial++) {
+    for (const { trial, replace, block, network, neighbor } of trials) {
       const kind = (["process", "direct", "shell"] as const)[trial % 3]!;
-      const replace = pick(3) === 0;
-      const block = pick(2) === 0;
-      const network = pick(4);
-      const neighbor = pick(2) === 0;
       await connectorTrial(
         runtime,
         userId,
@@ -1583,6 +1631,25 @@ it.each(Array.from({ length: 10 }, (_, i) => 62900 + i))(
         async ({ control, clock, read, link, snapshot, delivery }) => {
           const first = await read("working", neighbor);
           const original = await link(first);
+          // Neither an absent process nor a new program with the old report owns a new run.
+          // In legacy mode only the missing foreground changes membership here.
+          const interrupted = neighbor
+            ? (["old", "missing"] as const)
+            : (["missing", "old"] as const);
+          for (const event of interrupted) {
+            clock.advance(500);
+            expect(await read("working", neighbor, 1, event)).toBe("");
+          }
+          clock.advance(500);
+          expect(await read("working", neighbor, 1, "unchanged")).toBe(first);
+          const resumed = await snapshot();
+          expect(resumed.rows).toHaveLength(1 + Number(neighbor));
+          expect(resumed.rows.every((row) => !row.ended)).toBe(true);
+          expect(resumed.link).toMatchObject({
+            agentSessionId: first,
+            streamId: resumed.device.streamId,
+          });
+          expect(resumed.device.attention).toEqual([]);
           clock.advance(30000);
           await read("working", neighbor);
           clock.advance(30000);
@@ -1604,6 +1671,45 @@ it.each(Array.from({ length: 10 }, (_, i) => 62900 + i))(
           expect(result.link.streamId).toBe(split ? original : result.device.streamId);
           expect(result.device.attention.map((a) => a.agentSessionId)).toEqual(
             block && !replace && network < 2 ? [first] : [],
+          );
+          // An exec with a fresh report changes the known program even if Linux kept the PID.
+          clock.advance(500);
+          const replacement = await read(
+            block ? "working" : "blocked",
+            !neighbor,
+            replace ? 2 : 1,
+            "exec",
+          );
+          expect([first, active]).not.toContain(replacement);
+          const after = await snapshot();
+          // A delayed first heartbeat expires coverage before this reading. A present
+          // temporary neighbor also needs a fresh ID on the corrective baseline.
+          const neighborRestart = network === 3 && !neighbor && kind === "shell";
+          const ended = new Set([first, active]);
+          if (neighborRestart) {
+            const other = result.rows.filter((row) => !row.ended && row.agentSessionId !== active);
+            expect(other).toHaveLength(1);
+            ended.add(other[0]!.agentSessionId);
+          }
+          expect(after.rows).toHaveLength(3 + Number(split) + Number(neighborRestart));
+          expect(
+            after.rows
+              .filter((row) => row.ended)
+              .map((row) => row.agentSessionId)
+              .sort(),
+          ).toEqual([...ended].sort());
+          expect(after.rows.some((row) => row.agentSessionId === replacement && !row.ended)).toBe(
+            true,
+          );
+          expect(after.link).toMatchObject({ agentSessionId: first, streamId: original });
+          expect(after.device.attention).toEqual([]);
+          // Missing foreground removes the target from the legacy set. Its return starts another
+          // stream. An exec in the same process does not change legacy membership.
+          const omittedAndReturned = Number(neighbor) + 1 + Number(neighbor);
+          // Legacy delivery also starts a complete stream after a 60-second heartbeat delay.
+          const afterDelay = network === 3 ? 1 + Number(!neighbor) : 0;
+          expect(after.rows.length).toBeLessThanOrEqual(
+            legacySessions + omittedAndReturned + afterDelay,
           );
           expect(control.responses.every((s) => s === 204)).toBe(true);
         },
