@@ -8,7 +8,7 @@ import {
 import { capturedMail } from "./support/fixtures";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import type { Page } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
 import { GITHUB_TEAM_SHARING } from "@devws/contracts";
 import { loss, reason } from "../../src/components/app/github/status";
 import { BASE_URL, E2E_USERS } from "./support/env";
@@ -222,6 +222,16 @@ async function capture(page: Page, name: string) {
         "signed-out",
         "connection-focus",
         "archive-focus",
+        "archive-waiting",
+        "archive-result",
+        "archive-unconfirmed",
+        "archive-write",
+        "branch-pair",
+        "branch-picker",
+        "branch-filter",
+        "branch-result",
+        "branch-task",
+        "branch-session",
         "invisible-branch",
         "conflict",
       ].includes(name) ||
@@ -939,8 +949,8 @@ test("Branch attachments on task and session survive disconnect and allow offlin
   const sessionId = (
     await (await page.request.get(api + "/" + id + "/completed-timer-sessions")).json()
   ).data[0].id;
-  await seedBranchAttachment(id, { sessionId }, "\u200B" + branch, sha);
-  await seedBranchAttachment(id, { taskId }, "\u200B" + branch, sha);
+  await seedBranchAttachment(id, { sessionId }, "\u200B" + branch + "/👩🏽‍💻", sha);
+  await seedBranchAttachment(id, { taskId }, "\u200B" + branch + "/👩🏽‍💻", sha);
   const paths = [project + "/tasks/" + taskId, project + "/time-entries"];
   let opens = 0;
   await page.route("**/github-attachments/*", (route) => {
@@ -954,7 +964,8 @@ test("Branch attachments on task and session survive disconnect and allow offlin
     await page.goto(path);
     await expect(page.getByText(sha)).toBeVisible();
     await expect(page.getByText(/If someone deletes the branch/)).toBeVisible();
-    await expect(page.getByRole("main")).toContainText("\\u{200B}" + branch);
+    await expect(page.getByRole("main")).toContainText("\\u{200B}" + branch + "/👩🏽\\u{200D}💻");
+    await capture(page, path.endsWith("time-entries") ? "branch-session" : "branch-task");
     const open = page.getByRole("link", { name: /Open Synthetic\/Repo/ });
     await expect(open).toHaveAttribute("referrerpolicy", "no-referrer");
     await expect(open).toHaveAttribute("href", /github-attachments\/[a-f0-9-]+$/);
@@ -1269,7 +1280,7 @@ test("Shows invisible branch characters and sends the original name. Checks a re
   const main = page.getByRole("main");
   const dialog = page.getByRole("dialog");
   const name = "\u200Btopic/שלום👩🏽‍💻",
-    shown = "\\u{200B}topic/שלום👩🏽‍💻";
+    shown = "\\u{200B}topic/שלום👩🏽\\u{200D}💻";
   await page.route("**/github-repository/branches?*", (route) =>
     route.fulfill({
       json: {
@@ -1277,6 +1288,11 @@ test("Shows invisible branch characters and sends the original name. Checks a re
           ...common,
           items: [
             name,
+            "topic/😀😀",
+            "topic/😀‍😀",
+            "topic/🏴",
+            "topic/🏴\u{e0061}\u{e007f}",
+            "\ufefftopic",
             "topic/😀",
             "topic/😀\ufe0f",
             "topic",
@@ -1303,6 +1319,9 @@ test("Shows invisible branch characters and sends the original name. Checks a re
   const search = main.getByLabel("Search this page");
   for (const [raw, display] of [
     [name, shown],
+    ["topic/😀‍😀", "topic/😀\\u{200D}😀"],
+    ["topic/🏴\u{e0061}\u{e007f}", "topic/🏴\\u{E0061}\\u{E007F}"],
+    ["\ufefftopic", "\\u{FEFF}topic"],
     ["topic/😀\ufe0f", "topic/😀\\u{FE0F}"],
     ["topic\u034f", "topic\\u{34F}"],
     ["topic\ufe0f", "topic\\u{FE0F}"],
@@ -1324,7 +1343,16 @@ test("Shows invisible branch characters and sends the original name. Checks a re
   await dialog.getByRole("button", { name: "Link task" }).press("Enter");
   expect((await save).postDataJSON()).toMatchObject({ name, kind: "BRANCH" });
   await expect(dialog).toContainText("Saved.");
+  await expect(dialog).toContainText(shown);
+  await capture(page, "branch-result");
   await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await branch.click();
+  await dialog.getByRole("button", { name: "Open commits" }).click();
+  await expect(main.getByLabel("Commit branch")).toHaveValue(name);
+  await expect(main.getByText(shown, { exact: true })).toBeVisible();
+  expect(new URL(page.url()).searchParams.get("branch")).toBe(name);
+  await capture(page, "branch-filter");
   const renamed = "dev_owner/atlas";
   f.connection = { ...connected, name: renamed, url: "https://github.com/" + renamed };
   await page.goto(path + "?view=issues");
@@ -1676,7 +1704,7 @@ test("Browser history discards pending writes and reads the list on return", asy
   expect(f.reads).toBe(8);
 });
 
-test("Handles a changed connection, archive and sign-out once after dismissal", async ({
+test("Handles a changed connection and archive on dismissal and sign-out immediately", async ({
   page,
 }) => {
   const { path, api } = await personalPage(page);
@@ -1718,15 +1746,15 @@ test("Handles a changed connection, archive and sign-out once after dismissal", 
     }
     delayed.release();
     await expect(main.getByRole("alert")).toHaveCount(1);
-    await expect(dialog.getByRole("alert")).toContainText(
-      code === "signed-out"
-        ? "signed out"
-        : code === "github_connection_changed"
-          ? "connection or link changed"
-          : "project is archived",
-    );
-    await expect(dialog.getByRole("button")).toHaveText(["Close"]);
-    await dialog.getByRole("button").click();
+    if (code === "signed-out") {
+      await expect(dialog).toHaveCount(0);
+    } else {
+      await expect(dialog.getByRole("alert")).toContainText(
+        code === "github_connection_changed" ? "connection or link changed" : "project is archived",
+      );
+      await expect(dialog.getByRole("button")).toHaveText(["Close"]);
+      await dialog.getByRole("button").click();
+    }
     if (code === "github_connection_changed")
       await expect(main.getByText("Not connected", { exact: true })).toBeVisible();
     else if (code === "signed-out") {
@@ -2204,4 +2232,224 @@ test("Picker and CI sign-out remove the dialog and all GitHub controls", async (
     await expect(main.getByRole("list")).toHaveCount(0);
     if (ci) await capture(page, "signed-out");
   }
+});
+
+test("GitHub dialog restrictions by source, response and dialog state", async ({ page }) => {
+  test.setTimeout(240_000);
+  const { path } = await personalPage(page);
+  const f = await fake(page);
+  const main = page.getByRole("main");
+  const section = main.getByRole("region", { name: "GitHub App repository" });
+  const dialog = page.getByRole("dialog");
+  const close = dialog.getByRole("button", { name: "Close" });
+  const retry = dialog.getByRole("button", { name: "Retry" });
+  const removed = dialog.getByText("Link removed.", { exact: true });
+  const unconfirmed = dialog.getByRole("alert").filter({ hasText: "Not confirmed" });
+  const endpoints = {
+    CI: "**/github-repository/ci-status?*",
+    list: "**/github-repository/issues?*",
+    picker: "**/tasks",
+    write: "**/pull-request-links/*",
+  };
+  await page.clock.install();
+  await page.route(endpoints.picker, (route) =>
+    route.fulfill({ json: { data: [{ ...task, id: randomUUID() }] } }),
+  );
+  async function intercept(endpoint: string) {
+    let receive!: (route: Route) => void;
+    const pending = new Promise<Route>((resolve) => {
+      receive = resolve;
+    });
+    await page.route(endpoint, receive, { times: 1 });
+    return { pending };
+  }
+  const success = { json: { data: { id: task.linkId } } };
+  const error = (code: string) => ({
+    status: code === "signed-out" ? 401 : 409,
+    json: { error: { details: [{ code }] } },
+  });
+  for (const source of ["CI", "list", "picker", "write"] as const) {
+    for (const code of ["github_archived", "signed-out", "github_connection_changed"]) {
+      const phases = ["picker", "waiting", "result", "unconfirmed"];
+      if (source === "CI" && code === "github_archived")
+        phases.push("timeout", "conflict", "creation");
+      for (const phase of phases) {
+        await test.step([source, code, phase].join(" / "), async () => {
+          // Finish any refresh from the previous case before installing a one-use route.
+          await page.goto("about:blank");
+          const write = source === "write";
+          const picker = phase === "picker";
+          const timeout = phase === "unconfirmed";
+          const background = write ? null : await intercept(endpoints[source]);
+          await page.goto(path);
+          await main.getByRole("button", { name: /Manage links/ }).click();
+          await expect(dialog).toBeVisible();
+          const before = f.lists.length;
+          const connections = f.reads;
+          // Start a second list without a popstate event, which would dismiss the dialog.
+          if (source === "list")
+            await page.evaluate(() => history.replaceState(null, "", "?view=issues"));
+          const read = await background?.pending;
+          let change: Route | undefined;
+          // A write from the picker starts with a selection. Only Retry can write after a timeout.
+          if (!picker || write) {
+            const request = await intercept(endpoints.write);
+            const create = picker || phase === "creation";
+            await dialog
+              .getByRole("button", { name: create ? "Link task" : "Remove link" })
+              .click();
+            change = await request.pending;
+            await expect(close).toBeDisabled();
+            if (timeout) {
+              await page.clock.fastForward(15000);
+              await expect(unconfirmed).toBeVisible();
+              await expect(retry).toBeEnabled();
+              await change.fulfill(success);
+              if (write) {
+                const repeated = await intercept(endpoints.write);
+                await retry.click();
+                change = await repeated.pending;
+              }
+            } else if (phase === "result" && !write) {
+              await change.fulfill(success);
+              await expect(removed).toBeVisible();
+            }
+          }
+          await (read ?? change!).fulfill(error(code));
+          // A picker read is cancelled as soon as the write replaces the picker.
+          const stale = source === "picker" && !picker;
+          const archived = !stale && code === "github_archived";
+          if (!stale && code === "signed-out") {
+            await expect(main.getByRole("alert")).toHaveText([
+              "You are signed out. Sign in again.",
+            ]);
+            await expect(main.getByRole("alert")).toBeFocused();
+            await expect(dialog).toHaveCount(0);
+            await expect(main.getByRole("button")).toHaveCount(0);
+            await expect(main.getByRole("list")).toHaveCount(0);
+            if (phase === "waiting" && !write) await change!.fulfill(success);
+            expect(f.lists).toHaveLength(before);
+            return;
+          }
+          if (archived) {
+            await expect(section).toContainText("This project is archived.");
+            await expect(main.getByRole("navigation", { name: "GitHub views" })).toHaveCount(0);
+            await expect(retry).toHaveCount(0);
+            if (source === "CI" && ["result", "waiting", "unconfirmed"].includes(phase))
+              await capture(page, "archive-" + phase);
+          } else if (!stale && !write) {
+            if (source === "CI") await expect(main.getByText("CI unknown")).toHaveCount(2);
+            if (source === "list") await expect.poll(() => f.reads).toBe(connections + 1);
+            if (source === "picker")
+              await expect(dialog.getByRole("alert")).toContainText("connection or link changed");
+          }
+          if (write) {
+            await expect(dialog.getByRole("alert")).toContainText(
+              archived ? "project is archived" : "connection or link changed",
+            );
+            await expect(dialog.getByRole("button")).toHaveText(["Close"]);
+            if (archived && picker) await capture(page, "archive-write");
+          } else if (picker) {
+            if (archived) await expect(dialog).toHaveCount(0);
+            else await expect(dialog.getByRole("button", { name: "Remove link" })).toBeEnabled();
+          } else if (timeout || phase === "timeout") {
+            if (!timeout) {
+              await saving(page);
+              await page.clock.fastForward(15000);
+              await change!.fulfill(success);
+            }
+            await expect(unconfirmed).toBeVisible();
+            if (archived) await expect(dialog.getByRole("button")).toHaveText(["Close"]);
+            else await expect(retry).toBeEnabled();
+          } else if (phase === "conflict") {
+            await change!.fulfill(error("github_connection_changed"));
+            await expect(dialog.getByRole("alert")).toContainText("connection or link changed");
+          } else {
+            if (phase !== "result") {
+              await saving(page);
+              await change!.fulfill(success);
+            }
+            await expect(dialog.getByRole("status")).toHaveText(
+              phase === "creation" ? "Saved." : "Link removed.",
+            );
+            await expect(dialog.getByRole("button")).toHaveText(["Close"]);
+          }
+          if (!(archived && picker && !write)) await close.click();
+          await expect(dialog).toHaveCount(0);
+          if (archived) {
+            await expect(section).toBeFocused();
+            await expect(section.getByRole("button")).toHaveText(["Disconnect"]);
+            await expect(section.getByRole("button")).toBeEnabled();
+            expect(f.lists).toHaveLength(before);
+            await expect.poll(() => f.reads).toBe(connections + 1);
+          } else if (write) {
+            await expect.poll(() => f.reads).toBe(connections + 1);
+            await expect(section).toBeFocused();
+          }
+        });
+      }
+    }
+  }
+});
+
+test("Search and details distinguish PR branches from descriptive emoji and session branches", async ({
+  page,
+}) => {
+  const { path } = await personalPage(page);
+  await fake(page);
+  const title = "Release ❤️‍🔥";
+  const headBranch = "topic/❤️‍🔥";
+  const head = "topic/❤\\u{FE0F}\\u{200D}🔥";
+  const baseBranch = "base/😀\ufe0f";
+  const base = "base/😀\\u{FE0F}";
+  const session = {
+    id: randomUUID(),
+    stoppedAt: date,
+    gitContext: { state: "named", branch: "fix/1️⃣" },
+  };
+  await page.route("**/github-repository/pull-requests?*", (route) =>
+    route.fulfill({
+      json: {
+        data: {
+          ...common,
+          items: [
+            {
+              ...pr,
+              title,
+              headBranch,
+              baseBranch,
+              labels: [{ ...labels[0], name: "Label 👩🏽‍💻" }],
+              author: { ...author, login: "A👩🏽‍💻" },
+            },
+            { ...pages["pull-requests"].items[1], headBranch: null, baseBranch: null },
+          ],
+        },
+      },
+    }),
+  );
+  await page.route("**/tasks", (route) =>
+    route.fulfill({ json: { data: [{ ...task, title: "Task 👩🏽‍💻" }] } }),
+  );
+  await page.route("**/completed-timer-sessions", (route) =>
+    route.fulfill({ json: { data: [session] } }),
+  );
+  await page.goto(path);
+  const main = page.getByRole("main");
+  await expect(main).toContainText("Not available → Not available");
+  const search = main.getByLabel("Search this page");
+  for (const text of [headBranch, head, baseBranch, base, title, "Label 👩🏽‍💻", "A👩🏽‍💻"]) {
+    await search.fill(text);
+    await expect(main.getByRole("listitem")).toHaveCount(1);
+    await expect(main.getByRole("listitem")).toContainText(head + " → " + base);
+  }
+  await capture(page, "branch-pair");
+  await main.getByRole("button", { name: "#84 " + title }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText(head + " → " + base);
+  await expect(dialog).toContainText("Label 👩🏽‍💻");
+  await dialog.getByRole("button", { name: "Link DevAxis work" }).click();
+  await expect(dialog).toContainText("Task 👩🏽‍💻");
+  await dialog.getByRole("button", { name: "Completed sessions" }).click();
+  await expect(dialog).toContainText("fix/1\\u{FE0F}\u20e3");
+  await capture(page, "branch-picker");
 });

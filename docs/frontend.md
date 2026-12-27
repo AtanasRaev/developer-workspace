@@ -29,15 +29,21 @@ The route is `/app/workspaces/{workspaceId}/projects/{projectId}/github`. The se
 | Branches      | Compare each branch with the default branch. Select a branch to open its commits.                   |
 | Issues        | Check the author, assignees and labels. A page can be empty after the server removes pull requests. |
 
-Select an item to see its details. The panel uses the data from the list. GitHub links open in a new tab without a referrer. For a saved App connection, the page requests CI status for up to 20 different commits after the list loads. The pilot has no CI data. If this request fails, the list stays available. A list failure clears the rows. If access or the connection changes, the page reads the connection again. The page does not poll GitHub.
+Select an item to see its details. The panel uses the data from the list. GitHub links open in a new tab without a referrer. For a saved App connection, the page requests CI status for up to 20 different commits after the list loads. The pilot has no CI data. If the CI request fails, the list stays available unless the server reports an archive or sign-out. A list failure clears the rows. If access or the connection changes, the page reads the connection again. The page does not poll GitHub.
 
-**A to Z** sorts issues and pull requests by title. The number sets the order for equal titles. A visible escape such as `\u{200B}` identifies an invisible character. The page shows a literal backslash as two backslashes. You can search for the original name or the name on the screen. The request keeps the original character.
+**A to Z** sorts issues and pull requests by title. The number sets the order for equal titles. The page keeps emoji together in titles, labels, user names, task names and commit subjects.
+
+In a branch name, the page shows an escape for each invisible character. This includes format characters, variation selectors, joiners and tags in emoji. For example, `\u{200D}` identifies a zero width joiner. The page shows a literal backslash as two backslashes. The same rules apply to saved branches and the Git context of a session. You can search for the original branch name or the name on the screen. Requests use the original name.
 
 Only the Owner can manage the connection. **Connect GitHub** starts authorization in the same tab. On return, the page reads the current flow and removes the return parameter. For a Team, the Owner must confirm the sharing text for the selected repository. A different selection clears the confirmation. **Change repository** requires a confirmed disconnect first. Tasks, sessions and links stay in the project. After a transfer, the new Owner must reconnect. The [Personal pilot](github-repository-pilot.md) also supports **Review repository**.
 
 Select **Link work** or **Manage links**. The dialog loads one page of tasks. Select **Completed sessions** to load the first page of sessions. A Member can change links on assigned tasks and on sessions that the Member started. Only open pull requests accept new links. Each session can have one pull request.
 
 When you add or remove a link, the dialog shows **Saving…**. Wait for the result. You cannot close the dialog during this time. If the server does not confirm the change within 15 seconds, the dialog shows **Not confirmed**. Select **Retry** to send the same request with the same ID. Select **Close** to check the list again. After a confirmed change or conflict, close the dialog to read the current list. If the connection changed, the page also checks the connection.
+
+If the server reports an archived project, the page removes the list immediately. If you have not started a change, the dialog closes. During a change, the dialog stays open until you close the result or the **Not confirmed** message. **Retry** is unavailable. When the dialog closes, focus moves to **GitHub App repository**. The page does not read the list again. The Owner can still select **Disconnect**.
+
+If the server reports that you signed out, the page closes the dialog immediately. Focus moves to the sign-out alert.
 
 If you leave the page during a change, the server can still complete the request. The browser does not keep the request for a retry. Check the list when you return.
 

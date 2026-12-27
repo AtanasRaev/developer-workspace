@@ -16,11 +16,13 @@ type Result = { text: string; failure?: Failure; retry?: boolean };
 
 export default function ChangeDialog({
   change,
-  onWrite,
+  restrict,
+  archived,
   close,
 }: {
   change: Change;
-  onWrite?: () => void;
+  restrict?: (error: unknown) => boolean;
+  archived?: boolean;
   close: (failure?: Failure) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -53,17 +55,18 @@ export default function ChangeDialog({
     const { signal } = controller;
     const timer = setTimeout(() => controller.abort(), 15000);
     async function send() {
-      if (onWrite) onWrite();
-      else outstanding.current = true;
+      // The GitHub page tracks its own writes across navigation. Other pages use this dialog.
+      outstanding.current = !restrict;
       try {
         const { data } = await request<{ id: string }>(path, { method, body, signal });
         if (!data.id) throw new Error();
         validate?.(data);
         show({ text: method === "POST" ? "Saved." : "Link removed." });
       } catch (e) {
-        if (e instanceof Failure && e.status < 500)
+        if (e instanceof Failure && e.status < 500) {
+          restrict?.(e);
           show({ failure: e, text: changeMessage(e, method, retry.current) });
-        else show({ retry: true, text: "Not confirmed. The server did not confirm the change." });
+        } else show({ retry: true, text: "Not confirmed. The server did not confirm the change." });
       } finally {
         clearTimeout(timer);
       }
@@ -75,7 +78,7 @@ export default function ChangeDialog({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [saving, method, path, body, validate, onWrite]);
+  }, [saving, method, path, body, validate, restrict]);
   function dismiss() {
     if (!result) return;
     outstanding.current = false;
@@ -108,7 +111,7 @@ export default function ChangeDialog({
             "Saving… Close is unavailable while saving. This dialog will show the result as soon as GitHub and DevAxis answer."}
         </p>
         <div className="flex flex-wrap justify-end gap-2">
-          {result?.retry && (
+          {result?.retry && !archived && (
             <Button
               onClick={() => {
                 retry.current = true;

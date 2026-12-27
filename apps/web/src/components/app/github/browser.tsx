@@ -23,7 +23,7 @@ import {
   updated,
 } from "./model";
 import type { Selection } from "./dialogs";
-import { visible } from "./display";
+import { visible, visibleBranch } from "./display";
 import { Fields, columns, Glyph } from "./fields";
 import styles from "./rows.module.css";
 
@@ -298,7 +298,9 @@ function BranchFilter({ branch }: { branch: string }) {
         placeholder="Default branch"
         onChange={(e) => set(e.target.value)}
       />
-      {visible(value) !== value && <bdi className="wrap-anywhere">{visible(value)}</bdi>}
+      {visibleBranch(value) !== value && (
+        <bdi className="wrap-anywhere">{visibleBranch(value)}</bdi>
+      )}
       <Button type="submit" variant="outline">
         Show commits
       </Button>
@@ -327,9 +329,11 @@ function Results({
   const [search, find] = useState("");
   const [sort, order] = useState("");
   const [filter, select] = useState("");
-  const term = search.trim().toLowerCase();
+  const term = search.replace(/^ +| +$/g, "").toLowerCase();
   const rows = list.items.filter((row) => {
     const linked = !!(row.linkedWork.tasks.length || row.linkedWork.sessions.length);
+    const branches =
+      "name" in row ? [row.name] : "draft" in row ? [row.headBranch, row.baseBranch] : [];
     const text = [
       title(row),
       sha(row),
@@ -342,7 +346,9 @@ function Results({
     ].join(" ");
     return (
       (!filter || linked === (filter === "linked")) &&
-      (text.toLowerCase().includes(term) || visible(text).toLowerCase().includes(term))
+      (text.toLowerCase().includes(term) ||
+        visible(text).toLowerCase().includes(term) ||
+        branches.some((name) => name && visibleBranch(name).toLowerCase().includes(term)))
     );
   });
   if (sort === "title") rows.sort(byTitle);

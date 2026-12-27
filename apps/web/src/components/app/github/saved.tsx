@@ -1,4 +1,4 @@
-import { visible } from "./display";
+import { visibleBranch } from "./display";
 import Link from "next/link";
 import type { attachmentPage } from "@/modules/github-repositories/attachments";
 import { Remove } from "./remove";
@@ -33,7 +33,7 @@ export function Saved({
           (item.kind === "ISSUE"
             ? "Issue #" + item.number
             : item.kind === "BRANCH"
-              ? "Branch " + visible(item.name)
+              ? "Branch " + visibleBranch(item.name)
               : "Commit " + item.sha);
         const label = <bdi>{description}</bdi>;
         return (

@@ -17,7 +17,7 @@ import {
   type Row,
 } from "@/components/app/github/model";
 import { loss, reason } from "@/components/app/github/status";
-import { visible } from "@/components/app/github/display";
+import { visible, visibleBranch } from "@/components/app/github/display";
 import { changeMessage, refreshAfterChange } from "@/components/app/github/request";
 import { invalidatesConnection, Failure, message } from "@/components/app/github/request";
 
@@ -128,6 +128,7 @@ it("keeps the original branch for history and linking", () => {
   expect(visible("مرحبا👨‍👩‍👧‍👦🏴\u{e0067}\u{e0062}\u{e007f}")).toBe(
     "مرحبا👨‍👩‍👧‍👦🏴\u{e0067}\u{e0062}\u{e007f}",
   );
+  expect(visibleBranch(name)).toBe("\\u{200B}שלום\\u{202E}/👩🏽\\u{200D}💻");
   expect(target(row)).toEqual({ kind: "BRANCH", name });
   expect(commitBranch(name)).toBe(name);
 });
@@ -172,11 +173,13 @@ it("checks a rename in the current GitHub result before linking", () => {
   expect(linkable({ name: "main", lastCommit: { url } } as Row, "dev/atlas")).toBe(false);
 });
 it("distinguishes hidden marks, format characters and literal escapes", () => {
-  expect(visible("topic\u034f\ufe0f\u{e0100}\u115f\u0085\u0600")).toBe(
-    "topic\\u{34F}\\u{FE0F}\\u{E0100}\\u{115F}\\u{85}\\u{600}",
-  );
-  expect(visible("\\u{200B}topic")).toBe("\\\\u{200B}topic");
-  expect(visible("\\\u200b")).toBe("\\\\\\u{200B}");
+  for (const show of [visible, visibleBranch]) {
+    expect(show("topic\u034f\ufe0f\u{e0100}\u115f\u0085\u0600")).toBe(
+      "topic\\u{34F}\\u{FE0F}\\u{E0100}\\u{115F}\\u{85}\\u{600}",
+    );
+    expect(show("\\u{200B}topic")).toBe("\\\\u{200B}topic");
+    expect(show("\\\u200b")).toBe("\\\\\\u{200B}");
+  }
   const emoji = "שלום مرحبا e\u0301 ☀️ 1️⃣ ❤️‍🔥 👨‍👨‍👧‍👦 ©︎";
   expect(visible(emoji)).toBe(emoji);
 });
@@ -196,14 +199,23 @@ it("explains a missing link only after an unconfirmed removal", () => {
     );
 });
 
-it("keeps only registered presentation sequences in branch names", () => {
-  expect(visible("topic/😀")).toBe("topic/😀");
-  expect(visible("topic/😀\ufe0f")).toBe("topic/😀\\u{FE0F}");
-  expect(visible("😀\ufe0e 😀\ufe0f‍🔥 😀\ufe0f\u20e3")).toBe(
-    "😀\\u{FE0E} 😀\\u{FE0F}‍🔥 😀\\u{FE0F}\u20e3",
-  );
-  expect(visible("1\ufe0e 1\ufe0f ❤\ufe0e ♥\ufe0f ⌚\ufe0e 😐\ufe0f")).toBe(
-    "1\ufe0e 1\ufe0f ❤\ufe0e ♥\ufe0f ⌚\ufe0e 😐\ufe0f",
-  );
+it("escapes all branch selectors, joiners and tags even inside emoji", () => {
+  for (const [raw, shown] of [
+    ["😀\ufe0f", "😀\\u{FE0F}"],
+    ["😀‍😀", "😀\\u{200D}😀"],
+    ["🏴\u{e0061}\u{e007f}", "🏴\\u{E0061}\\u{E007F}"],
+    ["❤️‍🔥", "❤\\u{FE0F}\\u{200D}🔥"],
+    ["1️⃣", "1\\u{FE0F}⃣"],
+    ["©︎", "©\\u{FE0E}"],
+    ["👨‍👨‍👧‍👦", "👨\\u{200D}👨\\u{200D}👧\\u{200D}👦"],
+  ] as const) {
+    expect(visibleBranch("topic/" + raw)).toBe("topic/" + shown);
+    expect(visible("topic/" + raw)).toBe("topic/" + raw);
+  }
+  expect(visibleBranch("topic/😀😀")).toBe("topic/😀😀");
+  expect(visibleBranch("topic/🏴")).toBe("topic/🏴");
+  expect(visibleBranch("❤️\ufe0f")).toBe("❤\\u{FE0F}\\u{FE0F}");
+  expect(visibleBranch("a\u00a0\u2800b")).toBe("a\\u{A0}\\u{2800}b");
+  expect(visible("a\u200d😀\u200db\u{e0061}")).toBe("a\\u{200D}😀\\u{200D}b\\u{E0061}");
   expect(visible("❤️\ufe0f")).toBe("❤️\\u{FE0F}");
 });

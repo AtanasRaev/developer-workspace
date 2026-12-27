@@ -1,9 +1,9 @@
 import { useId } from "react";
-import { visible } from "./display";
+import { visible, visibleBranch } from "./display";
 import type { ReactNode } from "react";
 import type { GitHubLinkedWork, GitHubPullRequestItem } from "@devws/contracts";
 import { Avatar, Badge } from "@/components/ui/surfaces";
-import { linkable, title, updated, type Row, type View, type CI } from "./model";
+import { linkable, visibleTitle, updated, type Row, type View, type CI } from "./model";
 
 export const columns = {
   "pull-requests": [
@@ -68,7 +68,7 @@ export function Session({
           ? unknown
           : git.state === "detached"
             ? "Detached HEAD"
-            : visible(git.branch) + (git.state === "unborn" ? " (unborn)" : "")}
+            : visibleBranch(git.branch) + (git.state === "unborn" ? " (unborn)" : "")}
       </bdi>
     </>
   );
@@ -204,10 +204,10 @@ export function Fields({
 
             onClick={(event) => open(false, event.currentTarget)}
           >
-            <bdi id={heading}>{visible(title(row))}</bdi>
+            <bdi id={heading}>{visibleTitle(row)}</bdi>
           </button>
         ) : (
-          <bdi>{visible(title(row))}</bdi>
+          <bdi>{visibleTitle(row)}</bdi>
         )}
       </div>
       {"number" in row && (
@@ -219,8 +219,8 @@ export function Fields({
             <>
               {row.draft && <span>Draft</span>}
               <code>
-                <bdi>{visible(row.headBranch ?? unknown)}</bdi> →{" "}
-                <bdi>{visible(row.baseBranch ?? unknown)}</bdi>
+                <bdi>{row.headBranch ? visibleBranch(row.headBranch) : unknown}</bdi> →{" "}
+                <bdi>{row.baseBranch ? visibleBranch(row.baseBranch) : unknown}</bdi>
               </code>
               {row.isFork === null ? "Fork unknown" : row.isFork ? "Fork" : null}
             </>
@@ -245,7 +245,7 @@ export function Fields({
           aria-label={
             "sha" in row
               ? "Open commit on GitHub: " + row.sha.slice(0, 7)
-              : "Open on GitHub: " + visible(title(row))
+              : "Open on GitHub: " + visibleTitle(row)
           }
           className="w-fit text-xs text-accent-foreground hover:underline"
         >

@@ -1,3 +1,4 @@
+import { visible, visibleBranch } from "./display";
 import type {
   GitHubBranchPage,
   GitHubCommitPage,
@@ -89,6 +90,9 @@ export function title(row: Row) {
     : "subject" in row
       ? row.subject || "No commit subject"
       : row.name;
+}
+export function visibleTitle(row: Row) {
+  return "name" in row ? visibleBranch(row.name) : visible(title(row));
 }
 export function byTitle(a: Row, b: Row) {
   if ("title" in a && "title" in b) return a.title.localeCompare(b.title) || a.number - b.number;

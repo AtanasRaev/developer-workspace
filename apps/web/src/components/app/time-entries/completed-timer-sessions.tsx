@@ -1,4 +1,4 @@
-import { visible } from "../github/display";
+import { visibleBranch } from "../github/display";
 import type { CompletedTimerSessionItem } from "@devws/contracts";
 import Link from "next/link";
 import { Saved } from "@/components/app/github/saved";
@@ -64,7 +64,7 @@ export function CompletedTimerSessions({
                       "Detached HEAD"
                     ) : (
                       <>
-                        Branch <bdi>{visible(gitContext.branch)}</bdi>
+                        Branch <bdi>{visibleBranch(gitContext.branch)}</bdi>
                         {gitContext.state === "unborn" ? " (unborn)" : ""}
                       </>
                     )}

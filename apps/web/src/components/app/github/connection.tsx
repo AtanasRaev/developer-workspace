@@ -23,6 +23,7 @@ import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { EmptyState } from "@/components/ui/surfaces";
 import { invalidatesConnection, Failure, message, request } from "./request";
+import { visible } from "./display";
 import { status, loss, reason } from "./status";
 
 import type { Selection } from "./dialogs";
@@ -56,7 +57,7 @@ function Choose({
     <div className="grid min-w-0 gap-3">
       <h2 className="text-lg font-semibold">Choose a repository</h2>
       <p>
-        GitHub account <bdi>{flow.githubLogin}</bdi> · ID {flow.githubUserId}
+        GitHub account <bdi>{visible(flow.githubLogin)}</bdi> · ID {flow.githubUserId}
       </p>
       <Select
         aria-label="Repository"
@@ -173,15 +174,21 @@ export function Connection({
   const router = useRouter();
   const [access, setAccess] = useState<"signed-out" | "archived">();
   const archived = initialArchive || access === "archived";
+  const refreshNeeded = useRef<"dialog" | "page">(undefined);
+  const focusAfterArchive = access === "archived" && !dialog;
+  useLayoutEffect(() => {
+    if (focusAfterArchive) section.current?.focus();
+  }, [focusAfterArchive]);
   const restrict = useCallback(
     (error: unknown) => {
       if (!(error instanceof Failure)) return false;
-      if (error.status === 401) setAccess("signed-out");
-      else if (error.code === "github_archived" || error.code === "link_archived")
+      if (error.status === 401) {
+        setAccess("signed-out");
+        open(undefined);
+      } else if (error.code === "github_archived" || error.code === "link_archived") {
         setAccess("archived");
-      else return false;
-      open(undefined);
-      section.current?.focus();
+        if (refreshNeeded.current !== "dialog") open(undefined);
+      } else return false;
       ask(undefined);
       setPreview(undefined);
       setFlow(undefined);
@@ -193,10 +200,6 @@ export function Connection({
   );
   const [failedList, fail] = useState<{ path: string; error: string }>();
   const action = useRef<AbortController | null>(null);
-  const refreshNeeded = useRef<"dialog" | "page">(undefined);
-  const markChanged = useCallback(() => {
-    refreshNeeded.current = "dialog";
-  }, []);
   const dismiss = useEffectEvent((event: Event) => {
     if (refreshNeeded.current === "dialog") {
       refreshNeeded.current = "page";
@@ -596,7 +599,14 @@ export function Connection({
       )}
       {dialog && (
         <Suspense fallback={<p role="status">Opening…</p>}>
-          <Dialogs {...dialog} onWrite={markChanged} />
+          <Dialogs
+            {...dialog}
+            archived={archived}
+            onWrite={() => {
+              refreshNeeded.current = "dialog";
+            }}
+            close={archived ? () => open(undefined) : dialog.close}
+          />
         </Suspense>
       )}
     </>

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { ageGitHubE2eTimer } from "./support/test-db";
 import { E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
 
@@ -53,10 +54,11 @@ test("issues a control token by keyboard, uses it to pause a timer, and issues a
         projectId,
         revision: 0,
         requestKey: randomUUID(),
-        gitContext: { state: "named", branch: "feature/<tag>" },
+        gitContext: { state: "named", branch: "feature/<tag>/❤️" },
       },
     });
     expect(started.status()).toBe(200);
+    await ageGitHubE2eTimer(projectId, "terminalStart");
     const paused = await cli.patch(`${timerEndpoint}?projectId=${projectId}`, {
       headers,
       data: { action: "pause", revision: 1, requestKey: randomUUID() },
@@ -67,6 +69,9 @@ test("issues a control token by keyboard, uses it to pause a timer, and issues a
     await expect(timer.getByRole("status")).toHaveText("Timer paused.");
     await timer.getByRole("button", { name: "Stop timer" }).press("Enter");
     await expect(timer.getByRole("status")).toHaveText("No unfinished timer.");
+    await expect(page.getByRole("list", { name: "Completed timer sessions" })).toContainText(
+      "Branch feature/<tag>/❤\\u{FE0F}",
+    );
 
     await expectPageCsp(page, await page.goto(projectUrl.pathname));
     await expect(secretField).toHaveCount(0);

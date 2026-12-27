@@ -7,7 +7,15 @@ import { Dialog } from "@/components/ui/dialog";
 import { SidePanel } from "@/components/ui/surfaces";
 import { TASK_STATUS_LABELS } from "../tasks/task-labels";
 import { Fields, Session } from "./fields";
-import { commitBranch, linkable, target, title, type Row, type View, type CI } from "./model";
+import {
+  commitBranch,
+  linkable,
+  target,
+  visibleTitle,
+  type Row,
+  type View,
+  type CI,
+} from "./model";
 import { Remove } from "./remove";
 import ChangeDialog, { type Change } from "./change-dialog";
 import type { Failure } from "./request";
@@ -95,7 +103,7 @@ function Picker({
         connectionRevision: revision,
         creationKey: crypto.randomUUID(),
       },
-      description: visible(title(row) + " · " + (task ? item.title : item.stoppedAt)),
+      description: visibleTitle(row) + " · " + taskDescription(item),
     });
   }
   return (
@@ -198,12 +206,17 @@ export default function Dialogs({
   view,
   ci,
   commits,
+  archived,
   onWrite,
   ...props
-}: Selection & { onWrite: () => void }) {
+}: Selection & { archived: boolean; onWrite: () => void }) {
   const { row, api } = props;
   const [editing, edit] = useState(link);
-  const [change, send] = useState<Change>();
+  const [change, setChange] = useState<Change>();
+  function send(input: Change) {
+    onWrite();
+    setChange(input);
+  }
 
   const dialog = useRef<HTMLDialogElement>(null);
   const { tasks, sessions, hasMoreTasks, hasMoreSessions } = row.linkedWork;
@@ -218,7 +231,12 @@ export default function Dialogs({
   }, [editing, change]);
   if (change)
     return (
-      <ChangeDialog onWrite={onWrite} change={change} close={(failure) => close(true, failure)} />
+      <ChangeDialog
+        archived={archived}
+        restrict={props.restrict}
+        change={change}
+        close={(failure) => close(true, failure)}
+      />
     );
   function dismiss() {
     // Restore the page before a reload removes the row that opened the dialog.
@@ -247,7 +265,7 @@ export default function Dialogs({
         </div>
         {editing ? (
           <strong>
-            <bdi>{visible(title(row))}</bdi>
+            <bdi>{visibleTitle(row)}</bdi>
           </strong>
         ) : (
           <Fields row={row} repository={props.repository} view={view} ci={ci} />
@@ -317,7 +335,7 @@ export default function Dialogs({
                     onRemove={(input) =>
                       send({
                         ...input,
-                        description: visible(title(row)) + " · " + input.description,
+                        description: visibleTitle(row) + " · " + input.description,
                       })
                     }
                   />

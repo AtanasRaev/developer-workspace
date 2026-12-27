@@ -286,7 +286,7 @@ export function addE2eTimerInterval(startsAt: string, endsAt: string): Promise<v
 /** Moves the start of the selected synthetic browser timer back by ten seconds. */
 export function ageGitHubE2eTimer(
   projectId: string,
-  owner: "githubPullRequests" | "githubOwner" = "githubPullRequests",
+  owner: "githubPullRequests" | "githubOwner" | "terminalStart" = "githubPullRequests",
 ): Promise<void> {
   return withTestDatabase(async (client) => {
     const { rowCount } = await client.query(
