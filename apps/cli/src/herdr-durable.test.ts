@@ -1450,6 +1450,63 @@ for (const statusCode of [204, 400]) {
   );
 }
 
+for (const statusCode of [204, 400]) {
+  test(
+    "a saved replacement preserves the end after the terminal closes and the retry gets HTTP " +
+      statusCode,
+    { skip },
+    async (t) => {
+      const { directory, control, open, baselines, change, clock, core, requests } = await setup(t);
+      const journal = () => JSON.parse(readFileSync(join(directory, "sessions.json"), "utf8")).data;
+      control.projects = true;
+      const first = await open();
+      await until(() => requests.length === 2 && !journal().pending);
+      const original = baselines()[0]!.observations[0]!;
+      const project = randomUUID();
+      saveMap(directory, mapped(where, project));
+      control.hold = "baseline";
+      change({
+        ...agent("t1", "working", "codex", process.ppid),
+        foreground: { ...bob.foreground, pid: process.ppid },
+      });
+      await until(() => !!control.held);
+      const saved = baselines()[1]!;
+      assert.equal(saved.observations[0]!.projectId, project);
+      assert.deepEqual(saved.endedSessionIds, [original.agentSessionId]);
+      await first.close();
+
+      core.terminals = [bob];
+      control.projects = false;
+      clock.advance(180000);
+      const previous = control.held;
+      const second = await open();
+      await until(() => control.held !== previous);
+      assert.deepEqual(baselines()[2], saved);
+      control.hold = "";
+      control.status = statusCode;
+      control.held!.writeHead(400).end();
+      await until(() => requests.at(-1)?.kind === "heartbeat");
+      const fresh = baselines()[3]!;
+      assert.equal(fresh.durableSessions, true);
+      if (statusCode === 400) {
+        assert.equal(baselines()[4]!.durableSessions, undefined);
+        await second.close();
+        clock.advance(3000);
+        control.status = 204;
+        await open();
+        await until(() => baselines().length === 6 && requests.at(-1)?.kind === "heartbeat");
+        assert.deepEqual(baselines()[5]!.endedSessionIds, [original.agentSessionId]);
+      }
+      assert.deepEqual(fresh.endedSessionIds, [original.agentSessionId]);
+      assert.deepEqual(journal().finished, []);
+      assert.deepEqual(
+        journal().open.map((run: { agentSessionId: string }) => run.agentSessionId),
+        [baselines().at(-1)!.observations[0]!.agentSessionId],
+      );
+    },
+  );
+}
+
 test("legacy fallback stops reading project rules", { skip }, async (t) => {
   const { directory, control, open, change, baselines, requests, messages } = await setup(t);
   control.projects = true;

@@ -262,6 +262,19 @@ test(
   },
 );
 
+test("list and remove report an access error for EACCES", { skip }, async (t) => {
+  const { core, state, run, list } = await setup(t);
+  mkdirSync(state, { mode: 0o700 });
+  chmodSync(core.runtime, 0o600);
+  try {
+    assert.throws(() => statSync(state), { code: "EACCES" });
+    await assert.rejects(list(), /Cannot access/);
+    await assert.rejects(run(["remove", "1"]), /Cannot access/);
+  } finally {
+    chmodSync(core.runtime, 0o700);
+  }
+});
+
 test(
   "a map writer leaves first approval and journal creation independent and checks the private lock",
   { skip },

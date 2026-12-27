@@ -486,6 +486,11 @@ export class Sessions {
     this.#data.pending = { body, approvalId: approval.id, after };
     this.#save(approval);
   }
+  reject(approval: Approval, endedSessionIds: string[] = []) {
+    // The pending baseline can be the only record that a replacement ended a run.
+    this.#data.finished = [...new Set([...this.#data.finished, ...endedSessionIds])];
+    this.resolve(approval, false);
+  }
   resolve(
     approval: Approval,
     accepted: HerdrSubmissionInput | false,

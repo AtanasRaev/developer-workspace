@@ -448,7 +448,7 @@ export class HerdrDelivery {
         return;
       }
       if (status === 400 && book) {
-        book.resolve(approval, false);
+        book.reject(approval, input.kind === "baseline" ? input.endedSessionIds : undefined);
         // After a rollback, retry once with a fresh inventory. It cannot contain proposals.
         const rejectedProposal =
           saved &&
