@@ -176,6 +176,7 @@ const pathDenialCodes: Record<string, Record<string, ErrorCode>> = {
   getDevelopmentCostReport: workspaceErrors(),
   listHerdrDevices: workspaceErrors(),
   enrollHerdrDevice: workspaceErrors(),
+  renameHerdrDevice: workspaceErrors("deviceId"),
   revokeHerdrDevice: workspaceErrors("deviceId"),
   getHerdrMonitoring: workspaceErrors(),
   listHerdrTargets: workspaceErrors(),
@@ -242,6 +243,7 @@ const extendedOperations = new Set([
   "listProjectTerminalTokens",
   "revokeProjectTerminalToken",
   "listHerdrDevices",
+  "renameHerdrDevice",
   "revokeHerdrDevice",
   "getHerdrMonitoring",
   "createHerdrAssociation",
@@ -1237,6 +1239,17 @@ async function prepare(operation: Operation) {
         },
       ],
     },
+    renameHerdrDevice: {
+      body: { name: "Desk" },
+      data: record({ id: params.deviceId, name: "Desk" }),
+      changes: ["HerdrDevice"],
+      effects: [
+        {
+          table: "HerdrDevice",
+          fields: { workspaceId: id, userId: owner.userId, id: params.deviceId, name: "Desk" },
+        },
+      ],
+    },
     revokeHerdrDevice: {
       body: {},
       data: record({ id: params.deviceId, revokedAt: expect.any(String) }),
@@ -1397,11 +1410,11 @@ afterAll(() => db.$disconnect());
 it("keeps the single-field and parent-field denial pairs", () => {
   const pairs = operations.map(pathDenialPairs);
   const parentPairs = pairs.map((items) => items.filter((pair) => pair.foreignFields.length > 1));
-  expect(parentPairs.flat()).toHaveLength(96);
-  expect(parentPairs.filter((items) => items.length > 0)).toHaveLength(58);
+  expect(parentPairs.flat()).toHaveLength(97);
+  expect(parentPairs.filter((items) => items.length > 0)).toHaveLength(59);
   expect(
     pairs.flat().filter((pair) => pair.foreignFields.length === 1 && !pair.relatedBody),
-  ).toHaveLength(184);
+  ).toHaveLength(186);
   expect(pairs.flat().filter((pair) => pair.relatedBody)).toHaveLength(7);
 });
 

@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { TaskStatus, TaskTitle } from "./task-values";
+import { GitContext } from "./terminal";
 import {
   GITHUB_BRANCH_MAX_PAGE,
   GITHUB_BRANCH_PAGE_SIZE,
@@ -14,6 +16,7 @@ import {
   githubIssueUrl,
   githubPullRequestUrl,
   githubCommitUrl,
+  isAttachmentBranchName,
   isGitHubBranchName,
   isGitHubCommitSha,
   isGitHubRepositoryName,
@@ -107,6 +110,24 @@ const label = z.object({
 
 export const GitHubCommitSha = z.string().length(40).refine(isGitHubCommitSha);
 
+export const GITHUB_LINKED_WORK_LIMIT = 5;
+const link = { id: z.uuid(), linkId: z.uuid(), canRemove: z.boolean() };
+const linkedWork = z.object({
+  tasks: z
+    .object({ ...link, title: TaskTitle, status: TaskStatus, archived: z.boolean() })
+    .array()
+    .max(GITHUB_LINKED_WORK_LIMIT),
+  hasMoreTasks: z.boolean(),
+  sessions: z
+    .object({ ...link, stoppedAt: z.iso.datetime(), gitContext: GitContext.nullable() })
+    .array()
+    .max(GITHUB_LINKED_WORK_LIMIT),
+  hasMoreSessions: z.boolean(),
+});
+export type GitHubLinkedWork = z.infer<typeof linkedWork>;
+const dates = { createdAt: z.iso.datetime().nullable(), updatedAt: z.iso.datetime().nullable() };
+const branchRef = z.string().min(1).max(1024).refine(isAttachmentBranchName).nullable();
+
 export const GitHubPullRequestItem = z
   .object({
     number: z.int().positive(),
@@ -115,6 +136,11 @@ export const GitHubPullRequestItem = z
     state: z.enum(["open", "closed", "merged"]),
     mergedAt: z.iso.datetime().nullable(),
     closedAt: z.iso.datetime().nullable(),
+    linkedWork,
+    ...dates,
+    headBranch: branchRef,
+    baseBranch: branchRef,
+    isFork: z.boolean().nullable(),
     headSha: GitHubCommitSha.nullable(),
     author: actor.nullable(),
     labels: label.array().max(10),
@@ -178,7 +204,7 @@ const GitHubCommitItem = z
   });
 
 export const GitHubCommitPage = z.object({
-  items: GitHubCommitItem.array().max(GITHUB_COMMIT_PAGE_SIZE),
+  items: GitHubCommitItem.safeExtend({ linkedWork }).array().max(GITHUB_COMMIT_PAGE_SIZE),
   hasNext: z.boolean(),
   limitReached: z.boolean(),
 });
@@ -189,6 +215,7 @@ export const GitHubBranchPage = z.object({
   items: z
     .object({
       name: GitHubBranchName,
+      linkedWork,
       isDefault: z.boolean().nullable(),
       lastCommit: GitHubCommitItem.nullable(),
       comparison: z
@@ -219,6 +246,9 @@ const GitHubIssueItem = z
     state: z.enum(["open", "closed"]),
     labels: label.array().max(10),
     labelCount: z.int().nonnegative(),
+    linkedWork,
+    ...dates,
+    author: actor.nullable(),
     assignees: actor.array().max(10),
     assigneeCount: z.int().nonnegative(),
     url: z.string().max(184),

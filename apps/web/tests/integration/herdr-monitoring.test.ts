@@ -11,12 +11,18 @@ import {
   HerdrMonitoringQuery,
   herdrDeviceListLimit,
 } from "@devws/contracts/herdr-monitoring";
+import { agent, fakeHerdrCore, PLANTED } from "../../../cli/src/fixtures/herdr-core-server";
+import { startCoreCli } from "../../../cli/src/fixtures/herdr-core-run";
+import { syntheticHttps } from "../../../cli/src/fixtures/herdr-https";
 import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
+import { GET as accountExport } from "@/app/api/v1/account/export.zip/route";
 import { POST as intake } from "@/app/api/v1/herdr/intake/route";
+import { GET as workspaceExport } from "@/app/api/v1/workspaces/[id]/export.zip/route";
 import {
   GET as listDevices,
   POST as enroll,
 } from "@/app/api/v1/workspaces/[id]/herdr-devices/route";
+import { DELETE as revoke } from "@/app/api/v1/workspaces/[id]/herdr-devices/[deviceId]/route";
 import { DELETE as unlink } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/associations/[associationId]/route";
 import { POST as link } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/associations/route";
 import { GET as monitor } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/route";
@@ -32,6 +38,7 @@ import {
   herdrSignal,
 } from "../fixtures/herdr-monitoring";
 import { authRequest, BASE_URL, PASSWORD } from "../setup/auth-request";
+import { exportFiles } from "../setup/export-zip";
 import { resetTestDatabase } from "../setup/reset-db";
 import { cookieHeaders, createSignedInUser, createTeamWorkspace } from "../setup/users";
 
@@ -1329,3 +1336,173 @@ it("bounds device monitoring and checks current Personal workspace access for fi
   ).toBe(404);
   expect(await former.text()).not.toContain(target.projectId);
 });
+
+it("keeps herdr-core readings, links and exports private across devices and streams", async () => {
+  const core = await device();
+  const legacy = await device();
+  const agentSessionId = randomUUID();
+  const base = herdrBaseline([agentSessionId]);
+  const source = base.observations[0]!;
+  source.provider = "herdr-core";
+  // Identical IDs on another device must not affect this stream.
+  await submit(legacy.credential, { ...base, observations: [{ ...source, provider: "herdr" }] });
+  await submit(core.credential, base);
+  await submit(core.credential, herdrSignal(base, 1));
+  const blocked = herdrObservationBatch(base, [source], 2, "blocked");
+  await submit(core.credential, blocked);
+  const agent = { deviceId: core.id, streamId: base.streamId, agentSessionId };
+  const { id: projectId } = await project();
+  const { id: taskId } = await db.task.create({
+    data: {
+      workspaceId,
+      projectId,
+      title: "Synthetic task",
+      type: "FEATURE",
+      creationKey: randomUUID(),
+    },
+  });
+  const requestKey = randomUUID();
+  await db.projectTimerRequest.create({
+    data: { workspaceId, projectId, requestKey, inputRevision: 0, action: "start" },
+  });
+  const { id: workSessionId } = await db.completedTimerSession.create({
+    data: { workspaceId, projectId, startRequestKey: requestKey, stoppedAt: new Date() },
+  });
+  const write = (target: HerdrLinkInput["target"]) =>
+    link(browser("POST", { agent, target }), context());
+  expect((await write({ type: "project", projectId })).status).toBe(201);
+  expect((await write({ type: "task", projectId, taskId })).status).toBe(201);
+  expect((await write({ type: "workSession", projectId, workSessionId })).status).toBe(201);
+  const live = (await snapshot()).data;
+  expect(live.devices.find((d) => d.id === legacy.id)?.readings).toMatchObject([
+    { provider: "herdr", status: "working" },
+  ]);
+  expect(live.devices.find((d) => d.id === core.id)).toMatchObject({
+    coverage: "current",
+    readings: [{ provider: "herdr-core", agentSessionId, status: "blocked" }],
+    attention: [{ agentSessionId }],
+    activity: {
+      byProject: [{ projectId, byAgentType: [{ observations: 2, attentionEvents: 1 }] }],
+    },
+  });
+  expect(live.associations.map((item) => item.agent)).toEqual([agent, agent, agent]);
+
+  const outsider = await createSignedInUser(db, "other-core@example.com");
+  const foreign = await db.workspace.findFirstOrThrow({ where: { ownerId: outsider.userId } });
+  expect((await monitor(browser("GET", undefined, outsider.cookie), context())).status).toBe(404);
+  expect((await write({ type: "project", projectId: (await project(foreign.id)).id })).status).toBe(
+    404,
+  );
+  const team = await createTeamWorkspace(db, userId);
+  expect((await monitor(browser("GET"), context(team))).status).toBe(404);
+
+  await submit(core.credential, herdrSignal(base, 3, "gap"));
+  const current = async () => (await snapshot()).data.devices.find((d) => d.id === core.id)!;
+  expect(await current()).toMatchObject({ coverage: "stale", attention: [] });
+  const replacement = herdrBaseline([agentSessionId], new Date().toISOString());
+  await submit(core.credential, replacement);
+  await submit(core.credential, herdrSignal(replacement, 1));
+  const renewed = await current();
+  expect(renewed.readings).toMatchObject([{ provider: "herdr", agentSessionId }]);
+  expect(
+    renewed.history.filter((row) => row.kind === "observation").map((row) => row.provider),
+  ).toEqual(["herdr", "herdr-core", "herdr-core"]);
+  expect(renewed.activity.byAgentType).toMatchObject([{ sessions: 2, observations: 3 }]);
+  expect(renewed.activity.byProject[0]?.byAgentType).toMatchObject([
+    { sessions: 1, observations: 2 },
+  ]);
+
+  const personal = await exportFiles(await accountExport(browser("GET")));
+  const workspace = await exportFiles(await workspaceExport(browser("GET"), context()));
+  expect(JSON.parse(personal["herdrDevices.json"]!)).toContainEqual(
+    expect.objectContaining({ id: core.id }),
+  );
+  expect(JSON.parse(workspace["herdrAssociations.json"]!)).toMatchObject(
+    Array.from({ length: 3 }, () => ({ ...agent, projectId, agentType: "codex" })),
+  );
+  for (const files of [personal, workspace]) {
+    expect(Object.values(files).join("")).not.toContain(source.observationId);
+  }
+  expect(
+    (
+      await revoke(browser("DELETE", {}), {
+        params: Promise.resolve({ id: workspaceId, deviceId: core.id }),
+      })
+    ).status,
+  ).toBe(200);
+  await submit(core.credential, base, 401);
+  expect(await current()).toMatchObject({ freshness: "revoked" });
+});
+
+it(
+  "takes herdr-core readings from the enrolled CLI through intake to monitoring",
+  { timeout: 30_000 },
+  async () => {
+    const enrolled = await device();
+    const t = { after: onTestFinished };
+    const core = await fakeHerdrCore(t);
+    core.terminals = [agent("t1b", "working", "codex", process.pid)];
+    const replies: number[] = [];
+    const server = await syntheticHttps(t, core.runtime, async (req, res) => {
+      expect(req.url).toBe("/api/v1/herdr/intake");
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      const response = await intake(
+        new Request(BASE_URL + req.url, {
+          method: req.method,
+          headers: {
+            authorization: req.headers.authorization ?? "",
+            "content-type": "application/json",
+            "herdr-baseline-bound": req.headers["herdr-baseline-bound"] as string,
+          },
+          body,
+        }),
+      );
+      replies.push(response.status);
+      res.writeHead(response.status).end();
+    });
+    const run = startCoreCli(t, core.runtime, server, enrolled);
+    const waitFor = async (count: number) => {
+      await vi.waitFor(() => expect(replies).toHaveLength(count), { timeout: 6000 });
+      expect(replies.every((code) => code === 204)).toBe(true);
+      const { raw, data } = await snapshot();
+      expect(raw).not.toContain(PLANTED);
+      expect(data.devices[0]).toMatchObject({
+        id: enrolled.id,
+        coverage: "current",
+        freshness: "online",
+      });
+      return data.devices[0]!.readings;
+    };
+    const working = await waitFor(2);
+    expect(working).toMatchObject([
+      { provider: "herdr-core", agentType: "codex", status: "working" },
+    ]);
+    core.terminals = [agent("t1b", "blocked", "codex", process.pid)];
+    core.event("status");
+    expect(await waitFor(3)).toMatchObject([
+      { agentSessionId: working[0]!.agentSessionId, status: "blocked" },
+    ]);
+    // A kill in a second shell leaves the root status in the list.
+    const report = agent("t1b", "blocked", "codex", process.pid);
+    const pid = run.child.pid!;
+    core.terminals = [{ ...report, foreground: { pid, name: "bash", argv: ["bash"] } }];
+    core.event("foreground");
+    expect(await waitFor(5)).toEqual([]);
+    // An editor takes the foreground. Force a new baseline of the unchanged report.
+    core.terminals = [agent("t1b", "blocked", "codex", pid)];
+    core.notify({ method: "missed" });
+    expect(await waitFor(7)).toEqual([]);
+    core.terminals = [{ ...agent("t1b", "working", "codex", pid), status_ms: Date.now() }];
+    core.event("status");
+    const replacement = await waitFor(9);
+    expect(replacement).toMatchObject([{ agentType: "codex", status: "working" }]);
+    expect(replacement[0]!.agentSessionId).not.toBe(working[0]!.agentSessionId);
+    core.terminals = [];
+    core.event("exit");
+    expect(await waitFor(11)).toEqual([]);
+    run.child.kill("SIGINT");
+    expect(await run.ended).toBe(0);
+    expect(run.stderr).toBe("");
+  },
+);

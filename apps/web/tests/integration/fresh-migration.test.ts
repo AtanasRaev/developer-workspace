@@ -389,6 +389,19 @@ describe("fresh migration", () => {
         'ALTER COLUMN "shareWorkProject" SET DEFAULT false;',
       ]);
 
+      const routines = await db.$queryRaw<{ name: string; config: string[] | null }[]>`
+        SELECT proname AS name, proconfig AS config FROM pg_proc
+        WHERE pronamespace = ${SCHEMA}::regnamespace
+          AND (prosecdef OR proname = 'record_herdr_agent_identities')`;
+      expect(routines.map(({ name }) => name)).toEqual(
+        expect.arrayContaining(["guard_herdr_observation_ids", "record_herdr_agent_identities"]),
+      );
+      for (const { name, config } of routines) {
+        expect(config, name).toContainEqual(
+          expect.stringMatching(new RegExp(`^search_path=(pg_catalog, )?${SCHEMA}, pg_temp$`)),
+        );
+      }
+
       const tables = await db.$queryRaw<{ table_name: string }[]>`
         SELECT table_name FROM information_schema.tables
         WHERE table_schema = ${SCHEMA} ORDER BY table_name`;
@@ -1906,6 +1919,7 @@ it(
       });
       const secret = randomBytes(32).toString("base64url");
       const device = await ownerDb.herdrDevice.create({
+        select: { id: true },
         data: {
           workspaceId: workspace.id,
           userId: owner.id,
@@ -2026,7 +2040,10 @@ it(
         expect(rows).toEqual([{ wait_event: "PgSleep" }]);
       });
       const snapshot = async () => ({
-        device: await ownerDb.herdrDevice.findUniqueOrThrow({ where: { id: device.id } }),
+        device: await ownerDb.herdrDevice.findUniqueOrThrow({
+          where: { id: device.id },
+          omit: { name: true },
+        }),
         coverage: await ownerDb.herdrCoverage.findFirstOrThrow({ where: { deviceId: device.id } }),
         state: await ownerDb.herdrAgentState.findMany({ where: { deviceId: device.id } }),
         identities: await ownerDb.herdrAgentIdentity.findMany({ where: { deviceId: device.id } }),
@@ -2324,7 +2341,12 @@ it(
       expect((await append(0, "baseline", submission)).rowCount).toBe(1);
       expect((await append(1, "heartbeat", submission)).rowCount).toBe(0);
       expect(
-        (await ownerDb.herdrDevice.findUniqueOrThrow({ where: { id: device.id } })).freshAt,
+        (
+          await ownerDb.herdrDevice.findUniqueOrThrow({
+            where: { id: device.id },
+            select: { freshAt: true },
+          })
+        ).freshAt,
       ).toBeNull();
       expect((await append(1, "heartbeat", randomUUID())).rowCount).toBe(1);
       await expect(
@@ -2453,14 +2475,18 @@ it(
       }
       await appendBackfill(backfillDevice.id);
       const preservedGrants = (await effectiveExisting()).rows;
-      const preservedDevice = await ownerDb.herdrDevice.findUnique({ where: { id: device.id } });
+      const preservedDevice = await ownerDb.herdrDevice.findUniqueOrThrow({
+        where: { id: device.id },
+        omit: { name: true },
+      });
       const receiptQuery = { orderBy: { id: "asc" }, omit: { attentionPositions: true } } as const;
       const preservedReceipts = await ownerDb.herdrSubmission.findMany(receiptQuery);
       await deployMigrations(schema);
       expect(await appliedMigrations(schema)).toEqual(MIGRATIONS);
-      expect(await ownerDb.herdrDevice.findUnique({ where: { id: device.id } })).toEqual(
-        preservedDevice,
-      );
+      expect(await ownerDb.herdrDevice.findUnique({ where: { id: device.id } })).toEqual({
+        ...preservedDevice,
+        name: null,
+      });
       expect(await ownerDb.herdrSubmission.findMany(receiptQuery)).toEqual(preservedReceipts);
       expect(
         await ownerDb.herdrSubmission.count({ where: { attentionPositions: { isEmpty: false } } }),
@@ -2735,6 +2761,7 @@ it(
           "credentialDigest",
           "freshAt",
           "id",
+          "name",
           "needsBaseline",
           "revokedAt",
           "sequence",
@@ -2743,7 +2770,9 @@ it(
           "workspaceId",
         ].flatMap((attname) => [
           { relname: "HerdrDevice", attname, op: "SELECT" },
-          ...(attname === "revokedAt" ? [{ relname: "HerdrDevice", attname, op: "UPDATE" }] : []),
+          ...(attname === "revokedAt" || attname === "name"
+            ? [{ relname: "HerdrDevice", attname, op: "UPDATE" }]
+            : []),
         ]),
         ...[
           "attentionPositions",
@@ -2763,9 +2792,30 @@ it(
       ]);
 
       const live = await limited.herdrDevice.create({
-        data: { workspaceId: workspace.id, userId: owner.id, credentialDigest: Buffer.alloc(32) },
-        select: { id: true },
+        data: {
+          workspaceId: workspace.id,
+          userId: owner.id,
+          credentialDigest: Buffer.alloc(32),
+          name: "Desk",
+        },
+        select: { id: true, name: true },
       });
+      expect(live.name).toBe("Desk");
+      expect(
+        await limited.herdrDevice.update({
+          where: { id: device.id },
+          data: { name: "Archive" },
+          select: { name: true, revokedAt: true },
+        }),
+      ).toEqual({ name: "Archive", revokedAt: preservedDevice.revokedAt });
+      const extraGrants = await connection.query(
+        `
+        SELECT has_column_privilege($1, '"HerdrDevice"', 'name', 'SELECT,INSERT,UPDATE,REFERENCES') AS reader,
+               has_column_privilege('devws_app_runtime', '"HerdrDevice"', 'name', 'REFERENCES') AS reference
+      `,
+        [reader],
+      );
+      expect(extraGrants.rows).toEqual([{ reader: false, reference: false }]);
       const baseline = herdrBaseline();
       await connection.query("SET ROLE devws_app_runtime");
       const save = (
@@ -2778,8 +2828,9 @@ it(
         }: Pick<HerdrSubmissionInput, "kind" | "sequence" | "submissionId" | "streamId" | "sentAt">,
         observations: unknown = [],
         deviceId = live.id,
+        client = connection,
       ) =>
-        connection.query(
+        client.query(
           `
           INSERT INTO "HerdrSubmission" ("workspaceId", "deviceId", "submissionId", "streamId",
             "sequence", "kind", "sentAt", "digest", "observations", "gapBeforeBaseline")
@@ -3079,28 +3130,58 @@ it(
           /_test$/,
         );
         await writer.query(`SET search_path TO "${schema}"; SET ROLE devws_app_runtime`);
+        const pid = Number((await connection.query("SELECT pg_backend_pid() AS pid")).rows[0].pid);
+        const commitWhenBlocked = async () => {
+          try {
+            await expect
+              .poll(
+                async () =>
+                  (
+                    await db.$queryRaw<{ blocked: boolean }[]>`
+            SELECT EXISTS (SELECT FROM pg_stat_activity WHERE ${pid}::int = ANY(pg_blocking_pids(pid))) AS blocked
+          `
+                  )[0]?.blocked,
+              )
+              .toBe(true);
+          } finally {
+            await connection.query("COMMIT");
+          }
+        };
+
+        // Both inserts see an empty baseline until the first writer commits.
+        const concurrent = await limited.herdrDevice.create({
+          data: { workspaceId: workspace.id, userId: owner.id, credentialDigest: Buffer.alloc(32) },
+          select: { id: true },
+        });
+        const empty = herdrBaseline([]);
+        expect((await save(empty, [], concurrent.id)).rowCount).toBe(1);
+        const sample = herdrBaseline().observations[0]!;
+        const first = herdrObservation(empty, sample, 1, "working", new Date().toISOString());
+        const second = herdrObservation(
+          empty,
+          { ...sample, provider: "herdr-core" },
+          2,
+          "idle",
+          new Date().toISOString(),
+        );
+        await connection.query("BEGIN");
+        expect((await save(first, first.observations, concurrent.id)).rowCount).toBe(1);
+        const competing = save(second, second.observations, concurrent.id, writer);
+        await commitWhenBlocked();
+        expect((await competing).rowCount).toBe(0);
+        expect(
+          (await save(second, [{ ...second.observations[0], provider: "herdr" }], concurrent.id))
+            .rowCount,
+        ).toBe(1);
+
         await connection.query("BEGIN");
         expect((await save(herdrSignal(baseline, 3, "gap"))).rowCount).toBe(1);
-        const pid = Number((await connection.query("SELECT pg_backend_pid() AS pid")).rows[0].pid);
         const staleWrite = writer.query(insert, [
           ...association.slice(0, 4),
           baseline.observations[1]!.agentSessionId,
           project.id,
         ]);
-        try {
-          await expect
-            .poll(
-              async () =>
-                (
-                  await db.$queryRaw<{ blocked: boolean }[]>`
-            SELECT EXISTS (SELECT FROM pg_stat_activity WHERE ${pid}::int = ANY(pg_blocking_pids(pid))) AS blocked
-          `
-                )[0]?.blocked,
-            )
-            .toBe(true);
-        } finally {
-          await connection.query("COMMIT");
-        }
+        await commitWhenBlocked();
         expect((await staleWrite).rowCount).toBe(0);
         expect(
           (await writer.query('DELETE FROM "HerdrAssociation" WHERE id = $1', [linked.rows[0].id]))

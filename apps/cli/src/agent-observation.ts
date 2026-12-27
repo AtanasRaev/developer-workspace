@@ -1,4 +1,8 @@
-import { herdrAgentStatuses, herdrAgentTypes } from "@devws/contracts/herdr-values";
+import {
+  herdrAgentStatuses,
+  herdrAgentTypes,
+  type HerdrProvider,
+} from "@devws/contracts/herdr-values";
 
 export const agentTypes = herdrAgentTypes;
 export const agentStatuses = herdrAgentStatuses;
@@ -17,8 +21,9 @@ export function compareAgents(a: { agentType: AgentType; status: AgentStatus }, 
   return a.agentType.localeCompare(b.agentType) || a.status.localeCompare(b.status);
 }
 
+export type Provider = (typeof HerdrProvider.options)[number];
 export type AgentObservation = Readonly<{
-  provider: "herdr";
+  provider: Provider;
   agentSessionId: string;
   observationId: string;
   agentType: AgentType;

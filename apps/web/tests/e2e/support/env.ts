@@ -59,6 +59,7 @@ export const E2E_USERS = {
   invitationGuest: { email: "e2e-invitation-guest@example.com", name: "E2E Invitation Guest" },
   projects: { email: "e2e-projects@example.com", name: "E2E Project Owner" },
   receivedReports: { email: "e2e-received-reports@example.com", name: "E2E Report Owner" },
+  herdrCore: { email: "e2e-herdr-core@example.com", name: "Synthetic Owner" },
   herdrMonitoring: { email: "e2e-herdr-monitoring@example.com", name: "E2E Herdr Monitor" },
   herdrEmptyDevices: { email: "e2e-herdr-empty-devices@example.com", name: "E2E Herdr Monitor" },
   herdrHistory: { email: "e2e-herdr-history@example.com", name: "E2E Herdr History" },

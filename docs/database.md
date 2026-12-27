@@ -428,8 +428,18 @@ Authentication runs the bootstrap after each session creation. The first verifie
 
 - The additive migration `20261215180000_herdr_device_intake` adds `HerdrDevice` and `HerdrSubmission`. PostgreSQL generates both record IDs. The device points to the enrolling membership. The enrollment guard requires the current Personal owner. A submission points to its device in the same workspace. Removing the membership removes its enrollments and receipts.
 - The intake transaction locks the device row and checks the credential digest, current membership, and revocation. Revocation takes the same lock. A submission trigger checks the scope and active state again. It checks the stream identity, sequence, and time bounds before it advances the device state. It records freshness only for a new valid heartbeat. The unique keys stop submission ID reuse and repeated stream positions.
-- The migration removes grants to PUBLIC and other default grantees on the two new tables and the guard functions. The runtime can select and insert specified columns. It can update only `HerdrDevice.revokedAt`. The submission trigger updates stream state with the function owner's authority. The migration changes no grant on `Workspace`, `WorkspaceMember`, or `RateLimit`. The role setup script includes the same grants for the new tables.
+- The migration removes grants to PUBLIC and other default grantees on the two new tables and the guard functions. The runtime can select and insert specified columns. The initial migration allows updates only to `HerdrDevice.revokedAt`. The submission trigger updates stream state with the function owner's authority. The migration changes no grant on `Workspace`, `WorkspaceMember`, or `RateLimit`. The role setup script includes the same grants for the new tables.
 - To roll back, restore the previous application build. Keep the migration and its rows.
+
+## Herdr device names (Implemented, B1)
+
+Migration `20261226190000_herdr_device_names` adds a nullable text column without a default. Existing rows have a null name. The `NOT VALID` check applies to each insert and update without a scan of old rows. The migration sets a two-second lock timeout. It grants the runtime role `SELECT`, `INSERT` and `UPDATE` on the new column only. The previous application can still enroll and revoke devices. Keep the column if you roll back the application.
+
+## Herdr stream provider (Implemented, A2 part 1)
+
+Migration `20261226120000_herdr_core_intake` replaces two functions. Under the device lock, `guard_herdr_observation_ids` checks the last receipt other than a heartbeat in the same workspace, device and stream. The history index supports this lookup. An empty baseline leaves the choice of provider to the first reading. The guard rejects unknown, mixed or changed providers before it changes the stream state. The function `record_herdr_agent_identities` records both providers with the existing identity key.
+
+The migration keeps the triggers, function owners and grants. It sets the same search path and a two-second lock timeout. It changes no saved row. For an application rollback, keep the migration. Earlier builds can still accept Herdr submissions. They cannot accept new herdr-core readings.
 
 ## Herdr observation IDs (Implemented)
 
@@ -630,3 +640,13 @@ No migration or new grant is necessary. `CompletedTimerSession.startRequestKey` 
 Item writes lock the workspace, caller and connector memberships in user ID order, caller session and project. The server reads the parent again after the wait. The workspace lock prevents assignment changes during the save. An exact creation retry requires current write permission on the parent. The key applies to the parent across callers.
 
 The personal ZIP includes the caller's completed sessions and their own connection details. It omits PR links, attachments and merge facts. The workspace ZIP includes task and session PR records, including removal records. Only the Personal Owner's workspace ZIP includes active attachments. Neither workspace type exports merge facts.
+
+## GitHub list lookups (Implemented, G7)
+
+Each migration builds one index with `CREATE INDEX CONCURRENTLY` outside a transaction. Reads and writes can continue during the build.
+
+- `20261226210000_task_pr_lookup` indexes the workspace, project, canonical task PR URL and link ID.
+- `20261226211000_attachment_lookup` indexes the workspace, project, repository, owner account, attachment kind, target digest and link ID. The query also checks the original target.
+- Session PRs use the existing active index on the workspace, project, repository and PR number. The query checks the owner account ID.
+
+If a build fails, check the migration ledger and index validity before a retry. Keep both indexes on application rollback.

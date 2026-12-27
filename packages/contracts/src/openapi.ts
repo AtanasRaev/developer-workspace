@@ -18,6 +18,8 @@ import {
   HERDR_MAX_BODY_BYTES,
   HerdrCredential,
   HerdrDeviceItem,
+  HerdrEnrollmentInput,
+  RenameHerdrDeviceInput,
   HerdrId,
   HerdrSubmissionInput,
 } from "./herdr-values";
@@ -293,7 +295,8 @@ const components = {
   TerminalStartEnvelope: dataEnvelope(TerminalStartResult),
   TerminalControlEnvelope: dataEnvelope(TerminalControlResult),
   HerdrDeviceListEnvelope: dataEnvelope(HerdrDeviceItem.array()),
-  HerdrDeviceEnvelope: dataEnvelope(HerdrDeviceItem),
+  HerdrDeviceEnvelope: dataEnvelope(HerdrDeviceItem.omit({ name: true })),
+  RenamedHerdrDeviceEnvelope: dataEnvelope(HerdrDeviceItem),
   HerdrEnrollmentEnvelope: dataEnvelope(HerdrDeviceItem.extend({ credential: HerdrCredential })),
   HerdrMonitoringEnvelope: dataEnvelope(z.union([HerdrMonitoringSummary, HerdrMonitoring])),
   HerdrTargetsEnvelope: dataEnvelope(HerdrTargetOptions),
@@ -313,7 +316,8 @@ const writeSchemas = {
   ReportStatusInput,
   HerdrSubmissionInput,
   HerdrLinkInput,
-  HerdrEnrollmentInput: z.strictObject({ enroll: z.literal(true) }),
+  HerdrEnrollmentInput,
+  RenameHerdrDeviceInput,
   EmptyObject: z.strictObject({}),
   CreateFeedbackInput,
   UpdateFeedbackInput,
@@ -555,7 +559,7 @@ const githubRedirect = {
   },
 };
 const githubListAccess =
-  "Use a Personal Owner or Team Member session. The connector must still own the workspace. Each Team connection permits 20 automatic checks per UTC minute. This allows five Members to load all four lists at the same time after a check expires.";
+  "Use a Personal Owner or Team Member session. The connector must still own the workspace. Each Team connection permits 20 automatic checks per UTC minute. This allows five Members to load all four lists at the same time after a check expires. Each item includes up to five linked tasks and five visible completed sessions. Only the Owner can see sessions of other Members.";
 const githubLimit = errorResponse("The user or connection request limit was reached.");
 const githubConflict = errorResponse("The App, project, connection or flow is unavailable.");
 
@@ -2104,7 +2108,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           ],
           responses: {
             "200": successResponse(
-              "One item for each commit in the order of the request. A null ci indicates a commit that GitHub does not know. The state none indicates a commit without checks and statuses. The status unavailable has no items and indicates that the CI status is not known.",
+              "One item for each commit in the order of the request. A null ci indicates an ID that GitHub does not know or that is not the ID of a commit. The state none indicates a commit without checks and statuses. The status unavailable has no items and indicates that the CI status is not known.",
               "GitHubCiStatusEnvelope",
             ),
             "409": errorResponse(
@@ -2578,6 +2582,8 @@ export function buildOpenApiDocument(sessionCookieName: string) {
         post: {
           operationId: "receiveHerdrSubmission",
           summary: "Accept a submission from an enrolled Herdr device.",
+          description:
+            "All readings in a submission and stream must have the same provider. The first reading sets the provider. A mixed submission gives 400. A provider change in a stream gives 409.",
           security: herdrSecurity,
           parameters: [
             {
@@ -2636,6 +2642,21 @@ export function buildOpenApiDocument(sessionCookieName: string) {
         },
       },
       "/api/v1/workspaces/{id}/herdr-devices/{deviceId}": {
+        patch: {
+          operationId: "renameHerdrDevice",
+          summary: "Set or clear the name of an active or revoked Personal device.",
+          security: SESSION_SECURITY,
+          parameters: [
+            workspaceIdParameter,
+            { name: "deviceId", in: "path", required: true, schema: parameterSchema(HerdrId) },
+            originParameter,
+          ],
+          requestBody: writeBody("RenameHerdrDeviceInput"),
+          responses: {
+            "200": successResponse("Renamed device.", "RenamedHerdrDeviceEnvelope"),
+            ...HERDR_WRITE_ERRORS,
+          },
+        },
         delete: {
           operationId: "revokeHerdrDevice",
           summary: "Revoke a device as the Personal workspace owner.",
@@ -2657,7 +2678,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           operationId: "getHerdrMonitoring",
           summary: "Read Herdr monitoring as the Personal workspace owner.",
           description:
-            "Reads without Personal setup repair or session refresh. A missing workspace or membership gives 404. A member without the Owner role gets 403.",
+            "Current readings and observation history include the provider. Reads without Personal setup repair or session refresh. A missing workspace or membership gives 404. A member without the Owner role gets 403.",
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter, ...queryParameters(HerdrMonitoringQuery.shape)],
           responses: {

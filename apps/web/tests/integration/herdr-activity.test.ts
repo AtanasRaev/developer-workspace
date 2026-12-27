@@ -1155,3 +1155,50 @@ it("review 236 reaches the oldest alert when a newer alert clears between pages"
   );
   expect(returned.attention).toEqual(first.attention.slice(1));
 });
+
+it("checks provider values under the runtime role before it updates coverage", async () => {
+  const base = herdrBaseline([randomUUID()], reviewTime(0));
+  const source = base.observations[0]!;
+  source.provider = "herdr-core";
+  const { id, submit, monitor } = await startStream([], { input: base, receivedAt: base.sentAt });
+  await submit(timedSignal(base, 1, 1000), reviewTime(1000));
+  const blocked = timedReading(base, source, 2, "blocked", 4000);
+  const sample = blocked.observations[0]!;
+  const other = { ...sample, provider: "herdr", observationId: randomUUID(), order: 2 };
+  // Bypass the API schema. Each rejected insert must leave sequence 2 available.
+  await runtime.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT set_config('herdr_test.received_at', ${blocked.sentAt}, true)`;
+    for (const [sequence, stream, kind, observations] of [
+      [2, base.streamId, "observations", [other]],
+      [2, base.streamId, "observations", [sample, other]],
+      [0, randomUUID(), "baseline", [sample, other]],
+      [0, randomUUID(), "baseline", [{ ...sample, provider: "other" }]],
+      [0, randomUUID(), "baseline", [{ ...sample, provider: undefined }]],
+    ] as const) {
+      expect(
+        await tx.$executeRaw`
+        INSERT INTO "HerdrSubmission" ("workspaceId", "deviceId", "submissionId", "streamId",
+          sequence, kind, "sentAt", digest, observations, "gapBeforeBaseline")
+        VALUES (${workspaceId}::uuid, ${id}::uuid, gen_random_uuid(), ${stream}::uuid,
+          ${sequence}, ${kind}, ${new Date(blocked.sentAt)}, decode(repeat('00', 32), 'hex'),
+          ${JSON.stringify(observations)}::jsonb, false)
+      `,
+      ).toBe(0);
+    }
+  });
+  const receipt = await submit(blocked, reviewTime(4000));
+  expect(await monitor(reviewTime(5000))).toMatchObject({
+    coverage: "current",
+    readings: [{ provider: "herdr-core", status: "blocked" }],
+    attention: [{ receiptId: receipt.id }],
+    activity: {
+      byAgentType: [
+        { observations: 2, attentionEvents: 1, observedMilliseconds: { working: 3000 } },
+      ],
+    },
+  });
+  expect(await db.herdrAgentIdentity.findFirst({ where: { deviceId: id } })).toMatchObject({
+    agentSessionId: source.agentSessionId,
+    sequence: 2,
+  });
+});

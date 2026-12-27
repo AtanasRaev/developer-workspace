@@ -3,12 +3,14 @@ import { ApiError } from "@/lib/api/errors";
 import { Expired, readWithApp, hasPermission, type Permission } from "./app-provider";
 import { fresh, type savedAccess } from "./flow";
 import { Paused } from "./installation-limit";
+import { workPage, type ListItem, type WorkRow } from "./linked-work";
 import type { VerifiedRepository } from "./provider";
 
 const conflict = (code: string) => new ApiError("CONFLICT", { details: [{ path: [], code }] });
 
 export async function readSaved<
   T extends {
+    items?: ListItem[];
     status:
       | "listed"
       | "access_lost"
@@ -24,7 +26,7 @@ export async function readSaved<
   accessLost: string,
   permission: Permission,
   read: (source: VerifiedRepository) => Promise<T>,
-  finish: (value: T | { status: "permission_missing" }) => U | Promise<U>,
+  finish: (value: T | { status: "permission_missing" }, work: WorkRow[] | null) => U | Promise<U>,
   item?: { unavailable: string; permissionMissing?: string; create?: boolean },
 ): Promise<U> {
   const { operation } = access;
@@ -69,7 +71,7 @@ export async function readSaved<
       );
       // A verified create makes its final decision under the save lock.
       if (item?.create && (result.status === "selected" || result.status === "verified"))
-        return await finish(result);
+        return await finish(result, null);
       if (result.status === "temporary_failure") {
         operation.pending = "diagnostic" in result ? result.diagnostic : operation.diagnostic();
         await access.current();
@@ -81,7 +83,7 @@ export async function readSaved<
         if (!fresh(checked)) throw new ApiError("SERVICE_UNAVAILABLE");
         if (!hasPermission(checked.slot.listPermissions!, permission)) {
           operation.failure("permission_missing");
-          return finish({ status: "permission_missing" });
+          return finish({ status: "permission_missing" }, null);
         }
         if (item && result.itemDenied) throw conflict(item.unavailable);
         throw new ApiError("SERVICE_UNAVAILABLE");
@@ -90,11 +92,14 @@ export async function readSaved<
         operation.failure(result.status);
       // An answer that can contain a GraphQL result also checks the pause at the end.
       const page = "reviews" in result || "details" in result || "ci" in result;
-      const final = await access.current(page ? "data" : "result");
+      const final = await access.current(
+        page ? "data" : "result",
+        workPage("items" in result ? result.items : undefined, access.target.accountId),
+      );
       // A limit from the optional query or the token cleanup applies to subsequent calls.
       if (final.paused && !operation.ownPause) throw new ApiError("SERVICE_UNAVAILABLE");
       requireFresh(final);
-      return finish(result);
+      return finish(result, final.work);
     } catch (error) {
       if (!(error instanceof Expired)) throw error;
       if (attempt) {

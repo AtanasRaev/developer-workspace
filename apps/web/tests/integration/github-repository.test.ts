@@ -16,7 +16,7 @@ import { readOnboardingSteps } from "@/modules/onboarding";
 import { savedConnection } from "../fixtures/github-connection";
 import { apiRequest } from "../setup/api-request";
 import { BASE_URL } from "../setup/auth-request";
-import { issuePage, issueRows } from "../setup/github-issues";
+import { emptyWork, issuePage, issueRows } from "../setup/github-issues";
 import {
   branchInstallationPermissions,
   branchTokenPermissions,
@@ -385,7 +385,7 @@ it("returns bounded pages, preserves the saved connection and manual PR link on 
     data: {
       ...scope,
       taskId: task.id,
-      url: pull.html_url,
+      url: pull.html_url.toLowerCase(),
       label: "Manual reference",
       creationKey: randomUUID(),
       creationFingerprint: "a".repeat(64),
@@ -414,6 +414,27 @@ it("returns bounded pages, preserves the saved connection and manual PR link on 
       mergedAt: null,
       closedAt: null,
       headSha: null,
+      createdAt: null,
+      updatedAt: null,
+      headBranch: null,
+      baseBranch: null,
+      isFork: null,
+      linkedWork: {
+        ...emptyWork,
+        tasks:
+          number === pull.number
+            ? [
+                {
+                  id: task.id,
+                  title: task.title,
+                  status: task.status,
+                  archived: false,
+                  linkId: manual.id,
+                  canRemove: true,
+                },
+              ]
+            : [],
+      },
       labels: [],
       labelCount: 0,
       reviewers: [],
@@ -701,6 +722,7 @@ it("returns only display fields and leaves the saved connection intact on histor
     items: [
       {
         sha: commitSha,
+        linkedWork: emptyWork,
         subject: "Synthetic commit subject",
         committedAt: expect.stringMatching(/^2026-03-14T01:59:26(?:\.000)?Z$/),
         author: null,
@@ -792,7 +814,16 @@ const issue = {
   body: token,
 };
 
-const noDetails = { labels: [], labelCount: 0, assignees: [], assigneeCount: 0 };
+const noDetails = {
+  author: null,
+  createdAt: null,
+  updatedAt: null,
+  linkedWork: emptyWork,
+  labels: [],
+  labelCount: 0,
+  assignees: [],
+  assigneeCount: 0,
+};
 
 function mockIssues(issues: NonNullable<Parameters<typeof mockGitHub>[0]>["issues"]) {
   return mockGitHub({

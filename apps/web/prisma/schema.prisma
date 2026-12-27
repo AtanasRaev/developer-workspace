@@ -650,6 +650,7 @@ model TaskPullRequestLink {
   @@unique([workspaceId, projectId, taskId, creationKey], map: "TaskPullRequestLink_scope_creationKey_key")
   @@unique([workspaceId, projectId, taskId, url], map: "TaskPullRequestLink_scope_url_key")
   @@index([workspaceId, projectId, taskId, removedAt, createdAt, id], map: "TaskPullRequestLink_scope_removedAt_createdAt_id_idx")
+  @@index([workspaceId, projectId, url, id], map: "TaskPullRequestLink_lookup")
 }
 
 /// One completed interval in a project.
@@ -927,6 +928,8 @@ model GitHubAttachment {
 
   task    Task?                  @relation(fields: [workspaceId, projectId, taskId], references: [workspaceId, projectId, id], onDelete: Cascade, map: "GitHubAttachment_task_fkey")
   session CompletedTimerSession? @relation(fields: [workspaceId, projectId, sessionId], references: [workspaceId, projectId, id], onDelete: Cascade, map: "GitHubAttachment_session_fkey")
+
+  @@index([workspaceId, projectId, repositoryId, accountId, kind, targetKey, id], map: "GitHubAttachment_lookup")
 }
 
 /// Membership of one user in one workspace. The primary key prevents duplicate memberships.
@@ -1035,6 +1038,7 @@ model RateLimit {
 }
 
 model HerdrDevice {
+  name             String?
   id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   workspaceId      String    @db.Uuid
   userId           String    @db.Uuid

@@ -6,6 +6,22 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Added
 
+- The four GitHub lists now include [linked tasks and visible completed sessions](docs/api.md#github-list-items-and-linked-work-implemented-g7). Pull requests and issues include creation and update times. Pull requests also include branch names and a fork flag. Issues include the GitHub author.
+
+- Personal owners can name Herdr devices at enrollment. They can change or clear a name with `PATCH /api/v1/workspaces/{id}/herdr-devices/{deviceId}`.
+
+- The CLI's MCP reader ignores unknown response fields in Herdr monitoring data. Restart each local MCP process with the new CLI.
+
+- Added an optional [systemd user service](docs/herdr-core.md#user-service-implemented-a3) for herdr-core. The owner can install, start, stop, check and remove it with `workspace herdr service`. The service retries temporary failures after one minute. The owner can stop collection even if the unit file changed. The connector also checks fish startup flags and the end of options.
+
+- Added [herdr-core uploads](docs/herdr-core.md#setup-implemented) for enrolled Personal devices. Use `--provider herdr-core` with `login`, `run` and `logout`. Herdr 0.9.5 remains the default.
+
+- Implemented [herdr-core intake](docs/herdr-core.md#server-intake-implemented-a2-part-1) for Personal devices. Version 1 accepts one provider per stream. The monitoring API returns the provider with each reading. Restart local MCP with the current CLI.
+
+<!-- api-breaking-change-approved: sha256:cb4e0cfc40e0540224dd46d4ea004fb02f47001b23140a5151e3c463eac789ec The intake union accepts a second provider. Monitoring adds the provider to readings. Existing Herdr submissions stay valid. Update strict monitoring readers to accept the new field. -->
+
+- Implemented a local read-only [herdr-core adapter](docs/herdr-core.md) and `workspace herdr check --provider herdr-core`. The command shows agent types, states and state change times. It sends nothing and saves nothing.
+
 - Implemented the [CI status](docs/api.md#github-ci-status-implemented-g6d) of up to 20 commits for Personal and Team projects with a saved App connection. It combines GitHub checks and commit statuses. Pull request items include the ID of the last commit.
 
 - Implemented [issue labels and assignees](docs/api.md#github-issue-labels-and-assignees-implemented-g6c) in the issue list for Personal, Team and pilot connections.
