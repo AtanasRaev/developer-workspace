@@ -7,15 +7,7 @@ import { WORKSPACE_ROLE_LABELS } from "../workspace-role-labels";
 type Choice = Pick<WorkspaceListItem, "id" | "name" | "role" | "type">;
 const link = "block rounded-md px-2 py-2 wrap-anywhere hover:bg-muted focus-visible:bg-muted";
 
-export function WorkspaceSwitch({
-  name,
-  hasPersonal,
-  children,
-}: {
-  name?: string;
-  hasPersonal: boolean;
-  children: ReactNode;
-}) {
+export function WorkspaceSwitch({ name, children }: { name?: string; children: ReactNode }) {
   const request = useRef<AbortController | null>(null);
   const [items, setItems] = useState<Choice[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -82,11 +74,9 @@ export function WorkspaceSwitch({
       label={"Switch workspace" + (name ? " · " + name : "")}
       summary={children}
     >
-      {hasPersonal && (
-        <a className={link} href="/app">
-          Personal
-        </a>
-      )}
+      <a className={link} href="/app">
+        Personal
+      </a>
       <a className={link} href="/app/invitations">
         Team invitations
       </a>

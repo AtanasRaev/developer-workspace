@@ -560,3 +560,14 @@ export function withDelayedProjects(check: () => Promise<void>) {
     }
   });
 }
+
+export function removePersonalWorkspace() {
+  return withTestDatabase(async (client) => {
+    const { rowCount } = await client.query(
+      `DELETE FROM "Workspace" w USING "User" u
+       WHERE w."ownerId" = u.id AND u.email = $1 AND w.type = 'PERSONAL'`,
+      [E2E_USERS.shellRepair.email],
+    );
+    if (rowCount !== 1) throw new Error("Missing synthetic Personal workspace.");
+  });
+}

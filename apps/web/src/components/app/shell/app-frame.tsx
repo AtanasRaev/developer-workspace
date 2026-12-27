@@ -122,7 +122,7 @@ export async function AppFrame({
         brand={brand}
         toggle={<Icon name="panel" />}
       >
-        <WorkspaceSwitch name={workspace?.name} hasPersonal={!!personal}>
+        <WorkspaceSwitch name={workspace?.name}>
           <Icon name={team ? "team" : "person"} />
           <span className="sidebar-label min-w-0 flex-1 truncate">
             {workspace?.name ?? "Workspaces"}

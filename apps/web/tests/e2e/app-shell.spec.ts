@@ -13,6 +13,7 @@ import {
 import { scanAccessibility } from "./support/scan-accessibility";
 import {
   setE2ePlatformRole,
+  removePersonalWorkspace,
   withDelayedProjects,
   seedInvoiceProject,
   seedWorkspacePageTeams,
@@ -1200,4 +1201,24 @@ test("Help opens the checklist before saving and never redirects a later edit", 
   );
   await expect(page.locator("#get-started")).toBeFocused();
   await expect(page.getByRole("button", { name: "Hide checklist" })).toBeEnabled();
+});
+
+test("the first switch has one Personal link while the workspace is repaired", async ({ page }) => {
+  await signUp(page, E2E_USERS.shellRepair);
+  await seedWorkspacePageTeams("shellRepair", "Studio", 1);
+  await page.goto("/beta");
+  await removePersonalWorkspace();
+  await page.goto("/app/settings");
+  await workspaceSwitch(page).click();
+  const choices = page.locator("details[open]");
+  await expect(choices.getByRole("link", { name: /Studio 1/ })).toBeVisible();
+  const personal = choices.getByRole("link", { name: "Personal", exact: true });
+  await expect(personal).toHaveCount(1);
+  await expect(choices.getByRole("link").first()).toHaveText("Personal");
+  await expect(personal).toHaveAttribute("href", "/app");
+  await personal.click();
+  await expect(page).toHaveURL("/app");
+  await workspaceSwitch(page).click();
+  await expect(choices.getByRole("link", { name: /Studio 1/ })).toBeVisible();
+  await expect(personal).toHaveCount(1);
 });
