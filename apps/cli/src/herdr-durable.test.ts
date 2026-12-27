@@ -1,7 +1,10 @@
+import childProcess from "node:child_process";
+import { EventEmitter } from "node:events";
+import { syncBuiltinESMExports } from "node:module";
 import { PassThrough } from "node:stream";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -466,6 +469,95 @@ test("persistent unqualified conflicts stop with a fixed recovery action", { ski
   }
   assert.equal(baselines().length, 2);
 });
+
+test(
+  "switch modes with the saved credential only after explicit terminal consent",
+  { skip },
+  async (t) => {
+    const { runtime } = await fakeHerdrCore(t);
+    const original = process.env;
+    process.env = { ...original, DBUS_SESSION_BUS_ADDRESS: "unix:path=/synthetic" };
+    const deviceId = randomUUID();
+    const token = "herdr1." + deviceId + "." + "A".repeat(43);
+    const state = join(runtime, "private");
+    const messages: string[] = [];
+    let saved: string | undefined;
+    const calls: string[] = [];
+    t.mock.method(childProcess, "spawn", (file: string, args: string[]) => {
+      assert.equal(file, "/usr/bin/secret-tool");
+      assert.doesNotMatch(JSON.stringify(args), /herdr1\.|b2\./);
+      const child = Object.assign(new EventEmitter(), {
+        stdin: new PassThrough(),
+        stdout: new PassThrough(),
+        kill: () => {},
+      });
+      const action = args[0]!;
+      calls.push(action);
+      if (action === "store")
+        child.stdin.on("data", (chunk) => {
+          saved = String(chunk);
+        });
+      else assert.equal(action, "lookup");
+      setImmediate(() => {
+        if (action === "lookup" && saved) child.stdout.write(saved);
+        child.emit("close", saved ? 0 : 1);
+      });
+      return child;
+    });
+    syncBuiltinESMExports();
+    t.after(() => {
+      process.env = original;
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    });
+    const login = async (durable: boolean, answer: string, tty = true, dir = state) => {
+      const input = Object.assign(new PassThrough(), {
+        isTTY: tty,
+        isRaw: false,
+        setRawMode: () => {},
+      });
+      const stderr = Object.assign(new PassThrough(), { isTTY: tty });
+      stderr.on("data", (s) => messages.push(String(s)));
+      input.end(answer + "\n");
+      return runHerdrCommand(
+        [
+          "login",
+          ...(durable ? ["--durable", "--state", dir] : []),
+          "--provider",
+          "herdr-core",
+          "--server",
+          "https://example.com",
+          "--device",
+          deviceId,
+        ],
+        (s) => messages.push(s),
+        { input, stderr, stdout: new PassThrough() },
+      );
+    };
+    await login(false, token);
+    assert.equal(saved, token);
+    assert.deepEqual(calls, ["lookup", "store"]);
+    await assert.rejects(login(true, "AGREE", false), /interactive terminal/);
+    assert.equal(calls.length, 2);
+    for (const word of ["", "yes", "agree", "AGREE "])
+      await assert.rejects(login(true, word), /cancelled/);
+    assert.equal(saved, token);
+    assert.equal(existsSync(state), false);
+    await login(true, "AGREE");
+    assert.match(String(saved), /^b2\./);
+    assert.ok(existsSync(join(state, "sessions.json")));
+    const marker = saved;
+    await assert.rejects(login(true, "AGREE", true, join(runtime, "missing")), /Enroll/);
+    await assert.rejects(login(false, ""), /cancelled/);
+    assert.equal(saved, marker);
+    await login(false, "AGREE");
+    assert.equal(saved, token);
+    assert.equal(calls.filter((s) => s === "store").length, 3);
+    assert.match(messages.join(""), /irreversible identifier.*agent run[\s\S]*Type AGREE.*durable/);
+    assert.match(messages.join(""), /Type AGREE.*legacy/);
+    assert.doesNotMatch(messages.join(""), /herdr1\.|b2\.|AAAAAA/);
+  },
+);
 
 for (const direct of [true, false])
   test(

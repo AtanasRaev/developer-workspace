@@ -214,17 +214,26 @@ export async function runHerdrCommand(
       ? "With durable sessions, the connector sends an irreversible identifier for each terminal place and a random ID for each agent run. It reports confirmed ends. The server can link a run across restarts. A pending request stays on this device for recovery.\n"
       : "";
 
+    const interactive =
+      (io.input as NodeJS.ReadStream).isTTY && (io.stderr as NodeJS.WriteStream).isTTY;
+    const existing = interactive ? await store.read(target).catch(() => undefined) : undefined;
+    const instruction = existing
+      ? `Type AGREE to use the saved credential in ${durable ? "durable" : "legacy"} mode. Input is hidden.`
+      : "Enter the device credential to agree.";
     io.stderr.write(
-      `${core ? "Provider herdr-core on this machine\n" : ""}Server ${server}\nDevice ${target.deviceId}\n\n${herdrConsent}\n${extra}Enter the device credential to agree.\n`,
+      `${core ? "Provider herdr-core on this machine\n" : ""}Server ${server}\nDevice ${target.deviceId}\n\n${herdrConsent}\n${extra}${instruction}\n`,
     );
-    const credential = await promptToken("Herdr device credential");
-    if (checkHerdrCredential(target.deviceId, credential).expected)
-      throw new CliError("Enter the original device credential.");
+    const answer = await promptToken(existing ? "Confirmation" : "Herdr device credential", io);
+    if (existing && answer !== "AGREE") throw new CliError("Login cancelled. No change.");
+    const { credential, expected } = checkHerdrCredential(target.deviceId, existing || answer);
+    if (!existing && expected) throw new CliError("Enter the original device credential.");
     let saved = credential;
     if (directory) {
       const state = new HerdrLocalState(directory, Date.now, {}, provider);
       state.approval();
-      const marker = Sessions.approve(state, bindingFor(server, id.data), provider);
+      const binding = bindingFor(server, id.data);
+      if (expected) new Sessions(state, binding, provider, expected);
+      const marker = Sessions.approve(state, binding, provider);
       saved = "b2." + marker + "." + credential.split(".")[2];
     }
     await store.save(target, saved);
