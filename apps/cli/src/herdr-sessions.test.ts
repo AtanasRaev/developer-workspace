@@ -650,6 +650,11 @@ test("the entire journal must match its schema even with a valid check", async (
   stage(book, list(book, rows));
   const saved = readFileSync(file, "utf8");
   const pending = load().pending!;
+  // Slot order depends on the random enrollment key.
+  const processIndex = pending.after!.open.findIndex((run) => run.proof !== null);
+  const shellIndex = pending.after!.open.findIndex((run) => run.proof === null);
+  assert.notEqual(processIndex, -1);
+  assert.notEqual(shellIndex, -1);
   const input = JSON.parse(pending.body);
   const [left, right] = input.observations;
   const body = (changes: object) => JSON.stringify({ ...input, ...changes });
@@ -667,7 +672,7 @@ test("the entire journal must match its schema even with a valid check", async (
     ["data.open.0.slotId", "oops"],
     ["data.open.0.agentSessionId", "invalid"],
     ["data.open.0.proof", 42],
-    ["data.open.0.owner", bootDigest("invalid")],
+    [`data.open.${processIndex}.owner`, bootDigest("invalid")],
     ["data.open.1.agentSessionId", left.agentSessionId],
     ["data.open.1.slotId", left.slotId],
     ["data.boot", null],
@@ -675,7 +680,7 @@ test("the entire journal must match its schema even with a valid check", async (
     ["data.minimum", 8640000000000001],
     ["data.open.0.since", null],
     ["data.open.0.source", []],
-    ["data.open.1.owner", "bad"],
+    [`data.open.${shellIndex}.owner`, "bad"],
     ["data.open.1.agentType", "other"],
     ["data.pending.extra", true],
     ["data.pending.body", "{"],
