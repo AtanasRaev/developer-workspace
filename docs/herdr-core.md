@@ -234,7 +234,7 @@ A change to the set of agents starts a new stream with a complete baseline. The 
 ### Session limits (Implemented)
 
 - `/new` in the same process stays the same session.
-- If an editor takes the foreground without a new report, the connector omits the agent. The original process keeps its ID when it returns.
+- In legacy mode, the connector omits the agent if an editor takes the foreground without a new report. The original process keeps its ID when it returns.
 - If another process group is in the foreground when the agent reports, that group can get the report. The agent can stay absent until its next state change.
 - If the CLI first reads the last report after the agent ends, the next editor or server can get that report. This can occur during a run.
 - The process ID identifies the leader of the foreground process group. A script, `docker exec`, `ssh` or a terminal multiplexer can keep this role after an agent ends or restarts. A killed agent can remain `working` while the leader and status stay the same. In legacy mode a replacement can keep the old ID.
@@ -246,7 +246,11 @@ With [local approval and server support](v0.7-herdr.md#durable-connector-mode-im
 
 The connector can use an agent process or an attached container client as proof. The program name must match the reported agent. For Node.js and Bun the script name must match. Only attached `exec` commands that start the agent directly qualify for Docker, Docker Compose, Podman and nerdctl. Every container `run` has level c. A replacement inside the same command can go undetected.
 
-For a shell, a detached command or unknown options, only continuous observation can keep a run ID. At all three levels, missing process evidence or a report from another process causes two retries. The connector then omits an unresolved reading. The accepted run stays open. A replacement inside the same shell can go undetected. A gap or a connector restart starts a new session. See the [three levels of proof](v0.7-herdr.md#durable-connector-mode-implemented-b2-part-2).
+For a shell, a detached command or unknown options, only continuous observation can keep a run ID. A change of the visible program requires a fresh report. The connector compares unknown program names only in memory. After a restart, an unknown program needs a new report.
+
+At all three levels, each place has two retries for missing evidence or an old report. The connector keeps its last acknowledged status during these retries. It processes all other places on each list. After two unsuccessful retries it omits the place and keeps the accepted run open. See [the results for each reading](v0.7-herdr.md#reading-one-terminal-place-implemented).
+
+At level c, a replacement inside the same shell can go undetected. A gap or a connector restart starts a new session. See the [three levels of proof](v0.7-herdr.md#durable-connector-mode-implemented-b2-part-2).
 
 ## Socket rule (Implemented)
 
