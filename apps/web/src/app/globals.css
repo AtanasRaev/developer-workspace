@@ -102,6 +102,27 @@
   }
 }
 
+@media screen and (width < 64rem) {
+  @supports selector(:popover-open) {
+    .menu-control {
+      display: block;
+    }
+    #server-menu {
+      display: none;
+    }
+    #server-menu:popover-open {
+      display: flex;
+      position: fixed;
+      inset: 0;
+      height: 100dvh;
+      max-height: none;
+    }
+    #server-menu aside {
+      width: min(20rem, 90vw);
+    }
+  }
+}
+
 html:has(.side-panel:modal, #server-menu:popover-open) {
   overflow: hidden;
 }

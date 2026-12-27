@@ -74,6 +74,13 @@ export function WorkspaceSwitch({
           Personal
         </a>
       )}
+      <a id="team-invitations" className={link} href="/app/invitations">
+        Team invitations
+      </a>
+      <a className={link} href="/app#team-workspaces">
+        Create Team
+      </a>
+      <hr />
       {items.map((team) => (
         <a
           id={"choice-" + team.id}
@@ -98,13 +105,6 @@ export function WorkspaceSwitch({
         </button>
       )}
       {status === "error" && <p role="alert">Could not load Teams. Try again.</p>}
-      <hr />
-      <a id="team-invitations" className={link} href="/app/invitations">
-        Team invitations
-      </a>
-      <a className={link} href="/app#team-workspaces">
-        Create Team
-      </a>
     </Menu>
   );
 }

@@ -89,19 +89,38 @@ export async function AppFrame({
       destinations.push(["settings", "Workspace settings", "settings"]);
   }
   const brand = (
-    <OverviewLink className="flex items-center gap-2 text-[1.375rem] font-semibold tracking-[-0.04em]">
-      <Icon name="logo" className="size-8 text-primary" />
-      <span className="sidebar-label">DevAxis</span>
-    </OverviewLink>
+    <>
+      <OverviewLink className="flex items-center gap-2 text-[1.375rem] font-semibold tracking-[-0.04em]">
+        <Icon name="logo" className="size-8 text-primary" />
+        <span className="sidebar-label">DevAxis</span>
+      </OverviewLink>
+      <button
+        type="button"
+        popoverTarget="server-menu"
+        popoverTargetAction="hide"
+        className="menu-control hidden rounded-md p-2 hover:bg-muted"
+        aria-label="Close menu"
+      >
+        <Icon name="close" />
+      </button>
+    </>
   );
   return (
-    <div className="flex min-h-dvh tracking-[-0.01em] print:block">
+    <div className="flex min-h-dvh flex-col tracking-[-0.01em] lg:flex-row print:block">
+      <button
+        type="button"
+        id="open-menu"
+        aria-label="Open menu"
+        aria-haspopup="dialog"
+        popoverTarget="server-menu"
+        className="menu-control absolute top-4 left-2 hidden rounded-md p-2 hover:bg-muted"
+      >
+        <Icon name="menu" />
+      </button>
       <Sidebar
         defaultCollapsed={preference === "collapsed"}
         secure={getAuthEnv().BETTER_AUTH_URL.startsWith("https://")}
         brand={brand}
-        open={<Icon name="menu" />}
-        close={<Icon name="close" />}
         toggle={<Icon name="panel" />}
       >
         <WorkspaceSwitch name={workspace?.name} hasPersonal={!!personal}>

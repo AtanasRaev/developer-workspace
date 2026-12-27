@@ -32,7 +32,7 @@ export function GetStartedLink({ children }: { children: React.ReactNode }) {
           if (pending) return;
           const heading = document.getElementById("get-started");
           if (heading) {
-            event.currentTarget.closest("dialog")?.close();
+            event.currentTarget.closest<HTMLElement>("[popover]")?.hidePopover?.();
             heading.focus();
             return;
           }

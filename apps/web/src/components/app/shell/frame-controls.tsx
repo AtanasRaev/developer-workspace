@@ -1,7 +1,6 @@
 "use client";
 import { usePathname } from "next/navigation";
-import { type ReactNode, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { SidePanel } from "@/components/ui/surfaces";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { Tooltip } from "@/components/ui/tooltip";
 
 const titles: Record<string, string> = {
@@ -64,41 +63,50 @@ export function NavigationLink({ href, children }: { href: string; children: Rea
   );
 }
 
-const narrow = "(width < 64rem)";
-function subscribe(notify: () => void) {
-  const media = matchMedia(narrow);
-  media.addEventListener("change", notify);
-  return () => media.removeEventListener("change", notify);
-}
-
 export function Sidebar({
   children,
   brand,
   defaultCollapsed,
   secure,
   toggle,
-  open,
-  close,
 }: {
   children: ReactNode;
   brand: ReactNode;
   defaultCollapsed: boolean;
   secure: boolean;
   toggle: ReactNode;
-  open: ReactNode;
-  close: ReactNode;
 }) {
-  const mobile = useSyncExternalStore(
-    subscribe,
-    () => matchMedia(narrow).matches,
-    () => null,
-  );
-  const panel = useRef<HTMLDialogElement>(null);
-  const wasOpen = useRef(false);
+  const panel = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (mobile && wasOpen.current) panel.current?.showModal();
-    wasOpen.current = false;
-  }, [mobile]);
+    const menu = panel.current!;
+    if (!menu.showPopover || !CSS.supports("selector(:popover-open)")) return;
+    const narrow = matchMedia("(width < 64rem)");
+    function reset() {
+      menu.hidePopover();
+      menu.querySelector("details")?.removeAttribute("open");
+    }
+    function sync(event?: Event) {
+      const shown = menu.matches(":popover-open");
+      menu.role = shown ? "dialog" : null;
+      menu.ariaLabel = shown ? "Navigation" : null;
+      menu.ariaModal = shown ? "true" : null;
+      // Only a new opening can move focus. Hydration keeps the native selection.
+      if (!event) return;
+      if (!shown) menu.querySelector("details")?.removeAttribute("open");
+      else if (!menu.contains(document.activeElement)) menu.querySelector("a")?.focus();
+    }
+    if (narrow.matches) sync();
+    menu.addEventListener("toggle", sync);
+    narrow.addEventListener("change", reset);
+    window.addEventListener("pagehide", reset);
+    window.addEventListener("popstate", reset);
+    return () => {
+      menu.removeEventListener("toggle", sync);
+      narrow.removeEventListener("change", reset);
+      window.removeEventListener("pagehide", reset);
+      window.removeEventListener("popstate", reset);
+    };
+  }, []);
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const toggleLabel = collapsed ? "Expand sidebar" : "Collapse sidebar";
   function change() {
@@ -106,99 +114,64 @@ export function Sidebar({
     document.cookie = `devaxis-sidebar=${value}; Path=/; SameSite=Lax${secure ? "; Secure" : ""}`;
     setCollapsed(!collapsed);
   }
-  const content = (
-    <div className="sidebar-content flex min-h-full flex-col px-3.5 pb-2">
-      <div className="sidebar-top flex min-h-bar items-center justify-between gap-2 pl-2">
-        {brand}
-        <button
-          type="button"
-          popoverTarget={mobile === null ? "server-menu" : undefined}
-          popoverTargetAction="hide"
-          className="rounded-md p-2 hover:bg-muted lg:hidden"
-          aria-label="Close menu"
-          onClick={() => panel.current?.close()}
-        >
-          {close}
-        </button>
-        <div className="hidden lg:flex">
-          <Tooltip text={toggleLabel}>
-            <button
-              type="button"
-              className="rounded-md p-2 text-muted-foreground hover:bg-muted"
-              aria-label={toggleLabel}
-              onClick={change}
-            >
-              {toggle}
-            </button>
-          </Tooltip>
-        </div>
-      </div>
-      {children}
-    </div>
-  );
-  const trigger = (
-    <button
-      type="button"
-      id="open-menu"
-      aria-label="Open menu"
-      aria-haspopup="dialog"
-      popoverTarget={mobile === null ? "server-menu" : undefined}
-      className="absolute top-4 left-2 rounded-md p-2 hover:bg-muted lg:hidden print:hidden"
-      onClick={() => panel.current?.showModal()}
-    >
-      {open}
-    </button>
-  );
-  if (mobile)
-    return (
-      <>
-        {trigger}
-        <SidePanel
-          aria-label="Navigation"
-          ref={panel}
-          closedby="any"
-          onClick={(event) => {
-            if (
-              event.target instanceof Element &&
-              event.target.closest("a[href]") &&
-              !event.defaultPrevented
-            )
-              panel.current?.close();
-          }}
-          onKeyDown={(event) => {
-            if (event.key !== "Tab") return;
-            const controls = Array.from(
-              event.currentTarget.querySelectorAll<HTMLElement>("a[href],summary,button:enabled"),
-            ).filter((control) => control.checkVisibility());
-            const first = controls[0];
-            const last = controls.at(-1);
-            if (event.target === (event.shiftKey ? first : last)) {
-              event.preventDefault();
-              (event.shiftKey ? last : first)?.focus();
-            }
-          }}
-        >
-          {content}
-        </SidePanel>
-      </>
-    );
   return (
-    <>
-      {mobile === null && trigger}
+    <div
+      id="server-menu"
+      popover="auto"
+      ref={panel}
+      className="static m-0 block w-full max-w-none shrink-0 border-0 bg-transparent p-0 text-foreground lg:sticky lg:top-0 lg:h-dvh lg:w-auto print:hidden"
+      onClick={(event) => {
+        if (
+          !event.defaultPrevented &&
+          event.target instanceof Element &&
+          event.target.closest("a[href]")
+        )
+          event.currentTarget.hidePopover?.();
+      }}
+      onKeyDown={(event) => {
+        const menu = event.currentTarget;
+        if (event.key !== "Tab" || !menu.hasAttribute("aria-modal")) return;
+        const first = menu.querySelector("a");
+        const last =
+          menu.querySelector<HTMLButtonElement>(".sidebar-profile button:enabled") ??
+          menu.querySelector("#menu-get-started");
+        if (event.target === (event.shiftKey ? first : last)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first)?.focus();
+        }
+      }}
+    >
       <aside
-        id="server-menu"
         data-collapsed={collapsed}
-        popover={mobile === null ? "auto" : undefined}
-        ref={(element) => {
-          if (element)
-            return () => {
-              wasOpen.current = element.matches(":popover-open");
-            };
-        }}
-        className="fixed inset-0 m-0 h-dvh w-80 max-w-[90vw] shrink-0 overflow-auto border-r bg-sidebar text-foreground backdrop:bg-black/60 lg:sticky lg:block lg:w-sidebar print:hidden"
+        className="min-w-0 overflow-auto overscroll-contain border-r bg-sidebar lg:h-full lg:w-sidebar"
       >
-        {content}
+        <div className="sidebar-content flex min-h-full flex-col px-3.5 pb-2">
+          <div className="sidebar-top flex min-h-bar items-center justify-between gap-2 pl-2">
+            {brand}
+            <div className="hidden lg:flex">
+              <Tooltip text={toggleLabel}>
+                <button
+                  type="button"
+                  className="rounded-md p-2 text-muted-foreground hover:bg-muted"
+                  aria-label={toggleLabel}
+                  onClick={change}
+                >
+                  {toggle}
+                </button>
+              </Tooltip>
+            </div>
+          </div>
+          {children}
+        </div>
       </aside>
-    </>
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label="Dismiss navigation"
+        popoverTarget="server-menu"
+        popoverTargetAction="hide"
+        className="menu-control hidden flex-1 bg-black/60"
+      />
+    </div>
   );
 }

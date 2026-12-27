@@ -499,15 +499,7 @@ test.describe("narrow navigation", () => {
     await expect(panel).toBeHidden();
     await expect(page.locator("#get-started")).toBeFocused();
     await expect(page).toHaveURL("/app");
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    await page.route("**/*.js*", async (route) => {
-      await gate;
-      await route.continue();
-    });
-    await page.goto("/app", { waitUntil: "commit" });
+    const release = await holdScripts(page);
     try {
       await expect(open).toBeVisible();
       await expect(feedback).toBeHidden();
@@ -589,4 +581,169 @@ test("navigation and the open switch pass accessibility checks in both themes", 
       expect(await scanAccessibility(page)).toEqual([]);
     }
   }
+});
+
+async function holdScripts(page: Page) {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/*.js*", async (route) => {
+    await gate;
+    await route.continue();
+  });
+  await page.goto("/app", { waitUntil: "commit" });
+  await expect(page.locator("#open-menu")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send feedback" })).toBeHidden();
+  return release;
+}
+
+async function dismissOverBeta(page: Page) {
+  const beta = page.locator('header a[href="/beta"]');
+  const box = (await beta.boundingBox())!;
+  const x = box.x + box.width - 4;
+  const y = box.y + box.height / 2;
+  expect(
+    await beta.evaluate((link, point) => link.contains(document.elementFromPoint(...point)), [
+      x,
+      y,
+    ] as const),
+  ).toBe(true);
+  await page.locator("#open-menu").tap();
+  await expect(navigation(page)).toBeVisible();
+  await page.touchscreen.tap(x, y);
+  await expect(navigation(page)).toBeHidden();
+  await expect(page).toHaveURL("/app");
+}
+
+test.describe("navigation during hydration", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 700 } });
+  test("mouse and touch releases select the original switch link", async ({ page }) => {
+    await signUp(page, E2E_USERS.shellHandover);
+    await seedWorkspacePageTeams("shellHandover", "Studio", 20);
+    const session = await page.context().newCDPSession(page);
+    for (const touch of [false, true]) {
+      for (const [name, path] of [
+        ["Team invitations", "/app/invitations"],
+        ["Create Team", "/app#team-workspaces"],
+      ] as const) {
+        const release = await holdScripts(page);
+        const choices = page.locator("details[open]");
+        const link = choices.getByRole("link", { name });
+        try {
+          await page.locator("#open-menu").tap();
+          await workspaceSwitch(page).tap();
+          await link.focus();
+          const before = await link.elementHandle();
+          const box = (await link.boundingBox())!;
+          const x = box.x + box.width / 2;
+          const y = box.y + box.height / 2;
+          if (touch)
+            await session.send("Input.dispatchTouchEvent", {
+              type: "touchStart",
+              touchPoints: [{ x, y }],
+            });
+          else {
+            await page.mouse.move(x, y);
+            await page.mouse.down();
+          }
+          release();
+          await expect(choices.getByRole("link", { name: /Team · Owner/ })).toHaveCount(20);
+          expect(await before.evaluate((node) => node === document.activeElement)).toBe(true);
+          expect(await link.boundingBox()).toEqual(box);
+          if (touch)
+            await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+          else await page.mouse.up();
+          await expect(page).toHaveURL(path);
+          await expect(navigation(page)).toBeHidden();
+          await expect(page.locator("html")).not.toHaveCSS("overflow", "hidden");
+        } finally {
+          release();
+          await page.unrouteAll({ behavior: "wait" });
+        }
+      }
+    }
+  });
+
+  test("the backdrop consumes a tap over Beta with scripts pending, ready or off", async ({
+    page,
+    browser,
+  }) => {
+    await signUp(page, E2E_USERS.shellBackdrop);
+    const release = await holdScripts(page);
+    try {
+      await dismissOverBeta(page);
+    } finally {
+      release();
+    }
+    await expect(page.getByRole("button", { name: "Send feedback" })).toBeVisible();
+    await dismissOverBeta(page);
+    const off = await browser.newPage({
+      baseURL: BASE_URL,
+      storageState: await page.context().storageState(),
+      hasTouch: true,
+      javaScriptEnabled: false,
+      viewport: { width: 390, height: 700 },
+    });
+    try {
+      await off.goto("/app");
+      await dismissOverBeta(off);
+    } finally {
+      await off.close();
+    }
+    await page.goto("/app/settings");
+    for (const action of ["resize", "back", "previous page"]) {
+      if (action === "back") await page.evaluate(() => history.pushState(null, "", "#menu"));
+      await page.locator("#open-menu").tap();
+      await workspaceSwitch(page).tap();
+      await expect(page.locator("details[open]")).toBeVisible();
+      if (action === "resize") {
+        await page.setViewportSize({ width: 1024, height: 700 });
+        await expect(navigation(page)).toBeVisible();
+        await expect(page.locator("details[open]")).toHaveCount(0);
+        await page.setViewportSize({ width: 390, height: 700 });
+      } else {
+        await page.goBack();
+        await expect(page).toHaveURL(action === "back" ? "/app/settings" : "/app");
+      }
+      await expect(navigation(page)).toBeHidden();
+      await expect(page.locator(":popover-open,details[open]")).toHaveCount(0);
+      await expect(page.locator("html")).not.toHaveCSS("overflow", "hidden");
+    }
+  });
+
+  test("navigation stays in the page without popover support", async ({ page }) => {
+    await signUp(page, E2E_USERS.shellFallback);
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.name));
+    await page.addInitScript(() => {
+      for (const method of ["showPopover", "hidePopover", "togglePopover", "popover"])
+        Reflect.deleteProperty(HTMLElement.prototype, method);
+      Reflect.deleteProperty(Element.prototype, "checkVisibility");
+      const matches = Element.prototype.matches;
+      Reflect.set(Element.prototype, "matches", function (this: Element, selector: string) {
+        if (selector.includes(":popover-open"))
+          throw new DOMException("Unsupported selector", "SyntaxError");
+        return matches.call(this, selector);
+      });
+    });
+    // Make Chromium reject the selector in @supports, as an older CSS parser does.
+    await page.route("**/*.css*", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        body: (await response.text()).replaceAll(":popover-open", ":unknown-popover-state"),
+      });
+    });
+    await page.goto("/app");
+    await expect(page.getByRole("button", { name: "Send feedback" })).toBeVisible();
+    await expect(page.locator("#open-menu")).toBeHidden();
+    await expect(navigation(page)).toBeVisible();
+    await scanFrame(page, "inline navigation");
+    await navigation(page).getByRole("link", { name: "Projects" }).click();
+    await expect(page).toHaveURL(/\/projects$/);
+    await expect(navigation(page)).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Something went wrong" })).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
 });
