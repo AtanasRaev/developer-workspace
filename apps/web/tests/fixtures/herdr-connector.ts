@@ -128,11 +128,16 @@ async function openDriver(
         processNumber?: number,
         evidence?: "normal" | "missing" | "unchanged" | "old" | "exec",
       ) => Promise<string>;
+      panes: (
+        event: "pane_closed" | "pane_moved",
+        duplicate: boolean,
+        legacy: boolean,
+      ) => Promise<void>;
       socket: (legacy?: boolean) => Promise<{
         close: () => Promise<void>;
         restart: () => Promise<void>;
         step: (
-          rows: [string, string | null, string?, number?][],
+          rows: [string, string | null, string?, number?, number?, string?][],
           elapsed?: number,
         ) => Promise<void>;
       }>;
@@ -140,7 +145,7 @@ async function openDriver(
     }>;
   }>("../../../cli/src/fixtures/herdr-trial");
   const reopen = () => cli.openTrial(directory, deviceId, server, secret, clock, control, kind);
-  const { read, delivery, socket: connect } = await reopen();
+  const { read, delivery, panes, socket: connect } = await reopen();
   async function socket(legacy = false) {
     const driver = await connect(legacy);
     control.close = driver.close;
@@ -189,6 +194,7 @@ async function openDriver(
   }
   return {
     socket,
+    panes,
     submissions,
     baselines,
     clock,

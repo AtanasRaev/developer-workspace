@@ -2058,3 +2058,135 @@ it.each(connectorGroups)(
     }
   },
 );
+
+it.each([58400, 61000, 95000])("drops held evidence before a gap at %i ms", async (elapsed) => {
+  await connectorTrial(
+    runtime,
+    userId,
+    workspaceId,
+    await connectorProject(),
+    652,
+    async ({ socket, baselines, link, snapshot, control }) => {
+      const { step } = await socket();
+      const command = "docker compose exec x codex";
+      const agent: [string, string, string, number] = ["t1", command, "working", 1000];
+      const other: [string, string, string, number] = ["t2", "codex", "idle", 1000];
+      await step([agent]);
+      const id = baselines()[0]!.observations[0]!.agentSessionId;
+      await link(id);
+      await step([agent], 24900);
+      await step([["t1", null, "blocked", 2000], other], elapsed - 24900);
+      expect(baselines()[1]).toMatchObject({
+        gapBeforeBaseline: true,
+        observations: [{ status: "idle" }],
+        endedSessionIds: [],
+      });
+      await step([["t1", command, "blocked", 2000], other], 1000);
+      expect(baselines().at(-1)!.observations).toContainEqual(
+        expect.objectContaining({ agentSessionId: id, status: "blocked" }),
+      );
+      const result = await snapshot();
+      expect(result.device.attention).toEqual([]);
+      expect(result.device.activity.byAgentType).toMatchObject([{ attentionEvents: 0 }]);
+      expect(result.rows).toHaveLength(2);
+      expect(result.link.agentSessionId).toBe(id);
+      expect(control.responses.every((s) => s === 204)).toBe(true);
+    },
+  );
+});
+
+it.each(["before", "after", "none"])(
+  "persists a changed report owner during an outage, restart %s acceptance",
+  async (restart) => {
+    const project = await connectorProject();
+    for (const shared of [true, false]) {
+      await connectorTrial(
+        runtime,
+        userId,
+        workspaceId,
+        project,
+        652,
+        async ({ socket, control, baselines, link, snapshot }) => {
+          const driver = await socket();
+          control.offline = true;
+          await driver.step([["t1", "codex", "idle", 1000, shared ? 42 : 41]]);
+          expect(control.attempts).toHaveLength(3);
+          const id = baselines()[0]!.observations[0]!.agentSessionId;
+          const compose: [string, string, string, number, number] = [
+            "t1",
+            "docker compose exec x codex",
+            "working",
+            2000,
+            42,
+          ];
+          const bash: [string, string, string, number, number] = [
+            "t1",
+            "bash",
+            "working",
+            2000,
+            shared ? 42 : 43,
+          ];
+          await driver.step([compose], 2000);
+          if (restart === "before") await driver.restart();
+          control.offline = false;
+          await driver.step([restart === "after" ? compose : bash], 9000);
+          expect(control.attempts.slice(0, 4)).toEqual(Array(4).fill(control.attempts[0]));
+          expect(control.responses).toEqual([204, 204]);
+          await link(id);
+          if (restart === "after") await driver.restart();
+          for (let i = 0; i < 4; i++) await driver.step([bash], 500);
+          expect(
+            baselines()
+              .slice(4)
+              .map((b) => b.observations),
+          ).toEqual([[]]);
+          expect((await snapshot()).rows).toMatchObject([{ agentSessionId: id, ended: false }]);
+          expect(control.responses).toEqual([204, 204, 204, 204]);
+        },
+      );
+    }
+  },
+);
+
+it.each(["pane_closed", "pane_moved"] as const)(
+  "keeps the other pane's one-list change after %s",
+  async (event) => {
+    const project = await connectorProject();
+    for (const legacy of [false, true])
+      for (const duplicate of [false, true]) {
+        await connectorTrial(
+          runtime,
+          userId,
+          workspaceId,
+          project,
+          652,
+          async ({ panes, baselines, link, snapshot, submissions, control }) => {
+            await panes(event, duplicate, legacy);
+            const id = baselines()[0]!.observations.find(
+              (o) => o.agentType === "codex",
+            )!.agentSessionId;
+            await link(id);
+            const states = submissions().flatMap((r) =>
+              "observations" in r
+                ? r.observations.filter((o) => o.agentType === "codex").map((o) => o.status)
+                : [],
+            );
+            expect(states).toEqual(
+              legacy ? ["working", "working"] : ["working", "blocked", "working"],
+            );
+            if (!legacy) {
+              expect(baselines()[1]).toMatchObject({
+                gapBeforeBaseline: false,
+                observations: [{ agentSessionId: id, status: "blocked" }],
+              });
+              expect((await snapshot()).device.activity.byAgentType).toContainEqual(
+                expect.objectContaining({ agentType: "codex", sessions: 1, attentionEvents: 1 }),
+              );
+            }
+            expect(control.responses.every((s) => s === 204)).toBe(true);
+          },
+          "herdr",
+        );
+      }
+  },
+);

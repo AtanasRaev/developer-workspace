@@ -4,6 +4,7 @@ import { readCoreTerminals } from "../herdr-core-contract.ts";
 import { HerdrConnector, occupantIdentity } from "../herdr-connector.ts";
 import { parseAgentList, readHerdrResult } from "../herdr-discovery-contract.ts";
 import fixture from "./herdr-0.9.5.json" with { type: "json" };
+import { fakeHerdr, reply, until } from "./herdr-server.ts";
 import { agent, fakeHerdrCore, CORE_ID, PLANTED } from "./herdr-core-server.ts";
 import { HerdrDelivery, type HerdrDestination } from "../herdr-delivery.ts";
 import { HerdrLocalState } from "../herdr-local-state.ts";
@@ -108,6 +109,7 @@ export async function openTrial(
     processNumber = 1,
     evidence: Evidence = "normal",
   ) {
+    delivery.beforeInventory();
     sessions.startInventory();
     const target = identify(0, status, processNumber, evidence);
     const other = neighbor ? identify(1, "idle", 9, "normal") : undefined;
@@ -145,7 +147,11 @@ export async function openTrial(
     const credential = legacy ? "herdr1." + deviceId + "." + secret : "b2." + key + "." + secret;
     return openSocket(directory, { server, deviceId, credential }, clock);
   }
-  return { read, delivery, socket };
+  function panes(event: "pane_closed" | "pane_moved", duplicate: boolean, legacy: boolean) {
+    const credential = legacy ? "herdr1." + deviceId + "." + secret : "b2." + key + "." + secret;
+    return paneChange(directory, { server, deviceId, credential }, clock, event, duplicate);
+  }
+  return { read, delivery, socket, panes };
 }
 
 export function approveTrial(
@@ -230,22 +236,90 @@ async function openSocket(
       next = waitForList();
       await start();
     },
-    async step(rows: [string, string | null, string?, number?][], elapsed = 100) {
+    async step(rows: [string, string | null, string?, number?, number?, string?][], elapsed = 100) {
       const respond = await ready();
       next = waitForList();
       clock.advance(elapsed);
       respond(
-        rows.map(([address, command, status = "working", time = clock.now()]) => {
+        rows.map(([address, command, status = "working", time = clock.now(), pid = 42, title]) => {
           if (command === "finished") return { address, state: "finished" };
           const argv = command?.split(" ");
           return {
-            ...agent(address, status, "codex", 42),
+            ...agent(address, status, "codex", pid),
             status_ms: time,
-            foreground: argv ? { pid: 42, name: argv[0], argv: [...argv, PLANTED] } : null,
+            foreground: argv
+              ? {
+                  pid,
+                  name: title ?? argv[0],
+                  argv: command === "bash" ? argv : [...argv, PLANTED],
+                }
+              : null,
           };
         }),
       );
       await ready();
     },
   };
+}
+
+// Deliver a one-list change on a pane that stays subscribed during a lifecycle event.
+async function paneChange(
+  directory: string,
+  destination: HerdrDestination,
+  clock: ReturnType<typeof manualClock>,
+  event: "pane_closed" | "pane_moved",
+  duplicate: boolean,
+) {
+  const cleanups: (() => void | Promise<void>)[] = [];
+  const fake = await fakeHerdr({ after: (fn) => cleanups.unshift(fn) });
+  const connector = new HerdrConnector(directory, { provider: "herdr", destination, clock });
+  let index = 0;
+  async function answer(method: string, result: unknown) {
+    await until(() => fake.calls.length > index);
+    const call = fake.calls[index++]!;
+    if (call.request.method !== method) throw new Error("Unexpected Herdr request");
+    clock.advance(10);
+    reply(call, result, method === "events.subscribe");
+    return call.socket;
+  }
+  const subscribe = () => answer("events.subscribe", { type: "subscription_started" });
+  const inventory = fixture.inventory.result;
+  const [one, two] = inventory.agents;
+  const moved = { ...two!, pane_id: "moved", workspace_id: "other" };
+  const remaining = event === "pane_closed" ? [] : [moved];
+  const data =
+    event === "pane_closed"
+      ? { ...two!, type: event }
+      : {
+          type: event,
+          previous_workspace_id: two!.workspace_id,
+          previous_tab_id: two!.tab_id,
+          previous_pane_id: two!.pane_id,
+          pane: moved,
+        };
+  try {
+    connector.approve({ endpoint: fake.endpoint, scope: "session" });
+    await connector.start();
+    await answer("ping", fixture.ping.result);
+    const events = await subscribe();
+    await answer("agent.list", inventory);
+    await subscribe();
+    await answer("agent.list", inventory);
+    const durable = destination.credential.startsWith("b2.");
+    if (durable) await answer("agent.list", inventory);
+    await until(() => clock.waits().includes(30000));
+    events.write((JSON.stringify({ event, data }) + "\n").repeat(duplicate ? 2 : 1));
+    await answer("agent.list", {
+      ...inventory,
+      agents: [{ ...one!, agent_status: "blocked" }, ...remaining],
+    });
+    await subscribe();
+    const resumed = { ...inventory, agents: [one, ...remaining] };
+    await answer("agent.list", resumed);
+    if (durable && remaining.length) await answer("agent.list", resumed);
+    await until(() => clock.waits().includes(30000));
+  } finally {
+    await connector.close();
+    for (const fn of cleanups) await fn();
+  }
 }
