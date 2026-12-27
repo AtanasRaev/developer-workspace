@@ -3,6 +3,7 @@ import timers from "node:timers/promises";
 import type { AgentProvider } from "./agent-provider.ts";
 import {
   CoreReadError,
+  coreSlot,
   readCoreId,
   readCoreTerminals,
   type CoreInventory,
@@ -28,6 +29,7 @@ type Options = {
   now?: () => number;
   refreshIn?: () => number;
   beforeConnect?: () => void;
+  durable?: () => Pick<CoreKeys, "key" | "owners" | "finished"> | undefined;
   beforeList?: () => void;
   onReading: (inventory: CoreInventory, signal: AbortSignal) => Promise<void>;
   /** Events were lost. No state is known until the next reading. */
@@ -122,6 +124,11 @@ export class HerdrCoreProvider implements AgentProvider {
     let wake = () => {};
     const open = () =>
       CoreConnection.open(this.#endpoint, signal, this.#limits, {
+        exited: (address) => {
+          const keys = this.#options.durable?.();
+          if (keys && eventCoreId && !signal.aborted)
+            keys.finished?.(coreSlot(keys.key, eventCoreId, address));
+        },
         notification: (notification) => {
           if (notification === "none") return;
           changed = true;
@@ -160,6 +167,7 @@ export class HerdrCoreProvider implements AgentProvider {
         owners: this.#owners,
         now: this.#options.now,
         processStart: this.#limits.processStart,
+        ...this.#options.durable?.(),
       });
       signal.throwIfAborted();
       await onReading(inventory, refreshIn ? signal : stop);

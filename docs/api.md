@@ -405,7 +405,7 @@ An exact retry reads the creation receipt with current workspace and task author
 
 ## Durable agent sessions (Implemented, B2 part 1)
 
-The server accepts two forms of version 1 submissions. The installed connectors use the original form. In that form each stream has separate session counts and links. The server does not combine old records. The monitor response and the MCP tools keep their existing fields.
+The server accepts two forms of version 1 submissions. Connectors in legacy mode use the original form. In that form each stream has separate session counts and links. The server does not combine old records. The monitor response and the MCP tools keep their existing fields.
 
 For durable sessions, use these rules.
 

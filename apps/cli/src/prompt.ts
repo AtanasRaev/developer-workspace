@@ -1,7 +1,9 @@
 import { CliError } from "./error.ts";
-import { stdin, stderr } from "node:process";
+import type { Readable, Writable } from "node:stream";
 
-export function promptToken(label = "Project token") {
+export function promptToken(label = "Project token", io?: { input: Readable; stderr: Writable }) {
+  const stdin = (io?.input ?? process.stdin) as NodeJS.ReadStream;
+  const stderr = (io?.stderr ?? process.stderr) as NodeJS.WriteStream;
   if (!stdin.isTTY || !stderr.isTTY) {
     throw new CliError(`Use an interactive terminal to enter the ${label.toLowerCase()}.`);
   }

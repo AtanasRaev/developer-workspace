@@ -72,7 +72,7 @@ const REQUEST_TIMEOUT_MS = 5_000;
 export function exchangeHerdr(
   connection: Connection,
   operation: Operation,
-  stream?: { event: (event: HerdrEvent) => void; failed: () => void },
+  stream?: { event: (event: HerdrEvent) => void; failed: (error?: unknown) => void },
 ): Promise<ReturnType<typeof readHerdrResult>> {
   const { endpoint, identity, signal, permitted } = connection;
   const paneIds = new Set(typeof operation === "string" ? [] : operation);
@@ -120,10 +120,10 @@ export function exchangeHerdr(
       if (!acknowledged) reject(new Error(reason));
     }
 
-    function fail(reason = "HERDR_READ_FAILED") {
+    function fail(reason = "HERDR_READ_FAILED", error?: unknown) {
       if (closed) return;
       close(reason);
-      if (acknowledged) stream?.failed();
+      if (acknowledged) stream?.failed(error);
     }
 
     socket.once("connect", () => {
@@ -170,7 +170,7 @@ export function exchangeHerdr(
       } catch (error) {
         const reason = error instanceof Error ? error.message : undefined;
         if (reason === "HERDR_MALFORMED_REPLY" || reason === "HERDR_PROVIDER_ERROR") fail(reason);
-        else fail();
+        else fail(undefined, error);
       }
     });
   });

@@ -452,6 +452,18 @@ The runtime can read and delete profiles. It can insert only the owner keys, nam
 
 ## Agent monitoring boundary (Implemented, v0.7)
 
+### Durable agent sessions (Implemented, B2 part 2)
+
+An existing login permits only legacy uploads. The [durable login](v0.7-herdr.md#durable-connector-mode-implemented-b2-part-2) adds a keyed identifier per terminal place, a random ID per run and confirmed ends. The server can correlate a place across streams on the same enrollment. The connector checks the public API description without the device credential. It sends the credential only to intake.
+
+To change the mode with a saved credential, type `AGREE` in a terminal after you read the notice. The CLI hides the input. It never prints the credential. Without a terminal or with a different answer, the CLI makes no change.
+
+The connector checks container command arguments in memory only. It never hashes, stores, sends or logs them. Only an attached `exec` client can supply container proof for a direct agent command. An image can use a `run` argument for another purpose. The proof includes the level and an allowed program or client name. Without proof, the connector keeps the evidence for continuous observation only in memory. A gap or restart ends this continuity. The connector saves a single report owner and time per keyed source on the current boot. This local record is independent of receipt recovery. The journal also keeps confirmed exits for accepted and pending IDs. It compares unknown program names only in memory. A random local value identifies each such owner in the journal. A new report is necessary after a restart for these programs.
+
+The enrollment key, boot evidence and process proof stay on the device. The connector binds the key to the keyring login. The private directory uses mode 0700. State files use mode 0600. The connector saves the exact pending body without credentials. The file `sessions.pin` holds a key fingerprint. A local integrity check detects damage. A complete restore of old files can pass this check. Never copy or restore the state directory from a backup or snapshot. After a restore, revoke the device and enroll again in a new directory. It cannot protect against a process with the owner's access. Revoke the device and enroll again in a new directory after key or map loss.
+
+### Local access (Implemented)
+
 The local connector reads only the approved Herdr methods and sends only the separately approved metadata fields. The Herdr socket stays local and can control agents if another process has access to it. The connector uses outbound HTTPS and accepts no remote instructions. The developer authorizes collection and can stop it on the device. Read the [connector threat model](v0.7-herdr.md#threat-model-planned) for the implemented controls, planned requirements and their limits under a compromised Devaxis account or backend.
 
 Team invitations were implemented in v0.4. See [Team invitation routes](api.md#team-invitation-routes-implemented-v04).

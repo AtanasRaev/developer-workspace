@@ -133,6 +133,7 @@ export class HerdrLocalState {
     now: () => number,
     limits: Partial<Limits> = {},
     provider: Provider = "herdr",
+    create = true,
   ) {
     this.#provider = provider;
     this.#directory = directory;
@@ -151,7 +152,7 @@ export class HerdrLocalState {
       throw new Error("HERDR_INVALID_LIMIT");
     try {
       try {
-        mkdirSync(directory, { mode: 0o700 });
+        if (create) mkdirSync(directory, { mode: 0o700 });
       } catch (error) {
         if (!isObject(error) || error.code !== "EEXIST") throw error;
       }
@@ -398,6 +399,27 @@ export class HerdrLocalState {
       confirmedMinimum: Math.max(previous.confirmedMinimum, minimum),
       pendingMinimum: 0,
     });
+  }
+
+  sessionPin() {
+    return this.#read("sessions.pin", 128);
+  }
+  pinSessions(pin: string) {
+    // Publish the journal first. A crash before this marker is safe to resume at login.
+    if (this.sessionPin() === undefined)
+      this.#write("sessions.pin", JSON.stringify(pin), undefined, true);
+    return pin;
+  }
+  readSessions() {
+    return this.#read("sessions.json", 512 * 1024);
+  }
+  writeSessions(value: object, approval?: Approval) {
+    this.#write(
+      "sessions.json",
+      JSON.stringify(value),
+      () => !approval || this.permits(approval),
+      !approval,
+    );
   }
 
   #writeDelivery(approval: Approval, value: Delivery) {

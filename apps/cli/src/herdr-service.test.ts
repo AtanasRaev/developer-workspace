@@ -22,6 +22,7 @@ import { herdrConsent } from "@devws/contracts/herdr-consent";
 import { HerdrSubmissionInput } from "@devws/contracts/herdr-values";
 import { address, agent, fakeHerdrCore, PLANTED } from "./fixtures/herdr-core-server.ts";
 import { syntheticHttps } from "./fixtures/herdr-https.ts";
+import { Sessions, bindingFor } from "./herdr-sessions.ts";
 import { HerdrLocalState } from "./herdr-local-state.ts";
 
 const options = {
@@ -187,7 +188,7 @@ test(
     assert.ok(text.includes(herdrConsent));
     assert.ok(text.includes(`Server ${server.origin}\nDevice ${id}`));
     assert.match(text, /every login.*\nType yes/);
-    assert.deepEqual(calls(), ["show", "daemon-reload", "show", "enable", "start"]);
+    assert.deepEqual(calls(), ["show", "stop", "daemon-reload", "show", "enable", "start"]);
     assert.deepEqual(readdirSync(dirname(path)), [unit]);
     assert.equal(statSync(path).mode & 0o777, 0o600);
     const first = contents();
@@ -218,7 +219,7 @@ test(
       first.split("\n").filter((line) => line.startsWith("Restart")),
       [
         "Restart=on-failure",
-        "RestartPreventExitStatus=1 64 65 66 67 68 203",
+        "RestartPreventExitStatus=1 64 65 66 67 68 69 203",
         "RestartForceExitStatus=SIGHUP SIGPIPE SIGTERM SIGINT",
         "RestartSec=60s",
       ],
@@ -417,6 +418,7 @@ test(
       [66, "enrollment"],
       [67, "lost its approval"],
       [68, "Invalid saved credential"],
+      [69, "session journal"],
       [75, "keyring"],
       [76, "Waiting for herdr-core"],
       [77, "already uses"],
@@ -934,6 +936,11 @@ test(
     const closed = worker();
     closed.child.stdout!.destroy();
     await closed.end(78);
+    const stopped = worker();
+    await until(() => stopped.messages.includes("idle"));
+    stopped.child.stdout!.destroy();
+    stopped.child.kill("SIGTERM");
+    await stopped.end();
     const failure = worker({ TEST_UNCAUGHT: "yes" });
     await until(() => failure.messages.includes("idle"));
     failure.child.send("throw");
@@ -1025,10 +1032,9 @@ test(
 test("an inactive unit can be repaired or removed after stop fails", options, async (t) => {
   const { install, path, command, start, contents, calls, home } = await setup(t);
   const missing = { TEST_FAIL: "stop", TEST_FRAGMENT: "", TEST_INFO: "ActiveState=inactive" };
-  assert.match(
-    await command("remove", { ...missing, TEST_FAIL: "stop disable" }).end(1),
-    /not installed.*stop failed.*disable failed/,
-  );
+  const removed = await command("remove", { ...missing, TEST_FAIL: "stop disable" }).end();
+  assert.match(removed, /not installed/);
+  assert.doesNotMatch(removed, /stop failed|disable failed|Repeat the command/i);
   for (const action of ["stop", "remove"]) {
     assert.match(await command(action, missing).end(), /not installed/);
   }
@@ -1065,6 +1071,9 @@ test("an inactive unit can be repaired or removed after stop fails", options, as
   const status = await command("status", { TEST_FRAGMENT: elsewhere }).end();
   assert.ok(status.includes(path) && status.includes(elsewhere));
   assert.match(status, /Running.*XDG_CONFIG_HOME/);
+  const running = await command("remove", { TEST_FRAGMENT: elsewhere, TEST_FAIL: "stop" }).end(1);
+  assert.match(running, /stop failed.*loaded another/);
+  assert.doesNotMatch(running, /stopped and disabled/);
   const mismatch = await command("remove", { TEST_FRAGMENT: elsewhere }).end(1);
   assert.ok(mismatch.includes(path) && mismatch.includes(elsewhere));
   assert.match(mismatch, /loaded another unit file.*XDG_CONFIG_HOME/);
@@ -1079,4 +1088,57 @@ test("an inactive unit can be repaired or removed after stop fails", options, as
   writeFileSync(path, damaged);
   assert.match(await command("remove", missing).end(), /Removed/);
   assert.ok(!existsSync(path));
+  writeFileSync(path, damaged, { mode: 0o600 });
+  assert.match(await command("remove", { ...missing, TEST_FAIL: "stop disable" }).end(), /Removed/);
+  assert.ok(!existsSync(path));
 });
+
+test(
+  "install stops a loaded service after manual deletion and remove handles the missing file",
+  options,
+  async (t) => {
+    const { install, start, path, calls, command } = await setup(t);
+    assert.match(await start(["status"]).end(), /No installed service/);
+    await start(install).end();
+    assert.match(await start(["status"]).end(), /Legacy mode. No local approval/);
+    unlinkSync(path);
+    const before = calls().length;
+    await start(install).end();
+    assert.deepEqual(calls().slice(before), ["stop", "daemon-reload", "show", "enable", "start"]);
+    unlinkSync(path);
+    assert.match(
+      await command("remove", { TEST_INFO: "ActiveState=inactive" }).end(),
+      /not installed/,
+    );
+  },
+);
+
+test(
+  "mode uses the installed login and distinguishes a stopped service and a lost map",
+  options,
+  async (t) => {
+    const { directory, install, start, worker, server, core } = await setup(t);
+    const explicit = ["status", "--state", directory];
+    assert.match(await start(explicit).end(), /No recorded mode/);
+    assert.equal(existsSync(directory), false);
+    await start(install).end();
+    const state = new HerdrLocalState(directory, Date.now, {}, "herdr-core");
+    const binding = bindingFor(server.origin, id);
+    const marker = Sessions.approve(state, binding, "herdr-core");
+    const approval = state.approve({ endpoint: core.endpoint, scope: "session" });
+    new Sessions(state, binding, "herdr-core", marker).mode(approval, "durable");
+    const login = { TEST_VALUE: "b2." + marker + "." + "A".repeat(43) };
+    assert.match(await start(["status"], login).end(), /^Durable mode. Local approval/);
+    for (const command of [["status"], explicit]) {
+      const plain = await start(command).end();
+      assert.match(plain, /Legacy mode. No local approval/);
+      assert.doesNotMatch(plain, /support confirmed/);
+      assert.match(
+        await start(command, { ...login, TEST_INFO: "ActiveState=inactive" }).end(),
+        /Last recorded mode.*Durable/,
+      );
+    }
+    unlinkSync(join(directory, "sessions.json"));
+    assert.match(await worker(login).end(69), /Enroll a new device/);
+  },
+);

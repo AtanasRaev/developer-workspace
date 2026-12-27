@@ -17,6 +17,7 @@ import {
   herdrSignal,
 } from "../fixtures/herdr-monitoring";
 import { durableTrials } from "../fixtures/herdr-durable-model";
+import { connectorTrial } from "../fixtures/herdr-connector";
 import { installHerdrReceiptClock } from "../fixtures/herdr-receipt-clock";
 import { resetTestDatabase } from "../setup/reset-db";
 import { createSignedInUser } from "../setup/users";
@@ -1479,7 +1480,7 @@ it("matches ordered state, alert, deadlines and Working in 300 durable histories
     });
     for (const [index, row] of rows.entries()) {
       const where = `trial ${trial}, receipt ${index}`;
-      const [saved] = await runtime.$queryRaw<{ markers: number[] }[]>`
+      const insert = (row: (typeof rows)[number]) => runtime.$queryRaw<{ markers: number[] }[]>`
         INSERT INTO "HerdrSubmission" ("workspaceId","deviceId","submissionId","streamId",
           sequence,kind,"sentAt",digest,observations,"gapBeforeBaseline","durableSessions","endedSessionIds")
         SELECT ${workspaceId}::uuid,${id}::uuid,${row.id}::uuid,${row.streamId}::uuid,
@@ -1488,14 +1489,945 @@ it("matches ordered state, alert, deadlines and Working in 300 durable histories
         FROM set_config('herdr_test.received_at', ${row.receivedAt.toISOString()}, true)
         RETURNING "attentionPositions" || "baselineAttention" AS markers
       `;
-      expect(saved?.markers, where).toEqual(row.attentionPositions);
-      const state = await runtime.$queryRaw`
+      const state = () => runtime.$queryRaw`
         SELECT a.status,a."workingSince",a."attentionAt" AS "alertAt",c."carryUntil",
           c."heartbeatReceivedAt"+interval '90 seconds' AS "heartbeatDeadline"
         FROM "HerdrCoverage" c LEFT JOIN "HerdrAgentState" a USING ("workspaceId","deviceId","periodSequence")
         WHERE c."workspaceId"=${workspaceId}::uuid AND c."deviceId"=${id}::uuid
       `;
-      expect(state, where).toEqual([snapshots[index]]);
+      if (row.conflict) {
+        const events = () =>
+          runtime.$queryRaw`SELECT count(*),sum(cardinality("attentionPositions")+cardinality("baselineAttention")) FROM "HerdrSubmission" WHERE "workspaceId"=${workspaceId}::uuid AND "deviceId"=${id}::uuid`;
+        const before = await events();
+        expect(await insert(row.conflict), where).toEqual([]);
+        expect(await state(), where).toEqual([snapshots[index - 1]]);
+        expect(await events(), where).toEqual(before);
+      }
+      const [saved] = await insert(row);
+      expect(saved?.markers, where).toEqual(row.attentionPositions);
+      expect(await state(), where).toEqual([snapshots[index]]);
     }
   }
 });
+
+async function connectorProject() {
+  return (
+    await db.project.create({ data: { workspaceId, name: "Synthetic", creationKey: randomUUID() } })
+  ).id;
+}
+
+it("keeps a linked run through two inventory changes and more than 90 seconds of quiet work despite lost replies", async () => {
+  await connectorTrial(
+    runtime,
+    userId,
+    workspaceId,
+    await connectorProject(),
+    0,
+    async ({ control, clock, read, link, snapshot, deviceId }) => {
+      control.lose = true;
+      const id = await read("working", false);
+      await link(id);
+      for (const neighbor of [false, true, false, false]) {
+        clock.advance(30000);
+        expect(await read("working", neighbor)).toBe(id);
+      }
+      clock.advance(1);
+      await read("blocked", false);
+      const quiet = await snapshot();
+      expect(quiet.device.attention).toMatchObject([{ agentSessionId: id }]);
+      expect(quiet.device.activity.byAgentType).toMatchObject([{ attentionEvents: 1 }]);
+      await read("working", false);
+      await read("blocked", false);
+      const { device, link: association, rows } = await snapshot();
+      expect(rows).toHaveLength(2);
+      expect(device.attention.map((a) => a.agentSessionId)).toEqual([id]);
+      expect(association).toMatchObject({ agentSessionId: id, streamId: device.streamId });
+      const bodies = control.attempts;
+      for (let i = 0; i < bodies.length; i += 2) expect(bodies[i]).toBe(bodies[i + 1]);
+      expect(control.responses.every((s) => s === 204)).toBe(true);
+      const stamps = [...new Set(bodies)]
+        .map((b) => HerdrSubmissionInput.parse(JSON.parse(b)))
+        .filter((r) => r.kind === "observations")
+        .map((o) => Date.parse(o.observations[0]!.observedAt));
+      expect(stamps).toEqual([clock.now(), clock.now() + 1, clock.now() + 2]);
+      await db.herdrDevice.update({ where: { id: deviceId }, data: { revokedAt: new Date() } });
+      control.lose = false;
+      clock.advance(30000);
+      await read("working", false);
+      expect(control.revoked).toBe(true);
+    },
+  );
+});
+
+// Keep each seed's original sequence of 30 trials. A group has its own time and rate limits.
+const connectorGroups = Array.from({ length: 10 }, (_, i) => {
+  const seed = 62900 + i;
+  let value = seed;
+  function pick(n: number) {
+    value = (Math.imul(value, 1664525) + 1013904223) >>> 0;
+    return Math.floor((value / 2 ** 32) * n);
+  }
+  return Array.from({ length: 6 }, (_, group) => ({
+    seed,
+    group,
+    trials: Array.from({ length: 5 }, (_, index) => ({
+      trial: group * 5 + index,
+      replace: pick(3) === 0,
+      block: pick(2) === 0,
+      network: pick(4),
+      neighbor: pick(2) === 0,
+    })),
+  }));
+}).flat();
+
+it.each(["process", "direct", "shell"] as const)(
+  "keeps one linked %s run and one real alert after a missing foreground",
+  async (kind) => {
+    await connectorTrial(
+      runtime,
+      userId,
+      workspaceId,
+      await connectorProject(),
+      0,
+      async ({ read, clock, link, snapshot, control }) => {
+        const id = await read("working", false);
+        await link(id);
+        clock.advance(500);
+        expect(await read("working", false, 1, "missing")).toBe("");
+        clock.advance(500);
+        expect(await read("working", false, 1, "unchanged")).toBe(id);
+        const returned = await snapshot();
+        expect(returned.rows).toHaveLength(1);
+        expect(returned.link).toMatchObject({
+          agentSessionId: id,
+          streamId: returned.device.streamId,
+        });
+        expect(returned.device.attention).toEqual([]);
+        clock.advance(500);
+        expect(await read("blocked", false)).toBe(id);
+        const result = await snapshot();
+        expect(result.rows).toHaveLength(1);
+        expect(result.device.attention.map((a) => a.agentSessionId)).toEqual([id]);
+        expect(result.device.activity.byAgentType).toMatchObject([{ attentionEvents: 1 }]);
+        expect(control.responses.every((s) => s === 204)).toBe(true);
+      },
+      kind,
+    );
+  },
+);
+
+it.each(connectorGroups)(
+  "matches sessions, alerts and links for connector histories with seed $seed, group $group",
+  async ({ trials }) => {
+    const project = await connectorProject();
+    for (const { trial, replace, block, network, neighbor } of trials) {
+      const kind = (["process", "direct", "shell"] as const)[trial % 3]!;
+      await connectorTrial(
+        runtime,
+        userId,
+        workspaceId,
+        project,
+        trial,
+        async ({ control, clock, read, link, snapshot, delivery }) => {
+          const first = await read("working", neighbor);
+          const original = await link(first);
+          // Neither an absent process nor a new program with the old report owns a new run.
+          // In legacy mode only the missing foreground changes membership here.
+          const interrupted = neighbor
+            ? (["old", "missing"] as const)
+            : (["missing", "old"] as const);
+          for (const event of interrupted) {
+            clock.advance(500);
+            expect(await read("working", neighbor, 1, event)).toBe("");
+          }
+          clock.advance(500);
+          expect(await read("working", neighbor, 1, "unchanged")).toBe(first);
+          const resumed = await snapshot();
+          expect(resumed.rows).toHaveLength(1 + Number(neighbor));
+          expect(resumed.rows.every((row) => !row.ended)).toBe(true);
+          expect(resumed.link).toMatchObject({
+            agentSessionId: first,
+            streamId: resumed.device.streamId,
+          });
+          expect(resumed.device.attention).toEqual([]);
+          clock.advance(30000);
+          await read("working", neighbor);
+          clock.advance(30000);
+          control.lose = network === 1;
+          if (network === 2) delivery.interrupt(true);
+          if (network === 3) control.delay = 60000;
+          const active = await read(block ? "blocked" : "working", !neighbor, replace ? 2 : 1);
+          const result = await snapshot();
+          const split = replace || (kind === "shell" && network === 2);
+          expect(active === first).toBe(!split);
+          expect(result.rows).toHaveLength(2 + Number(split));
+          // Both modes can see these commands. This bound applies to these
+          // histories only. An interactive shell is tested separately.
+          const legacySessions = 1 + Number(neighbor) + (1 + Number(!neighbor));
+          expect(result.rows.length).toBeLessThanOrEqual(legacySessions);
+          expect(result.rows.filter((r) => r.ended).map((r) => r.agentSessionId)).toEqual(
+            split ? [first] : [],
+          );
+          expect(result.link.agentSessionId).toBe(first);
+          expect(result.link.streamId).toBe(split ? original : result.device.streamId);
+          expect(result.device.attention.map((a) => a.agentSessionId)).toEqual(
+            block && !replace && network < 2 ? [first] : [],
+          );
+          // An exec with a fresh report changes the known program even if Linux kept the PID.
+          clock.advance(500);
+          const replacement = await read(
+            block ? "working" : "blocked",
+            !neighbor,
+            replace ? 2 : 1,
+            "exec",
+          );
+          expect([first, active]).not.toContain(replacement);
+          const after = await snapshot();
+          // A delayed first heartbeat expires coverage before this reading. A present
+          // temporary neighbor also needs a fresh ID on the corrective baseline.
+          const neighborRestart = network === 3 && !neighbor && kind === "shell";
+          const ended = new Set([first, active]);
+          if (neighborRestart) {
+            const other = result.rows.filter((row) => !row.ended && row.agentSessionId !== active);
+            expect(other).toHaveLength(1);
+            ended.add(other[0]!.agentSessionId);
+          }
+          expect(after.rows).toHaveLength(3 + Number(split) + Number(neighborRestart));
+          expect(
+            after.rows
+              .filter((row) => row.ended)
+              .map((row) => row.agentSessionId)
+              .sort(),
+          ).toEqual([...ended].sort());
+          expect(after.rows.some((row) => row.agentSessionId === replacement && !row.ended)).toBe(
+            true,
+          );
+          expect(after.link).toMatchObject({ agentSessionId: first, streamId: original });
+          expect(after.device.attention).toEqual([]);
+          // Missing foreground removes the target from the legacy set. Its return starts another
+          // stream. An exec in the same process does not change legacy membership.
+          const omittedAndReturned = Number(neighbor) + 1 + Number(neighbor);
+          // Legacy delivery also starts a complete stream after a 60-second heartbeat delay.
+          const afterDelay = network === 3 ? 1 + Number(!neighbor) : 0;
+          expect(after.rows.length).toBeLessThanOrEqual(
+            legacySessions + omittedAndReturned + afterDelay,
+          );
+          expect(control.responses.every((s) => s === 204)).toBe(true);
+        },
+        kind,
+      );
+    }
+  },
+);
+
+it.each(["shell", "herdr"] as const)(
+  "keeps one %s run through 200 inventories and starts new evidence after a gap",
+  async (kind) => {
+    await connectorTrial(
+      runtime,
+      userId,
+      workspaceId,
+      await connectorProject(),
+      0,
+      async ({ read, link, snapshot, clock, delivery, reopen, control, deviceId }) => {
+        const first = await read("working", false);
+        await link(first);
+        for (let n = 1; n < 200; n++) {
+          clock.advance(500);
+          const status = Math.floor(n / 4) % 2 ? "blocked" : "working";
+          expect(await read(status, Math.floor(n / 20) % 2 === 1)).toBe(first);
+        }
+        const result = await snapshot();
+        expect(result.device.attention.map((a) => a.agentSessionId)).toEqual([first]);
+        expect(result.device.activity.byAgentType).toMatchObject([{ attentionEvents: 25 }]);
+        expect(result.link.agentSessionId).toBe(first);
+        expect(result.link.streamId).toBe(result.device.streamId);
+        expect(result.rows.filter((row) => row.agentSessionId === first)).toHaveLength(1);
+        expect(result.rows.length).toBeLessThanOrEqual(1 + 5 * 2 + 4);
+        expect(control.attempts.join("")).not.toMatch(/SENSITIVE|PLANTED|docker|bash/);
+        delivery.interrupt(true);
+        clock.advance(500);
+        const second = await read("working", false);
+        expect(second).not.toBe(first);
+        expect((await snapshot()).device.attention).toEqual([]);
+        const current = await runtime.herdrAgentState.findFirstOrThrow({
+          where: { deviceId, agentSessionId: second },
+        });
+        expect(current.workingSince?.getTime()).toBe(clock.now());
+        clock.advance(500);
+        const restarted = await reopen();
+        const third = await restarted.read("blocked", false);
+        expect(third).not.toBe(second);
+        expect((await snapshot()).device.attention).toEqual([]);
+        expect(control.responses.every((s) => s === 204)).toBe(true);
+      },
+      kind,
+    );
+  },
+);
+
+it("reconciles an expired uncommitted receipt after minutes offline and marks the gap", async () => {
+  await connectorTrial(
+    runtime,
+    userId,
+    workspaceId,
+    await connectorProject(),
+    0,
+    async ({ control, clock, read, link, snapshot }) => {
+      const first = await read("working", false);
+      await link(first);
+      clock.advance(10000);
+      control.offline = true;
+      await read("blocked", true);
+      const pending = control.attempts.at(-1);
+      clock.advance(180000);
+      control.offline = false;
+      await read("working", false);
+      expect(control.attempts.at(-1)).toBe(pending);
+      expect(control.responses.at(-1)).toBe(409);
+      clock.advance(10000);
+      await read("blocked", false);
+      const baseline = JSON.parse(control.attempts.at(-2)!);
+      expect(baseline.gapBeforeBaseline).toBe(true);
+      expect(baseline.endedSessionIds).toEqual([]);
+      const result = await snapshot();
+      expect(result.rows).toHaveLength(1);
+      expect(result.device.attention).toEqual([]);
+      expect(result.link.agentSessionId).toBe(first);
+    },
+  );
+});
+
+it("recovers at every journal publication in a baseline, heartbeat and change", async () => {
+  const project = await connectorProject();
+  for (let step = 1; step <= 5; step++) {
+    await connectorTrial(
+      runtime,
+      userId,
+      workspaceId,
+      project,
+      step,
+      async ({ control, clock, read, link, snapshot, reopen }) => {
+        control.stopAt = step;
+        await expect(
+          (async () => {
+            await read("working", false);
+            clock.advance(1000);
+            await read("blocked", false);
+          })(),
+        ).rejects.toThrow("HERDR_LOCAL_STATE_UNAVAILABLE");
+        control.stopAt = 0;
+        clock.advance(2000);
+        const fresh = await reopen();
+        await fresh.read("blocked", false);
+        clock.advance(1000);
+        const id = await fresh.read("blocked", false);
+        await link(id);
+        const result = await snapshot();
+        expect(result.rows).toHaveLength(1);
+        expect(result.rows[0]!.agentSessionId).toBe(id);
+        expect(control.responses.every((s) => s === 204)).toBe(true);
+        expect(new Set(control.attempts).size).toBe(control.attempts.length);
+      },
+    );
+  }
+});
+
+it("reports a brief Blocked change, a missing shell, independent retries and a confirmed exit", async () => {
+  await connectorTrial(
+    runtime,
+    userId,
+    workspaceId,
+    await connectorProject(),
+    646,
+    async ({ socket, link, snapshot, baselines, submissions, control }) => {
+      const { step } = await socket();
+      const a = ["t1", "codex"] as [string, string];
+      const b = ["t2", "docker compose exec x codex"] as [string, string];
+      const shell = ["t3", "docker exec x bash"] as [string, string];
+      const absent = ["t1", null, "blocked"] as [string, null, string];
+      await step([a, b, shell]);
+      await step([a, b, shell]);
+      const initial = baselines()[0]!.observations;
+      await step([absent, [...b, "blocked"], shell]);
+      const brief = submissions().at(-1)!;
+      expect(brief.kind).toBe("observations");
+      if (brief.kind !== "observations") throw new Error("Missing observation");
+      expect(brief.observations).toHaveLength(1);
+      const id = brief.observations[0]!.agentSessionId;
+      await link(id);
+      expect((await snapshot()).device.attention).toMatchObject([{ agentSessionId: id }]);
+      await step([a, ["t2", null], shell], 26000);
+      expect(submissions().at(-1)!.kind).toBe("heartbeat");
+      await step([absent, b]);
+      expect(baselines()[1]!.observations.map((o) => o.status)).toEqual(["working", "working"]);
+      const removed = initial.find(
+        (o) => !baselines()[1]!.observations.some((n) => n.slotId === o.slotId),
+      )!;
+      await step([absent, b, shell]);
+      expect(baselines()[2]!.endedSessionIds).toEqual([removed.agentSessionId]);
+      expect(baselines()[2]!.observations).toHaveLength(3);
+      await step([absent, ["t2", null], shell]);
+      expect(baselines()[3]!.observations).toHaveLength(2);
+      expect(baselines()[3]!.observations.some((o) => o.agentSessionId === id)).toBe(true);
+      await step([a, ["t2", null], ["t3", "finished"]]);
+      const result = await snapshot();
+      expect(result.rows).toHaveLength(4);
+      expect(result.rows.filter((r) => r.ended)).toHaveLength(2);
+      expect(result.device.attention).toEqual([]);
+      expect(result.device.activity.byAgentType).toMatchObject([{ attentionEvents: 1 }]);
+      expect(result.link).toMatchObject({ agentSessionId: id, streamId: result.device.streamId });
+      expect(control.responses.every((s) => s === 204)).toBe(true);
+    },
+  );
+});
+
+it.each([false, true])(
+  "keeps the pending report with its original process, restart %s",
+  async (restart) => {
+    await connectorTrial(
+      runtime,
+      userId,
+      workspaceId,
+      await connectorProject(),
+      646,
+      async ({ socket, clock, link, snapshot, baselines, control }) => {
+        const driver = await socket();
+        control.offline = true;
+        await driver.step([["t1", "codex", "idle", 1000]]);
+        expect(control.attempts).toHaveLength(3);
+        const first = baselines()[0]!.observations[0]!;
+        await driver.step([["t1", null, "blocked", 2000]]);
+        const shell: [string, string, string, number] = ["t1", "bash", "blocked", 2000];
+        clock.jump(-5000);
+        if (restart) await driver.restart();
+        control.offline = false;
+        await driver.step([shell], 9000);
+        if (!restart) await driver.step([shell]);
+        expect(control.attempts.slice(0, 4)).toEqual(Array(4).fill(control.attempts[0]));
+        expect(control.responses).toEqual([204, 204]);
+        await link(first.agentSessionId);
+        for (let i = 0; i < 4; i++) await driver.step([shell]);
+        expect(
+          baselines()
+            .slice(4)
+            .map((b) => b.observations),
+        ).toEqual([[]]);
+        const result = await snapshot();
+        expect(result.rows).toMatchObject([{ agentSessionId: first.agentSessionId, ended: false }]);
+        expect(result.device.attention).toEqual([]);
+        await driver.step([["t1", "bash", "blocked", 2001]]);
+        expect(baselines().at(-1)!.endedSessionIds).toEqual([first.agentSessionId]);
+        expect(control.responses.every((s) => s === 204)).toBe(true);
+      },
+    );
+  },
+);
+
+it.each([
+  ["python wrapper.py", "ssh host"],
+  ["ssh host", "vim"],
+  ["vim", "tmux attach"],
+  ["PLANTED_one", "PLANTED_two"],
+])("does not give an old report or link to a replacement from %s to %s", async (from, to) => {
+  await connectorTrial(
+    runtime,
+    userId,
+    workspaceId,
+    await connectorProject(),
+    646,
+    async ({ socket, link, snapshot, baselines, control }) => {
+      const { step } = await socket();
+      await step([["t1", from, "working", 1000]]);
+      const first = baselines()[0]!.observations[0]!;
+      const original = await link(first.agentSessionId);
+      await step([["t1", to, "working", 1000]]);
+      expect(control.attempts).toHaveLength(2);
+      await step([["t1", to, "blocked", 2000]]);
+      const result = await snapshot();
+      expect(result.rows).toHaveLength(2);
+      expect(baselines()[1]!.endedSessionIds).toEqual([first.agentSessionId]);
+      expect(result.link.streamId).toBe(original);
+      expect(result.device.streamId).not.toBe(original);
+      expect(result.device.attention).toEqual([]);
+      expect(result.device.activity.byAgentType).toMatchObject([{ attentionEvents: 0 }]);
+      expect(control.attempts.join("")).not.toMatch(/PLANTED|python|ssh|vim|tmux/);
+      expect(control.responses.every((s) => s === 204)).toBe(true);
+    },
+  );
+});
+
+it("counts a visible same-PID client replacement even when legacy mode sees one run", async () => {
+  const project = await connectorProject();
+  for (const legacy of [false, true]) {
+    await connectorTrial(
+      runtime,
+      userId,
+      workspaceId,
+      project,
+      646,
+      async ({ socket, link, snapshot, baselines, control }) => {
+        const { step } = await socket(legacy);
+        await step([["t1", "docker exec x bash", "working", 1000]]);
+        const first = baselines()[0]!.observations[0]!;
+        const original = await link(first.agentSessionId);
+        await step([["t1", "podman exec x bash", "blocked", 2000]]);
+        const result = await snapshot();
+        expect(result.device.activity.byAgentType).toMatchObject([{ sessions: legacy ? 1 : 2 }]);
+        expect(baselines()).toHaveLength(legacy ? 1 : 2);
+        expect(result.device.streamId === original).toBe(legacy);
+        expect(result.device.attention).toHaveLength(legacy ? 1 : 0);
+        if (!legacy) expect(baselines()[1]!.endedSessionIds).toEqual([first.agentSessionId]);
+        expect(control.responses.every((s) => s === 204)).toBe(true);
+      },
+    );
+  }
+});
+
+// Use the same 300 draws for two places. Check the submission after each
+// list so that even a one-list Blocked report must reach intake on time.
+it.each(connectorGroups)(
+  "delivers changes during overlapping uncertainty with seed $seed, group $group",
+  async ({ trials }) => {
+    const project = await connectorProject();
+    for (const { trial, block, neighbor, network, replace } of trials) {
+      await connectorTrial(
+        runtime,
+        userId,
+        workspaceId,
+        project,
+        trial,
+        async ({ clock, socket, link, snapshot, baselines, submissions, control }) => {
+          const driver = await socket();
+          const { step } = driver;
+          const programs = ["codex", "docker compose exec x codex", "docker exec x bash"];
+          const left = programs[trial % 3]!;
+          const right = programs[(trial + 1) % 3]!;
+          await step([
+            ["t1", left],
+            ["t2", right, "idle"],
+          ]);
+          const ids = ["working", "idle"].map(
+            (s) => baselines()[0]!.observations.find((r) => r.status === s)!.agentSessionId,
+          );
+          await link(ids[0]!);
+          const previous = ["working", "idle"];
+          let alerts = 0;
+          const first = neighbor ? 1 : 0;
+          control.lose = network === 1;
+          for (const [visible, state] of [
+            [first, "blocked"],
+            [-1, "working"],
+            [1 - first, block ? "blocked" : "working"],
+            [first, "working"],
+            [1 - first, replace ? "idle" : "blocked"],
+          ] as const) {
+            const start = control.attempts.length;
+            await step([
+              ["t1", visible === 0 ? left : null, state],
+              ["t2", visible === 1 ? right : null, state],
+            ]);
+            const sent = submissions()
+              .slice(start)
+              .filter((r) => r.kind === "observations");
+            const changed = visible !== -1 && state !== previous[visible];
+            expect(sent).toHaveLength(changed ? (control.lose ? 2 : 1) : 0);
+            if (changed) {
+              expect(sent[0]!.observations).toMatchObject([
+                { agentSessionId: ids[visible], status: state },
+              ]);
+              if (state === "blocked") alerts++;
+              previous[visible] = state;
+            }
+          }
+          expect(baselines()).toHaveLength(1);
+          const result = await snapshot();
+          expect(result.rows).toHaveLength(2);
+          expect(result.rows.every((r) => !r.ended)).toBe(true);
+          expect(result.link).toMatchObject({
+            agentSessionId: ids[0],
+            streamId: result.device.streamId,
+          });
+          expect(result.device.activity.byAgentType).toMatchObject([
+            { sessions: 2, attentionEvents: alerts },
+          ]);
+          expect(result.device.attention.map((o) => o.agentSessionId)).toEqual(
+            ids.filter((_, i) => previous[i] === "blocked"),
+          );
+
+          // Follow the same two places across a break. On an outage, SSH
+          // reports while the earlier baseline is pending. Bash cannot reuse it.
+          control.lose = false;
+          const a: TrialRow = ["t1", left, previous[0]!, clock.now() + 100];
+          const b: TrialRow = ["t2", "ssh host", "working", clock.now() + 100];
+          const stale: TrialRow = ["t2", "bash", "working", b[3]];
+          if (network >= 2) {
+            control.offline = true;
+            const start = control.attempts.length;
+            await step([a]);
+            expect(control.attempts.slice(start)).toEqual(Array(3).fill(control.attempts[start]));
+            await step([a, b]);
+            control.offline = false;
+          }
+          if (network % 2) await driver.restart();
+          else await driver.gap();
+          if (network >= 2) {
+            await step([a, stale], 9000);
+            expect(control.attempts.at(-2)).toBe(control.attempts.at(-3));
+            await step([a, stale]);
+            expect(baselines().at(-1)!.observations).toHaveLength(1);
+          }
+          await step([a, b]);
+          const last = baselines().at(-1)!;
+          expect(last.gapBeforeBaseline).toBe(network < 2);
+          expect(last.observations).toHaveLength(2);
+          const split = trial % 3 === 2;
+          const after = await snapshot();
+          expect(after.rows).toHaveLength(3 + Number(split));
+          expect(
+            after.rows
+              .filter((row) => row.ended)
+              .map((row) => row.agentSessionId)
+              .sort(),
+          ).toEqual((split ? ids : [ids[1]!]).slice().sort());
+          expect(after.link.streamId === after.device.streamId).toBe(!split);
+          expect(after.device.activity.byAgentType).toMatchObject([{ attentionEvents: alerts }]);
+          expect(control.responses.every((s) => s === 204)).toBe(true);
+        },
+      );
+    }
+  },
+);
+
+it.each([58400, 61000, 95000])("drops held evidence before a gap at %i ms", async (elapsed) => {
+  await connectorTrial(
+    runtime,
+    userId,
+    workspaceId,
+    await connectorProject(),
+    652,
+    async ({ socket, baselines, link, snapshot, control }) => {
+      const { step } = await socket();
+      const command = "docker compose exec x codex";
+      const agent: [string, string, string, number] = ["t1", command, "working", 1000];
+      const other: [string, string, string, number] = ["t2", "codex", "idle", 1000];
+      await step([agent]);
+      const id = baselines()[0]!.observations[0]!.agentSessionId;
+      await link(id);
+      await step([agent], 24900);
+      await step([["t1", null, "blocked", 2000], other], elapsed - 24900);
+      expect(baselines()[1]).toMatchObject({
+        gapBeforeBaseline: true,
+        observations: [{ status: "idle" }],
+        endedSessionIds: [],
+      });
+      await step([["t1", command, "blocked", 2000], other], 1000);
+      expect(baselines().map((b) => b.gapBeforeBaseline)).toEqual([false, true, false]);
+      expect(baselines().at(-1)!.observations).toContainEqual(
+        expect.objectContaining({ agentSessionId: id, status: "blocked" }),
+      );
+      const result = await snapshot();
+      expect(result.device.attention).toEqual([]);
+      expect(result.device.activity.byAgentType).toMatchObject([
+        { attentionEvents: 0, observedMilliseconds: { working: Math.min(elapsed, 90000) } },
+      ]);
+      expect(result.rows).toHaveLength(2);
+      expect(result.link.agentSessionId).toBe(id);
+      expect(control.responses.every((s) => s === 204)).toBe(true);
+    },
+  );
+});
+
+it.each(["before", "after", "none"])(
+  "persists a changed report owner during an outage, restart %s acceptance",
+  async (restart) => {
+    const project = await connectorProject();
+    for (const shared of [true, false]) {
+      await connectorTrial(
+        runtime,
+        userId,
+        workspaceId,
+        project,
+        652,
+        async ({ socket, control, baselines, link, snapshot }) => {
+          const driver = await socket();
+          control.offline = true;
+          await driver.step([["t1", "codex", "idle", 1000, shared ? 42 : 41]]);
+          expect(control.attempts).toHaveLength(3);
+          const id = baselines()[0]!.observations[0]!.agentSessionId;
+          const compose: [string, string, string, number, number] = [
+            "t1",
+            "docker compose exec x codex",
+            "working",
+            2000,
+            42,
+          ];
+          const bash: [string, string, string, number, number] = [
+            "t1",
+            "bash",
+            "working",
+            2000,
+            shared ? 42 : 43,
+          ];
+          await driver.step([compose], 2000);
+          if (restart === "before") await driver.restart();
+          control.offline = false;
+          await driver.step([restart === "after" ? compose : bash], 9000);
+          expect(control.attempts.slice(0, 4)).toEqual(Array(4).fill(control.attempts[0]));
+          expect(control.responses).toEqual([204, 204]);
+          await link(id);
+          if (restart === "after") await driver.restart();
+          for (let i = 0; i < 4; i++) await driver.step([bash], 500);
+          expect(
+            baselines()
+              .slice(4)
+              .map((b) => b.observations),
+          ).toEqual([[]]);
+          expect((await snapshot()).rows).toMatchObject([{ agentSessionId: id, ended: false }]);
+          expect(control.responses).toEqual([204, 204, 204, 204]);
+        },
+      );
+    }
+  },
+);
+
+it.each(["pane_closed", "pane_moved"] as const)(
+  "keeps the other pane's one-list change after %s",
+  async (event) => {
+    const project = await connectorProject();
+    for (const legacy of [false, true])
+      for (const duplicate of [false, true]) {
+        await connectorTrial(
+          runtime,
+          userId,
+          workspaceId,
+          project,
+          652,
+          async ({ panes, baselines, link, snapshot, submissions, control }) => {
+            await panes(event, duplicate, legacy);
+            const id = baselines()[0]!.observations.find(
+              (o) => o.agentType === "codex",
+            )!.agentSessionId;
+            await link(id);
+            const states = submissions().flatMap((r) =>
+              "observations" in r
+                ? r.observations.filter((o) => o.agentType === "codex").map((o) => o.status)
+                : [],
+            );
+            expect(states).toEqual(
+              legacy ? ["working", "working"] : ["working", "blocked", "working"],
+            );
+            if (!legacy) {
+              expect(baselines()[1]).toMatchObject({
+                gapBeforeBaseline: false,
+                observations: [{ agentSessionId: id, status: "blocked" }],
+              });
+              expect((await snapshot()).device.activity.byAgentType).toContainEqual(
+                expect.objectContaining({ agentType: "codex", sessions: 1, attentionEvents: 1 }),
+              );
+            }
+            expect(control.responses.every((s) => s === 204)).toBe(true);
+          },
+          "herdr",
+        );
+      }
+  },
+);
+
+// Cross each state at the receipt boundary with every interruption. A change of
+// approval stops the old sender and starts a new one on the same enrollment.
+const boundaries = [
+  "gap",
+  "restart",
+  "503 series",
+  "clock back",
+  "clock forward",
+  "support lost",
+  "approval withdrawn",
+  "terminal closed",
+] as const;
+const phases = [
+  "hold",
+  "temporary ID",
+  "provisional ID",
+  "owner",
+  "pending baseline",
+  "first heartbeat",
+  "finished",
+] as const;
+type TrialRow = [string, string | null, string, number];
+it.each(phases.flatMap((phase) => boundaries.map((event) => ({ phase, event }))))(
+  "receipt boundary: $phase / $event",
+  async ({ phase, event }) => {
+    await connectorTrial(
+      runtime,
+      userId,
+      workspaceId,
+      await connectorProject(),
+      652,
+      async ({ socket, control, clock, baselines, submissions, deviceId }) => {
+        const driver = await socket();
+        const temporary = phase === "temporary ID";
+        const pending = phase !== "hold" && !temporary;
+        const heartbeat = phase === "first heartbeat";
+        const withdrawn = event === "approval withdrawn";
+        const closed = event === "terminal closed" || phase === "finished";
+        const initial: TrialRow = ["t1", temporary ? "vim" : "codex", "working", 1000];
+        const next: TrialRow = ["t1", "docker compose exec x codex", "blocked", 2000];
+        const missing: TrialRow = ["t1", null, "blocked", 2000];
+        const finish: TrialRow = ["t1", "finished", "done", 2000];
+        const neighbor: TrialRow = ["t2", "codex", "idle", 1000];
+        control.offline = pending && !heartbeat;
+        control.failHeartbeat = heartbeat;
+        await driver.step([initial]);
+        const first = baselines()[0]!.observations[0]!;
+        if (phase === "hold") await driver.step([missing]);
+        if (phase === "owner" || phase === "provisional ID") await driver.step([next]);
+        if (phase === "finished") await driver.step([finish]);
+        const provisional = driver.queuedIds().at(-1);
+        if (phase === "provisional ID") {
+          expect(provisional).toBeDefined();
+          expect(provisional).not.toBe(first.agentSessionId);
+        }
+        if (pending)
+          expect(control.attempts.slice(-3)).toEqual(Array(3).fill(control.attempts.at(-1)));
+        const last =
+          phase === "hold"
+            ? missing
+            : phase === "owner"
+              ? (["t1", "bash", "blocked", 2000] as TrialRow)
+              : phase === "provisional ID"
+                ? next
+                : initial;
+        const rows = closed ? [neighbor] : [last, neighbor];
+        switch (event) {
+          case "gap":
+            await driver.gap();
+            break;
+          case "support lost":
+            control.support = false;
+            await driver.restart();
+            break;
+          case "approval withdrawn":
+          case "restart":
+            await driver.restart(withdrawn);
+            break;
+          case "clock back":
+          case "clock forward":
+            clock.jump(event === "clock back" ? -5000 : 5000);
+            await driver.step(rows);
+            break;
+          case "terminal closed":
+            await driver.step([finish]);
+            break;
+          case "503 series": {
+            control.offline = true;
+            const start = control.attempts.length;
+            await driver.step(rows, 9000);
+            expect(control.attempts.slice(start)).toEqual(Array(3).fill(control.attempts[start]));
+            if (pending) expect(control.attempts[start]).toBe(control.attempts[start - 1]);
+            break;
+          }
+        }
+        const before = control.attempts.length;
+        control.offline = control.failHeartbeat = false;
+        await driver.step(rows, 9000);
+        if (pending || event === "503 series") {
+          if (withdrawn) expect(control.attempts[before]).not.toBe(control.attempts[before - 1]);
+          else {
+            expect(control.attempts[before]).toBe(control.attempts[before - 1]);
+            if (!heartbeat)
+              expect(submissions()[before + 1]).toMatchObject({
+                kind: "heartbeat",
+                sequence: 1,
+                streamId: submissions()[before]!.streamId,
+              });
+          }
+        }
+        await driver.step(rows);
+        if (event === "support lost") {
+          expect(baselines().at(-1)!.durableSessions).toBeUndefined();
+          control.support = true;
+          await driver.restart();
+          await driver.step(rows);
+        }
+        const recovered = baselines().at(-1)!;
+        expect(recovered.durableSessions).toBe(true);
+        if (event !== "terminal closed") expect(recovered.gapBeforeBaseline).toBe(true);
+        expect(recovered.observations.filter((o) => o.status === "idle")).toHaveLength(1);
+        const target = recovered.observations.find((o) => o.slotId === first.slotId);
+        const firstAccepted = !withdrawn || !pending || heartbeat;
+        const replaced = temporary || phase === "provisional ID";
+        if (closed || phase === "hold" || phase === "owner") expect(target).toBeUndefined();
+        else {
+          expect(target?.status).toBe(last[2]);
+          expect(target!.agentSessionId === first.agentSessionId).toBe(firstAccepted && !replaced);
+          if (phase === "provisional ID") {
+            const restarted = withdrawn || event === "restart" || event === "support lost";
+            expect(target!.agentSessionId === provisional).toBe(!restarted);
+          }
+        }
+        const saved = await runtime.herdrAgentSession.findMany({
+          where: { deviceId, agentSessionId: first.agentSessionId },
+        });
+        expect(saved.map((r) => r.ended)).toEqual(firstAccepted ? [closed || replaced] : []);
+        expect(control.responses.every((s) => s === 204)).toBe(true);
+      },
+    );
+  },
+);
+
+it("excludes interactive Bash from the count comparison because only durable mode sees it", async () => {
+  const project = await connectorProject();
+  for (const legacy of [true, false]) {
+    await connectorTrial(
+      runtime,
+      userId,
+      workspaceId,
+      project,
+      652,
+      async ({ socket, baselines, control }) => {
+        const { step } = await socket(legacy);
+        for (let i = 0; i < 4; i++) await step([["t1", "bash", "working", 1000]]);
+        expect(baselines()).toHaveLength(1);
+        expect(baselines()[0]!.observations).toHaveLength(legacy ? 0 : 1);
+        expect(control.responses).toEqual([204, 204]);
+      },
+    );
+  }
+});
+it.each([false, true])(
+  "keeps the argument vector fixed while the visible title changes: %s",
+  async (changing) => {
+    await connectorTrial(
+      runtime,
+      userId,
+      workspaceId,
+      await connectorProject(),
+      652,
+      async ({ socket, baselines, snapshot, link, control }) => {
+        const { step } = await socket();
+        for (let i = 0; i < 10; i++) {
+          await step([
+            [
+              "t1",
+              "wrapper fixed",
+              i % 2 ? "blocked" : "working",
+              1000 + i,
+              42,
+              "PLANTED state editor-v" + (changing ? i : 0),
+            ],
+          ]);
+          if (i === 0) await link(baselines()[0]!.observations[0]!.agentSessionId);
+        }
+        const result = await snapshot();
+        expect(result.device.activity.byAgentType).toMatchObject([
+          { sessions: changing ? 10 : 1, attentionEvents: changing ? 0 : 5 },
+        ]);
+        expect(result.link.streamId === result.device.streamId).toBe(!changing);
+        expect(control.attempts.join("")).not.toMatch(/PLANTED|editor-v|wrapper/);
+        expect(control.responses.every((s) => s === 204)).toBe(true);
+      },
+    );
+  },
+);
