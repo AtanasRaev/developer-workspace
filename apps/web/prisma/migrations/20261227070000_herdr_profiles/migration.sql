@@ -41,7 +41,7 @@ CREATE TABLE "HerdrAgentProfile" (
         ON DELETE CASCADE ON UPDATE RESTRICT
 );
 CREATE UNIQUE INDEX "HerdrAgentProfile_active_name"
-    ON "HerdrAgentProfile" ("workspaceId", lower(name COLLATE "und-x-icu"))
+    ON "HerdrAgentProfile" ("workspaceId", lower(normalize(name, NFKC) COLLATE "und-x-icu"))
     WHERE "archivedAt" IS NULL;
 
 -- Only the current Personal owner can create a profile. Owner keys are immutable for the runtime.

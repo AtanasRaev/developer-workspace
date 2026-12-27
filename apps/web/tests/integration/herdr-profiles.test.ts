@@ -111,6 +111,37 @@ async function current(run: Run) {
   return sessions.find((s) => s.agentSessionId === run.agentSessionId)!;
 }
 
+it.each([
+  ["E\u0301", "é"],
+  ["Ｆoo", "foo"],
+  ["ﬀ", "FF"],
+])("compares %s and %s on create, rename and restore", async (name, equivalent) => {
+  const p = await create(name);
+  expect(p.name).toBe(name.normalize("NFC"));
+  expect((await result(call("createHerdrProfile", { name: equivalent }), 409)).code).toBe(
+    "profile_name_taken",
+  );
+  const other = await create("Spare");
+  expect((await patch(other.id, { revision: 1, name: equivalent }, 409)).code).toBe(
+    "profile_name_taken",
+  );
+  await patch(p.id, { revision: 1, archived: true });
+  await patch(other.id, { revision: 1, name: equivalent });
+  expect((await patch(p.id, { revision: 2, archived: false }, 409)).code).toBe(
+    "profile_name_taken",
+  );
+  await expect(
+    db.herdrAgentProfile.updateMany({ where: { id: p.id }, data: { archivedAt: null } }),
+  ).rejects.toMatchObject({ code: "P2002" });
+});
+
+it("keeps final sigma distinct and saves NFC on rename", async () => {
+  const regular = await create("Σ");
+  await create("ς");
+  expect((await call("createHerdrProfile", { name: "σ" })).status).toBe(409);
+  expect((await patch(regular.id, { revision: 1, name: "e\u0301" })).name).toBe("é");
+});
+
 it("checks revisions, unique active names, both limits, roles, pages and logs", async () => {
   const log = vi.spyOn(process.stdout, "write");
   const err = vi.spyOn(process.stderr, "write");

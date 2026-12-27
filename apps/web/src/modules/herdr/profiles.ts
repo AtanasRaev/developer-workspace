@@ -113,7 +113,7 @@ export function listProfiles(
       WHERE p."workspaceId" = ${workspaceId}::uuid AND p."userId" = ${userId}::uuid
         ${role ? Prisma.sql`AND p.role = ${role}` : Prisma.empty}
         ${archived === "all" ? Prisma.empty : Prisma.sql`AND (p."archivedAt" IS NOT NULL) = ${archived === "true"}`}
-      ORDER BY lower(p.name COLLATE "und-x-icu"), p.id
+      ORDER BY lower(normalize(p.name, NFKC) COLLATE "und-x-icu"), p.id
       LIMIT ${pageSize + 1} OFFSET ${(page - 1) * pageSize}
     `;
     return {
@@ -127,7 +127,7 @@ async function checkActive(db: Db, { workspaceId }: Scope, name: string, existin
   const [state] = await db.$queryRaw<{ taken: boolean | null; active: number; total: number }[]>`
     SELECT count(*)::int AS total, count(*) FILTER (WHERE "archivedAt" IS NULL)::int AS active,
       bool_or("archivedAt" IS NULL AND
-        lower(name COLLATE "und-x-icu") = lower(${name}::text COLLATE "und-x-icu")) AS taken
+        lower(normalize(name, NFKC) COLLATE "und-x-icu") = lower(normalize(${name}::text, NFKC) COLLATE "und-x-icu")) AS taken
     FROM "HerdrAgentProfile"
     WHERE "workspaceId" = ${workspaceId}::uuid AND id IS DISTINCT FROM ${existing ?? null}::uuid
   `;

@@ -10,6 +10,8 @@ import {
 } from "@devws/contracts/herdr-profiles";
 
 it("requires a typed visible name and a known label", () => {
+  expect(CreateHerdrProfile.parse({ name: "e\u0301".repeat(60) }).name).toBe("é".repeat(60));
+  expect(UpdateHerdrProfile.parse({ revision: 1, name: "A\u030a" }).name).toBe("Å");
   const name = "🛰".repeat(60);
   expect(CreateHerdrProfile.parse({ name: " " + name + " " })).toEqual({
     name,

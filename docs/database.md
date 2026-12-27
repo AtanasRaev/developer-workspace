@@ -437,7 +437,7 @@ Migration `20261226190000_herdr_device_names` adds a nullable text column withou
 
 ## Herdr agent profiles (Implemented, B3)
 
-Migration `20261227070000_herdr_profiles` adds `HerdrAgentProfile`. The membership foreign key and Personal owner check bind each profile to its workspace and user. A partial unique index uses the lowercase name with the ICU locale `und-x-icu` for active profiles. The server checks the limits under a membership lock. The role is a label.
+Migration `20261227070000_herdr_profiles` adds `HerdrAgentProfile`. The membership foreign key and Personal owner check bind each profile to its workspace and user. A partial unique index uses the lowercase NFKC form of the name with the ICU locale `und-x-icu` for active profiles. The server checks the limits under a membership lock. The role is a label.
 
 Each `HerdrAgentSession` has a nullable profile ID, an assignment revision and a dismissal flag. Constant defaults keep old sessions unassigned. The `NOT VALID` foreign key checks new writes without a table scan. Its composite key excludes profiles from other workspaces. The deferred delete check allows the membership cascades to finish in either order. Device deletion removes its sessions. Membership deletion removes both devices and profiles. This applies when the owner account or workspace is removed.
 

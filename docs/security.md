@@ -438,7 +438,7 @@ Production uses a restricted runtime login and a separate migration login. The [
 
 Only the verified Personal owner web session can read and change profiles. The server checks membership, workspace type and owner ID. A Team workspace or another owner gives the same 404 as a missing workspace. A write requires the permitted Origin. Terminal tokens and device credentials give no profile access. A role on a profile gives no permission. The browser routes use the existing Herdr request limits. The intake counters apply only to intake.
 
-The owner supplies the name. The API rejects control characters and names without a visible character. Request logging is off for these routes. Conflict details contain fixed codes and, for an occupied profile, the device and session IDs. Never log names. The installed monitor client does not request the optional profile fields. Intake accepts no profile selection.
+Only the API supports profile writes. The owner supplies the name. The API rejects control characters and names without a visible character. Request logging is off for these routes. Conflict details contain fixed codes and, for an occupied profile, the device and session IDs. Never log names. The installed monitor client does not request the optional profile fields. Intake accepts no profile selection.
 
 The runtime can read and delete profiles. It can insert only the owner keys, name and role. It can update only the name, role, archive time and revision. On a durable session it can update only the assignment, assignment revision and dismissal flag. Only the intake trigger can close a session. The backup role has read access. The Personal workspace export contains profiles and counts by device and profile. It excludes individual session records.
 
