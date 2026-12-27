@@ -1,13 +1,31 @@
 BEGIN;
-SET LOCAL lock_timeout = '2s';
+SET LOCAL lock_timeout = '500ms';
 
--- Intake and link creation take the device lock before writing. Do not
--- acquire a weaker FK lock first and then upgrade it behind those writers.
-LOCK TABLE "HerdrDevice" IN ACCESS EXCLUSIVE MODE;
--- A cascade or a direct INSERT can already hold a child lock. In that case
--- release the device immediately instead of waiting in the opposite order.
-LOCK TABLE "HerdrSubmission" IN ACCESS EXCLUSIVE MODE NOWAIT;
-LOCK TABLE "HerdrAssociation" IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+-- Take the device lock before the FK or any child lock. A cascade or a
+-- direct insert can already hold a child lock and need the device next.
+DO $locks$
+DECLARE
+    deadline timestamptz := clock_timestamp() + interval '20 seconds';
+BEGIN
+    WHILE clock_timestamp() < deadline LOOP
+        BEGIN
+            LOCK TABLE "HerdrDevice" IN ACCESS EXCLUSIVE MODE;
+            LOCK TABLE "HerdrSubmission" IN ACCESS EXCLUSIVE MODE NOWAIT;
+            LOCK TABLE "HerdrAssociation" IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+            -- The outer transaction keeps all three locks through COMMIT.
+            RETURN;
+        EXCEPTION WHEN lock_not_available OR deadlock_detected THEN
+            -- Roll back this attempt and release its locks before sleeping.
+            NULL;
+        END;
+        PERFORM pg_sleep(0.15);
+    END LOOP;
+    RAISE EXCEPTION 'Could not lock the Herdr device, submission and association tables within 20 seconds'
+        USING ERRCODE = '55P03';
+END;
+$locks$;
+
+SET LOCAL lock_timeout = '2s';
 
 CREATE TABLE "HerdrAgentSession" (
     "workspaceId" uuid NOT NULL,

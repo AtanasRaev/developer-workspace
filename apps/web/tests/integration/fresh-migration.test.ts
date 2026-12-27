@@ -11,6 +11,8 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import pg from "pg";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { POST as intake } from "@/app/api/v1/herdr/intake/route";
+import { POST as linkHerdr } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/associations/route";
+import { DELETE as unlinkHerdr } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/associations/[associationId]/route";
 import { PrismaClient } from "@/generated/prisma/client";
 import { createAuth } from "@/lib/auth";
 import * as database from "@/lib/db";
@@ -25,7 +27,8 @@ import {
   type AppliedMigration,
 } from "../../scripts/check-migrations";
 import { herdrBaseline, herdrObservation, herdrSignal } from "../fixtures/herdr-monitoring";
-import { authRequest, sessionCookie } from "../setup/auth-request";
+import * as authorization from "@/modules/workspaces/authorization";
+import { authRequest, BASE_URL, sessionCookie } from "../setup/auth-request";
 import { createTeamWorkspace, PASSWORD } from "../setup/users";
 
 const run = promisify(execFile);
@@ -3365,6 +3368,144 @@ it(
   },
 );
 
+const sessionMigration = "20261227020000_herdr_agent_sessions";
+
+async function exerciseHerdrUpgrade(
+  ownerDb: PrismaClient,
+  writer: pg.Client,
+  migrator: pg.Client,
+  sql: string,
+  scope: { workspaceId: string; userId: string; projectId: string },
+) {
+  const { workspaceId, userId, projectId } = scope;
+  const pid = (await migrator.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
+  const connection = vi.spyOn(database, "getDb").mockReturnValue(ownerDb);
+  const auth = vi.spyOn(authorization, "requireAuth").mockResolvedValue({
+    authMethod: "session",
+    userId,
+    sessionId: randomUUID(),
+  });
+  try {
+    async function enroll() {
+      const secret = randomBytes(32).toString("base64url");
+      const { id } = await ownerDb.herdrDevice.create({
+        data: {
+          workspaceId,
+          userId,
+          credentialDigest: createHash("sha256").update(secret).digest(),
+        },
+        select: { id: true },
+      });
+      const base = herdrBaseline([randomUUID()]);
+      let sequence = 0;
+      async function send() {
+        const body = sequence === 0 ? base : herdrSignal(base, sequence);
+        const response = await intake(
+          new Request("https://example.com/api/v1/herdr/intake", {
+            method: "POST",
+            headers: {
+              authorization: `Bearer herdr1.${id}.${secret}`,
+              "content-type": "application/json",
+            },
+            body: JSON.stringify(body),
+          }),
+        );
+        expect(response.status).toBe(204);
+        sequence++;
+      }
+      await send();
+      return {
+        id,
+        send,
+        agent: {
+          deviceId: id,
+          streamId: base.streamId,
+          agentSessionId: base.observations[0]!.agentSessionId,
+        },
+      };
+    }
+    const devices = await Promise.all([enroll(), enroll(), enroll()]);
+    const heartbeat = () => Promise.all(devices.map((device) => device.send()));
+    await heartbeat();
+    async function changeLink() {
+      const path = `${BASE_URL}/api/v1/workspaces/${workspaceId}/herdr-monitoring/associations`;
+      const headers = { origin: BASE_URL, "content-type": "application/json" };
+      const body = JSON.stringify({
+        agent: devices[0]!.agent,
+        target: { type: "project", projectId },
+      });
+      const created = await linkHerdr(new Request(path, { method: "POST", headers, body }), {
+        params: Promise.resolve({ id: workspaceId }),
+      });
+      expect(created.status).toBe(201);
+      const associationId = (await created.json()).data.id;
+      const removed = await unlinkHerdr(
+        new Request(path + "/" + associationId, { method: "DELETE", headers, body: "{}" }),
+        { params: Promise.resolve({ id: workspaceId, associationId }) },
+      );
+      expect(removed.status).toBe(200);
+    }
+
+    // Repeat the actual DDL on the same live legacy streams. Roll back only
+    // the installation between trials. Keep every accepted receipt.
+    for (let trial = 0; trial < 20; trial++) {
+      const spare = await enroll();
+      const child = trial % 2 === 0 ? "HerdrSubmission" : "HerdrAssociation";
+      await writer.query("BEGIN");
+      await writer.query(`LOCK TABLE "${child}" IN ROW EXCLUSIVE MODE`);
+      const installing = migrator
+        .query(trial === 19 ? sql : sql.replace(/COMMIT;\s*$/, "ROLLBACK;"))
+        .then(
+          () => null,
+          (error: unknown) => error,
+        );
+      try {
+        // A child conflict must go straight to sleep, without a lock wait.
+        // Observe from an autocommit connection for a fresh activity snapshot.
+        let waiting: { event: string; held: number } | undefined;
+        await expect
+          .poll(
+            async () => {
+              [waiting] = await ownerDb.$queryRaw<{ event: string; held: number }[]>`
+            SELECT wait_event AS event,
+              (SELECT count(*)::int FROM pg_locks WHERE pid = ${pid}::int
+                AND locktype = 'relation' AND granted) AS held
+            FROM pg_stat_activity WHERE pid = ${pid}::int
+              AND (wait_event = 'PgSleep' OR wait_event_type = 'Lock')`;
+              return waiting;
+            },
+            { interval: 15, timeout: 3000 },
+          )
+          .toBeDefined();
+        expect(waiting).toEqual({ event: "PgSleep", held: 0 });
+        await Promise.all([
+          heartbeat(),
+          changeLink(),
+          ownerDb.herdrDevice.delete({
+            where: { workspaceId, id: spare.id },
+            select: { id: true },
+          }),
+          // Exercise a one-second conflict on each child.
+          ...(trial < 2 ? [writer.query("SELECT pg_sleep(1)")] : []),
+        ]);
+        await heartbeat();
+      } finally {
+        await writer.query("COMMIT");
+      }
+      await Promise.all([heartbeat(), expect(installing).resolves.toBeNull()]);
+      await heartbeat();
+    }
+    for (const device of devices) {
+      expect(
+        await ownerDb.herdrSubmission.count({ where: { workspaceId, deviceId: device.id } }),
+      ).toBe(82);
+    }
+  } finally {
+    auth.mockRestore();
+    connection.mockRestore();
+  }
+}
+
 it(
   "keeps a legacy link and accepts the legacy writer on both sides of the session migration",
   { timeout: 180000 },
@@ -3375,7 +3516,7 @@ it(
     const ownerDb = schemaClient(schema);
     const writer = new pg.Client(poolConfig(process.env.TEST_DATABASE_URL!));
     const migrator = new pg.Client(poolConfig(process.env.TEST_DATABASE_URL!));
-    const migration = "20261227020000_herdr_agent_sessions";
+    const migration = sessionMigration;
     try {
       await db.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
       await deployBaseline(
@@ -3437,26 +3578,15 @@ it(
         },
       });
       const sql = await readFile(join("prisma/migrations", migration, "migration.sql"), "utf8");
-      // A child-first writer (for example a cascade) must never wait in a cycle.
-      for (const table of ["HerdrSubmission", "HerdrAssociation"]) {
-        await writer.query("BEGIN");
-        await writer.query(`LOCK TABLE "${table}" IN ROW EXCLUSIVE MODE`);
-        await expect(migrator.query(sql)).rejects.toMatchObject({
-          code: "55P03",
-          message: `could not obtain lock on relation "${table}"`,
-        });
-        await migrator.query("ROLLBACK");
-        await writer.query("COMMIT");
-      }
-      // Run the same upgrade twice. Roll back only the first installation so
-      // both schedules start on the old schema with real committed receipts.
+      // Pause before and after the legacy receipt INSERT. Inspect the locks
+      // just after the DO block, before any DDL could take them again.
+      const ddl = sql.indexOf('CREATE TABLE "HerdrAgentSession"');
+      expect(ddl).toBeGreaterThan(0);
       for (const sequence of [2, 3]) {
         await writer.query("BEGIN");
         await writer.query('SELECT id FROM "HerdrDevice" WHERE id=$1 FOR UPDATE', [deviceId]);
         if (sequence === 3) await append(sequence);
-        const installing = migrator.query(
-          sequence === 2 ? sql.replace(/COMMIT;\s*$/, "ROLLBACK;") : sql,
-        );
+        const installing = migrator.query(sql.slice(0, ddl));
         try {
           await expect
             .poll(
@@ -3474,9 +3604,27 @@ it(
           await writer.query("COMMIT");
           await installing;
         }
+        const locks =
+          await migrator.query(`SELECT relation::regclass::text AS name,mode FROM pg_locks
+          WHERE pid=pg_backend_pid() AND granted AND relation IN
+            ('"HerdrDevice"'::regclass,'"HerdrSubmission"'::regclass,'"HerdrAssociation"'::regclass)`);
+        expect(locks.rows).toEqual(
+          expect.arrayContaining([
+            { name: '"HerdrDevice"', mode: "AccessExclusiveLock" },
+            { name: '"HerdrSubmission"', mode: "AccessExclusiveLock" },
+            { name: '"HerdrAssociation"', mode: "ShareRowExclusiveLock" },
+          ]),
+        );
+        await migrator.query(sql.slice(ddl).replace(/COMMIT;\s*$/, "ROLLBACK;"));
       }
+      await exerciseHerdrUpgrade(ownerDb, writer, migrator, sql, {
+        workspaceId,
+        userId,
+        projectId,
+      });
       await append(4);
-      expect(await ownerDb.herdrSubmission.count()).toBe(5);
+      expect(await ownerDb.herdrSubmission.count({ where: { workspaceId, deviceId } })).toBe(5);
+      expect(await ownerDb.herdrSubmission.count()).toBe(5 + 3 * 82);
       expect(await ownerDb.herdrAgentSession.count()).toBe(0);
       const result = await getHerdrMonitoringForUpgrade();
       expect(result.associations).toMatchObject([
@@ -3495,6 +3643,106 @@ it(
       }
     } finally {
       await Promise.all([writer.end(), migrator.end(), ownerDb.$disconnect()]);
+      await assertTestDatabase();
+      await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+it(
+  "stops a blocked Herdr upgrade after 20 seconds and recovers the Prisma ledger",
+  { timeout: 180000 },
+  async () => {
+    await assertTestDatabase();
+    const schema = `b2_timeout_${randomBytes(6).toString("hex")}`;
+    const directory = await mkdtemp(join(tmpdir(), "devws-b2-timeout-"));
+    const blocker = new pg.Client(poolConfig(process.env.TEST_DATABASE_URL!));
+    const direct = new pg.Client({
+      ...poolConfig(process.env.TEST_DATABASE_URL!),
+      query_timeout: 35000,
+    });
+    const options = { env: prismaEnv(schema), timeout: 90000 };
+    const deploy = () => run("node_modules/.bin/prisma", ["migrate", "deploy"], options);
+    const earlier = MIGRATIONS.filter((name) => name < sessionMigration);
+    try {
+      await db.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
+      await deployBaseline(schema, directory, earlier);
+      const sql = await readFile(
+        join("prisma/migrations", sessionMigration, "migration.sql"),
+        "utf8",
+      );
+      for (const client of [blocker, direct]) {
+        await client.connect();
+        assertConnectedToTestDatabase(
+          (await client.query("SELECT current_database() AS name")).rows[0].name,
+        );
+        await client.query(`SET search_path TO "${schema}"`);
+      }
+      await blocker.query("BEGIN");
+      await blocker.query(`LOCK TABLE "${schema}"."HerdrDevice" IN ROW SHARE MODE`);
+      const started = performance.now();
+      try {
+        // Both clients encounter the same held lock. Prisma can mask the
+        // original server error when it tries to record the aborted transaction.
+        const [failure, prismaFailed] = await Promise.all([
+          direct.query(sql).then(
+            () => null,
+            (error: pg.DatabaseError) => ({
+              code: error.code,
+              message: error.message,
+              elapsed: performance.now() - started,
+            }),
+          ),
+          deploy().then(
+            () => false,
+            (error: { stderr: string }) =>
+              error.stderr.includes("current transaction is aborted") ||
+              error.stderr.includes("P3018"),
+          ),
+        ]);
+        expect(failure).toMatchObject({
+          code: "55P03",
+          message:
+            "Could not lock the Herdr device, submission and association tables within 20 seconds",
+        });
+        expect(failure!.elapsed).toBeGreaterThanOrEqual(20000);
+        expect(failure!.elapsed).toBeLessThan(25000);
+        expect(prismaFailed).toBe(true);
+      } finally {
+        await direct.query("ROLLBACK");
+        await blocker.query("ROLLBACK");
+      }
+      expect(await appliedMigrations(schema)).toEqual(earlier);
+      expect(
+        (
+          await blocker.query(
+            `SELECT table_name FROM information_schema.columns
+      WHERE table_schema=$1 AND (table_name='HerdrAgentSession'
+        OR (table_name='HerdrDevice' AND column_name='storedSessions')
+        OR (table_name='HerdrSubmission' AND column_name IN ('baselineAttention','durableSessions','endedSessionIds')))`,
+            [schema],
+          )
+        ).rows,
+      ).toEqual([]);
+      const refused = await deploy().then(
+        () => false,
+        (error: { stderr: string }) => error.stderr.includes("P3009"),
+      );
+      expect(refused).toBe(true);
+      const resolved = await run(
+        "node_modules/.bin/prisma",
+        ["migrate", "resolve", "--rolled-back", sessionMigration],
+        options,
+      ).then(
+        () => true,
+        () => false,
+      );
+      expect(resolved).toBe(true);
+      await deployMigrations(schema);
+      expect(await appliedMigrations(schema)).toEqual(MIGRATIONS);
+    } finally {
+      await Promise.all([blocker.end(), direct.end()]);
       await assertTestDatabase();
       await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
       await rm(directory, { recursive: true, force: true });

@@ -443,15 +443,19 @@ The observation guard locks the device. The session guard checks the baseline mo
 
 The link guard checks the current stream under the same device lock. For a durable run the next trigger saves the first stream ID in the existing unique key. All links to that run use that fixed value. The monitor supplies the current stream ID when the run is present. This keeps the existing index and the earlier links. A legacy ID cannot select a durable link.
 
-Apply the SQL first. It sets a two-second lock timeout. Constant defaults keep earlier receipts in legacy mode. There is no receipt rewrite, backfill or new index on an existing table. Install the new server before enabling durable submissions. For rollback, stop durable submissions first. Restore the earlier server and use legacy submissions. Keep the migration and data. The earlier server shows links under their saved streams and counts each stream separately.
+Apply the SQL first. Constant defaults keep earlier receipts in legacy mode. There is no receipt rewrite, backfill or new index on an existing table. Install the new server before enabling durable submissions. For rollback, stop durable submissions first. Restore the earlier server and use legacy submissions. Keep the migration and data. The earlier server shows links under their saved streams and counts each stream separately.
 
 ### Lock order and recovery (Implemented)
 
 The migration first requests `ACCESS EXCLUSIVE` on `HerdrDevice`. This lets an intake transaction that already holds the device lock finish its receipt insert and update the device. It also lets a transaction that has inserted its receipt commit. Link creation takes a shared device lock before it inserts the link. Enrollment, rename and revocation write the device. Transfer changes owner access. The migration takes no lock on user, membership, project or workspace rows.
 
-Account and workspace deletion can cascade to the device and its child records. Link removal can lock the association without locking the device. After the device lock, the migration requests the receipt and association locks with `NOWAIT`. If a child lock conflicts, the migration stops immediately. This prevents a wait in reverse order. A device lock wait stops after two seconds.
+Account and workspace deletion can cascade to the device and its child records. Link removal can lock the association without locking the device. Each attempt waits up to 500 ms for the device lock. Then it requests `ACCESS EXCLUSIVE` on `HerdrSubmission` and `SHARE ROW EXCLUSIVE` on `HerdrAssociation`. Both child locks use `NOWAIT` to prevent a wait in reverse order.
 
-The development and production workflows stop on a migration failure. The self-host command also stops before it changes the runtime role. None resolves the failed entry automatically. A plain Prisma retry with an unresolved entry stops with `P3009`.
+Each attempt runs in a PostgreSQL subtransaction. A lock conflict, lock timeout or detected deadlock rolls back that attempt and releases all its locks. The migration waits 150 ms before it tries again. Submissions and link changes can continue during this delay. A successful attempt keeps all three locks until the migration commits. The remaining SQL uses a two-second lock timeout.
+
+The migration stops with SQLSTATE `55P03` after about 20 seconds of unsuccessful attempts. Other errors stop the migration immediately. A successful retry inside the migration requires no ledger repair.
+
+The development and production workflows stop on a migration failure. The self-host command also stops before it changes the runtime role. None resolves the failed entry automatically. Prisma can show only `current transaction is aborted` and leave the failure log in the ledger empty. Check the PostgreSQL error log for `Could not lock the Herdr device, submission and association tables within 20 seconds`. A plain Prisma retry with an unresolved entry stops with `P3009`. Use the following procedure only for a confirmed lock failure.
 
 1. Keep the previous application in service. Wait for the failed process to stop.
 2. Follow the [migration recovery procedure](deployment.md). Check the target, failed entry, checksum and lock error in private. Confirm the transaction rolled back. The session table, device counter and new receipt columns must be absent.
