@@ -8,6 +8,11 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 - After a new baseline, the server saves up to two finished local days per device. Session totals remain available without the raw readings. This change adds no page and deletes no readings.
 
+### In-app agent alerts (Implemented, D3 API)
+
+- Personal owners can list agent alerts for 30 days, get the unread count and mark alerts as read. Account preferences select which kinds count as unread. The Personal export includes the alerts and preferences.
+- Alerts depend on observed readings. The server does not create alerts for earlier receipts or report errors yet. The connector and the monitoring response stay the same.
+
 ### Herdr daily totals (Implemented, E1a)
 
 - The internal daily total calculation uses the same duration rules as the Herdr monitor. The monitor output stays the same.

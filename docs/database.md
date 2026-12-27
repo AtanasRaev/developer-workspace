@@ -604,6 +604,16 @@ Migration `20261227130000_herdr_finished_turns` adds `HerdrSubmission.finishedPo
 
 The migration keeps the function signatures, owners, search paths and permissions. The runtime and backup roles can read the new column. The runtime cannot insert or update it. Apply the migration before the new server. For an application rollback, keep the migration and grants. The earlier server can still insert receipts without the column.
 
+## Herdr agent alerts (Implemented, D3)
+
+Migration `20261227140000_herdr_alerts` adds `HerdrAlert` and three preference columns. It retries the device and receipt locks with a bounded wait. It also locks `UserPreferences` for the constant defaults. Apply the migration before the new server. For an application rollback, keep the schema and grants. The earlier server can still write receipts and omit the new preference fields.
+
+The receipt trigger writes one row per device, receipt and marked position under the intake device lock. The BEFORE trigger can see a return to work later in the same batch. The receipt does not yet exist. As in `HerdrAgentState`, the receipt ID has no foreign key. Device deletion cascades to alerts. The trigger retains the original receipt and position for a continuing request. Only an ordered change to Working sets `resolvedAt`. An earlier open session can resume without an alert row. There is no backfill or cleanup job.
+
+The migration keeps the function owners, signatures, search paths and permissions. If present, the runtime role can read alerts and update only `readAt`. The backup role can read alerts and the identity sequence. The history index orders equal receipt times by identity. A partial index covers unread rows by workspace, kind and receipt time. The summary stops after 101 enabled unread rows. It matches blocked sessions to the unique receipt positions for the current count.
+
+`UserPreferences.notifyAttention` and `notifyErrors` default to true. `notifyFinished` defaults to false. These switches affect only the unread count.
+
 ## Herdr daily totals (Implemented, E1b)
 
 Migration `20261227150000_herdr_history` adds two empty tables. It does not change existing receipts. `HerdrHistoryDay` uses the workspace, device and start time as its key. It keeps the local date, time zone, exclusive end and save time. The same date can occur twice after a time zone change. The foreign key to the device removes its days on deletion.
@@ -618,7 +628,7 @@ Apply the migration before the new server. For an application rollback, keep bot
 
 ## Onboarding preference (Implemented, v0.8)
 
-The migration adds `UserPreferences.onboardingHidden` with a default of `false`. The app derives checklist status from Personal workspace records. The runtime can update only `onboardingHidden` and `updatedAt` on this table. The role setup scripts apply the same grants.
+The migration adds `UserPreferences.onboardingHidden` with a default of `false`. The app derives checklist status from Personal workspace records. The runtime can update only `onboardingHidden`, `updatedAt` and the three alert switches on this table. The role setup scripts apply the same grants.
 
 ## Platform roles and plans (Implemented, v0.9 slice 1)
 

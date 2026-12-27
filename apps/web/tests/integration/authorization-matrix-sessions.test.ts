@@ -8,6 +8,7 @@ import { configureApp } from "../setup/github-pilot";
 import { getDb } from "@/lib/db";
 import { uuidv7 } from "@/lib/uuidv7";
 import {
+  alertFixture,
   createPersonalResources,
   profileFixture,
   createWorkspaceFixture,
@@ -244,6 +245,7 @@ const extendedWrites = new Set([
   "createCompletedSessionAssociation",
   "removeCompletedSessionAssociation",
   "revokeProjectTerminalToken",
+  "readHerdrAlerts",
   "renameHerdrDevice",
   "revokeHerdrDevice",
   "createHerdrAssociation",
@@ -569,6 +571,10 @@ async function prepare(operation: Operation, principal: Principal, allowed: bool
     updateAdminFeedback: { body: { adminNote: name, status: "TRIAGED" } },
     createPlanGrant: { body: { plan: "PRO", reason: name } },
     revokePlanGrant: {},
+    readHerdrAlerts: {
+      body: { through: op === "readHerdrAlerts" && allowed ? await alertFixture(extended) : "1" },
+    },
+    changeHerdrAlertPreferences: { body: { finished: true } },
     setOnboardingPreference: { body: { hidden: true } },
     verifyAccountEmail: { body: { action: "request" } },
     createBillingCheckoutSession: {},
@@ -724,9 +730,9 @@ async function validateSuccess(operation: Operation, response: Response, status:
 }
 
 it("has one case per published operation and session principal", () => {
-  expect(operations).toHaveLength(121);
+  expect(operations).toHaveLength(126);
   expect(principals).toHaveLength(10);
-  expect(cases).toHaveLength(1210);
+  expect(cases).toHaveLength(1260);
   expect(
     new Set(cases.map(({ operationId, principal }) => `${operationId}:${principal}`)).size,
   ).toBe(cases.length);

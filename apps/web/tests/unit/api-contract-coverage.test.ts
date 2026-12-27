@@ -141,6 +141,7 @@ const machine = {
 
 // These handlers return the list envelope from the domain module.
 const paginated = new Set([
+  "listHerdrAlerts",
   "listHerdrProfiles",
   "listHerdrProfileSessions",
   "listWorkspaces",
@@ -205,6 +206,8 @@ const requestExamples: Record<string, Record<string, unknown>> = {
   CreateFeedbackInput: { category: "BUG", message: "Test feedback" },
   UpdateFeedbackInput: { status: "CLOSED" },
   CreatePlanGrantInput: { plan: "PRO", reason: "Test grant" },
+  ReadHerdrAlerts: { through: "1" },
+  ChangeHerdrAlertPreferences: { errors: false },
   SetOnboardingPreferenceInput: { hidden: true },
   AccountEmailVerificationInput: { action: "request" },
   TeamInvitationAction: { invitationId: id },
@@ -323,6 +326,9 @@ const errorGroups: [number[], string[]][] = [
       "listHerdrProfiles",
       "listHerdrProfileSessions",
       "listHerdrDevices",
+      "listHerdrAlerts",
+      "getHerdrAlertSummary",
+      "getHerdrAlertPreferences",
       "getHerdrMonitoring",
       "listHerdrTargets",
     ],
@@ -392,6 +398,8 @@ const errorGroups: [number[], string[]][] = [
       "renameClient",
       "finalizeInvoice",
       "revokeProjectTerminalToken",
+      "readHerdrAlerts",
+      "changeHerdrAlertPreferences",
       "enrollHerdrDevice",
       "renameHerdrDevice",
       "revokeHerdrDevice",

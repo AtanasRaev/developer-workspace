@@ -245,6 +245,9 @@ model UserPreferences {
   userId           String   @id @db.Uuid
   timezone         String   @default("UTC")
   currency         String   @default("EUR") @db.Char(3)
+  notifyAttention  Boolean  @default(dbgenerated("true"))
+  notifyErrors     Boolean  @default(dbgenerated("true"))
+  notifyFinished   Boolean  @default(dbgenerated("false"))
   onboardingHidden Boolean  @default(dbgenerated("false"))
   createdAt        DateTime @default(now()) @db.Timestamptz(3)
   updatedAt        DateTime @updatedAt @db.Timestamptz(3)
@@ -1056,6 +1059,7 @@ model HerdrDevice {
 
   member         WorkspaceMember      @relation(fields: [workspaceId, userId], references: [workspaceId, userId], onDelete: Cascade, onUpdate: Restrict)
   agentSessions  HerdrAgentSession[]
+  alerts         HerdrAlert[]
   submissions    HerdrSubmission[]
   observationIds HerdrObservationId[]
   identities     HerdrAgentIdentity[]
@@ -1151,6 +1155,28 @@ model HerdrAgentSession {
 
   @@id([workspaceId, deviceId, agentSessionId])
   @@index([workspaceId, deviceId, slotId, firstAcceptedAt(sort: Desc), firstBaselineAt(sort: Desc)], map: "HerdrAgentSession_workspaceId_deviceId_slotId_idx")
+}
+
+model HerdrAlert {
+  id             BigInt    @id @default(autoincrement())
+  workspaceId    String    @db.Uuid
+  deviceId       String    @db.Uuid
+  agentSessionId String    @db.Uuid
+  legacyStreamId String?   @db.Uuid
+  agentType      String
+  provider       String
+  kind           String
+  receiptId      String    @db.Uuid
+  position       Int
+  observedAt     DateTime  @db.Timestamptz(3)
+  receivedAt     DateTime  @db.Timestamptz(3)
+  resolvedAt     DateTime? @db.Timestamptz(3)
+  readAt         DateTime? @db.Timestamptz(3)
+
+  device HerdrDevice @relation(fields: [workspaceId, deviceId], references: [workspaceId, id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@unique([deviceId, receiptId, position])
+  @@index([workspaceId, receivedAt(sort: Desc), id(sort: Desc)], map: "HerdrAlert_history")
 }
 
 model HerdrSubmission {

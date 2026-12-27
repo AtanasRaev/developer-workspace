@@ -3,7 +3,8 @@ import { expect } from "vitest";
 // Export format v1. Keep this list independent of the database selections and schemas.
 const personal = {
   profile: "id name email emailVerified image createdAt updatedAt",
-  preferences: "userId timezone currency onboardingHidden createdAt updatedAt",
+  preferences:
+    "userId timezone currency notifyAttention notifyErrors notifyFinished onboardingHidden createdAt updatedAt",
   sessions: "id createdAt updatedAt expiresAt ipAddress userAgent",
   memberships:
     "workspaceId userId role createdAt updatedAt shareWorkStatus shareWorkProject shareOnlinePresence workspace",
@@ -17,6 +18,8 @@ const personal = {
     "id workspaceId projectId title description type priority status archivedAt createdAt updatedAt",
   cliTokens: "id workspaceId projectId purpose control createdAt expiresAt revokedAt",
   feedback: "id userId category message pagePath appVersion status createdAt updatedAt",
+  herdrAlerts:
+    "id workspaceId deviceId agentSessionId legacyStreamId agentType provider kind receiptId position observedAt receivedAt resolvedAt readAt",
   herdrDevices: "id name workspaceId userId createdAt revokedAt freshAt",
 };
 
