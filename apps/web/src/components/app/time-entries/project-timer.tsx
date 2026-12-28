@@ -161,13 +161,18 @@ export function ProjectTimer({
   const billable = canBill && billableRevision === snapshot.revision;
   const active = snapshot.state !== "idle";
   const otherProject = active && snapshot.projectId !== projectId;
+  // A project edit can refresh the display without changing the timer revision.
+  const project =
+    snapshot.revision === initial.revision && snapshot.projectId === initial.projectId
+      ? initial
+      : snapshot;
   const projectMark =
-    snapshot.projectId && snapshot.projectName ? (
+    project.projectId && project.projectName ? (
       <ProjectMark
-        id={snapshot.projectId}
-        name={snapshot.projectName}
-        color={snapshot.projectColor}
-        icon={snapshot.projectIcon}
+        id={project.projectId}
+        name={project.projectName}
+        color={project.projectColor}
+        icon={project.projectIcon}
       />
     ) : null;
   const projectsPath = `/app/workspaces/${workspaceId}/projects`;
