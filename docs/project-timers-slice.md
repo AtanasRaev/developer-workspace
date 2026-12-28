@@ -28,6 +28,12 @@ Save a receipt for each successful request key with its action, input revision, 
 
 Show the current project, state, and elapsed work in Time. Use the elapsed value for display only. Disable an action while its request is pending. After an uncertain response, allow retry of the same request. After a conflict, show the reason and read the current state. Refresh the Time list after a successful stop. Use the existing time-zone and daylight-saving display for completed intervals.
 
+## Optional task and description (Implemented, S2)
+
+A browser start can set both details. A browser can replace them during a run or pause. Lock the workspace, project and newly selected task in that order. Check that the task is readable and active. A completed task is valid. Keep a previously selected archived task until the caller changes or clears it.
+
+Use the current transition revision for replacements. Keep that revision unchanged so terminal controls continue to work. A retry of a start reads the current state. The stop transaction copies the latest details to one completed session and clears the timer. Its interval entries have no details. A later correction uses the session revision and preserves all prices and intervals. See the [API](api.md#work-session-details-implemented-s2) and [rollback procedure](database.md#work-session-details-implemented-s2).
+
 ## Completed sessions and Team timers (Implemented, S1)
 
 A browser stop, terminal stop or member departure closes the timer in one transaction. After the server clears the reservation, it creates one session for positive work. It inserts each interval with that session ID. An exact retry returns the current timer. A zero-second stop creates no session or entry.

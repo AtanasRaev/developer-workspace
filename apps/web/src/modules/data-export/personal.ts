@@ -12,6 +12,12 @@ export async function writePersonalRows(
 ) {
   const account = { userId };
   const personalWorkspace = { type: "PERSONAL", ownerId: userId } as const;
+  const workspace = {
+    select: { ownerId: true, members: { where: account, select: { role: true }, take: 1 } },
+  } as const;
+  function canBill(row: { ownerId: string; members: { role: string }[] }) {
+    return row.ownerId === userId && row.members[0]?.role === "OWNER";
+  }
   const timeEntries: Prisma.TimeEntryWhereInput = {
     OR: [{ timerUserId: userId }, { timerUserId: null, project: { workspace: personalWorkspace } }],
   };
@@ -120,13 +126,17 @@ export async function writePersonalRows(
       }),
     );
   }
-  await rows.json("timeEntries", (page) =>
-    db.timeEntry.findMany({
-      ...page,
-      where: timeEntries,
-      orderBy: { id: "asc" },
-      select: fields.TimeEntry,
-    }),
+  await rows.json(
+    "timeEntries",
+    (page) =>
+      db.timeEntry.findMany({
+        ...page,
+        where: timeEntries,
+        orderBy: { id: "asc" },
+        select: { ...fields.TimeEntry, project: { select: { workspace } } },
+      }),
+    ({ project, billable, taskId, description, ...entry }) =>
+      canBill(project.workspace) ? { ...entry, billable, taskId, description } : entry,
   );
   await rows.json("personalTimers", (page) =>
     db.projectTimer.findMany({
@@ -310,16 +320,14 @@ export async function writePersonalRows(
           project: {
             select: {
               name: true,
-              workspace: {
-                select: { members: { where: account, select: { userId: true }, take: 1 } },
-              },
+              workspace,
             },
           },
         },
       }),
     (entry) =>
       timeCsvRow(
-        entry,
+        { ...entry, billable: canBill(entry.project.workspace) ? entry.billable : undefined },
         entry.project.workspace.members.length ? entry.project.name : entry.projectId,
       ),
   );

@@ -6,6 +6,19 @@ import { TimeEntryItem } from "./time-entries";
 import { EarningsTotal } from "./time-summary";
 import { GitContext } from "./terminal";
 
+import { WorkDetails, WorkDescription, WorkTask } from "./work-details";
+import { TimeEntryRevision } from "./time-entry-values";
+
+export const UpdateCompletedTimerSessionInput = WorkDetails.partial().extend({
+  revision: TimeEntryRevision,
+});
+export type UpdateCompletedTimerSessionInput = z.infer<typeof UpdateCompletedTimerSessionInput>;
+const sessionDetails = {
+  revision: TimeEntryRevision,
+  task: WorkTask.extend({ archived: z.boolean() }).nullable(),
+  description: WorkDescription,
+};
+
 export const CompletedTimerSessionQuery = z.strictObject({
   cursor: z.base64url().max(64).optional(),
 });
@@ -24,6 +37,7 @@ const sessionTime = z.object({
 });
 const span = TimeEntryItem.pick({ startsAt: true, endsAt: true, durationSeconds: true });
 export const CompletedTimerSessionDetail = z.object({
+  ...sessionDetails,
   id: z.uuid(),
   project: z.object({ id: ProjectId, name: ProjectName }),
   stoppedAt: z.iso.datetime(),
@@ -43,6 +57,7 @@ export const CompletedTimerSessionDetail = z.object({
 export type CompletedTimerSessionDetail = z.infer<typeof CompletedTimerSessionDetail>;
 
 export const CompletedTimerSessionItem = z.object({
+  ...sessionDetails,
   ...sessionTime.partial().shape,
   id: z.uuid(),
   stoppedAt: z.iso.datetime(),

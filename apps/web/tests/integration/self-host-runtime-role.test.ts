@@ -30,6 +30,7 @@ import { PATCH as updateProject } from "@/app/api/v1/workspaces/[id]/projects/[p
 import { POST as createTask } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/tasks/route";
 import { POST as createEntry } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/time-entries/route";
 import { POST as createProject } from "@/app/api/v1/workspaces/[id]/projects/route";
+import { PATCH as editSession } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/completed-timer-sessions/[sessionId]/route";
 import { PATCH as updateTimer } from "@/app/api/v1/workspaces/[id]/timer/route";
 import { PrismaClient } from "@/generated/prisma/client";
 import { getDb, poolConfig } from "@/lib/db";
@@ -298,7 +299,7 @@ it("uses the restricted login for registration, project work, time tracking and 
     scope,
     "PATCH",
   );
-  await write(
+  const task = await write(
     createTask,
     `${path}/tasks`,
     { title: "Synthetic task", type: "BUG", creationKey: randomUUID() },
@@ -311,6 +312,8 @@ it("uses the restricted login for registration, project work, time tracking and 
     "/timer",
     {
       action: "start",
+      taskId: task.id,
+      description: "Started",
       revision: 0,
       projectId,
       requestKey: randomUUID(),
@@ -359,6 +362,17 @@ it("uses the restricted login for registration, project work, time tracking and 
       where: { workspaceId: id, id: linked.completedSessionId! },
     }),
   ).toBe(1);
+  const sessionId = linked.completedSessionId!;
+  expect(
+    await write(
+      editSession,
+      `${path}/completed-timer-sessions/${sessionId}`,
+      { revision: 0, description: "Saved" },
+      200,
+      { ...scope, sessionId },
+      "PATCH",
+    ),
+  ).toMatchObject({ task: { id: task.id }, revision: 1, description: "Saved" });
   // Give the historical entry a rate in effect on its start date.
   await fixtureDb.projectRate.create({
     data: {
@@ -475,22 +489,42 @@ it("restores column grants after an older setup reinstates table privileges", as
   // The current setup ran in beforeAll. A rollback can restore these former grants
   // without changing the migration ledger.
   await operator.query(`
-    GRANT UPDATE ON public."TimeEntry" TO devws_app_runtime;
+    GRANT UPDATE ON public."TimeEntry", public."CompletedTimerSession" TO devws_app_runtime;
     GRANT INSERT, UPDATE ON public."User" TO devws_app_runtime;
     GRANT SELECT, INSERT, UPDATE ON public."ProjectGitHubRepository" TO devws_app_runtime;
   `);
   const { database } = databaseIdentity(operatorUrl);
   await provisionSelfHostRuntime(operator, database, new URL(runtimeUrl).password);
 
+  expect(
+    (
+      await operator.query(`
+    SELECT prosecdef, proconfig, has_function_privilege('devws_app_runtime', oid, 'EXECUTE') AS callable
+    FROM pg_proc WHERE oid = 'public.clear_previous_timer_details()'::regprocedure
+  `)
+    ).rows,
+  ).toEqual([
+    { prosecdef: false, proconfig: ["search_path=pg_catalog, public, pg_temp"], callable: false },
+  ]);
   const { rows } = await operator.query(`
-    SELECT has_table_privilege('devws_app_runtime', 'public."TimeEntry"', 'UPDATE') AS whole,
+    SELECT has_table_privilege('devws_app_runtime', 'public."CompletedTimerSession"', 'UPDATE') AS sessions,
+      has_column_privilege('devws_app_runtime', 'public."CompletedTimerSession"', 'description', 'UPDATE') AS details,
+      has_table_privilege('devws_app_runtime', 'public."TimeEntry"', 'UPDATE') AS whole,
       has_column_privilege('devws_app_runtime', 'public."TimeEntry"', 'completedSessionId', 'UPDATE') AS link,
       has_column_privilege('devws_app_runtime', 'public."TimeEntry"', 'billable', 'UPDATE') AS billing,
       has_table_privilege('devws_app_runtime', 'public."User"', 'INSERT') AS account,
       has_table_privilege('devws_app_runtime', 'public."ProjectGitHubRepository"', 'SELECT') AS repository
   `);
   expect(rows).toEqual([
-    { whole: false, link: false, billing: true, account: false, repository: false },
+    {
+      sessions: false,
+      details: true,
+      whole: false,
+      link: false,
+      billing: true,
+      account: false,
+      repository: false,
+    },
   ]);
 });
 
@@ -908,7 +942,16 @@ it("enforces the production grants for existing runtime and backup roles", async
       await reader.query('SELECT 1 FROM public."_prisma_migrations" LIMIT 1');
       await reader.query('SELECT "finishedPositions" FROM public."HerdrSubmission" LIMIT 0');
       await app.query('SELECT "finishedPositions" FROM public."HerdrSubmission" LIMIT 0');
-      await reader.query('SELECT "completedSessionId" FROM public."TimeEntry" LIMIT 0');
+      await reader.query(
+        'SELECT "completedSessionId", "taskId", description FROM public."TimeEntry" LIMIT 0',
+      );
+      await reader.query(
+        'SELECT "taskId", description, revision FROM public."CompletedTimerSession" LIMIT 0',
+      );
+      await app.query(
+        'UPDATE public."CompletedTimerSession" SET "taskId"=NULL,description=NULL,revision=revision WHERE false',
+      );
+      await app.query('UPDATE public."TimeEntry" SET "taskId"=NULL,description=NULL WHERE false');
       await app.query('SELECT "completedSessionId" FROM public."TimeEntry" LIMIT 0');
       await app.query(
         'UPDATE public."TimeEntry" SET "startsAt"="startsAt","endsAt"="endsAt",billable=false,"updatedAt"=now(), revision=revision WHERE false',
@@ -925,6 +968,7 @@ it("enforces the production grants for existing runtime and backup roles", async
       // A user-settable PostgreSQL default cannot confer write privileges.
       await reader.query("SET default_transaction_read_only = off");
       for (const statement of [
+        'UPDATE public."CompletedTimerSession" SET "stoppedAt"=now() WHERE false',
         'UPDATE public."TimeEntry" SET "completedSessionId"=NULL WHERE false',
         'INSERT INTO public."TimeEntry" DEFAULT VALUES',
         'UPDATE public."Project" SET name = name WHERE false',
@@ -950,6 +994,7 @@ it("enforces the production grants for existing runtime and backup roles", async
         'UPDATE public."Account" SET password = password, "updatedAt" = "updatedAt" WHERE false',
       );
       for (const statement of [
+        'UPDATE public."CompletedTimerSession" SET "stoppedAt"=now() WHERE false',
         'UPDATE public."TimeEntry" SET "completedSessionId"=NULL WHERE false',
         'DELETE FROM public."TimeEntry" WHERE false',
         'INSERT INTO public."HerdrAlert" DEFAULT VALUES',

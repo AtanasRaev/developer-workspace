@@ -84,6 +84,7 @@ import {
   CompletedSessionAssociationParams,
   CompletedSessionAssociationResult,
   CompletedTimerSessionDetail,
+  UpdateCompletedTimerSessionInput,
   CompletedTimerSessionItem,
   CompletedTimerSessionParams,
   RemoveCompletedSessionAssociation,
@@ -178,7 +179,7 @@ import {
 } from "./terminal";
 import { TimeSummary, TimeSummaryQuery } from "./time-summary";
 import { SavedEntryDateRange, TimesheetCsvQuery } from "./timesheet-csv";
-import { TeamTimerSnapshot, TimerSnapshot, UpdateTimerInput } from "./timers";
+import { SetTimerDetailsInput, TeamTimerSnapshot, TimerSnapshot, UpdateTimerInput } from "./timers";
 import {
   CreateTeamWorkspaceInput,
   HealthResponse,
@@ -399,6 +400,8 @@ const writeSchemas = {
   CreateTimeEntryInput,
   UpdateTimeEntryInput,
   UpdateTimerInput,
+  SetTimerDetailsInput,
+  UpdateCompletedTimerSessionInput,
   TerminalTokenIssueInput,
   TerminalTokenWriteInput,
 };
@@ -2244,6 +2247,26 @@ export function buildOpenApiDocument(sessionCookieName: string) {
         },
       },
       "/api/v1/workspaces/{id}/projects/{projectId}/completed-timer-sessions/{sessionId}": {
+        patch: {
+          operationId: "updateCompletedTimerSession",
+          summary: "Change the task or description of your completed timer session.",
+          security: SESSION_SECURITY,
+          parameters: [
+            workspaceIdParameter,
+            projectIdParameter,
+            completedSessionIdParameter,
+            originParameter,
+          ],
+          requestBody: writeBody("UpdateCompletedTimerSessionInput"),
+          responses: {
+            "413": payloadTooLarge,
+            "200": successResponse("Completed timer session.", "CompletedTimerSessionEnvelope"),
+            "409": errorResponse(
+              "Stale revision, archived project or newly selected archived task.",
+            ),
+            ...PROJECT_ERRORS,
+          },
+        },
         get: {
           operationId: "getCompletedTimerSession",
           description:
@@ -2460,6 +2483,21 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           },
         },
       },
+      "/api/v1/workspaces/{id}/timer/details": {
+        put: {
+          operationId: "setTimerDetails",
+          summary: "Set your running or paused timer details without changing its revision.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, originParameter],
+          requestBody: writeBody("SetTimerDetailsInput"),
+          responses: {
+            "413": payloadTooLarge,
+            "200": successResponse("Your current timer.", "TimerEnvelope"),
+            "409": errorResponse("Stale revision, idle timer or archived project or task."),
+            ...PROJECT_ERRORS,
+          },
+        },
+      },
       "/api/v1/workspaces/{id}/timer": {
         get: {
           operationId: "getProjectTimer",
@@ -2485,7 +2523,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           operationId: "updateProjectTimer",
           summary: "Start, pause, resume, or stop your timer in this workspace.",
           description:
-            "Bearer credentials permit start for their project and require gitContext. Control-enabled credentials also permit pause, resume, and stop with projectId. Cookie sessions omit gitContext. Do not send both credentials.",
+            "Bearer credentials permit start for their project and require gitContext. Control-enabled credentials also permit pause, resume, and stop with projectId. Cookie sessions omit gitContext and can send taskId and description on start. Bearer requests must omit both fields. Do not send both credentials.",
           security: TIMER_SECURITY,
           parameters: [
             workspaceIdParameter,

@@ -259,6 +259,8 @@ export const apiAuthorizationMatrix: Record<string, AccessRule> = {
   updatePullRequestLink: session("personalOwner"),
   removePullRequestLink: session("itemWriter"),
   createConnectedPullRequestLink: session("itemWriter"),
+  updateCompletedTimerSession: session("member"),
+  setTimerDetails: session("member"),
   getCompletedTimerSession: session("member"),
   listCompletedTimerSessions: session("member"),
   listTaskGitHubAttachments: session("member"),

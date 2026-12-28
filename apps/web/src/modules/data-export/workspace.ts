@@ -10,6 +10,7 @@ export async function writeWorkspaceRows(
   rows: ExportRows,
   workspaceId: string,
   userId: string,
+  owner: boolean,
 ) {
   const scope = { workspaceId };
   await rows.json(
@@ -90,7 +91,7 @@ export async function writeWorkspaceRows(
       ...page,
       where: scope,
       orderBy: { id: "asc" },
-      select: fields.TimeEntry,
+      select: { ...fields.TimeEntry, taskId: owner, description: owner },
     }),
   );
   await rows.json("timeEntryPriceSegments", (page) =>
@@ -194,7 +195,7 @@ export async function writeWorkspaceRows(
       ...page,
       where: scope,
       orderBy: { id: "asc" },
-      select: fields.CompletedTimerSession,
+      select: { ...fields.CompletedTimerSession, taskId: owner, description: owner },
     }),
   );
   await rows.json("completedTimerSessionPullRequests", (page) =>

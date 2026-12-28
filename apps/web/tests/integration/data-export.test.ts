@@ -87,6 +87,75 @@ it("enforces verified sessions and current workspace roles", async () => {
   await expectError(await workspaceExport(team, owner.cookie), 401, "UNAUTHENTICATED");
 });
 
+it("keeps Owner notes on legacy Team entries out of current and former Members' exports", async () => {
+  const owner = await createSignedInUser(db, "entry-owner@example.test");
+  const member = await createSignedInUser(db, "entry-member@example.test");
+  const workspaceId = await createTeamWorkspace(db, owner.userId, [
+    { userId: member.userId, role: "MEMBER" },
+  ]);
+  const { id: projectId } = await project(workspaceId, "Shared work");
+  const { id: taskId } = await db.task.create({
+    data: {
+      workspaceId,
+      projectId,
+      title: "Owner task",
+      type: "FEATURE",
+      creationKey: randomUUID(),
+    },
+  });
+  // Timer entries recorded before session links have a recorder but no session.
+  const legacyEntry = (timerUserId: string) =>
+    db.timeEntry.create({
+      data: {
+        workspaceId,
+        projectId,
+        timerUserId,
+        creationKey: randomUUID(),
+        startsAt: new Date("2025-01-02T00:00:00Z"),
+        endsAt: new Date("2025-01-02T00:01:00Z"),
+        billable: false,
+        taskId,
+        description: "Owner note",
+      },
+    });
+  const entry = await legacyEntry(member.userId);
+  const own = await legacyEntry(owner.userId);
+  const checkMember = async () => {
+    const files = await exportFiles(await accountExport(member.cookie));
+    const entries = JSON.parse(files["timeEntries.json"]!);
+    expect(entries).toMatchObject([{ id: entry.id, projectId, timerUserId: member.userId }]);
+    for (const field of ["billable", "taskId", "description"]) {
+      expect(entries[0]).not.toHaveProperty(field);
+    }
+    const contents = Object.values(files).join("");
+    expect(contents).not.toContain(taskId);
+    expect(contents).not.toContain("Owner note");
+    expect(files["timeEntries.csv"]).toContain(",2025-01-02,60,\r\n");
+  };
+  await checkMember();
+  await db.workspaceMember.delete({
+    where: { workspaceId_userId: { workspaceId, userId: member.userId } },
+  });
+  await db.timeEntry.update({
+    where: { id: entry.id },
+    data: { description: "Owner note after removal" },
+  });
+  await checkMember();
+  const personal = await exportFiles(await accountExport(owner.cookie));
+  expect(JSON.parse(personal["timeEntries.json"]!)).toMatchObject([
+    { id: own.id, taskId, description: "Owner note", billable: false },
+  ]);
+  const team = await exportFiles(await workspaceExport(workspaceId, owner.cookie));
+  expect(JSON.parse(team["timeEntries.json"]!)).toContainEqual(
+    expect.objectContaining({
+      id: entry.id,
+      taskId,
+      description: "Owner note after removal",
+      billable: false,
+    }),
+  );
+});
+
 it("checks former members, Viewers and bearer credentials on GET and HEAD", async () => {
   const owner = await createSignedInUser(db, "export-credentials@example.test");
   const former = await createSignedInUser(db, "export-former@example.test");
@@ -150,7 +219,8 @@ it("checks former members, Viewers and bearer credentials on GET and HEAD", asyn
         expect(JSON.parse(files["profile.json"]!)).toMatchObject([{ id: user.userId }]);
         if (user === former) {
           expect(JSON.parse(files["timeEntries.json"]!)).toMatchObject([{ id: entry.id }]);
-          expect(files["timeEntries.csv"]).toContain(`"${shared.id}",2025-01-02,60,false\r\n`);
+          expect(JSON.parse(files["timeEntries.json"]!)[0]).not.toHaveProperty("billable");
+          expect(files["timeEntries.csv"]).toContain(`"${shared.id}",2025-01-02,60,\r\n`);
           expect(files["timeEntries.csv"]).not.toContain(shared.name);
         }
       }
@@ -299,7 +369,7 @@ it("bounds database reads by the size of nested assignee arrays", async () => {
           const reads = vi.spyOn(tx.task, "findMany");
           try {
             const rows = new ExportRows(zip);
-            const result = writeWorkspaceRows(tx, rows, id, owner.userId);
+            const result = writeWorkspaceRows(tx, rows, id, owner.userId, true);
             if (oversize) {
               await expect(result).rejects.toMatchObject({ code: "DATA_EXPORT_LIMIT" });
               expect(reads).not.toHaveBeenCalled();

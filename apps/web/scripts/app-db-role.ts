@@ -11,6 +11,7 @@ export const appCallableRoutines = [
   teamTimerOverlap,
 ];
 export const appRoutines = [
+  "public.clear_previous_timer_details()",
   "public.guard_project_archive_with_timer()",
   ...appCallableRoutines,
   "public.guard_time_entry_with_timer()",
@@ -277,7 +278,12 @@ export const runtimeGrants: Grant[] = [
   {
     table: "TimeEntry",
     privilege: "UPDATE",
-    columns: ["startsAt", "endsAt", "billable", "revision", "updatedAt"],
+    columns: ["startsAt", "endsAt", "billable", "revision", "updatedAt", "taskId", "description"],
+  },
+  {
+    table: "CompletedTimerSession",
+    privilege: "UPDATE",
+    columns: ["taskId", "description", "revision"],
   },
   { table: "Account", privilege: "UPDATE", columns: ["password", "updatedAt"] },
   { table: "HerdrAlert", privilege: "UPDATE", columns: ["readAt"] },

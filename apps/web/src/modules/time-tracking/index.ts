@@ -17,12 +17,15 @@ import { correctEntryPrices, saveBillableEntryPrices } from "@/modules/finance/p
 import type { Principal } from "@/modules/workspaces/authorization";
 import { requireWorkspaceOwner } from "@/modules/workspaces/team-owner";
 import { lockTimeProject, lockWorkspaceForTimeWrite, timeWriteTransaction } from "./locks";
+import { workDetails } from "./work-details";
 
 type ProjectScope = { workspaceId: string; projectId: string };
 type EntryKey = ProjectScope & { id: string };
 type Interval = { startsAt: Date; endsAt: Date };
 
 const entryFields = {
+  taskId: true,
+  description: true,
   id: true,
   startsAt: true,
   endsAt: true,
@@ -34,6 +37,7 @@ const entryFields = {
 type EntryRow = Prisma.TimeEntryGetPayload<{ select: typeof entryFields }>;
 const entryReadFields = {
   ...entryFields,
+  completedSessionId: true,
   timerUserId: true,
   _count: { select: { priceSegments: { where: { rateAmount: null } } } },
 } as const;
@@ -65,6 +69,8 @@ function entryKey(scope: ProjectScope, id: string): EntryKey {
 function toEntryItem(row: EntryRow, hasMissingRate: boolean): TimeEntryItem {
   return {
     id: row.id,
+    taskId: row.taskId,
+    description: row.description,
     startsAt: row.startsAt.toISOString().replace(".000Z", "Z"),
     endsAt: row.endsAt.toISOString().replace(".000Z", "Z"),
     durationSeconds: (row.endsAt.getTime() - row.startsAt.getTime()) / 1000,
@@ -239,7 +245,13 @@ export async function createTimeEntry(
       await checkInterval(transaction, scope.workspaceId, interval, null);
       const billable = input.billable ?? false;
       const row = await transaction.timeEntry.create({
-        data: { ...scope, ...interval, creationKey, billable },
+        data: {
+          ...scope,
+          ...interval,
+          creationKey,
+          billable,
+          ...(await workDetails(transaction, scope, input)),
+        },
         select: entryFields,
       });
       const hasMissingRate = billable && (await saveBillableEntryPrices(transaction, scope, [row]));
@@ -275,11 +287,17 @@ export async function updateTimeEntry(
     if (project.archivedAt !== null || row.revision !== input.revision) {
       throw new ApiError("CONFLICT");
     }
+    if (row.completedSessionId && (input.taskId !== undefined || input.description !== undefined)) {
+      throw new ApiError("CONFLICT", { details: [{ path: [], code: "session_entry_details" }] });
+    }
+    const details = await workDetails(transaction, scope, input, row);
     await checkInterval(transaction, scope.workspaceId, interval, row.timerUserId, id);
     const billable = input.billable ?? row.billable;
     if (
       row.startsAt.getTime() === interval.startsAt.getTime() &&
       row.endsAt.getTime() === interval.endsAt.getTime() &&
+      row.taskId === details.taskId &&
+      row.description === details.description &&
       row.billable === billable
     ) {
       return toEntryItem(row, row._count.priceSegments > 0);
@@ -287,7 +305,7 @@ export async function updateTimeEntry(
     if (row.revision === MAX_TIME_ENTRY_REVISION) throw new ApiError("CONFLICT");
     const [updated] = await transaction.timeEntry.updateManyAndReturn({
       where: { ...key, revision: input.revision },
-      data: { ...interval, billable, revision: { increment: 1 } },
+      data: { ...interval, ...details, billable, revision: { increment: 1 } },
       select: entryFields,
     });
     if (!updated) throw new ApiError("CONFLICT");

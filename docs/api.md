@@ -572,6 +572,19 @@ Use `GET /api/v1/workspaces/{id}/projects/{projectId}/completed-timer-sessions` 
 - Only Owner intervals include `billable`, `hasMissingRate` and `amounts`. Each amount has a currency and a decimal string. The server sums saved price segments by currency before rounding. Non-billable work has an empty amount list. The response omits person, rate and invoice data.
 - A time correction can change the intervals and gaps. A billing change can change the amounts. Neither operation changes the link or the original stop time. Entry requests cannot supply a session ID.
 
+## Work session details (Implemented, S2)
+
+Use a browser session. Send the exact Origin on writes. Project-only work remains valid.
+
+- Select a readable task in the same workspace and project. A completed task is valid. An unknown, inaccessible or out-of-scope task returns `404`. A new selection of an archived task returns `409` with `task_archived`. You can keep or clear an existing archived selection.
+- Send one line for `description`. The server rejects control characters, line and paragraph separators and bidirectional controls. It trims spaces at both ends and accepts up to 200 Unicode characters after trimming. An empty value becomes `null`.
+- On timer start, optionally send `taskId` and `description`. These fields are outside the request receipt. The server never saves them in `ProjectTimerRequest`. A retry with the same key and transition returns the current timer and leaves later edits intact.
+- Use `PUT /api/v1/workspaces/{id}/timer/details` with `{"revision":1,"taskId":null,"description":"Review changes"}`. Send all three fields. Use `null` to clear either detail. The timer must be running or paused. A different revision returns `409` with `timer_stale`. An idle timer at the requested revision returns `409` with `timer_state`. The revision stays the same. The last accepted replacement at that revision applies.
+- The caller's Personal and Team timer responses include `task` with `id` and `title`, and `description`. Each can be null. An idle timer has two null values. Terminal requests must omit the fields. Terminal responses exclude them. A stop from any client or a membership removal saves the details once on the completed session and clears the timer. Zero seconds of work saves nothing.
+- Completed session list and detail responses include `revision`, nullable `description` and nullable `task` with `id`, current `title` and `archived`. Use `PATCH /api/v1/workspaces/{id}/projects/{projectId}/completed-timer-sessions/{sessionId}`. Send the current `revision` and optionally `taskId` or `description`. Omit a field to keep it. Send `null` to clear it. A change increments the revision from its initial value of zero. Success returns the session detail. A stale revision or archived project returns `409`.
+- Only the Personal Owner or the current Team member who recorded the session can change it. The Team Owner can read another member's session. A change by that Owner returns `403`. The same session is hidden from other members.
+- Owner time entry routes return nullable `taskId` and `description`. Both are optional on manual creation and correction. Corrections still require both timestamps and the entry revision. Omitted details stay unchanged. Use `null` to clear a detail. For a linked entry both fields are null. Supplying either field on correction returns `409` with `session_entry_details`. Change the completed session instead.
+
 ## Time summary route (Implemented, v0.1 fifth slice)
 
 Use `GET /api/v1/workspaces/{id}/time-summary`. Only the actual workspace owner with `OWNER` membership has access.

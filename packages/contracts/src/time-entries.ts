@@ -8,6 +8,8 @@ import {
 } from "./time-entry-values";
 import { ListWorkspacesQuery } from "./v1";
 
+import { WorkDetails, WorkDescription } from "./work-details";
+
 export const TimeEntryIdParams = ProjectIdParams.extend({ entryId: TimeEntryId });
 
 export const ListTimeEntriesQuery = ListWorkspacesQuery;
@@ -15,6 +17,8 @@ export type ListTimeEntriesQuery = z.infer<typeof ListTimeEntriesQuery>;
 
 export const TimeEntryItem = z.object({
   id: TimeEntryId,
+  taskId: WorkDetails.shape.taskId,
+  description: WorkDescription,
   startsAt: TimeEntryInstant,
   endsAt: TimeEntryInstant,
   durationSeconds: z.int().positive(),
@@ -32,7 +36,12 @@ const positiveInterval = ({ startsAt, endsAt }: { startsAt: string; endsAt: stri
 const intervalError = { path: ["endsAt"] };
 
 export const CreateTimeEntryInput = z
-  .strictObject({ creationKey: z.uuid(), ...intervalFields, billable: z.boolean().optional() })
+  .strictObject({
+    creationKey: z.uuid(),
+    ...intervalFields,
+    ...WorkDetails.partial().shape,
+    billable: z.boolean().optional(),
+  })
   .refine(positiveInterval, intervalError)
   .meta({ description: "The end must be after the start. Send neither instant in the future." });
 export type CreateTimeEntryInput = z.infer<typeof CreateTimeEntryInput>;
@@ -41,6 +50,7 @@ export const UpdateTimeEntryInput = z
   .strictObject({
     revision: TimeEntryRevision,
     ...intervalFields,
+    ...WorkDetails.partial().shape,
     billable: z.boolean().optional(),
   })
   .refine(positiveInterval, intervalError)

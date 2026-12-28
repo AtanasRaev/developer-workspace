@@ -12,6 +12,16 @@ The ZIP file contains your profile, preferences, session list, workspace members
 
 In `memberships.json`, each current membership includes your `shareWorkStatus` and `shareWorkProject` preferences. The workspace export excludes both preferences.
 
+## Work session details (Implemented, S2)
+
+Your personal ZIP includes `taskId` and `description` for your timers in `personalTimers.json` and `teamTimers.json`. Read the details of sessions you recorded in `completedTimerSessions.json`.
+
+After you leave a Team, you cannot use its session routes. Your personal ZIP still includes your own session description, task ID and project ID. It excludes the task title and project name. A task rename or a change of Team Owner does not give you more data.
+
+Only the Team Owner can add a task or description to a Team time entry. If you have no billing rights in that Team, `timeEntries.json` omits `taskId`, `description` and `billable` for every Team entry. This includes old entries without a session and applies after you leave. The Billable cell in `timeEntries.csv` is empty. Your Personal entries and the Team Owner's own entries keep all three fields. For an entry linked to a session, the two detail fields are null when included.
+
+The Owner's workspace ZIP includes the task ID and description on completed sessions and manual entries. The Admin's workspace ZIP excludes the two fields. Neither workspace ZIP includes running or paused timer details. The time CSV keeps its four summary columns.
+
 ## Feedback in the personal export (Implemented, v0.9 slice 2)
 
 Open `feedback.json` for the submissions from your account. The file contains the feedback and user IDs, category, message, status, page path if supplied, app version if available, and timestamps. Admin notes stay in platform administration.

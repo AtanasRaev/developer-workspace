@@ -336,9 +336,21 @@ Migration `20261228090000_time_entry_session` adds nullable `TimeEntry.completed
 
 If the index build fails, follow the [index recovery procedure](deployment.md#github-connection-migration-recovery-implemented-g1) for migration `20261228091000_time_entry_session_index` and index `TimeEntry_session_idx`. Check the migration checksum, the index definition and `indisvalid`. Stop for review if the index is valid or the definition differs. With approval, remove only the matching invalid index with `DROP INDEX CONCURRENTLY` outside a transaction. If the index is absent, skip removal. Resolve the failed migration as rolled back. Apply it again. Verify the migration record and index validity.
 
-The runtime role can read and insert entries. It can update only `startsAt`, `endsAt`, `billable`, `revision` and `updatedAt`. The backup role keeps read access. The export omits the internal link. For rollback, keep the new migration service and replace only the web image. Older writers omit the link.
+In S1 the runtime role can read and insert entries. It can update only `startsAt`, `endsAt`, `billable`, `revision` and `updatedAt`. The backup role keeps read access. The export omits the internal link. For rollback, keep the new migration service and replace only the web image. Older writers omit the link.
 
 A start receipt has no interval IDs or exact start instant. A correction can change either end of an interval. A stop during a pause can follow the last interval. A matching end time cannot prove the full chain of entries. The migration leaves all earlier entries unlinked.
+
+### Work session details (Implemented, S2)
+
+Migration `20261228120000_work_session_details` adds nullable `taskId` and `description` to both timer tables, `CompletedTimerSession` and `TimeEntry`. Sessions get a nonnegative revision with a constant default of zero. No backfill is necessary. Composite foreign keys check the workspace, project and task together. Checks enforce a trimmed single line of 1 to 200 characters when present. Idle timers and entries linked to a session must have both fields null.
+
+The first transaction adds the constraints with `NOT VALID`. Migration `20261228121000_validate_work_session_details` validates them separately. Both use a two-second lock timeout. Existing indexes restrict the checks to the workspace or project. The app has no individual task delete. A project deletion removes the dependent rows together. No new index is necessary.
+
+The runtime role can update only `taskId`, `description` and `revision` on completed sessions. Entry updates gain only the two detail columns. Role setup removes prior broad grants on each run. The backup role retains read access.
+
+For an application rollback, keep the expanded schema and the current migration service. You can restore the previous server while timers run. A web stop, a terminal stop or a Team member removal still saves the time. **The previous server loses the task and description for that run.** Previously saved sessions keep their details.
+
+The trigger function `clear_previous_timer_details()` runs before an update of `projectId` on either timer table. If the project changes or becomes null and both details stay unchanged, the trigger clears both fields. This prevents a later project from inheriting the details. The current server reads the details before it clears the timer. It saves them on the session in the same transaction. The idle checks still apply.
 
 ### Online presence (Implemented, v0.4)
 

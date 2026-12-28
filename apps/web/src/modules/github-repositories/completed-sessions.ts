@@ -12,6 +12,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { decodeCursor, encodeCursor } from "@/lib/api/cursor";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
+import { sessionFields, sessionDetails } from "@/modules/time-tracking/work-details";
 import { sessionTimes } from "@/modules/time-tracking/completed-session";
 import { type Principal } from "@/modules/workspaces/authorization";
 
@@ -106,6 +107,7 @@ export function listCompletedTimerSessions(
         select: {
           id: true,
           stoppedAt: true,
+          ...sessionFields,
           startRequest: { select: { gitCheckoutState: true, gitBranch: true } },
           pullRequests: {
             where: { removedAt: null },
@@ -193,6 +195,7 @@ export function listCompletedTimerSessions(
           id: row.id,
           stoppedAt: row.stoppedAt.toISOString(),
           ...times.get(row.id),
+          ...sessionDetails(row),
           gitContext,
           pullRequest: link
             ? {

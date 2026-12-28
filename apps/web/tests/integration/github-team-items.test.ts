@@ -201,12 +201,23 @@ it("filters the session page, cursor, link, attachment, open, removal and person
   const last = await ok(await cursor(page.pagination.nextCursor));
   expect(last.pagination.nextCursor).toBeNull();
   expect(Object.keys(last.data[0]).sort()).toEqual([
+    "description",
     "gitContext",
     "id",
     "pullRequest",
+    "revision",
     "stoppedAt",
+    "task",
   ]);
-  expect(last.data).toMatchObject([{ id: first, pullRequest: { id: pr.id, canOpen: true } }]);
+  expect(last.data).toMatchObject([
+    {
+      id: first,
+      task: null,
+      description: null,
+      revision: 0,
+      pullRequest: { id: pr.id, canOpen: true },
+    },
+  ]);
   expect((await ok(await call(other, list))).data).toHaveLength(2);
   for (const hidden of [second, legacy, randomUUID()]) {
     sessionId = hidden;

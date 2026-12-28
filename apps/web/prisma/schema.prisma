@@ -351,19 +351,23 @@ model ProjectRate {
 
 /// A task in one project. The composite relation keeps the task in its project's workspace.
 model Task {
-  id          String       @id @default(uuid(7)) @db.Uuid
-  workspaceId String       @db.Uuid
-  projectId   String       @db.Uuid
-  creationKey String       @db.Uuid
-  title       String       @db.VarChar(200)
-  description String?      @db.VarChar(4000)
-  type        TaskType
-  priority    TaskPriority @default(NORMAL)
-  status      TaskStatus   @default(TODO)
-  archivedAt  DateTime?    @db.Timestamptz(3)
-  revision    Int          @default(0)
-  createdAt   DateTime     @default(now()) @db.Timestamptz(3)
-  updatedAt   DateTime     @updatedAt @db.Timestamptz(3)
+  projectTimers          ProjectTimer[]
+  teamProjectTimers      TeamProjectTimer[]
+  completedTimerSessions CompletedTimerSession[]
+  timeEntries             TimeEntry[]
+  id                     String                  @id @default(uuid(7)) @db.Uuid
+  workspaceId            String                  @db.Uuid
+  projectId              String                  @db.Uuid
+  creationKey            String                  @db.Uuid
+  title                  String                  @db.VarChar(200)
+  description            String?                 @db.VarChar(4000)
+  type                   TaskType
+  priority               TaskPriority            @default(NORMAL)
+  status                 TaskStatus              @default(TODO)
+  archivedAt             DateTime?               @db.Timestamptz(3)
+  revision               Int                     @default(0)
+  createdAt              DateTime                @default(now()) @db.Timestamptz(3)
+  updatedAt              DateTime                @updatedAt @db.Timestamptz(3)
 
   project            Project               @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade)
   pullRequestLinks   TaskPullRequestLink[]
@@ -658,6 +662,9 @@ model TaskPullRequestLink {
 
 /// One completed interval in a project.
 model TimeEntry {
+  taskId      String?  @db.Uuid
+  description String?  @db.VarChar(200)
+  task        Task?    @relation(fields: [workspaceId, projectId, taskId], references: [workspaceId, projectId, id], onDelete: NoAction, onUpdate: NoAction, map: "TimeEntry_task_fkey")
   id          String   @id @default(uuid(7)) @db.Uuid
   workspaceId String   @db.Uuid
   projectId   String   @db.Uuid
@@ -778,6 +785,9 @@ model InvoicePaymentRecordId {
 
 /// One timer state per Personal workspace. Keep its revision when the timer is idle.
 model ProjectTimer {
+  taskId           String?   @db.Uuid
+  description      String?   @db.VarChar(200)
+  task             Task?     @relation(fields: [workspaceId, projectId, taskId], references: [workspaceId, projectId, id], onDelete: NoAction, onUpdate: NoAction, map: "ProjectTimer_task_fkey")
   workspaceId      String    @id @db.Uuid
   projectId        String?   @db.Uuid
   revision         Int
@@ -806,6 +816,9 @@ model ProjectTimerSegment {
 
 /// One Team timer state per user. Keep the revision across membership changes.
 model TeamProjectTimer {
+  taskId           String?   @db.Uuid
+  description      String?   @db.VarChar(200)
+  task             Task?     @relation(fields: [workspaceId, projectId, taskId], references: [workspaceId, projectId, id], onDelete: NoAction, onUpdate: NoAction, map: "TeamProjectTimer_task_fkey")
   workspaceId      String    @db.Uuid
   userId           String    @db.Uuid
   activeUserId     String?   @default(dbgenerated()) @db.Uuid
@@ -863,6 +876,10 @@ model ProjectTimerRequest {
 
 /// A timer stop that saved positive work. The original start receipt holds the branch snapshot.
 model CompletedTimerSession {
+  taskId               String?  @db.Uuid
+  description          String?  @db.VarChar(200)
+  task                 Task?    @relation(fields: [workspaceId, projectId, taskId], references: [workspaceId, projectId, id], onDelete: NoAction, onUpdate: NoAction, map: "CompletedTimerSession_task_fkey")
+  revision             Int      @default(0)
   id                   String   @id @default(uuid(7)) @db.Uuid
   workspaceId          String   @db.Uuid
   projectId            String   @db.Uuid

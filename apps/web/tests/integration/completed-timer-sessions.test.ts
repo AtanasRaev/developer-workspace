@@ -3,7 +3,11 @@ import { CompletedTimerSessionItem, type UpdateTimerInput } from "@devws/contrac
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { GET as openAssociation } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/completed-timer-sessions/[sessionId]/pull-request/[associationId]/route";
 import * as association from "@/app/api/v1/workspaces/[id]/projects/[projectId]/completed-timer-sessions/[sessionId]/pull-request/route";
-import { GET as readSession } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/completed-timer-sessions/[sessionId]/route";
+import { PUT as setDetails } from "@/app/api/v1/workspaces/[id]/timer/details/route";
+import {
+  GET as readSession,
+  PATCH as editSession,
+} from "@/app/api/v1/workspaces/[id]/projects/[projectId]/completed-timer-sessions/[sessionId]/route";
 import { POST as invoice } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/invoices/route";
 import { GET as listSessions } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/completed-timer-sessions/route";
 import { GET as listPullRequests } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/github-repository/pull-requests/route";
@@ -11,7 +15,7 @@ import { POST as changeRepository } from "@/app/api/v1/workspaces/[id]/projects/
 import { PATCH as patchProject } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/route";
 import { POST as issueToken } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/terminal-tokens/route";
 import { PATCH as correctEntry } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/time-entries/[entryId]/route";
-import { PATCH as patchTimer } from "@/app/api/v1/workspaces/[id]/timer/route";
+import { GET as readTimer, PATCH as patchTimer } from "@/app/api/v1/workspaces/[id]/timer/route";
 import { getDb } from "@/lib/db";
 import { getGitHubPilot } from "@/modules/github-repositories/provider";
 import { apiRequest } from "../setup/api-request";
@@ -302,6 +306,9 @@ it("creates one session for concurrent browser and CLI stops, including retries,
   expect(sessions).toEqual([
     {
       id: sessionRows[0]!.id,
+      task: null,
+      description: null,
+      revision: 0,
       startedAt: entries[0]!.startsAt.toISOString(),
       workedSeconds,
       pausedSeconds,
@@ -769,8 +776,59 @@ it("links a paused CLI stop once and reads only the gaps between saved intervals
     }),
     201,
   );
-  await start(target, 0, bearer);
   const scope = { workspaceId: target.id, projectId: target.projectId };
+  const task = await db.task.create({
+    data: { ...scope, creationKey: randomUUID(), title: "Synthetic CLI task", type: "FEATURE" },
+  });
+  const details = { taskId: task.id, description: "Web only" };
+  await failure(
+    await timer(
+      target,
+      {
+        action: "start",
+        ...details,
+        projectId: target.projectId,
+        requestKey: randomUUID(),
+        revision: 0,
+        gitContext: { state: "detached" },
+      },
+      bearer,
+    ),
+    400,
+  );
+  const key = await start(target, 0, bearer);
+  for (const token of [true, false]) {
+    const response = await apiRequest(setDetails, `/workspaces/${target.id}/timer/details`, {
+      params: { id: target.id },
+      method: "PUT",
+      cookie: token ? undefined : target.cookie,
+      headers: token ? { ...headers, authorization: `Bearer ${bearer}` } : headers,
+      body: JSON.stringify({ revision: 1, ...details }),
+    });
+    expect(response.status).toBe(token ? 401 : 200);
+  }
+  const current = await responseData(
+    await apiRequest(readTimer, `/workspaces/${target.id}/timer?projectId=${target.projectId}`, {
+      params: { id: target.id },
+      headers: { authorization: `Bearer ${bearer}` },
+    }),
+  );
+  expect(current).toMatchObject({ revision: 1, state: "running" });
+  expect(JSON.stringify(current)).not.toMatch(/description|task|Web only/);
+  const replay = await responseData(
+    await timer(
+      target,
+      {
+        action: "start",
+        projectId: target.projectId,
+        requestKey: key,
+        revision: 0,
+        gitContext: { state: "named", branch: "feature/<safe-text>" },
+      },
+      bearer,
+    ),
+  );
+  expect(JSON.stringify(replay)).not.toMatch(/description|task|Web only/);
   const at = (minute: number) => new Date(Date.UTC(2025, 0, 1, 1, minute));
   await db.projectTimer.update({
     where: { workspaceId: target.id },
@@ -783,7 +841,9 @@ it("links a paused CLI stop once and reads only the gaps between saved intervals
   for (const replayed of [false, true]) {
     const result = await responseData(await timer(target, input, bearer));
     expect(result).toMatchObject({ replayed, state: "idle" });
-    expect(JSON.stringify(result)).not.toMatch(/serverNow|runningSince|recordedSeconds/);
+    expect(JSON.stringify(result)).not.toMatch(
+      /serverNow|runningSince|recordedSeconds|description|task|Web only/,
+    );
   }
   const [session] = await listed(target);
   const span = (start: number, end: number) => ({
@@ -792,8 +852,28 @@ it("links a paused CLI stop once and reads only the gaps between saved intervals
     durationSeconds: (end - start) * 60,
   });
   const totals = { startedAt: at(0).toISOString(), workedSeconds: 360, pausedSeconds: 180 };
-  expect(session).toMatchObject(totals);
+  const work = {
+    revision: 0,
+    task: { id: task.id, title: task.title, archived: false },
+    description: details.description,
+  };
+  expect(session).toMatchObject({ ...totals, ...work });
+  await failure(
+    await projectRequest(
+      editSession,
+      { ...target, cookie: "" },
+      `/completed-timer-sessions/${session!.id}`,
+      {
+        method: "PATCH",
+        headers: { ...headers, authorization: `Bearer ${bearer}` },
+        params: { ...target, sessionId: session!.id },
+        body: JSON.stringify({ revision: 0, description: null }),
+      },
+    ),
+    401,
+  );
   expect(await responseData(await detail(target, session!.id))).toEqual({
+    ...work,
     ...totals,
     id: session!.id,
     project: { id: target.projectId, name: "Synthetic work sessions" },
@@ -855,6 +935,31 @@ it("uses both saved prices after a rate change and preserves the invoice when bi
     amounts: [{ currency: "EUR", amount: "30.00" }],
   };
   expect((await read()).intervals).toMatchObject([saved]);
+  const edit = (revision: number) =>
+    projectRequest(editSession, target, `/completed-timer-sessions/${sessionId}`, {
+      method: "PATCH",
+      params: { ...target, sessionId },
+      body: JSON.stringify({ revision, description: "Saved work" }),
+    });
+  const changed = await responseData(await edit(0));
+  expect(changed).toMatchObject({ revision: 1, description: "Saved work", intervals: [saved] });
+  await failure(
+    await projectRequest(correctEntry, target, `/time-entries/${entry.id}`, {
+      method: "PATCH",
+      params: { ...target, entryId: entry.id },
+      body: JSON.stringify({
+        revision: 0,
+        startsAt: "2025-01-01T01:00:00Z",
+        endsAt: "2025-01-01T02:00:00Z",
+        description: null,
+      }),
+    }),
+    409,
+    "session_entry_details",
+  );
+  await expect(
+    db.timeEntry.update({ where: { id: entry.id }, data: { description: "Forbidden" } }),
+  ).rejects.toThrow("TimeEntry_details_check");
   const draft = await responseData(
     await projectRequest(invoice, target, "/invoices", {
       method: "POST",
@@ -885,4 +990,5 @@ it("uses both saved prices after a rate change and preserves the invoice when bi
   }
   await db.project.update({ where: { id: target.projectId }, data: { archivedAt: new Date() } });
   expect((await read()).intervals).toMatchObject([saved]);
+  await failure(await edit(1), 409);
 });
