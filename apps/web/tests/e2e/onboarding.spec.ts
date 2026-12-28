@@ -132,7 +132,15 @@ test("a new verified user completes the core checklist and can hide and show it"
   await page.reload();
   await expect(heading).toHaveCount(0);
   await page.goto(projectPath);
+  const restored = page.waitForResponse(
+    (response) =>
+      response.ok() &&
+      new URL(response.url()).pathname === "/api/v1/account/onboarding" &&
+      response.request().method() === "PATCH" &&
+      response.request().postDataJSON().hidden === false,
+  );
   await help.press("Enter");
+  await restored;
   await expect(heading).toBeFocused();
   await expect(done).toHaveCount(4);
   await overview.press("Enter");

@@ -166,6 +166,23 @@ describe("Team online presence", () => {
     await expectOnline(team, owner.cookie, [{ userId: member.userId, name: "Team member" }]);
   });
 
+  it("keeps a later expiry when a delayed signal arrives", async () => {
+    const { member, team, membershipVersion } = await fixture();
+    await updatePresence(team, member.cookie, "PATCH", {
+      membershipVersion,
+      shareOnlinePresence: true,
+    });
+    await db.$executeRaw`
+      UPDATE "WorkspaceMember" SET "onlineUntil" = clock_timestamp() + INTERVAL '6 minutes'
+      WHERE "workspaceId" = ${team}::uuid AND "userId" = ${member.userId}::uuid
+    `;
+    const later = await storedPresence(team, member.userId);
+    expect((await updatePresence(team, member.cookie, "POST", { membershipVersion })).status).toBe(
+      204,
+    );
+    expect(await storedPresence(team, member.userId)).toEqual(later);
+  });
+
   it("requires a current session and Team membership and rejects Personal and cross-Team access", async () => {
     const { owner, member, team, membershipVersion } = await fixture();
     const other = await createSignedInUser(db, "outsider@example.com");
