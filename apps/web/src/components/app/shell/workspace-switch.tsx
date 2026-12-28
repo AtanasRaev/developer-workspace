@@ -1,6 +1,7 @@
 "use client";
 import type { WorkspaceListItem, Pagination } from "@devws/contracts";
 import { useRef, useState, useEffect, useLayoutEffect, type ReactNode } from "react";
+import { shouldRedirectOnExpiry } from "../session-keep-alive";
 import { Menu } from "@/components/ui/menu";
 import { WORKSPACE_ROLE_LABELS } from "../workspace-role-labels";
 
@@ -68,7 +69,8 @@ export function WorkspaceSwitch({
       });
       if (controller.signal.aborted) return;
       if (response.status === 401) {
-        window.location.replace("/sign-in");
+        if (shouldRedirectOnExpiry()) window.location.replace("/sign-in");
+        else setStatus("error");
         return;
       }
       if (!response.ok) throw new Error();

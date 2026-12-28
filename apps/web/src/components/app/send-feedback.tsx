@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Select } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
+import { shouldRedirectOnExpiry } from "./session-keep-alive";
 import { useWorkspaceDenial } from "./workspace-access";
 
 const categories = { BUG: "Bug", IDEA: "Idea", OTHER: "Other" };
@@ -156,6 +157,12 @@ export function SendFeedback({ icon }: { icon: React.ReactNode }) {
           setResult({ kind: "sent" });
         }
         refreshFirstPage();
+      } else if (response.status === 401 && !shouldRedirectOnExpiry()) {
+        setResult({
+          kind: "error",
+          message:
+            "Your session ended. Copy your message before you close this dialog and sign in again.",
+        });
       } else if (response.status === 429) {
         setResult({
           kind: "error",

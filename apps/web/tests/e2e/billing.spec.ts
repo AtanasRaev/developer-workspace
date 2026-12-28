@@ -10,7 +10,7 @@ test("billing controls open sessions, display errors, and leave the plan to Stri
     "Run with the synthetic billing configuration.",
   );
   await signUp(page, E2E_USERS.billingUser);
-  await page.goto("/app/settings");
+  await page.goto("/app/settings?tab=billing");
   const billing = page.getByRole("region", { name: "Billing" });
   const upgrade = billing.getByRole("button", { name: "Upgrade to Pro" });
   const manage = billing.getByRole("button", { name: "Manage billing" });
@@ -95,7 +95,7 @@ test("billing controls open sessions, display errors, and leave the plan to Stri
   await expect(page).toHaveURL(portalUrl);
 
   await seedE2eStripeBilling("billingUser", true);
-  await page.goto("/app/settings");
+  await page.goto("/app/settings?tab=billing");
   await expect(billing.getByText("Stripe subscription", { exact: true })).toBeVisible();
   await expect(billing.getByText("Active", { exact: true })).toBeVisible();
   await expect(upgrade).toHaveCount(0);

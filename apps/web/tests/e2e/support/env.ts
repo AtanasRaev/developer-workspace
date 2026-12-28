@@ -16,6 +16,17 @@ export const BASE_URL = `http://localhost:${E2E_PORT}`;
 
 /** The E2E users. Only these emails are in the allowlist of the E2E server. */
 export const E2E_USERS = {
+  settingsOwner: { name: "Riley Hart", email: "e2e-settings-owner@example.test" },
+  settingsProfile: { name: "Alex Morgan", email: "e2e-settings-profile@example.test" },
+  settingsTabs: { name: "Alex Morgan", email: "e2e-settings-tabs@example.test" },
+  settingsPreferences: { name: "Alex Morgan", email: "e2e-settings-preferences@example.test" },
+  settingsSecurity: { name: "Alex Morgan", email: "e2e-settings-security@example.test" },
+  settingsPassword: { name: "Alex Morgan", email: "e2e-settings-password@example.test" },
+  settingsFeedback: { name: "Alex Morgan", email: "e2e-settings-feedback@example.test" },
+  settingsFrame: { name: "Alex Morgan", email: "e2e-settings-frame@example.test" },
+  settingsLate: { name: "Alex Morgan", email: "e2e-settings-late@example.test" },
+  settingsLost: { name: "Alex Morgan", email: "e2e-settings-lost@example.test" },
+  settingsMember: { name: "Alex Morgan", email: "e2e-settings-member@example.test" },
   appearance: { name: "Test User", email: "e2e-appearance@example.test" },
   shellHints: { name: "Alex Morgan", email: "e2e-shell-hints@example.test" },
   shellBounds: { name: "Alex Morgan", email: "e2e-shell-bounds@example.test" },

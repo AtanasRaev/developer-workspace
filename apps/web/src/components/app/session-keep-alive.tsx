@@ -3,10 +3,17 @@
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 
+export const SESSION_EXPIRED = "devaxis:session-expired";
+
+// Security can keep a confirmed password change on screen with a sign-in link.
+export function shouldRedirectOnExpiry() {
+  return window.dispatchEvent(new Event(SESSION_EXPIRED, { cancelable: true }));
+}
+
 /**
  * Keeps the session sliding. Server components read the session without a refresh, so this
  * component calls `GET /api/v1/me` once after the page loads. That route refreshes the session
- * when `updateAge` has passed and sends the new cookie. On 401 the browser goes to `/sign-in`.
+ * when `updateAge` has passed and sends the new cookie. By default, on 401 the browser goes to `/sign-in`.
  * It renders nothing.
  */
 export function SessionKeepAlive() {
@@ -22,7 +29,7 @@ export function SessionKeepAlive() {
         // Read the small body to its end, so that the request finishes and frees its connection.
         // A request with an unread body stays open until the page closes.
         await response.arrayBuffer();
-        if (response.status === 401) {
+        if (response.status === 401 && shouldRedirectOnExpiry()) {
           router.replace("/sign-in");
         }
       })

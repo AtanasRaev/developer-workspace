@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -20,9 +20,20 @@ function readStatus(value: unknown) {
   return value.status;
 }
 
-export function VerifyAccountEmail({ email }: { email: string }) {
+export function VerifyAccountEmail({
+  email,
+  reloadLabel = "Reload invitations",
+}: {
+  email: string;
+  reloadLabel?: string;
+}) {
   const { issue, setIssue, pending, refresh, submit } = useApiMutation(readStatus);
   const [message, setMessage] = useState("");
+
+  const code = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    if (message && !pending && document.activeElement === document.body) code.current?.focus();
+  }, [message, pending]);
 
   async function sendCode() {
     setMessage("");
@@ -79,6 +90,7 @@ export function VerifyAccountEmail({ email }: { email: string }) {
       <form method="post" action="/app" onSubmit={verifyCode} className="grid gap-3">
         <Label htmlFor="email-verification-code">Verification code</Label>
         <Input
+          ref={code}
           id="email-verification-code"
           name="code"
           autoComplete="one-time-code"
@@ -94,7 +106,7 @@ export function VerifyAccountEmail({ email }: { email: string }) {
       <MutationFeedback
         issue={issue}
         pending={pending}
-        reloadLabel="Reload invitations"
+        reloadLabel={reloadLabel}
         onReload={() => refresh()}
         reloadOnUnknown
       />

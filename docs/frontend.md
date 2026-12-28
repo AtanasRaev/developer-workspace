@@ -6,7 +6,7 @@ This document describes the web user interface of `apps/web`. The security rules
 
 The root layout reads the appearance cookie for the initial HTML response. It sets `data-theme` on `<html>` only for `light` or `dark`. If the cookie is missing or has a different value, the page uses the system setting. The layout and proxy make no database request for appearance. The browser needs no script or inline style to select the theme. Printed invoices always use light colors.
 
-Use the [preferences API](api.md#time-zone-currency-and-appearance-implemented-f1-and-p4b) to save the choice. The change applies on the next full page load. Sign-out keeps the theme. Another device with an active session gets the saved choice at the next sign-in. There is no page control yet.
+In **Account settings**, open **Preferences**. Select **System** (default), **Light** or **Dark**. The page uses the [preferences API](api.md#time-zone-currency-and-appearance-implemented-f1-and-p4b) to save the choice. The page applies the saved theme immediately. Sign-out keeps the theme. Another device with an active session gets the saved choice at the next sign-in.
 
 ## Pages (Implemented, v0.0.5)
 
@@ -178,9 +178,23 @@ The Herdr pages display times in UTC with the full ISO time in the `datetime` at
 - In the browser, the user interface uses the REST API like other clients: `SessionKeepAlive` sends `GET /api/v1/me` and reads the response body to its end, so that the request finishes (refer to "Page sessions" in [docs/security.md](security.md)).
 - The forms call the Better Auth endpoints under `/api/auth` with plain `fetch`.
 
+## Account settings (Implemented)
+
+Open **Account settings** from the sidebar. Each tab has a link. The server sends the selected tab as HTML. You can read the settings without JavaScript. Enable JavaScript to change settings or download your personal export.
+
+- **Account** (`/app/settings`) shows your display name, sign-in email, verification status and membership date. You can change your display name. To verify your email, request a code and enter it on this tab.
+- **Preferences** (`?tab=preferences`) saves each change separately. The controls show the values that the server returns. You can select a theme, time zone and default currency. Existing amounts keep their original currency. You can show or hide the setup checklist. Agent notifications for requests, verified errors and finished turns appear only in DevAxis.
+- **Security** (`?tab=security`) lets you change your password, request a reset link or end sessions. You can sign out here or end all other sessions.
+- **Billing** (`?tab=billing`) shows your plan and billing controls. Platform administrators also see the administration link. Checkout return links with `?billing=` open this tab.
+- **Data** (`?tab=data`) has the personal export, the feedback link and the list of workspaces you can export. Links with `?cursor=` still open the specified page of this list.
+
+A password change ends all other sessions and cancels open reset links. Select the checkbox to disconnect CLI tokens and agent devices as well. The page checks the session with `GET /api/v1/me` after the server confirms the change. If this check or a later request returns `401`, the page keeps the confirmation and shows a sign-in link. Use the new password to sign in.
+
+A reset link request keeps all sessions active. When you complete the reset, DevAxis ends all sessions and revokes CLI tokens and agent device enrollments.
+
 ## Account billing (Implemented in the repository, v1.0)
 
-Open **Account settings** to read the effective plan and its source. If the account has a Stripe subscription, the Billing section shows the saved status and current period end in UTC. When the test-mode billing configuration is complete, **Upgrade to Pro** is available for Free accounts. **Manage billing** is available for accounts that have a saved Stripe customer. The buttons open the corresponding Stripe session. A pending request disables both buttons.
+In **Account settings**, open **Billing** to read the effective plan and its source. If the account has a Stripe subscription, the Billing section shows the saved status and current period end in UTC. When the test-mode billing configuration is complete, **Upgrade to Pro** is available for Free accounts. **Manage billing** is available for accounts that have a saved Stripe customer. The buttons open the corresponding Stripe session. A pending request disables both buttons.
 
 After Checkout, the account settings page shows a success or cancel notice. The plan comes from the saved plan grants. The webhook updates the Stripe grant when Stripe confirms the subscription. When billing is disabled, the buttons and return notices are hidden.
 
@@ -215,7 +229,7 @@ The header shows the page title, workspace name, **Beta**, and **Send feedback**
 
 ## Components and accessibility (Implemented, U1)
 
-- The Tailwind tokens in `src/app/globals.css` use the system color scheme. The root element can set `data-theme` to `light` or `dark`. The app does not save a choice. Print uses light colors.
+- The Tailwind tokens in `src/app/globals.css` use the system color scheme. The root element can set `data-theme` to `light` or `dark`. The server saves the choice in the account preferences and sets the appearance cookie. Print uses light colors.
 - The controls in `src/components/ui` use native HTML. Give each field a label. Use a link with `aria-current="page"` for the active page tab. Give a dialog an accessible name. Open it with `showModal()` so the browser restores focus when it closes.
 - `@devws/contracts/project-mark` defines the eight colors, ten icons and the default for a project ID. Keep the order and calculation stable. `src/lib/project-mark.ts` maps each color to its light and dark styles.
 - The project list, project page and project GitHub page show the project name with its icon. `ProjectMark` uses each saved value. For each null field, it uses the default for the project ID. The Owner can change these values through the [project API](api.md#project-colors-and-icons-implemented-p6a).
@@ -291,5 +305,5 @@ The report shows one tracked time total per project. It shows billable time with
 
 - Select **Beta** in the app header to open the public notice. The notice explains beta testing, feedback, and data handling.
 - Select **Send feedback** to open the form. Select a category and enter a message. **Include current page path** is selected by default. Clear it to omit the path. The form sends the pathname without the query string or fragment. The dialog supports keyboard focus and Escape.
-- In **Account settings**, open **My feedback** to see your submissions and their current status.
+- In **Account settings**, open **Data**. Use the link under **My feedback** to see your submissions and their current status.
 - In **Platform administration**, select **Feedback** to filter submissions by status and category. Select a submission to see its details and update its status or admin note. The page shows message text, notes, and paths as plain text.

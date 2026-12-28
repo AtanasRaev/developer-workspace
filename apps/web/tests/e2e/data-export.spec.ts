@@ -32,6 +32,7 @@ test("downloads the personal and workspace ZIP files from settings", async ({ pa
   }
 
   await page.getByRole("link", { name: "Account settings" }).click();
+  await page.getByRole("link", { name: "Data", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Account settings" })).toBeVisible();
   await checkDownload("personal");
   await page.goto("/app");
@@ -51,6 +52,7 @@ test("downloads the personal and workspace ZIP files from settings", async ({ pa
   await checkDownload("workspace", "Export Team 1");
 
   await page.getByRole("link", { name: "Account settings" }).click();
+  await page.getByRole("link", { name: "Data", exact: true }).click();
   const selector = page.getByRole("list", { name: "Workspaces for export" });
   const team = selector.getByRole("link", { name: "Export Team 1", exact: true });
   await expect(team).toHaveCount(0);
