@@ -1,4 +1,4 @@
-import { ProjectDisplay } from "./project-display.ts";
+import { ProjectResponseName, ProjectDisplay } from "./project-display.ts";
 import { z } from "zod";
 import { ClientId } from "./client-values";
 import {
@@ -37,7 +37,7 @@ export type ListProjectRatesQuery = z.infer<typeof ListProjectRatesQuery>;
 
 export const ProjectItem = z.object({
   id: ProjectId,
-  name: z.string(),
+  name: ProjectResponseName,
   ...ProjectDisplay.shape,
   archivedAt: z.iso.datetime().nullable(),
   revision: ProjectRevision,

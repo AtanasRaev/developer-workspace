@@ -17,11 +17,12 @@ export function targetSchema(object: typeof z.strictObject | typeof z.object) {
 export const HerdrTarget = targetSchema(z.strictObject);
 
 export const HerdrLinkOrigin = z.enum(["automatic", "manual"]);
+export const HerdrTargetLabel = z.string().max(herdrTargetLabelMaxLength);
 export const HerdrSessionLink = z.strictObject({
   id: HerdrId,
   origin: HerdrLinkOrigin,
   target: HerdrTarget,
   ...FlatProjectDisplay.shape,
-  label: z.string().max(herdrTargetLabelMaxLength),
+  label: HerdrTargetLabel,
   archived: z.boolean(),
 });

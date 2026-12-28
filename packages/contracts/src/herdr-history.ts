@@ -1,4 +1,4 @@
-import { ProjectDisplay, FlatProjectDisplay } from "./project-display.ts";
+import { ProjectResponseName, ProjectDisplay, FlatProjectDisplay } from "./project-display.ts";
 import { z } from "zod";
 import { HerdrProfile } from "./herdr-profiles.ts";
 import { HerdrId, herdrAgentTypes } from "./herdr-values.ts";
@@ -47,7 +47,7 @@ const lane = z.strictObject({
   streamId: HerdrId.nullable(),
   agentType,
   profile: named.extend({ role, releasedAt: time.nullable() }).nullable(),
-  projects: named.extend(ProjectDisplay.shape).array(),
+  projects: named.extend({ name: ProjectResponseName, ...ProjectDisplay.shape }).array(),
   intervals: z
     .strictObject({
       state: z.enum(["working", "waiting", "idle", "done", "noData"]),

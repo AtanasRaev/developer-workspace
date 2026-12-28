@@ -1,4 +1,4 @@
-import { ProjectDisplay } from "./project-display.ts";
+import { ProjectResponseName, ProjectDisplay } from "./project-display.ts";
 import { z } from "zod";
 import { ProjectCurrency } from "./project-values";
 import { TeamWorkspaceName, WorkspaceId } from "./workspace-values";
@@ -100,7 +100,9 @@ export const SharedWorkStatuses = z.array(
     userId: z.uuid(),
     name: z.string(),
     state: z.enum(["Working", "Paused"]),
-    project: z.strictObject({ id: z.uuid(), name: z.string(), ...ProjectDisplay.shape }).nullable(),
+    project: z
+      .strictObject({ id: z.uuid(), name: ProjectResponseName, ...ProjectDisplay.shape })
+      .nullable(),
   }),
 );
 export type SharedWorkStatuses = z.infer<typeof SharedWorkStatuses>;

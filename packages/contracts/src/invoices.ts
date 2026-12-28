@@ -1,4 +1,4 @@
-import { FlatProjectDisplay } from "./project-display.ts";
+import { ProjectResponseName, FlatProjectDisplay } from "./project-display.ts";
 import { z } from "zod";
 import { ClientId } from "./client-values";
 import { PROJECT_NAME_MAX_LENGTH, ProjectCurrency } from "./project-values";
@@ -108,7 +108,7 @@ export type InvoicePickerItem = z.infer<typeof InvoicePickerItem>;
 
 export const InvoicePicker = z.object({
   ...FlatProjectDisplay.shape,
-  projectName: z.string(),
+  projectName: ProjectResponseName,
   client: z.object({ id: ClientId, name: z.string() }).nullable(),
   entries: z.array(InvoicePickerItem),
   nextAfter: z.uuid().nullable(),

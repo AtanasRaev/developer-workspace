@@ -3,6 +3,7 @@ import type {
   HerdrMonitoringQuery,
 } from "@devws/contracts/herdr-monitoring";
 import Link from "next/link";
+import { ProjectMark } from "@/components/ui/project-mark";
 import { formatHerdrDuration, formatHerdrTimestamp, shortHerdrId } from "./herdr-format";
 
 const freshnessLabels = { online: "Online", offline: "Offline", revoked: "Revoked" };
@@ -255,12 +256,21 @@ export function HerdrObservations({
               {!!device.activity.byProject.length && (
                 <h4 className="font-semibold">Activity by project</h4>
               )}
-              {device.activity.byProject.map(({ projectId, label, byAgentType }) => (
-                <div key={projectId} className="grid gap-1 border-s ps-3">
-                  <h5 className="font-semibold">{label}</h5>
-                  <ActivityTotalsList totals={byAgentType} heading="h6" />
-                </div>
-              ))}
+              {device.activity.byProject.map(
+                ({ projectId, label, projectColor, projectIcon, byAgentType }) => (
+                  <div key={projectId} className="grid gap-1 border-s ps-3">
+                    <h5 className="font-semibold">
+                      <ProjectMark
+                        id={projectId}
+                        name={label}
+                        color={projectColor}
+                        icon={projectIcon}
+                      />
+                    </h5>
+                    <ActivityTotalsList totals={byAgentType} heading="h6" />
+                  </div>
+                ),
+              )}
             </div>
           </details>
           <details>
