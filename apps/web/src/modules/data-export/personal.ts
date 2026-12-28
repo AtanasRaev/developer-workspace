@@ -1,5 +1,6 @@
 import "server-only";
 import { Prisma } from "@/generated/prisma/client";
+import { historyLinks } from "@/modules/herdr/history-links";
 import { exportSelect as fields } from "./fields";
 import { measureRows, type ExportRows } from "./rows";
 import { TIME_CSV_HEADER, timeCsvRow } from "./serialization";
@@ -199,6 +200,50 @@ export async function writePersonalRows(
       orderBy: { id: "asc" },
       select: fields.ProjectTerminalToken,
     }),
+  );
+  const days = Prisma.sql`
+    FROM "HerdrHistoryDay" day
+    JOIN "HerdrDevice" d ON d.id=day."deviceId" AND d."workspaceId"=day."workspaceId"
+    JOIN "Workspace" w ON w.id=d."workspaceId" AND w.type='PERSONAL' AND w."ownerId"=d."userId"
+    JOIN "WorkspaceMember" m ON m."workspaceId"=w.id AND m."userId"=d."userId" AND m.role='OWNER'
+  `;
+  const dayFields = Prisma.sql`
+    day."workspaceId", day."deviceId", d.name AS "deviceName", day.date::text, day."timeZone",
+    day."startAt", day."endAt"
+  `;
+  await rows.json(
+    "herdrHistoryDays",
+    ({ take, skip }) => db.$queryRaw<unknown[]>`
+    SELECT ${dayFields}, day.complete, day."savedAt" ${days}
+    WHERE d."userId"=${userId}::uuid ORDER BY d.id,day."startAt" LIMIT ${take} OFFSET ${skip}
+  `,
+  );
+  const sessions = Prisma.sql`
+    ${days}
+    JOIN "HerdrHistorySession" h ON h."workspaceId"=day."workspaceId" AND h."deviceId"=d.id
+      AND h."startAt"=day."startAt"
+    ${historyLinks}
+    WHERE d."userId"=${userId}::uuid ORDER BY d.id,day."startAt",h.id
+  `;
+  await rows.json(
+    "herdrHistorySessions",
+    ({ take, skip }) => db.$queryRaw<unknown[]>`
+    SELECT ${dayFields}, h."agentSessionId", h."streamId", h."agentType", h.part,
+      h."firstAt", h."lastAt", h.working AS "workingMs", h.blocked AS "waitingMs",
+      h.idle AS "idleMs", h.done AS "doneMs", h."noData" AS "noDataMs",
+      h.observations, h."finishedTurns", h."attentionEvents",
+      CASE WHEN s."releasedAt" IS NULL OR h."firstAt"<s."releasedAt" THEN p.name END AS "profileName",
+      coalesce(linked.projects,'[]'::jsonb) AS projects
+    ${sessions} LIMIT ${take} OFFSET ${skip}
+  `,
+    undefined,
+    measureRows(
+      db,
+      Prisma.sql`
+    SELECT coalesce(octet_length(linked.projects::text),0) + coalesce(octet_length(p.name),0)
+      + coalesce(octet_length(d.name),0) AS bytes ${sessions}
+  `,
+    ),
   );
   await rows.json("herdrAlerts", (page) =>
     db.herdrAlert.findMany({

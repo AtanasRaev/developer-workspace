@@ -300,6 +300,7 @@ export const apiAuthorizationMatrix: Record<string, AccessRule> = {
   renameHerdrDevice: session("personalOwner"),
   revokeHerdrDevice: session("personalOwner"),
   listHerdrAlerts: session("personalOwner"),
+  getHerdrHistory: session("personalOwner"),
   readHerdrAlerts: session("personalOwner"),
   getHerdrAlertSummary: session("personalOwner"),
   getHerdrAlertPreferences: session("account"),

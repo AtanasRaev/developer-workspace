@@ -644,11 +644,11 @@ it(
   async () => {
     const first = base(at(-80040));
     await insert(first);
-    await heartbeats(first, 40000, 2000);
+    await heartbeats(first, 20000, 4000);
     await insert({
       ...first,
       kind: "heartbeat",
-      sequence: 40001,
+      sequence: 20001,
       observations: [],
       durableSessions: false,
       receivedAt: at(0),
@@ -698,9 +698,12 @@ it(
   "marks a day with too much evidence in the midnight window and continues",
   { timeout: 60000 },
   async () => {
+    // A zone change leaves one minute on this date. The last range
+    // fits exactly. The next prefix also includes the earlier baseline.
     const first = base(at(-100));
     await insert(first);
-    await heartbeats(first, 20000, 4);
+    await zone("+00:01");
+    await heartbeats({ ...first, receivedAt: at(-60) }, 20000, 2);
     await insert({
       ...first,
       kind: "heartbeat",
@@ -712,6 +715,8 @@ it(
     });
     await insert(base(at(86400)));
     expect(await save(1)).toBe(1);
+    await zone("UTC");
+    expect(await save(1)).toBe(1);
     const log = vi.spyOn(process.stdout, "write");
     try {
       expect(await save()).toBe(2);
@@ -720,6 +725,7 @@ it(
       log.mockRestore();
     }
     expect(await days()).toMatchObject([
+      { complete: true },
       { complete: true },
       { complete: false },
       { complete: true },
