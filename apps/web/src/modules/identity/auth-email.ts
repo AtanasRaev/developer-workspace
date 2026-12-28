@@ -12,22 +12,30 @@ type Deliver = (kind: Kind, email: string, token: string) => Promise<void> | voi
 const lifetime = { verify: 24 * 60 * 60_000, reset: 30 * 60_000 };
 const address = z.email().transform((email) => email.toLowerCase());
 const tokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
-export const passwordLength = { min: 15, max: 128 };
 
 function digest(token: string) {
   return createHash("sha256").update(token).digest("hex");
 }
 
-async function revokeCredentials(db: Prisma.TransactionClient, userId: string, now: Date) {
-  await db.session.deleteMany({ where: { userId } });
-  await db.projectTerminalToken.updateMany({
+export async function revokeCredentials(
+  db: Prisma.TransactionClient,
+  userId: string,
+  now: Date,
+  keep?: { sessionId: string; revokeDevices: boolean },
+) {
+  const { count: sessions } = await db.session.deleteMany({
+    where: { userId, ...(keep && { id: { not: keep.sessionId } }) },
+  });
+  if (keep && !keep.revokeDevices) return { sessions, tokens: 0, devices: 0 };
+  const { count: tokens } = await db.projectTerminalToken.updateMany({
     where: { userId, revokedAt: null },
     data: { revokedAt: now },
   });
-  await db.herdrDevice.updateMany({
+  const { count: devices } = await db.herdrDevice.updateMany({
     where: { userId, revokedAt: null },
     data: { revokedAt: now },
   });
+  return { sessions, tokens, devices };
 }
 
 export function authEmailPlugin(

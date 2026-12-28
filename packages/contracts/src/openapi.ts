@@ -100,6 +100,12 @@ import {
   CompletedTimerSessionParams,
   RemoveCompletedSessionAssociation,
 } from "./completed-timer-sessions";
+import {
+  ChangePasswordInput,
+  PasswordChangeErrorResponse,
+  PasswordChangeResult,
+  RevokedSessions,
+} from "./account-security";
 import { ErrorCode, ErrorResponse, IssueDetail } from "./errors";
 import {
   GitHubBranchPage,
@@ -301,6 +307,9 @@ const components = {
   WorkStatusPreferenceEnvelope: dataEnvelope(WorkStatusSettings),
   IncomingTeamInvitationsEnvelope: dataEnvelope(z.array(IncomingTeamInvitation)),
   OutgoingTeamInvitationsEnvelope: dataEnvelope(z.array(OutgoingTeamInvitation)),
+  PasswordChangeErrorResponse,
+  PasswordChangeEnvelope: dataEnvelope(PasswordChangeResult),
+  RevokedSessionsEnvelope: dataEnvelope(RevokedSessions),
   AccountEmailVerificationEnvelope: dataEnvelope(AccountEmailVerificationResult),
   OnboardingPreferenceEnvelope: dataEnvelope(OnboardingPreference),
   OnboardingPreference,
@@ -427,6 +436,7 @@ const writeSchemas = {
   ReadHerdrAlerts,
   ChangeHerdrAlertPreferences,
   ChangeNameInput,
+  ChangePasswordInput,
   ChangePreferences,
   SetOnboardingPreferenceInput: OnboardingPreference,
   AccountEmailVerificationInput,
@@ -1524,6 +1534,45 @@ export function buildOpenApiDocument(sessionCookieName: string) {
             "200": successResponse("Saved preference.", "OnboardingPreferenceEnvelope"),
             "400": errorResponse("The request is not valid."),
             "403": errorResponse("The origin is not allowed."),
+            ...AUTH_ERRORS,
+          },
+        },
+      },
+      "/api/v1/account/password": {
+        post: {
+          operationId: "changePassword",
+          summary: "Change the password, rotate the session cookie and end other sessions.",
+          security: SESSION_SECURITY,
+          parameters: [originParameter],
+          requestBody: writeBody("ChangePasswordInput"),
+          responses: {
+            "200": successResponse(
+              "Counts of ended sessions, terminal tokens and devices. Set-Cookie replaces the session cookie.",
+              "PasswordChangeEnvelope",
+            ),
+            "400": response(
+              "Invalid request, wrong current password or unchanged password.",
+              jsonContent("PasswordChangeErrorResponse"),
+            ),
+            "403": errorResponse("The origin is not allowed."),
+            "413": payloadTooLarge,
+            "429": errorResponse("Too many password change requests."),
+            ...AUTH_ERRORS,
+          },
+        },
+      },
+      "/api/v1/account/sessions/revoke-others": {
+        post: {
+          operationId: "revokeOtherSessions",
+          summary: "End all other web sessions for the current account.",
+          security: SESSION_SECURITY,
+          parameters: [originParameter],
+          responses: {
+            "200": successResponse("Count of ended sessions.", "RevokedSessionsEnvelope"),
+            "400": errorResponse("The request is not valid."),
+            "403": errorResponse("The origin is not allowed."),
+            "413": payloadTooLarge,
+            "429": errorResponse("Too many requests to end sessions."),
             ...AUTH_ERRORS,
           },
         },

@@ -37,7 +37,7 @@ import { resetTestDatabase } from "../setup/reset-db";
 import { checkoutUrl, configureBillingTest, fakeCustomerId, portalUrl } from "../setup/billing";
 import { parseCsv } from "../setup/parse-csv";
 import { exportFiles } from "../setup/export-zip";
-import { createSignedInUser, createTeamWorkspace, type TestUser } from "../setup/users";
+import { PASSWORD, createSignedInUser, createTeamWorkspace, type TestUser } from "../setup/users";
 
 const db = getDb();
 const operations = publishedOperations();
@@ -349,6 +349,10 @@ async function prepare(operation: Operation) {
   );
   let fixture = ownPersonal ?? personal;
   let caller = owner;
+  // Each successful control changes its own password and session cookie.
+  if (operationId === "changePassword") {
+    caller = await createSignedInUser(db, `matrix-password-${randomUUID()}@example.com`);
+  }
   let memberId = owner.userId;
   let membershipVersion: string | null = null;
   let invitationId: string | undefined;
@@ -513,6 +517,9 @@ async function prepare(operation: Operation) {
   const reportBody = { externalId, title: "Matrix report", description: "Synthetic report" };
   const signature = (body: string, purpose: string) =>
     `sha256=${createHmac("sha256", Buffer.from(reportSecret, "hex")).update(`${purpose}\n${personal.id}\n${personal.projectId}\n`).update(body).digest("hex")}`;
+  if (operationId === "changePassword" || operationId === "revokeOtherSessions") {
+    headers["x-forwarded-for"] = "192.0.2.41";
+  }
   if (operationId === "syncReportStatus") {
     const body = JSON.stringify(reportBody);
     await call(
@@ -813,6 +820,13 @@ async function prepare(operation: Operation) {
         { table: "UserPreferences", fields: { userId: owner.userId, onboardingHidden: true } },
       ],
     },
+    changePassword: {
+      body: { currentPassword: PASSWORD, newPassword: PASSWORD + "new", revokeDevices: false },
+      data: { sessions: 0, tokens: 0, devices: 0 },
+      changes: [],
+      effects: [],
+    },
+    revokeOtherSessions: { data: { sessions: 0 }, changes: [], effects: [] },
     verifyAccountEmail: {
       body: { action: "request" },
       data: { status: "sent" },

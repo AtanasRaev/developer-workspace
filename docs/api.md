@@ -154,6 +154,17 @@ Send `POST` to the same route with `{ membershipVersion }` to record activity in
 
 Each route requires a browser session and current Team membership. A Personal workspace or a Team without current membership gives `404 WORKSPACE_NOT_FOUND`. Write requests require the permitted Origin.
 
+## Password and other sessions (Implemented, P5)
+
+Both routes require a verified web session and an `Origin` that matches the app origin exactly. The request body limit is 4,096 bytes. A terminal token cannot authorize either request.
+
+- Send `POST /api/v1/account/password` with the JSON fields `currentPassword`, `newPassword` and `revokeDevices`. Use 15 to 128 UTF-16 code units for the new password. Set the boolean `revokeDevices` to `true` to revoke active terminal tokens and Herdr devices. Set it to `false` to keep them.
+- Success ends all other web sessions and cancels open password reset links. The response sets a new cookie for the current session. The response body contains only counts, for example `{"data":{"sessions":2,"tokens":1,"devices":0}}`. The token count excludes reset links.
+- A wrong current password or a missing password credential gives `400 WRONG_CURRENT_PASSWORD`. An equal password after normalization gives `400 PASSWORD_UNCHANGED`. Both errors keep the session.
+- Send `POST /api/v1/account/sessions/revoke-others` without a body. This request keeps the current cookie and ends all other web sessions for the account. It requires no password. The response gives the count, for example `{"data":{"sessions":2}}`.
+
+The old cookie stops working when the password change commits. If the response is lost, sign in with the new password. A request with a stale session gives `401`. The [account limits](security.md#password-and-session-controls-implemented-p5) apply separately to each route. Excess requests give `429`.
+
 ## Team invitation routes (Implemented, v0.4)
 
 - Only the actual Team Owner can use `GET`, `POST`, and `DELETE /api/v1/workspaces/{id}/invitations`. GET lists pending invitations. POST takes `{ email }` and issues an invitation for an existing account with a verified address. DELETE takes `{ invitationId }` and revokes only a pending invitation on that Team.

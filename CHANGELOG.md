@@ -4,6 +4,11 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Account security (Implemented, P5)
+
+- Signed-in users can change their password through the API. The change replaces the current cookie, ends other sessions and cancels open reset links. Users can also revoke terminal tokens and Herdr devices in the same request.
+- A separate API request ends other sessions without a password. It keeps the current cookie.
+
 ### Appearance (Implemented, P4b)
 
 - The account preferences API accepts the optional `appearance` field. Both GET and PATCH return the saved value. Existing clients can ignore this field.
