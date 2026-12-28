@@ -21,6 +21,7 @@ import {
   authRequest,
   BASE_URL,
   PASSWORD,
+  SESSION_COOKIE,
   readCapturedMail,
   sessionCookie,
 } from "../setup/auth-request";
@@ -272,6 +273,75 @@ function signal() {
   return { promise, resolve };
 }
 
+it.each(["after refresh", "before lookup"] as const)(
+  "loses the new cookie when a late session response waits %s",
+  async (order) => {
+    const user = await createUser();
+    const day = 24 * 60 * 60 * 1000;
+    await db.session.update({
+      where: { id: (await db.session.findFirstOrThrow()).id },
+      data: { expiresAt: new Date(Date.now() + 5 * day) },
+    });
+    const other = sessionCookie(await signIn());
+    const store = new Map([[SESSION_COOKIE, user.cookie]]);
+    function applyCookies(response: Response) {
+      for (const header of response.headers.getSetCookie()) {
+        const pair = header.split(";", 1)[0]!;
+        const name = pair.split("=", 1)[0]!;
+        if (/;\s*Max-Age=0(?:;|$)/i.test(header)) store.delete(name);
+        else store.set(name, pair);
+      }
+    }
+
+    const paused = signal();
+    const resume = signal();
+    const api = auth.getAuth().api;
+    const getSession = api.getSession;
+    vi.spyOn(api, "getSession").mockImplementationOnce(async (options) => {
+      if (order === "before lookup") {
+        paused.resolve();
+        await resume.promise;
+      }
+      const result = await getSession(options);
+      if (order === "after refresh") {
+        paused.resolve();
+        await resume.promise;
+      }
+      return result;
+    });
+    const pending = apiRequest(me, "/me", { cookie: user.cookie });
+    let changeResponse: Response;
+    try {
+      await Promise.race([
+        paused.promise,
+        pending.then(() => {
+          throw new Error("Session request finished before the pause.");
+        }),
+      ]);
+      changeResponse = await post(change, user.cookie, input);
+      expect(changeResponse.status).toBe(200);
+      applyCookies(changeResponse);
+    } finally {
+      resume.resolve();
+    }
+    const late = await pending;
+    const refreshed = order === "after refresh";
+    expect(late.status).toBe(refreshed ? 200 : 401);
+    applyCookies(late);
+    expect(store.get(SESSION_COOKIE) === (refreshed ? user.cookie : undefined)).toBe(true);
+    expect(await status([...store.values()].join("; "))).toBe(401);
+    expect(await status(user.cookie)).toBe(401);
+    expect(await status(other)).toBe(401);
+    expect((await signIn()).status).toBe(401);
+    expect(await db.session.count({ where: { userId: user.userId } })).toBe(1);
+    expect(await status(sessionCookie(changeResponse))).toBe(200);
+    const signedIn = await signIn(newPassword);
+    expect(signedIn.status).toBe(200);
+    expect(await status(sessionCookie(signedIn))).toBe(200);
+  },
+  15000,
+);
+
 // Pause the delayed request after authentication, just before it locks the account
 // (or tries to delete the session for sign-out). Let the other request commit.
 for (const action of [
@@ -511,7 +581,8 @@ it("keeps secrets out of logs, traces, errors and validation details", async () 
 });
 
 it("ignores forwarding headers in private mode and keeps a browser-only cookie", async () => {
-  const { cookie } = await createUser();
+  const { cookie, userId } = await createUser();
+  const counter = vi.spyOn(auth, "countAddressRequest");
   const origin = "https://app.example.com";
   const env = {
     ...environment.getAuthEnv(),
@@ -531,6 +602,12 @@ it("ignores forwarding headers in private mode and keeps a browser-only cookie",
   expect(header.startsWith("__Host-better-auth.session_token=")).toBe(true);
   expect(header.includes("; Secure")).toBe(true);
   expect((await post(revoke, header.split(";")[0], undefined, { origin })).status).toBe(200);
+  expect(counter.mock.calls.map(([, , scope, key, max]) => [scope, key, max])).toEqual([
+    ["account/password/ip", "private", 30],
+    ["account/password/user", userId, 5],
+    ["account/revoke-others/ip", "private", 30],
+    ["account/revoke-others/user", userId, 30],
+  ]);
 });
 
 it("uses only the existing runtime table and column grants", async () => {

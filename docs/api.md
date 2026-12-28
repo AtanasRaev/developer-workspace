@@ -165,6 +165,10 @@ Both routes require a verified web session and an `Origin` that matches the app 
 
 The old cookie stops working when the password change commits. If the response is lost, sign in with the new password. A request with a stale session gives `401`. The [account limits](security.md#password-and-session-controls-implemented-p5) apply separately to each route. Excess requests give `429`.
 
+A request can start before the password change and return a response after it. This can happen in another tab or during a concurrent request, including an automatic session refresh. The late response can replace the new cookie with the old one or clear it. The password has changed in both cases.
+
+After a `200` response to the password change, the client must check the session with `GET /api/v1/me`. If this check gives `401`, the client must tell the user that the password changed and ask the user to sign in with the new password.
+
 ## Team invitation routes (Implemented, v0.4)
 
 - Only the actual Team Owner can use `GET`, `POST`, and `DELETE /api/v1/workspaces/{id}/invitations`. GET lists pending invitations. POST takes `{ email }` and issues an invitation for an existing account with a verified address. DELETE takes `{ invitationId }` and revokes only a pending invitation on that Team.
