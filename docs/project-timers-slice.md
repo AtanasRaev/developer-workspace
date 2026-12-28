@@ -28,6 +28,14 @@ Save a receipt for each successful request key with its action, input revision, 
 
 Show the current project, state, and elapsed work in Time. Use the elapsed value for display only. Disable an action while its request is pending. After an uncertain response, allow retry of the same request. After a conflict, show the reason and read the current state. Refresh the Time list after a successful stop. Use the existing time-zone and daylight-saving display for completed intervals.
 
+## Completed sessions and Team timers (Implemented, S1)
+
+A browser stop, terminal stop or member departure closes the timer in one transaction. After the server clears the reservation, it creates one session for positive work. It inserts each interval with that session ID. An exact retry returns the current timer. A zero-second stop creates no session or entry.
+
+The [session API](api.md#completed-timer-sessions-implemented-s1) calculates work and pauses from the linked entries. Manual entries and entries from earlier versions have no link. Corrections keep the link. Entry deletion has no public route. If a database operator removes an entry, the next read uses the remaining intervals.
+
+The Team timer reads the caller's closed intervals, running start and database time in one snapshot. The Team page keeps its current state display. Older pages read only the fields they use. Terminal clients use a separate response.
+
 ## Acceptance criteria (Implemented, v0.1 fourth slice)
 
 1. Check legal and illegal transitions, elapsed seconds, separate completed intervals, pause gaps, adjacent intervals, and zero-duration stop.

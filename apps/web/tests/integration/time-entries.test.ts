@@ -206,6 +206,19 @@ describe("manual time entries", () => {
     expect(await db.project.findUniqueOrThrow({ where: { id: first.id } })).toEqual(first);
   });
 
+  it("rejects a session link on manual creation and correction", async () => {
+    const owner = await personalOwner();
+    const { id } = await makeProject(owner);
+    const forged = { ...overnight, completedSessionId: randomUUID() };
+    await expectError(await create(owner, id, forged), 400, "VALIDATION_ERROR");
+    const entry = await expectEntry(await create(owner, id, overnight), 201);
+    await expectError(await update(owner, id, entry.id, 0, forged), 400, "VALIDATION_ERROR");
+    expect(await db.timeEntry.findUniqueOrThrow({ where: { id: entry.id } })).toMatchObject({
+      completedSessionId: null,
+      revision: 0,
+    });
+  });
+
   it("lists by start time and scopes all project, entry, and cursor IDs", async () => {
     const owner = await personalOwner();
     const another = await personalOwner("another@example.com");

@@ -65,7 +65,7 @@ const appTables = {
   TeamProjectTimer: "SELECT, INSERT, UPDATE",
   TeamProjectTimerSegment: "SELECT, INSERT, DELETE",
   TeamTaskAssignment: "SELECT, INSERT, UPDATE, DELETE",
-  TimeEntry: "SELECT, INSERT, UPDATE",
+  TimeEntry: "SELECT, INSERT",
   TimeEntryPriceSegment: "SELECT, INSERT, DELETE",
   User: "SELECT",
   Verification: "SELECT, INSERT, DELETE",
@@ -274,6 +274,11 @@ export const runtimeGrants: Grant[] = [
     columns: ["subscriptionStatus", "currentPeriodEnd", "givesPro", "deleted"],
   },
   { table: "PlanGrant", privilege: "UPDATE", columns: ["revokedAt", "revokedBy", "updatedAt"] },
+  {
+    table: "TimeEntry",
+    privilege: "UPDATE",
+    columns: ["startsAt", "endsAt", "billable", "revision", "updatedAt"],
+  },
   { table: "Account", privilege: "UPDATE", columns: ["password", "updatedAt"] },
   { table: "HerdrAlert", privilege: "UPDATE", columns: ["readAt"] },
   {
@@ -350,6 +355,15 @@ export async function grantAppRuntime(db: Client, database: string) {
   await db.query(`GRANT CONNECT ON DATABASE ${identifier(database)} TO ${runtime};
     GRANT USAGE ON SCHEMA public TO ${runtime};
     GRANT EXECUTE ON FUNCTION ${teamTimerOverlap} TO ${runtime}`);
+  // An older setup can restore table privileges after the migrations have run.
+  // Replace them with the current column grants in the caller's transaction.
+  const revocations = runtimeGrants
+    .filter(({ columns }) => columns)
+    .map(
+      ({ table, privilege }) =>
+        `REVOKE ${privilege} ON public.${identifier(table)} FROM ${runtime}`,
+    );
+  await db.query(revocations.join(";\n"));
   await grantTables(db, runtime, runtimeGrants);
   await checkTableGrants(db, runtime, runtimeGrants);
 }

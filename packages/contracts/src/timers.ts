@@ -36,17 +36,8 @@ export const TimerSnapshot = z.discriminatedUnion("state", [
 export type TimerSnapshot = z.infer<typeof TimerSnapshot>;
 
 export const TeamTimerSnapshot = z.discriminatedUnion("state", [
-  z.strictObject({
-    revision,
-    state: z.literal("idle"),
-    projectId: z.null(),
-    projectName: z.null(),
-  }),
-  z.strictObject({
-    revision,
-    state: z.enum(["running", "paused"]),
-    projectId: ProjectId,
-    projectName: ProjectName,
-  }),
+  TimerSnapshot.options[0].strict(),
+  TimerSnapshot.options[1].strict(),
+  TimerSnapshot.options[2].strict(),
 ]);
 export type TeamTimerSnapshot = z.infer<typeof TeamTimerSnapshot>;

@@ -4,6 +4,13 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Work sessions (Implemented, S1)
+
+- Read the work intervals and pauses of a completed session. The session list shows the start time and totals when entries have a session link. Only Owners can read saved amounts.
+- The caller's Team timer response includes the time sample, running start and recorded seconds. The browser reads the fields that it uses. Terminal responses stay the same.
+
+<!-- api-breaking-change-approved: sha256:ee4f34b365af2d8f1b37e344ddc8d104b65b6e18a4d457659ef7cf5a7bdd0a72 GET and PATCH add timing fields to the caller's Team timer. Existing pages ignore the extra fields. No client migration is necessary. -->
+
 ### Saved Herdr daily totals (Implemented, E1b)
 
 - After a new baseline, the server saves up to two finished local days per device. Session totals remain available without the raw readings. This change adds no page and deletes no readings.
