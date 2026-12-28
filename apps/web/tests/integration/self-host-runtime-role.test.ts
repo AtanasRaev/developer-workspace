@@ -1477,3 +1477,54 @@ it("adds only the line text update grant on upgrade", async () => {
     await operator.query(`DROP SCHEMA IF EXISTS ${identifier(schema)} CASCADE`);
   }
 });
+
+it("starts last active off on upgrade and limits runtime grants on both new columns", async () => {
+  const schema = `last_active_${randomBytes(6).toString("hex")}`;
+  try {
+    await operator.query(`
+      CREATE SCHEMA ${identifier(schema)};
+      SET search_path TO ${identifier(schema)};
+      CREATE TABLE "WorkspaceMember" AS
+        SELECT "workspaceId", "userId", role, "shareWorkStatus", "shareWorkProject",
+               "shareOnlinePresence", "onlineUntil", "membershipVersion", "createdAt", "updatedAt"
+        FROM public."WorkspaceMember" WITH NO DATA;
+      GRANT SELECT, INSERT, UPDATE, DELETE ON "WorkspaceMember" TO devws_app_runtime;
+      INSERT INTO "WorkspaceMember" ("shareOnlinePresence", "onlineUntil") VALUES (true, now());
+    `);
+    for (const migration of [
+      "20261228190000_team_last_active",
+      "20261228191000_validate_team_last_active",
+    ]) {
+      await operator.query(await readFile(`prisma/migrations/${migration}/migration.sql`, "utf8"));
+    }
+    expect(
+      (await operator.query('SELECT "shareLastActive", "lastActiveHour" FROM "WorkspaceMember"'))
+        .rows,
+    ).toEqual([{ shareLastActive: false, lastActiveHour: null }]);
+    expect(
+      (
+        await operator.query(`
+      SELECT convalidated FROM pg_constraint WHERE conrelid = '"WorkspaceMember"'::regclass
+    `)
+      ).rows,
+    ).toEqual([{ convalidated: true }, { convalidated: true }]);
+    for (const name of [schema, "public"]) {
+      const { rows } = await operator.query(
+        `
+        SELECT column_name, privilege_type FROM information_schema.column_privileges
+        WHERE table_schema = $1 AND table_name = 'WorkspaceMember' AND grantee = 'devws_app_runtime'
+          AND column_name IN ('shareLastActive', 'lastActiveHour') ORDER BY 1, 2
+      `,
+        [name],
+      );
+      expect(rows).toEqual(
+        ["lastActiveHour", "shareLastActive"].flatMap((column_name) =>
+          ["SELECT", "UPDATE"].map((privilege_type) => ({ column_name, privilege_type })),
+        ),
+      );
+    }
+  } finally {
+    await operator.query("ROLLBACK; RESET search_path");
+    await operator.query(`DROP SCHEMA IF EXISTS ${identifier(schema)} CASCADE`);
+  }
+});

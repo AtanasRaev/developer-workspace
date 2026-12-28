@@ -578,6 +578,7 @@ async function prepare(operation: Operation, principal: Principal, allowed: bool
     transferTeamOwnership: { body: memberBody },
     leaveTeam: { body: self },
     setWorkStatusSharing: { body: { ...self, shareWorkStatus: true, shareWorkProject: true } },
+    setTeamLastActivePreference: { body: { ...self, shareLastActive: true } },
     setTeamPresencePreference: { body: { ...self, shareOnlinePresence: true } },
     recordTeamPresence: { body: self, status: 204 },
     submitFeedback: { body: { category: "BUG", message: name }, status: 201 },
@@ -755,9 +756,9 @@ async function validateSuccess(operation: Operation, response: Response, status:
 }
 
 it("has one case per published operation and session principal", () => {
-  expect(operations).toHaveLength(141);
+  expect(operations).toHaveLength(143);
   expect(principals).toHaveLength(10);
-  expect(cases).toHaveLength(1410);
+  expect(cases).toHaveLength(1430);
   expect(
     new Set(cases.map(({ operationId, principal }) => `${operationId}:${principal}`)).size,
   ).toBe(cases.length);

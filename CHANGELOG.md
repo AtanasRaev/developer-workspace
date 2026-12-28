@@ -4,6 +4,12 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Team last active (Implemented, T2)
+
+- `GET` and `PATCH /api/v1/workspaces/{id}/last-active` control a separate preference for each membership. The default is off. The Team overview adds `lastActive` as a relative range or `null`.
+- The personal export includes the preference. Both exports omit the saved hour.
+- The shared work status query can join all active projects in one pass.
+
 ### Team member overview (Implemented, T1)
 
 - All current Team members can read a page of names and roles with `GET /api/v1/workspaces/{id}/team-overview`. The response shows online presence, work status and project only when the member shares them.

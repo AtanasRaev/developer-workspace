@@ -78,6 +78,7 @@ The response contains `data` and `pagination.nextCursor`. Each item has these fi
 | `userId`, `name`, `role` | The current member's user ID, name and role.                            |
 | `isYou`                  | `true` for the caller. Otherwise, `false`.                              |
 | `online`                 | `true` if the member appears in `presence/online`. Otherwise, `null`.   |
+| `lastActive`             | One of the four last active ranges below, or `null`.                    |
 | `workStatus`             | The state from `work-status/shared` (`Working` or `Paused`), or `null`. |
 | `project`                | The shared project (`{ id, name }`) from that state, or `null`.         |
 
@@ -113,6 +114,24 @@ Send `PATCH` to the same route with `shareWorkStatus` and the `membershipVersion
 - If you set `shareWorkStatus` to `false`, the server clears both preferences in one update. A request with `shareWorkStatus: false` and `shareWorkProject: true` gives `400 VALIDATION_ERROR` and changes nothing.
 
 Both methods require a browser session and current Team membership. Writes require the permitted Origin. A Personal workspace or a Team without current membership gives `404 WORKSPACE_NOT_FOUND`. A stale membership version gives `409 CONFLICT`.
+
+## Last active (Implemented, T2)
+
+`GET /api/v1/workspaces/{id}/last-active` returns your `shareLastActive` setting and `membershipVersion`. Send `PATCH` to this route with both fields. The response contains only `shareLastActive` in `data`. Use a browser session for a current Team member. The write requires the exact permitted Origin. A stale membership version gives `409 CONFLICT`. A Personal workspace or a Team without current membership gives `404 WORKSPACE_NOT_FOUND`.
+
+The default is off for each membership. Enabling this setting records no activity. Only `POST /api/v1/workspaces/{id}/presence` for that Team can record activity. Send the signal when either setting is on. The current Team pages send it only when online presence is on. The server updates only the fields with consent. The overview can show both `online` and `lastActive`. Work status has its own setting.
+
+The server rounds the signal time down to the start of the UTC hour. It measures the age of that hour at the start of the overview query.
+
+| Age in hours         | `lastActive`    |
+| -------------------- | --------------- |
+| 0 to less than 1     | `last_hour`     |
+| 1 to less than 24    | `last_24_hours` |
+| 24 to less than 168  | `last_7_days`   |
+| 168 to less than 169 | `null`          |
+| 169 or more          | `older`         |
+
+Each recent range gives an upper limit. The signal can be almost one hour newer than the saved hour. At 168 hours the signal can still be within seven days. At 169 hours it must be older than seven days. The server also returns `null` for a missing or future hour or for disabled sharing. It gives no reason.
 
 ## Online presence (Implemented, v0.4)
 

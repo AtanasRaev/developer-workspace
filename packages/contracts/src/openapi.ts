@@ -229,6 +229,8 @@ import {
   WorkStatusSharing,
   WorkStatusSettings,
   OnlineTeamMembers,
+  LastActivePreference,
+  LastActiveSharing,
   PresenceActivity,
   PresencePreference,
   PresenceSharing,
@@ -285,6 +287,8 @@ const components = {
   RemoveTeamMemberEnvelope: dataEnvelope(RemoveTeamMemberResult),
   TransferTeamOwnershipEnvelope: dataEnvelope(TransferTeamOwnershipResult),
   OnlineTeamMembersEnvelope: dataEnvelope(OnlineTeamMembers),
+  LastActivePreferenceEnvelope: dataEnvelope(LastActivePreference),
+  LastActiveSharingEnvelope: dataEnvelope(LastActiveSharing),
   PresencePreferenceEnvelope: dataEnvelope(PresencePreference),
   PresenceSharingEnvelope: dataEnvelope(PresenceSharing),
   SharedWorkStatusesEnvelope: dataEnvelope(SharedWorkStatuses),
@@ -407,6 +411,7 @@ const writeSchemas = {
   LeaveTeamInput,
   TransferTeamOwnershipInput,
   WorkStatusPreference,
+  LastActivePreference,
   PresencePreference,
   PresenceActivity,
   ReadHerdrAlerts,
@@ -1070,7 +1075,8 @@ export function buildOpenApiDocument(sessionCookieName: string) {
       "/api/v1/workspaces/{id}/team-overview": {
         get: {
           operationId: "listTeamOverview",
-          summary: "List current Team members and the presence, status and project they share.",
+          summary:
+            "List current Team members and the presence, last active range, status and project they share.",
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter, ...listParameters],
           responses: {
@@ -1194,6 +1200,39 @@ export function buildOpenApiDocument(sessionCookieName: string) {
             ),
             "400": errorResponse("The workspace ID is not valid."),
             "404": errorResponse("The Team workspace is not available."),
+            ...AUTH_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/last-active": {
+        get: {
+          operationId: "getTeamLastActivePreference",
+          summary: "Read your last active sharing preference for this Team.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter],
+          responses: {
+            "200": successResponse(
+              "Your sharing preference and membership version.",
+              "LastActivePreferenceEnvelope",
+            ),
+            "400": errorResponse("The workspace ID is not valid."),
+            "404": errorResponse("The Team workspace is not available."),
+            ...AUTH_ERRORS,
+          },
+        },
+        patch: {
+          operationId: "setTeamLastActivePreference",
+          summary: "Change your last active sharing preference for this Team.",
+          security: SESSION_SECURITY,
+          parameters: [originParameter, workspaceIdParameter],
+          requestBody: writeBody("LastActivePreference"),
+          responses: {
+            "413": payloadTooLarge,
+            "200": successResponse("Your Team sharing preference.", "LastActiveSharingEnvelope"),
+            "400": errorResponse("The workspace ID or body is not valid."),
+            "403": errorResponse("The origin is not allowed."),
+            "404": errorResponse("The Team workspace is not available."),
+            "409": errorResponse("The membership version changed."),
             ...AUTH_ERRORS,
           },
         },

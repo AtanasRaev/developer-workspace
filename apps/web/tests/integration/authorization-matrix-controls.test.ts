@@ -113,7 +113,9 @@ const pathDenialCodes: Record<string, Record<string, ErrorCode>> = {
   getWorkStatusSharing: workspaceErrors(),
   setWorkStatusSharing: workspaceErrors(),
   listSharedWorkStatuses: workspaceErrors(),
+  getTeamLastActivePreference: workspaceErrors(),
   getTeamPresencePreference: workspaceErrors(),
+  setTeamLastActivePreference: workspaceErrors(),
   setTeamPresencePreference: workspaceErrors(),
   recordTeamPresence: workspaceErrors(),
   listOnlineTeamMembers: workspaceErrors(),
@@ -393,6 +395,7 @@ async function prepare(operation: Operation) {
       });
     }
     if (
+      operationId === "getTeamLastActivePreference" ||
       operationId === "getTeamPresencePreference" ||
       operationId === "recordTeamPresence" ||
       operationId === "listOnlineTeamMembers"
@@ -400,6 +403,7 @@ async function prepare(operation: Operation) {
       await db.workspaceMember.update({
         where: { workspaceId_userId: { workspaceId: teamId, userId: memberId } },
         data: {
+          shareLastActive: operationId === "getTeamLastActivePreference",
           shareOnlinePresence: true,
           onlineUntil:
             operationId === "listOnlineTeamMembers" ? new Date(Date.now() + 60_000) : null,
@@ -621,7 +625,14 @@ async function prepare(operation: Operation) {
     },
     getWorkspace: { data: record({ id, ownerId: owner.userId }) },
     listTeamOverview: {
-      data: includes({ ...member, role: "MEMBER", online: null, workStatus: null, project: null }),
+      data: includes({
+        ...member,
+        role: "MEMBER",
+        online: null,
+        lastActive: null,
+        workStatus: null,
+        project: null,
+      }),
     },
     listTeamMembers: { data: includes({ ...member, role: "MEMBER" }) },
     removeTeamMember: {
@@ -666,6 +677,13 @@ async function prepare(operation: Operation) {
         state: "Working",
         project: { ...project, name: fixture.projectName },
       }),
+    },
+    getTeamLastActivePreference: { data: { shareLastActive: true, membershipVersion } },
+    setTeamLastActivePreference: {
+      body: { ...membership, shareLastActive: true },
+      data: { shareLastActive: true },
+      changes: ["WorkspaceMember"],
+      effects: [{ table: "WorkspaceMember", fields: { ...callerKey, shareLastActive: true } }],
     },
     getTeamPresencePreference: { data: { shareOnlinePresence: true, membershipVersion } },
     setTeamPresencePreference: {
@@ -1605,7 +1623,7 @@ it("keeps the single-field and parent-field denial pairs", () => {
   expect(parentPairs.filter((items) => items.length > 0)).toHaveLength(64);
   expect(
     pairs.flat().filter((pair) => pair.foreignFields.length === 1 && !pair.relatedBody),
-  ).toHaveLength(216);
+  ).toHaveLength(218);
   expect(pairs.flat().filter((pair) => pair.relatedBody)).toHaveLength(8);
 });
 

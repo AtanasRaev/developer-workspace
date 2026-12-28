@@ -10,7 +10,7 @@ For your current Personal workspace, `herdrHistoryDays.json` contains saved date
 
 The ZIP file contains your profile, preferences, session list, workspace memberships, time entries, timers, currently assigned tasks, CLI token details, and Herdr device details. Each record in `herdrDevices.json` includes the device name or `null`. For a device with durable sessions in your current Personal workspace, `storedSessions` gives the number of open and ended sessions. The field is absent if the count is zero or you no longer own the workspace. The account export excludes technical agent session records and submission receipts. The time entries include records from your Personal workspace and Team timer entries tied to your account. The CSV uses the project ID for Team entries from workspaces you have left. Team financial data is available in the workspace export.
 
-In `memberships.json`, each current membership includes your `shareWorkStatus` and `shareWorkProject` preferences. The workspace export excludes both preferences.
+In `memberships.json`, each current membership includes your `shareWorkStatus`, `shareWorkProject`, `shareOnlinePresence` and `shareLastActive` preferences. The workspace export excludes all four preferences. Both exports exclude `onlineUntil` and `lastActiveHour`.
 
 ## Work session details (Implemented, S2)
 

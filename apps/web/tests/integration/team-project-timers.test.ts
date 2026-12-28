@@ -220,7 +220,12 @@ describe("Team project timers", () => {
     await preference(team, member.userId, member.cookie, true, true);
     await db.workspaceMember.update({
       where: { workspaceId_userId: { workspaceId: team, userId: member.userId } },
-      data: { shareOnlinePresence: true, onlineUntil: new Date(Date.now() + 30000) },
+      data: {
+        shareOnlinePresence: true,
+        onlineUntil: new Date(Date.now() + 30000),
+        shareLastActive: true,
+        lastActiveHour: new Date("2024-06-07T08:00:00Z"),
+      },
     });
     const task = await taskIn(team, project.id);
     const description = "Private work sample";
@@ -255,7 +260,7 @@ describe("Team project timers", () => {
     expect(await tasks()).toEqual(before);
     expect(await db.outboxEvent.count()).toBe(0);
     const fields = new RegExp(
-      `serverNow|runningSince|recordedSeconds|${task.id}|${task.title}|${description}`,
+      `lastActiveHour|2024-06-07|serverNow|runningSince|recordedSeconds|${task.id}|${task.title}|${description}`,
     );
     for (const [handler, path] of [
       [getTeam, ""],
@@ -273,6 +278,7 @@ describe("Team project timers", () => {
       const body = await response.text();
       if (handler === online || handler === getShared) expect(body).toContain(member.userId);
       expect(body).not.toMatch(fields);
+      expect(JSON.stringify([...response.headers])).not.toMatch(fields);
     }
     expect(logs.join("")).toContain("/timer");
     expect(logs.join("")).not.toContain("/team-overview");
@@ -757,7 +763,7 @@ async function overview(id: string, cookie: string, query = "") {
   };
 }
 
-const hidden = { online: null, workStatus: null, project: null };
+const hidden = { online: null, lastActive: null, workStatus: null, project: null };
 const shareAll = { shareOnlinePresence: true, shareWorkStatus: true, shareWorkProject: true };
 
 describe("Team member overview", () => {
@@ -843,6 +849,7 @@ describe("Team member overview", () => {
             role: "VIEWER",
             isYou: caller === viewer,
             online: true,
+            lastActive: null,
             workStatus: "Paused",
             project: { id: project.id, name: project.name },
           },
@@ -900,7 +907,7 @@ describe("Team member overview", () => {
       expect.objectContaining({ userId: member.userId, ...hidden }),
     );
     await db.$executeRaw`
-      UPDATE "WorkspaceMember" SET "shareOnlinePresence" = true, "shareWorkStatus" = true,
+      UPDATE "WorkspaceMember" SET "shareLastActive" = true, "shareOnlinePresence" = true, "shareWorkStatus" = true,
         "shareWorkProject" = true, "onlineUntil" = statement_timestamp() - INTERVAL '1 millisecond'
       WHERE "workspaceId" = ${team}::uuid AND "userId" = ${member.userId}::uuid
     `;
@@ -977,6 +984,7 @@ describe("Team member overview", () => {
       role: "MEMBER",
       isYou: true,
       online: true,
+      lastActive: null,
       workStatus: "Working",
       project: { id: project.id, name: project.name },
     });
@@ -991,7 +999,12 @@ describe("Team member overview", () => {
     const where = (userId: string) => ({ workspaceId_userId: { workspaceId: team, userId } });
     await db.workspaceMember.update({
       where: where(member.userId),
-      data: { ...shareAll, onlineUntil: new Date(Date.now() + 300_000) },
+      data: {
+        ...shareAll,
+        shareLastActive: true,
+        lastActiveHour: new Date("2024-06-07T08:00:00Z"),
+        onlineUntil: new Date(Date.now() + 300_000),
+      },
     });
     await snapshot(await timer(team, member.cookie, start(project.id)));
     await snapshot(await timer(team, owner.cookie, start(project.id)));
@@ -1015,6 +1028,7 @@ describe("Team member overview", () => {
         expect(data.find((row) => row.userId === member.userId)).toMatchObject({
           role: to === member ? "OWNER" : "MEMBER",
           online: true,
+          lastActive: "older",
           workStatus: "Working",
           project: { id: project.id },
         });
@@ -1042,6 +1056,8 @@ describe("Team member overview", () => {
     expect(joined).toMatchObject({
       shareOnlinePresence: false,
       onlineUntil: null,
+      shareLastActive: false,
+      lastActiveHour: null,
       shareWorkStatus: false,
       shareWorkProject: false,
     });

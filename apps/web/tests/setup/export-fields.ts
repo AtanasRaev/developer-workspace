@@ -7,7 +7,7 @@ const personal = {
     "userId timezone currency notifyAttention notifyErrors notifyFinished onboardingHidden createdAt updatedAt",
   sessions: "id createdAt updatedAt expiresAt ipAddress userAgent",
   memberships:
-    "workspaceId userId role createdAt updatedAt shareWorkStatus shareWorkProject shareOnlinePresence workspace",
+    "workspaceId userId role createdAt updatedAt shareWorkStatus shareWorkProject shareOnlinePresence shareLastActive workspace",
   timeEntries:
     "id workspaceId projectId startsAt endsAt billable timerUserId createdAt updatedAt taskId description",
   personalTimers: "workspaceId projectId revision runningSince lastTransitionAt taskId description",

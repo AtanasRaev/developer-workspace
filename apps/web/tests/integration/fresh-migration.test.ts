@@ -394,7 +394,8 @@ describe("fresh migration", () => {
         'ALTER COLUMN "notifyFinished" SET DEFAULT false;',
         'ALTER TABLE "WorkspaceMember" ALTER COLUMN "shareWorkStatus" SET DEFAULT false,',
         'ALTER COLUMN "shareOnlinePresence" SET DEFAULT false,',
-        'ALTER COLUMN "shareWorkProject" SET DEFAULT false;',
+        'ALTER COLUMN "shareWorkProject" SET DEFAULT false,',
+        'ALTER COLUMN "shareLastActive" SET DEFAULT false;',
       ]);
 
       expect(

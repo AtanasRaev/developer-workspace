@@ -72,7 +72,7 @@ const appTables = {
   Verification: "SELECT, INSERT, DELETE",
   UserPreferences: "SELECT, INSERT",
   Workspace: "SELECT, INSERT",
-  WorkspaceMember: "SELECT, INSERT, UPDATE, DELETE",
+  WorkspaceMember: "DELETE",
 };
 
 export type Grant = { table: string; privilege: string; columns?: string[] };
@@ -105,6 +105,19 @@ const connectionFields = [
   "sharingTextVersion",
 ];
 const connectionInsert = ["workspaceId", "projectId", ...connectionFields];
+const membershipInsert = [
+  "workspaceId",
+  "userId",
+  "role",
+  "shareWorkStatus",
+  "shareWorkProject",
+  "shareOnlinePresence",
+  "onlineUntil",
+  "membershipVersion",
+  "createdAt",
+  "updatedAt",
+];
+const membershipFields = [...membershipInsert, "shareLastActive", "lastActiveHour"];
 export const runtimeGrants: Grant[] = [
   {
     table: "HerdrAgentProfile",
@@ -300,6 +313,9 @@ export const runtimeGrants: Grant[] = [
       "notifyFinished",
     ],
   },
+  { table: "WorkspaceMember", privilege: "SELECT", columns: membershipFields },
+  { table: "WorkspaceMember", privilege: "INSERT", columns: membershipInsert },
+  { table: "WorkspaceMember", privilege: "UPDATE", columns: membershipFields },
   { table: "Workspace", privilege: "UPDATE", columns: ["name", "ownerId", "updatedAt"] },
   { table: "Client", privilege: "UPDATE", columns: ["name", "updatedAt"] },
   { table: "InvoiceLine", privilege: "UPDATE", columns: ["text"] },

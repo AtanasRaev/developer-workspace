@@ -222,6 +222,8 @@ describe("Team invitations", () => {
         role: "MEMBER",
         shareWorkStatus: false,
         shareWorkProject: false,
+        shareLastActive: false,
+        lastActiveHour: null,
       }),
     ]);
     expect(await db.teamInvitation.findUnique({ where: { id: invitationId } })).toMatchObject({
