@@ -242,6 +242,7 @@ const requestExamples: Record<string, Record<string, unknown>> = {
   },
   RemoveCompletedSessionAssociation: { associationId: id },
   SearchWorkspaceInvoicesInput: { state: "draft" },
+  ExportWorkspaceInvoicesInput: { state: "draft" },
   SearchWorkHistoryInput: { q: "review", billable: false },
   CreateTimeEntryInput: { creationKey, startsAt, endsAt },
   UpdateTimeEntryInput: { revision, startsAt, endsAt },
@@ -334,6 +335,7 @@ const errorGroups: [number[], string[]][] = [
       "getClientTotals",
       "getProjectBudgets",
       "getDevelopmentCostReport",
+      "exportDevelopmentCostReportCsv",
       "listHerdrProfiles",
       "listHerdrProfileSessions",
       "listHerdrDevices",
@@ -416,6 +418,7 @@ const errorGroups: [number[], string[]][] = [
       "renameClient",
       "revokeProjectTerminalToken",
       "searchWorkspaceInvoices",
+      "exportWorkspaceInvoicesCsv",
       "searchWorkHistory",
       "readHerdrAlerts",
       "changeHerdrAlertPreferences",
@@ -639,6 +642,8 @@ describe("published API route coverage", () => {
         expect(config.response).toBeUndefined();
         const rawMedia = {
           exportTimesheetCsv: "text/csv",
+          exportWorkspaceInvoicesCsv: "text/csv",
+          exportDevelopmentCostReportCsv: "text/csv",
           exportPersonalData: "application/zip",
           exportWorkspaceData: "application/zip",
         } as Record<string, string>;

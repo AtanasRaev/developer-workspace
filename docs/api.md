@@ -646,6 +646,24 @@ Send `PATCH /api/v1/account/onboarding` from the app origin with a verified brow
 
 See [Download your data](data-export.md) for export contents.
 
+## Finance CSV files (Implemented, F6)
+
+Use a browser session as the current Personal or Team Owner. Both downloads use UTF-8, CRLF, `Content-Type: text/csv; charset=utf-8`, `Content-Disposition: attachment` and `Cache-Control: no-store`. Text cells use the [timesheet CSV](#timesheet-csv-export-implemented-v06-first-slice) rules. An empty result contains only the header. If a limit is exceeded, the server sends a JSON error without an attachment.
+
+Read `X-Time-Zone` and `X-Time-Zone-Fallback` for the time zone and fallback flag. For a date range, `X-Range-Start` and `X-Range-End` give the first and last dates.
+
+### Cost report CSV (Implemented)
+
+Send `GET /api/v1/workspaces/{id}/development-cost-report.csv?start=2025-01-01&end=2025-01-31`. Use the [development cost report](#development-cost-report-implemented-v06-sixth-slice) query and date rules. The file name is `development-cost-report-<start>-to-<end>.csv`. With `dates=local`, the name ends in `-local.csv`. The same 500-project limit applies. A larger result gives `400 DEVELOPMENT_COST_REPORT_LIMIT`.
+
+Each row gives the project name, project ID, currency, tracked seconds, priced billable seconds, unrated billable seconds, billable amount, finalized invoice total, net paid, outstanding, budget and usage percentage. Each project has one row per currency. Only the first row of each project contains tracked seconds and unrated billable seconds. This lets you sum each column without counting the same seconds twice. A project without a currency has one row with zero priced seconds and empty currency, money and usage cells. Sum amounts only within one currency.
+
+### Invoice CSV (Implemented)
+
+Send `POST /api/v1/workspaces/{id}/invoices/search.csv` with the exact Origin. Use the [workspace invoice search](#workspace-invoices-implemented-f3) JSON body and sort order. Omit `cursor` and `limit`. The server rejects both fields. Keep search text in the body. More than 10,000 matches give `400 INVOICE_EXPORT_LIMIT`.
+
+Each row in `invoices.csv` gives the number, status, overdue flag, saved client and project names, currency, total, net paid, outstanding, UTC creation and finalization times, due date and invoice ID. A draft has status `draft`, an overdue flag of `false` and empty number, payment balance and finalization cells. A finalized invoice has status `unpaid`, `partially_paid` or `paid`. The file has no totals row. Amounts in different currencies stay separate.
+
 ## Timesheet CSV export (Implemented, v0.6 first slice)
 
 Send `GET /api/v1/workspaces/{id}/timesheet.csv?start=2025-01-01&end=2025-01-31`.
@@ -701,6 +719,7 @@ Error:
 | Code                     | HTTP status | Use                                                                                                                                |
 | ------------------------ | ----------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | `VALIDATION_ERROR`       | 400         | Path parameter, query, or request body is not valid                                                                                |
+| `INVOICE_EXPORT_LIMIT`   | 400         | More than 10,000 invoices match the filters.                                                                                       |
 | `TIMESHEET_EXPORT_LIMIT` | 400         | The export range exceeds 366 UTC calendar days, or the result exceeds 10,000 rows                                                  |
 | `CLIENT_TOTALS_LIMIT`    | 400         | The workspace has more than 500 clients. See [Client totals](#client-totals).                                                      |
 | `DATA_EXPORT_LIMIT`      | 400         | The export exceeds a size or record limit. See [Data export](#data-export-implemented-v08).                                        |

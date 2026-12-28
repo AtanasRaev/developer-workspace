@@ -1,11 +1,13 @@
 import { z } from "zod";
 import { MAX_DEVELOPMENT_COST_REPORT_PROJECTS } from "./development-cost-report";
 
+export const MAX_INVOICE_EXPORT_ROWS = 10_000;
 export const MAX_TOTALS_CLIENTS = 500;
 
 /** Error codes of the `/api/v1` error envelope. */
 export const ErrorCode = z.enum([
   "VALIDATION_ERROR",
+  "INVOICE_EXPORT_LIMIT",
   "TIMESHEET_EXPORT_LIMIT",
   "DATA_EXPORT_LIMIT",
   "CLIENT_TOTALS_LIMIT",
@@ -26,6 +28,7 @@ export type ErrorCode = z.infer<typeof ErrorCode>;
 /** HTTP status for each error code. */
 export const ERROR_STATUS: Readonly<Record<ErrorCode, number>> = {
   VALIDATION_ERROR: 400,
+  INVOICE_EXPORT_LIMIT: 400,
   TIMESHEET_EXPORT_LIMIT: 400,
   DATA_EXPORT_LIMIT: 400,
   CLIENT_TOTALS_LIMIT: 400,
@@ -45,6 +48,7 @@ export const ERROR_STATUS: Readonly<Record<ErrorCode, number>> = {
 /** Fixed error messages. A response never contains request-derived text. */
 export const ERROR_MESSAGES: Readonly<Record<ErrorCode, string>> = {
   VALIDATION_ERROR: "The request is not valid.",
+  INVOICE_EXPORT_LIMIT: "Select fewer invoices. The export limit is 10,000 invoices.",
   TIMESHEET_EXPORT_LIMIT:
     "Choose a shorter date range. The export limit is 366 days and 10,000 entries.",
   CLIENT_TOTALS_LIMIT: `The report limit is ${MAX_TOTALS_CLIENTS} clients.`,

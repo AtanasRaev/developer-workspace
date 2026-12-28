@@ -154,6 +154,7 @@ import {
   InvoiceItem,
   InvoiceListItem,
   SearchWorkspaceInvoicesInput,
+  ExportWorkspaceInvoicesInput,
   WorkspaceInvoices,
   InvoiceListQuery,
   InvoicePicker,
@@ -378,6 +379,7 @@ const components = {
 
 const writeSchemas = {
   SearchWorkspaceInvoicesInput,
+  ExportWorkspaceInvoicesInput,
   SearchWorkHistoryInput,
   CreateHerdrProfile,
   UpdateHerdrProfile,
@@ -558,6 +560,39 @@ const workspaceIdParameter = {
   required: true,
   schema: parameterSchema(WorkspaceIdParams.shape.id),
 };
+const costReportParameters = [
+  workspaceIdParameter,
+  ...(["start", "end"] as const).map((name) => ({
+    name,
+    in: "query",
+    required: true,
+    description: `Inclusive ${name} date in UTC or the Owner's zone with dates=local. Maximum 366 days.`,
+    schema: parameterSchema(DevelopmentCostReportQuery.shape[name]),
+  })),
+  {
+    name: "dates",
+    in: "query",
+    required: false,
+    description: "Use the Owner's local days and count only work inside the range.",
+    schema: parameterSchema(DevelopmentCostReportQuery.shape.dates),
+  },
+];
+
+function financeCsvResponse(description: string) {
+  return {
+    ...response(description, { "text/csv": { schema: { type: "string" } } }),
+    headers: {
+      ...RESPONSE_HEADERS,
+      "Content-Disposition": { schema: { type: "string" } },
+      "Cache-Control": { schema: { type: "string", const: "no-store" } },
+      "X-Time-Zone": { schema: { type: "string" } },
+      "X-Time-Zone-Fallback": { schema: { type: "boolean" } },
+      "X-Range-Start": { schema: { type: "string", format: "date" } },
+      "X-Range-End": { schema: { type: "string", format: "date" } },
+    },
+  };
+}
+
 const invoiceIdParameter = {
   name: "invoiceId",
   in: "path",
@@ -2605,6 +2640,24 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           },
         },
       },
+      "/api/v1/workspaces/{id}/invoices/search.csv": {
+        post: {
+          operationId: "exportWorkspaceInvoicesCsv",
+          summary: "Download the matching invoices as the workspace Owner.",
+          description:
+            "Use a browser session and exact Origin. Send the invoice search filters in JSON only. Omit cursor and limit. Set both local dates or neither.",
+          security: SESSION_SECURITY,
+          parameters: [originParameter, workspaceIdParameter],
+          requestBody: writeBody("ExportWorkspaceInvoicesInput"),
+          responses: {
+            "200": financeCsvResponse("Up to 10,000 invoices without totals."),
+            ...PROJECT_ERRORS,
+            "400": errorResponse("Invalid filters or more than 10,000 matching invoices."),
+            "413": payloadTooLarge,
+            "404": errorResponse("The workspace was not found."),
+          },
+        },
+      },
       "/api/v1/workspaces/{id}/invoices/search": {
         post: {
           operationId: "searchWorkspaceInvoices",
@@ -2863,28 +2916,26 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           },
         },
       },
+      "/api/v1/workspaces/{id}/development-cost-report.csv": {
+        get: {
+          operationId: "exportDevelopmentCostReportCsv",
+          summary: "Download the cost report as the workspace Owner.",
+          security: SESSION_SECURITY,
+          parameters: costReportParameters,
+          responses: {
+            "200": financeCsvResponse("One row per project and currency for up to 500 projects."),
+            ...PROJECT_ERRORS,
+            "400": errorResponse("The date range is invalid or exceeds the report limit."),
+            "404": errorResponse("The workspace was not found."),
+          },
+        },
+      },
       "/api/v1/workspaces/{id}/development-cost-report": {
         get: {
           operationId: "getDevelopmentCostReport",
           summary: "Read time, invoice totals, and balances as the workspace owner.",
           security: SESSION_SECURITY,
-          parameters: [
-            workspaceIdParameter,
-            ...(["start", "end"] as const).map((name) => ({
-              name,
-              in: "query",
-              required: true,
-              description: `Inclusive ${name} date in UTC or the Owner's zone with dates=local. Maximum 366 days.`,
-              schema: parameterSchema(DevelopmentCostReportQuery.shape[name]),
-            })),
-            {
-              name: "dates",
-              in: "query",
-              required: false,
-              description: "Use the Owner's local days and count only work inside the range.",
-              schema: parameterSchema(DevelopmentCostReportQuery.shape.dates),
-            },
-          ],
+          parameters: costReportParameters,
           responses: {
             "200": successResponse("Project totals by currency.", "DevelopmentCostReportEnvelope"),
             ...PROJECT_ERRORS,

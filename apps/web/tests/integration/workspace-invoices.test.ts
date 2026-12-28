@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { WorkspaceInvoices, SearchWorkspaceInvoicesInput } from "@devws/contracts";
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
+import { POST as download } from "@/app/api/v1/workspaces/[id]/invoices/search.csv/route";
 import { GET, POST } from "@/app/api/v1/workspaces/[id]/invoices/search/route";
 import { PATCH as transfer } from "@/app/api/v1/workspaces/[id]/members/route";
 import { GET as list } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/invoices/route";
@@ -11,6 +12,7 @@ import * as clock from "@/modules/invoices/clock";
 import { API_BASE_URL, apiRequest } from "../setup/api-request";
 import { BASE_URL } from "../setup/auth-request";
 import { captureLogs } from "../setup/logs";
+import { csvNames, parseCsv } from "../setup/parse-csv";
 import { resetTestDatabase } from "../setup/reset-db";
 import { createSignedInUser, createTeamWorkspace } from "../setup/users";
 
@@ -35,21 +37,25 @@ async function fixture() {
 }
 function reader(id: string, cookie: string) {
   const path = `/workspaces/${id}/invoices/search`;
-  const read = (query: object = {}, requestHeaders: Record<string, string> = headers) =>
-    apiRequest(
-      (request, context) => {
-        expect(request.url).toBe(API_BASE_URL + path);
-        return POST(request, context);
-      },
-      path,
-      {
-        method: "POST",
-        params: { id },
-        cookie,
-        headers: requestHeaders,
-        body: JSON.stringify(query),
-      },
-    );
+  const request =
+    (handler: typeof POST, url: string) =>
+    (query: object = {}, requestHeaders: Record<string, string> = headers) =>
+      apiRequest(
+        (request, context) => {
+          expect(request.url).toBe(API_BASE_URL + url);
+          return handler(request, context);
+        },
+        url,
+        {
+          method: "POST",
+          params: { id },
+          cookie,
+          headers: requestHeaders,
+          body: JSON.stringify(query),
+        },
+      );
+  const read = request(POST, path);
+  const csv = request(download, path + ".csv");
   const search = async (query: Query = {}): Promise<WorkspaceInvoices> => {
     const response = await read(query);
     const body = await response.json();
@@ -57,8 +63,50 @@ function reader(id: string, cookie: string) {
     expect(response.headers.get("cache-control")).toBe("no-store");
     return body.data;
   };
-  return { path, read, search };
+  return { path, read, search, csv };
 }
+async function checkCsv(response: Response, result: WorkspaceInvoices) {
+  expect(response.headers.get("content-disposition")).toBe('attachment; filename="invoices.csv"');
+  expect(response.headers.get("x-time-zone")).toBe(result.timeZone);
+  expect(response.headers.get("x-time-zone-fallback")).toBe(String(result.timeZoneFallback));
+  expect(response.headers.get("x-range-start")).toBe(result.from);
+  expect(response.headers.get("x-range-end")).toBe(result.to);
+  const name = (value: string) => (csvNames.includes(value) ? "'" + value : value);
+  const [header, ...rows] = await parseCsv(response);
+  expect(header).toEqual([
+    "Number",
+    "Status",
+    "Overdue",
+    "Client",
+    "Project",
+    "Currency",
+    "Total",
+    "Net paid",
+    "Outstanding",
+    "Created at (UTC)",
+    "Finalized at (UTC)",
+    "Due date",
+    "Invoice ID",
+  ]);
+  expect(rows).toEqual(
+    result.items.map((item) => [
+      item.number ?? "",
+      item.payments?.status ?? "draft",
+      String(item.payments?.overdue ?? false),
+      name(item.clientName),
+      name(item.projectName),
+      item.currency,
+      item.total,
+      item.payments?.netPaid ?? "",
+      item.payments?.outstanding ?? "",
+      item.createdAt,
+      item.finalizedAt ?? "",
+      item.dueDate ?? "",
+      item.id,
+    ]),
+  );
+}
+
 async function project(workspaceId: string, name = "Atlas", clientName = "Büro %_\\") {
   const { id: clientId } = await db.client.create({ data: { workspaceId, name: clientName } });
   const { id: projectId } = await db.project.create({
@@ -109,7 +157,7 @@ function pay(workspaceId: string, invoiceId: string, amount: string) {
 }
 
 it("combines each filter and each pair, uses saved names and computes separate all-time balances", async () => {
-  const { id, owner, search } = await fixture();
+  const { id, owner, search, csv } = await fixture();
   const a = await project(id);
   const b = await project(id, "Other", "Desk");
   const draft = await invoice(a, null, jan(2));
@@ -205,6 +253,14 @@ it("combines each filter and each pair, uses saved names and computes separate a
         }),
       );
     }
+  }
+  for (const q of [
+    {},
+    ...filters,
+    { sort: "due", text: "büro" },
+    { state: "draft", overdue: true },
+  ] as const) {
+    await checkCsv(await csv(q), await search(q));
   }
   const all = await search();
   expect(all).toMatchObject({ from: null, to: null, timeZone: "UTC", timeZoneFallback: false });
@@ -365,8 +421,66 @@ it.each([
   expect(await search()).toMatchObject({ timeZone: "UTC", timeZoneFallback: true });
 });
 
+it("protects the saved client and project names in invoice CSV and reads one snapshot", async () => {
+  const { id, owner, csv, search } = await fixture();
+  await zone(owner.userId, "Asia/Tokyo");
+  for (const name of csvNames) {
+    const p = await project(id, name, name);
+    await invoice(p, null);
+  }
+  const p = await project(id);
+  const draft = await invoice(p, null);
+  const unpaid = await invoice(p, 1);
+  const before = await search(day);
+  expect(before.items).toHaveLength(csvNames.length + 2);
+  const original = clock.invoiceClock;
+  vi.spyOn(clock, "invoiceClock").mockImplementationOnce(async (tx, ...args) => {
+    await pay(id, unpaid, "25.00");
+    await finalize(draft, 2, jan(4));
+    return original(tx, ...args);
+  });
+  await checkCsv(await csv(day), before);
+  const after = await search(day);
+  expect(after.items).toHaveLength(before.items.length - 1);
+  await checkCsv(await csv(day), after);
+});
+
+it("downloads exactly 10,000 matching invoices and rejects 10,001 without a partial file", async () => {
+  const { id, csv } = await fixture();
+  const p = await project(id);
+  await db.$executeRaw`INSERT INTO "Invoice" (id,"workspaceId","projectId","clientId","projectName","clientName",currency,total)
+    SELECT gen_random_uuid(),${id}::uuid,${p.projectId}::uuid,${p.clientId}::uuid,'Atlas','Desk',
+      (CASE WHEN n=10001 THEN 'EUR' ELSE 'JPY' END)::"ProjectCurrency",n
+    FROM generate_series(1,10001) n`;
+  const result = await csv({ currency: "JPY" });
+  const [, ...rows] = await parseCsv(result);
+  expect(rows).toHaveLength(10000);
+  expect(new Set(rows.map((r) => r[12])).size).toBe(10000);
+  expect(rows.map((r) => Number(r[6])).sort((a, b) => a - b)).toEqual(
+    Array.from({ length: 10000 }, (_, i) => i + 1),
+  );
+  const tooMany = await csv({ text: "Atlas" });
+  expect(tooMany.status).toBe(400);
+  expect(tooMany.headers.has("content-disposition")).toBe(false);
+  expect(tooMany.headers.get("cache-control")).toBe("no-store");
+  expect((await tooMany.json()).error).toMatchObject({
+    code: "INVOICE_EXPORT_LIMIT",
+    message: "Select fewer invoices. The export limit is 10,000 invoices.",
+  });
+});
+
 it("rejects malformed or incomplete filters and keeps search text out of URLs, logs and errors", async () => {
-  const { id, path, owner, read } = await fixture();
+  const { id, path, owner, read, csv } = await fixture();
+  expect((await csv({}, { ...headers, origin: BASE_URL + ".invalid" })).status).toBe(403);
+  expect((await csv({}, { "content-type": "application/json" })).status).toBe(403);
+  for (const body of [
+    { limit: 1 },
+    { cursor: "YWJj" },
+    { from: day.from },
+    { to: day.to },
+    { extra: 1 },
+  ])
+    expect((await csv(body)).status).toBe(400);
   const cookie = owner.cookie;
   const options = { params: { id }, cookie };
   const get = await apiRequest(GET, path, options);
@@ -413,12 +527,17 @@ it("rejects malformed or incomplete filters and keeps search text out of URLs, l
       [privateText, 200],
       [privateText.repeat(6), 400],
     ] as const) {
-      const result = await read({ text });
-      expect(result.status).toBe(status);
-      expect(result.headers.has("set-cookie")).toBe(false);
-      expect(await result.text()).not.toContain(privateText);
+      for (const send of [read, csv]) {
+        const result = await send({ text });
+        expect(result.headers.get("content-disposition")).toBe(
+          send === csv && status === 200 ? 'attachment; filename="invoices.csv"' : null,
+        );
+        expect(result.status).toBe(status);
+        expect(result.headers.has("set-cookie")).toBe(false);
+        expect(await result.text()).not.toContain(privateText);
+      }
     }
-    expect(logs.lines().filter((line) => line.event === "api.request")).toHaveLength(2);
+    expect(logs.lines().filter((line) => line.event === "api.request")).toHaveLength(4);
     expect(logs.text()).not.toContain(privateText);
     expect(await db.session.count({ where: { ...where, expiresAt } })).toBe(1);
   } finally {
@@ -439,11 +558,14 @@ it("limits financial data to the current Owner through transfers in both directi
   const first = reader(id, owner.cookie);
   const second = reader(id, member.cookie);
   expect((await second.read()).status).toBe(403);
+  expect((await second.csv()).status).toBe(403);
+  expect((await reader(personal, member.cookie).csv()).status).toBe(404);
   expect((await reader(personal, member.cookie).read()).status).toBe(404);
   for (const key of ["clientId", "projectId"] as const) {
     const unknown = await search({ [key]: randomUUID() });
     expect(unknown).toMatchObject({ items: [], allTimeTotals: [] });
     expect(await search({ [key]: p[key] })).toEqual(unknown);
+    await checkCsv(await reader(personal, owner.cookie).csv({ [key]: p[key] }), unknown);
   }
   const projectId = foreign.projectId;
   const token = await apiRequest(
@@ -491,6 +613,9 @@ it("limits financial data to the current Owner through transfers in both directi
     ).toBe(200);
     expect((await reader(id, from.cookie).read()).status).toBe(403);
     expect(ids(await reader(id, to.cookie).search())).toEqual([item]);
+    expect((await reader(id, from.cookie).csv()).status).toBe(403);
+    const current = reader(id, to.cookie);
+    await checkCsv(await current.csv(), await current.search());
   }
 });
 

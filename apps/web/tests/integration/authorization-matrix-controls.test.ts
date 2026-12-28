@@ -35,6 +35,7 @@ import {
 import { repositoryUrl } from "../setup/github-pilot";
 import { resetTestDatabase } from "../setup/reset-db";
 import { checkoutUrl, configureBillingTest, fakeCustomerId, portalUrl } from "../setup/billing";
+import { parseCsv } from "../setup/parse-csv";
 import { exportFiles } from "../setup/export-zip";
 import { createSignedInUser, createTeamWorkspace, type TestUser } from "../setup/users";
 
@@ -126,6 +127,8 @@ const pathDenialCodes: Record<string, Record<string, ErrorCode>> = {
   getProject: workspaceErrors("projectId"),
   updateProject: workspaceErrors("projectId"),
   searchWorkspaceInvoices: workspaceErrors(),
+  exportWorkspaceInvoicesCsv: workspaceErrors(),
+  exportDevelopmentCostReportCsv: workspaceErrors(),
   listInvoices: workspaceErrors("projectId"),
   createInvoice: workspaceErrors("projectId"),
   listInvoiceEntries: workspaceErrors("projectId"),
@@ -862,6 +865,8 @@ async function prepare(operation: Operation) {
         },
       ],
     },
+    exportWorkspaceInvoicesCsv: { body: {}, changes: [], effects: [] },
+    exportDevelopmentCostReportCsv: { query: range },
     searchWorkspaceInvoices: {
       body: {},
       changes: [],
@@ -1539,6 +1544,10 @@ async function expectSuccess(operation: Operation, prepared: Prepared, options =
       expect(JSON.parse(files["workspace.json"]!)).toEqual(includes({ id: fixture.id }));
       expect(JSON.parse(files["projects.json"]!)).toEqual(includes({ id: fixture.projectId }));
     }
+  } else if (operation.operationId === "exportWorkspaceInvoicesCsv") {
+    expect((await parseCsv(response)).some((row) => row[12] === fixture.invoiceId)).toBe(true);
+  } else if (operation.operationId === "exportDevelopmentCostReportCsv") {
+    expect((await parseCsv(response)).some((row) => row[1] === fixture.projectId)).toBe(true);
   } else if (operation.operationId === "exportTimesheetCsv") {
     expect(await response.text()).toContain(fixture.projectName);
   } else if (expected.status === 204) {
@@ -1592,7 +1601,7 @@ it("keeps the single-field and parent-field denial pairs", () => {
   expect(parentPairs.filter((items) => items.length > 0)).toHaveLength(64);
   expect(
     pairs.flat().filter((pair) => pair.foreignFields.length === 1 && !pair.relatedBody),
-  ).toHaveLength(213);
+  ).toHaveLength(215);
   expect(pairs.flat().filter((pair) => pair.relatedBody)).toHaveLength(8);
 });
 

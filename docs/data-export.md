@@ -59,3 +59,7 @@ Workspace exports exclude these identity and confirmation fields. Pilot connecti
 ## Temporary GitHub choices (Implemented, G2)
 
 Both ZIP files exclude open flows. The candidate list is temporary authorization data. Only the session that started the flow can read it. An export from another session must not disclose these repositories. A completed connection uses the existing personal export.
+
+## Finance CSV files (Implemented, F6)
+
+Personal and Team Owners can use the [finance CSV API](api.md#finance-csv-files-implemented-f6) to download a cost report for up to 500 projects or a list of up to 10,000 matching invoices. These downloads are separate from the ZIP files. They exclude invoice lines. Each amount has a currency. Sum only amounts in the same currency.
