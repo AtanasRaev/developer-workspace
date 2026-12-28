@@ -159,6 +159,8 @@ const pathDenialCodes: Record<string, Record<string, ErrorCode>> = {
   createCompletedSessionGitHubAttachment: workspaceErrors("projectId", "sessionId"),
   openCompletedSessionGitHubAttachment: workspaceErrors("projectId", "sessionId", "attachmentId"),
   removeCompletedSessionGitHubAttachment: workspaceErrors("projectId", "sessionId", "attachmentId"),
+  setTimerDetails: workspaceErrors(),
+  updateCompletedTimerSession: workspaceErrors("projectId", "sessionId"),
   getCompletedTimerSession: workspaceErrors("projectId", "sessionId"),
   listCompletedTimerSessions: workspaceErrors("projectId"),
   createCompletedSessionAssociation: workspaceErrors("projectId", "sessionId"),
@@ -251,6 +253,7 @@ const extendedOperations = new Set([
   "removePullRequestLink",
   "listCompletedTimerSessions",
   "getCompletedTimerSession",
+  "updateCompletedTimerSession",
   "createCompletedSessionAssociation",
   "removeCompletedSessionAssociation",
   "resolveCompletedSessionPullRequest",
@@ -513,10 +516,12 @@ async function prepare(operation: Operation) {
   const newRecord = { id: expect.any(String) };
   const newId = record(newRecord);
   const range = `?start=${date}&end=${date}`;
-  const currentTimer = ["getProjectTimer", "updateProjectTimer"].includes(operationId)
+  const currentTimer = ["getProjectTimer", "setTimerDetails", "updateProjectTimer"].includes(
+    operationId,
+  )
     ? await call("getProjectTimer", { cookie: owner.cookie, params: { id } })
     : undefined;
-  if (operationId === "getProjectTimer") {
+  if (operationId === "getProjectTimer" || operationId === "setTimerDetails") {
     await call("updateProjectTimer", {
       cookie: owner.cookie,
       params: { id },
@@ -1097,6 +1102,27 @@ async function prepare(operation: Operation) {
         },
       ],
     },
+    setTimerDetails: {
+      body: {
+        revision: currentTimer ? currentTimer.revision + 1 : undefined,
+        taskId: null,
+        description: "Test",
+      },
+      data: record({ description: "Test", projectId }),
+      changes: ["ProjectTimer"],
+      effects: [{ table: "ProjectTimer", fields: { ...scopedProject, description: "Test" } }],
+    },
+    updateCompletedTimerSession: {
+      body: { revision: 0, description: "Test" },
+      data: record({ id: params.sessionId, revision: 1, description: "Test" }),
+      changes: ["CompletedTimerSession"],
+      effects: [
+        {
+          table: "CompletedTimerSession",
+          fields: { ...scopedProject, id: params.sessionId, description: "Test", revision: 1 },
+        },
+      ],
+    },
     getCompletedTimerSession: { data: record({ id: params.sessionId }) },
     listCompletedTimerSessions: { data: includes({ id: params.sessionId }) },
     createCompletedSessionAssociation: {
@@ -1517,11 +1543,11 @@ afterAll(() => db.$disconnect());
 it("keeps the single-field and parent-field denial pairs", () => {
   const pairs = operations.map(pathDenialPairs);
   const parentPairs = pairs.map((items) => items.filter((pair) => pair.foreignFields.length > 1));
-  expect(parentPairs.flat()).toHaveLength(102);
-  expect(parentPairs.filter((items) => items.length > 0)).toHaveLength(63);
+  expect(parentPairs.flat()).toHaveLength(104);
+  expect(parentPairs.filter((items) => items.length > 0)).toHaveLength(64);
   expect(
     pairs.flat().filter((pair) => pair.foreignFields.length === 1 && !pair.relatedBody),
-  ).toHaveLength(201);
+  ).toHaveLength(205);
   expect(pairs.flat().filter((pair) => pair.relatedBody)).toHaveLength(8);
 });
 

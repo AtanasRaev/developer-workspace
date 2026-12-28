@@ -8,12 +8,14 @@ const personal = {
   sessions: "id createdAt updatedAt expiresAt ipAddress userAgent",
   memberships:
     "workspaceId userId role createdAt updatedAt shareWorkStatus shareWorkProject shareOnlinePresence workspace",
-  timeEntries: "id workspaceId projectId startsAt endsAt billable timerUserId createdAt updatedAt",
-  personalTimers: "workspaceId projectId revision runningSince lastTransitionAt",
+  timeEntries:
+    "id workspaceId projectId startsAt endsAt billable timerUserId createdAt updatedAt taskId description",
+  personalTimers: "workspaceId projectId revision runningSince lastTransitionAt taskId description",
   personalTimerSegments: "workspaceId projectId startsAt endsAt",
-  teamTimers: "workspaceId userId projectId revision runningSince lastTransitionAt",
+  teamTimers:
+    "workspaceId userId projectId revision runningSince lastTransitionAt taskId description",
   teamTimerSegments: "workspaceId userId projectId startsAt endsAt",
-  completedTimerSessions: "id workspaceId projectId stoppedAt",
+  completedTimerSessions: "id workspaceId projectId stoppedAt taskId description",
   assignedTasks:
     "id workspaceId projectId title description type priority status archivedAt createdAt updatedAt",
   cliTokens: "id workspaceId projectId purpose control createdAt expiresAt revokedAt",
@@ -31,7 +33,8 @@ const workspace = {
   tasks:
     "id workspaceId projectId title description type priority status archivedAt createdAt updatedAt completedAssignees",
   taskAssignments: "workspaceId projectId taskId userId",
-  timeEntries: "id workspaceId projectId startsAt endsAt billable timerUserId createdAt updatedAt",
+  timeEntries:
+    "id workspaceId projectId startsAt endsAt billable timerUserId createdAt updatedAt taskId description",
   timeEntryPriceSegments: "workspaceId entryId startsAt endsAt rateAmount currency rateRevision",
   invoices:
     "id workspaceId projectId clientId projectName clientName currency total number finalizedAt createdAt",
@@ -43,7 +46,7 @@ const workspace = {
   githubRepositories: "workspaceId projectId revision repositoryId name url verifiedAt accessLost",
   repositoryLinks: "id workspaceId projectId url label createdAt updatedAt removedAt",
   taskPullRequestLinks: "id workspaceId projectId taskId url label createdAt updatedAt removedAt",
-  completedTimerSessions: "id workspaceId projectId stoppedAt",
+  completedTimerSessions: "id workspaceId projectId stoppedAt taskId description",
   completedTimerSessionPullRequests:
     "id workspaceId projectId sessionId repositoryId repositoryName number connectionRevision removedAt",
   herdrAssociations:

@@ -150,7 +150,8 @@ it("checks former members, Viewers and bearer credentials on GET and HEAD", asyn
         expect(JSON.parse(files["profile.json"]!)).toMatchObject([{ id: user.userId }]);
         if (user === former) {
           expect(JSON.parse(files["timeEntries.json"]!)).toMatchObject([{ id: entry.id }]);
-          expect(files["timeEntries.csv"]).toContain(`"${shared.id}",2025-01-02,60,false\r\n`);
+          expect(JSON.parse(files["timeEntries.json"]!)[0]).not.toHaveProperty("billable");
+          expect(files["timeEntries.csv"]).toContain(`"${shared.id}",2025-01-02,60,\r\n`);
           expect(files["timeEntries.csv"]).not.toContain(shared.name);
         }
       }
@@ -299,7 +300,7 @@ it("bounds database reads by the size of nested assignee arrays", async () => {
           const reads = vi.spyOn(tx.task, "findMany");
           try {
             const rows = new ExportRows(zip);
-            const result = writeWorkspaceRows(tx, rows, id, owner.userId);
+            const result = writeWorkspaceRows(tx, rows, id, owner.userId, true);
             if (oversize) {
               await expect(result).rejects.toMatchObject({ code: "DATA_EXPORT_LIMIT" });
               expect(reads).not.toHaveBeenCalled();

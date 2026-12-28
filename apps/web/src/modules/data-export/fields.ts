@@ -99,6 +99,8 @@ export const exportSelect = {
     userId: true,
   },
   TimeEntry: {
+    taskId: true,
+    description: true,
     id: true,
     workspaceId: true,
     projectId: true,
@@ -119,6 +121,8 @@ export const exportSelect = {
     rateRevision: true,
   },
   ProjectTimer: {
+    taskId: true,
+    description: true,
     workspaceId: true,
     projectId: true,
     revision: true,
@@ -132,6 +136,8 @@ export const exportSelect = {
     endsAt: true,
   },
   TeamProjectTimer: {
+    taskId: true,
+    description: true,
     workspaceId: true,
     userId: true,
     projectId: true,
@@ -147,6 +153,8 @@ export const exportSelect = {
     endsAt: true,
   },
   CompletedTimerSession: {
+    taskId: true,
+    description: true,
     id: true,
     workspaceId: true,
     projectId: true,

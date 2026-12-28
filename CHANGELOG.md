@@ -4,6 +4,13 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Work session details (Implemented, S2)
+
+- A browser session can set an optional task and a one-line description on a timer or manual entry. The recorder can correct a completed session. The Team Owner can read the details after the timer stops.
+- Personal exports include the caller's details. They omit the Team billing flag when the caller has no billing rights. Owner workspace exports include saved details.
+
+<!-- api-breaking-change-approved: sha256:672665b562d3cf0cb8c280577078911a5790c0e7487803139d094b4c39985e11 Timer GET and PATCH add optional task and description fields to browser responses. Browser start accepts optional taskId and description. Existing clients need no migration. -->
+
 ### Work sessions (Implemented, S1)
 
 - Read the work intervals and pauses of a completed session. The session list shows the start time and totals when entries have a session link. Only Owners can read saved amounts.

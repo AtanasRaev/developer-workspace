@@ -277,7 +277,12 @@ export const runtimeGrants: Grant[] = [
   {
     table: "TimeEntry",
     privilege: "UPDATE",
-    columns: ["startsAt", "endsAt", "billable", "revision", "updatedAt"],
+    columns: ["startsAt", "endsAt", "billable", "revision", "updatedAt", "taskId", "description"],
+  },
+  {
+    table: "CompletedTimerSession",
+    privilege: "UPDATE",
+    columns: ["taskId", "description", "revision"],
   },
   { table: "Account", privilege: "UPDATE", columns: ["password", "updatedAt"] },
   { table: "HerdrAlert", privilege: "UPDATE", columns: ["readAt"] },

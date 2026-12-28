@@ -1,4 +1,9 @@
-import { GitContext, TimerSnapshot, UpdateTimerInput } from "@devws/contracts";
+import {
+  SetTimerDetailsInput,
+  GitContext,
+  TimerSnapshot,
+  UpdateTimerInput,
+} from "@devws/contracts";
 import { describe, expect, it } from "vitest";
 
 const requestKey = "1bf0896f-4ca7-486b-9347-e14260a51d10";
@@ -92,4 +97,30 @@ describe("timer contracts", () => {
     ).toBe(true);
     expect(TimerSnapshot.safeParse({ ...running, state: "paused" }).success).toBe(false);
   });
+});
+
+it("accepts only trimmed single-line work after normalization and counts Unicode characters", () => {
+  const valid = { revision: 0, taskId: null, description: "🙂".repeat(200) };
+  expect(
+    SetTimerDetailsInput.parse({ ...valid, description: " " + valid.description + " " }),
+  ).toEqual(valid);
+  expect(SetTimerDetailsInput.parse({ ...valid, description: "   " }).description).toBeNull();
+  for (const description of [
+    valid.description + "a",
+    "a\n",
+    "\tb",
+    "\r",
+    "a\u0085",
+    "\ud800",
+    "\u2028",
+    "\u2029",
+    "\u202e",
+    "\u2066",
+    "\u061c",
+    "\u200f",
+  ]) {
+    expect(SetTimerDetailsInput.safeParse({ ...valid, description }).success).toBe(false);
+  }
+  for (const key of Object.keys(valid))
+    expect(SetTimerDetailsInput.safeParse({ ...valid, [key]: undefined }).success).toBe(false);
 });

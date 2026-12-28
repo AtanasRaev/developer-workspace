@@ -1,10 +1,18 @@
 import "server-only";
-import type { CompletedTimerSessionDetail, ProjectCurrency } from "@devws/contracts";
+import type {
+  CompletedTimerSessionDetail,
+  ProjectCurrency,
+  UpdateCompletedTimerSessionInput,
+} from "@devws/contracts";
+import { MAX_TIME_ENTRY_REVISION } from "@devws/contracts/time-entry-values";
 import { Prisma } from "@/generated/prisma/client";
 import { getDb } from "@/lib/db";
 import { parseDecimalUnits, roundEarnings } from "@/modules/finance/summary-totals";
 import { readContext } from "@/modules/github-repositories/read-context";
-import type { Principal } from "@/modules/workspaces/authorization";
+import { ApiError } from "@/lib/api/errors";
+import { lockWorkspaceForTimeWrite, lockTimeProject, timeWriteTransaction } from "./locks";
+import { sessionFields, sessionDetails, workDetails } from "./work-details";
+import { requireWorkspaceMember, type Principal } from "@/modules/workspaces/authorization";
 
 const unlinkedTime = { startedAt: null, workedSeconds: null, pausedSeconds: null };
 
@@ -82,45 +90,105 @@ export function getCompletedTimerSession(
         db,
         request: { parent: { sessionId }, change: false },
       });
-      const scope = { workspaceId: context.workspaceId, projectId };
-      const session = await db.completedTimerSession.findUniqueOrThrow({
-        where: { ...scope, id: sessionId },
-        select: { id: true, stoppedAt: true, project: { select: { id: true, name: true } } },
-      });
-      const entries = await db.timeEntry.findMany({
-        where: { ...scope, completedSessionId: session.id },
-        orderBy: { startsAt: "asc" },
-        select: {
-          startsAt: true,
-          endsAt: true,
-          billable: context.owner,
-          priceSegments: context.owner && { select: prices },
-        },
-      });
-      const pauses: CompletedTimerSessionDetail["pauses"] = [];
-      let workedSeconds = 0;
-      const intervals = entries.map((entry, index) => {
-        const previous = entries[index - 1];
-        if (previous && previous.endsAt < entry.startsAt)
-          pauses.push(span(previous.endsAt, entry.startsAt));
-        const interval = span(entry.startsAt, entry.endsAt);
-        workedSeconds += interval.durationSeconds;
-        return {
-          ...interval,
-          ...(context.owner ? billing(entry.billable, entry.priceSegments) : {}),
-        };
-      });
-      const first = entries[0],
-        last = entries.at(-1);
-      return {
-        ...session,
-        stoppedAt: session.stoppedAt.toISOString(),
-        ...(first && last ? sessionTime(first.startsAt, last.endsAt, workedSeconds) : unlinkedTime),
-        linked: entries.length > 0,
-        intervals,
-        pauses,
-      };
+      return sessionDetail(db, context.workspaceId, projectId, sessionId, context.owner);
     },
     { isolationLevel: "RepeatableRead" },
   );
+}
+
+async function sessionDetail(
+  db: Prisma.TransactionClient,
+  workspaceId: string,
+  projectId: string,
+  sessionId: string,
+  owner: boolean,
+): Promise<CompletedTimerSessionDetail> {
+  const scope = { workspaceId, projectId };
+  const session = await db.completedTimerSession.findUniqueOrThrow({
+    where: { ...scope, id: sessionId },
+    select: {
+      ...sessionFields,
+      id: true,
+      stoppedAt: true,
+      project: { select: { id: true, name: true } },
+    },
+  });
+  const entries = await db.timeEntry.findMany({
+    where: { ...scope, completedSessionId: session.id },
+    orderBy: { startsAt: "asc" },
+    select: {
+      startsAt: true,
+      endsAt: true,
+      billable: owner,
+      priceSegments: owner && { select: prices },
+    },
+  });
+  const pauses: CompletedTimerSessionDetail["pauses"] = [];
+  let workedSeconds = 0;
+  const intervals = entries.map((entry, index) => {
+    const previous = entries[index - 1];
+    if (previous && previous.endsAt < entry.startsAt)
+      pauses.push(span(previous.endsAt, entry.startsAt));
+    const interval = span(entry.startsAt, entry.endsAt);
+    workedSeconds += interval.durationSeconds;
+    return {
+      ...interval,
+      ...(owner ? billing(entry.billable, entry.priceSegments) : {}),
+    };
+  });
+  const first = entries[0],
+    last = entries.at(-1);
+  return {
+    id: session.id,
+    project: session.project,
+    ...sessionDetails(session),
+    stoppedAt: session.stoppedAt.toISOString(),
+    ...(first && last ? sessionTime(first.startsAt, last.endsAt, workedSeconds) : unlinkedTime),
+    linked: entries.length > 0,
+    intervals,
+    pauses,
+  };
+}
+
+export async function updateCompletedTimerSession(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  projectId: string,
+  sessionId: string,
+  input: UpdateCompletedTimerSessionInput,
+) {
+  const { workspaceId } = await requireWorkspaceMember(principal, requestedWorkspaceId);
+  return getDb().$transaction(async (db) => {
+    await lockWorkspaceForTimeWrite(db, workspaceId);
+    const context = await readContext(principal, workspaceId, projectId, {
+      db,
+      request: { parent: { sessionId }, change: false },
+    });
+    const project = await lockTimeProject(db, workspaceId, projectId);
+    const scope = { workspaceId, projectId };
+    const where = { ...scope, id: sessionId };
+    const row = await db.completedTimerSession.findUniqueOrThrow({
+      where,
+      select: {
+        revision: true,
+        taskId: true,
+        description: true,
+        startRequest: { select: { timerUserId: true } },
+      },
+    });
+    if (context.team && row.startRequest.timerUserId !== principal.userId)
+      throw new ApiError("FORBIDDEN");
+    if (project.archivedAt !== null || row.revision !== input.revision)
+      throw new ApiError("CONFLICT");
+    const details = await workDetails(db, scope, input, row);
+    if (row.taskId !== details.taskId || row.description !== details.description) {
+      if (row.revision === MAX_TIME_ENTRY_REVISION) throw new ApiError("CONFLICT");
+      await db.completedTimerSession.update({
+        where,
+        data: { ...details, revision: { increment: 1 } },
+        select: { id: true },
+      });
+    }
+    return sessionDetail(db, workspaceId, projectId, sessionId, context.owner);
+  }, timeWriteTransaction);
 }

@@ -1,6 +1,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import type {
+  SetTimerDetailsInput,
   TeamTimerSnapshot,
   TerminalControlResult,
   TerminalStartResult,
@@ -20,8 +21,12 @@ import {
 } from "@/modules/workspaces/authorization";
 import { lockTimeProject, lockWorkspaceForTimeWrite, timeWriteTransaction } from "./locks";
 
+import { workDetails } from "./work-details";
+
 const MAX_REVISION = 2147483647;
 const timerFields = {
+  taskId: true,
+  description: true,
   projectId: true,
   revision: true,
   runningSince: true,
@@ -31,6 +36,9 @@ type TimerScope = { workspaceId: string; userId: string | null };
 type TimerProject = TimerScope & { projectId: string };
 type Timer = Prisma.ProjectTimerGetPayload<{ select: typeof timerFields }>;
 type TimerRead = {
+  taskId: string | null;
+  taskTitle: string | null;
+  description: string | null;
   revision: number;
   projectId: string | null;
   projectName: string | null;
@@ -55,6 +63,7 @@ async function readTimerState(
   // Read the state and closed intervals in one snapshot, including when a stop commits during GET.
   const [row] = await db.$queryRaw<TimerRead[]>`
     SELECT COALESCE(timer."revision", 0) AS "revision",
+           timer."taskId", timer.description, task.title AS "taskTitle",
            timer."projectId", project."name" AS "projectName", timer."runningSince",
            COALESCE((
              SELECT SUM(EXTRACT(EPOCH FROM (segment."endsAt" - segment."startsAt")))
@@ -69,9 +78,16 @@ async function readTimerState(
       ${personal ? Prisma.empty : Prisma.sql`AND timer."userId" = ${userId}::uuid`}
     LEFT JOIN "Project" project ON project."workspaceId" = workspace."id"
                                AND project."id" = timer."projectId"
+    LEFT JOIN "Task" task ON task."workspaceId" = timer."workspaceId"
+      AND task."projectId" = timer."projectId" AND task.id = timer."taskId"
   `;
   if (!row) throw new Error("Missing timer snapshot");
-  const sample = { revision: row.revision, serverNow: row.serverNow.toISOString() };
+  const sample = {
+    task: row.taskId && row.taskTitle !== null ? { id: row.taskId, title: row.taskTitle } : null,
+    description: row.description,
+    revision: row.revision,
+    serverNow: row.serverNow.toISOString(),
+  };
   if (row.projectId === null) {
     return {
       ...sample,
@@ -248,7 +264,7 @@ async function updateTimer(
   { workspaceId, projectId, userId }: TimerProject,
   data: Pick<
     Prisma.ProjectTimerUncheckedUpdateInput,
-    "projectId" | "runningSince" | "lastTransitionAt" | "revision"
+    "projectId" | "runningSince" | "lastTransitionAt" | "revision" | "taskId" | "description"
   >,
 ) {
   if (userId === null) {
@@ -264,7 +280,7 @@ async function updateTimer(
 async function saveCompletedIntervals(
   db: Prisma.TransactionClient,
   { workspaceId, projectId, userId }: TimerProject,
-  { runningSince, revision }: Pick<Timer, "runningSince" | "revision">,
+  { runningSince, revision, taskId, description }: Timer,
   instant: Date,
   billable: boolean,
 ) {
@@ -288,6 +304,8 @@ async function saveCompletedIntervals(
     { ...project, userId },
     {
       projectId: null,
+      taskId: null,
+      description: null,
       runningSince: null,
       lastTransitionAt: null,
       revision: { increment: 1 },
@@ -295,7 +313,10 @@ async function saveCompletedIntervals(
   );
 
   if (intervals.length === 0) return;
-  const session = await recordCompletedSession(db, { ...project, userId }, revision, instant);
+  const session = await recordCompletedSession(db, { ...project, userId }, revision, instant, {
+    taskId,
+    description,
+  });
   const data = intervals.map((interval) => ({
     ...project,
     ...interval,
@@ -320,6 +341,7 @@ async function recordCompletedSession(
   scope: TimerProject,
   revision: number,
   stoppedAt: Date,
+  details: Pick<Timer, "taskId" | "description">,
 ) {
   const { workspaceId, projectId, userId } = scope;
   const start = await db.projectTimerRequest.findFirst({
@@ -332,7 +354,7 @@ async function recordCompletedSession(
   }
   return db.completedTimerSession.create({
     select: { id: true },
-    data: { workspaceId, projectId, startRequestKey: start.requestKey, stoppedAt },
+    data: { workspaceId, projectId, startRequestKey: start.requestKey, stoppedAt, ...details },
   });
 }
 
@@ -380,6 +402,8 @@ export async function updateTerminalProjectTimer(
   if (!start && (!principal.control || (input.action === "stop" && input.billable))) {
     throw new ApiError("FORBIDDEN");
   }
+  if (start && ("taskId" in input || "description" in input))
+    throw new ApiError("VALIDATION_ERROR");
   if (start && !input.gitContext) {
     throw new ApiError("VALIDATION_ERROR", {
       details: [{ path: ["gitContext"], code: "terminal_context_required" }],
@@ -523,6 +547,7 @@ async function applyTimerTransition(
       case "resume": {
         await checkUnboundedInterval(transaction, scope, instant);
         const running = {
+          ...(input.action === "start" ? await workDetails(transaction, activeProject, input) : {}),
           projectId,
           revision: revision + 1,
           runningSince: instant,
@@ -559,10 +584,11 @@ async function applyTimerTransition(
         });
         break;
       case "stop": {
+        if (!timer) throw conflict("timer_state");
         await saveCompletedIntervals(
           transaction,
           activeProject,
-          { runningSince, revision },
+          timer,
           instant,
           input.billable ?? false,
         );
@@ -590,5 +616,26 @@ async function applyTimerTransition(
       startedRequest: terminalProjectId !== undefined,
       replayed: false,
     };
+  }, timeWriteTransaction);
+}
+
+export async function setTimerDetails(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  input: SetTimerDetailsInput,
+) {
+  const { workspaceId } = await requireWorkspaceMember(principal, requestedWorkspaceId);
+  return getDb().$transaction(async (db) => {
+    await lockWorkspaceForTimeWrite(db, workspaceId);
+    const scope = await sessionTimerScope(db, principal, workspaceId);
+    const timer = await findTimer(db, scope);
+    if ((timer?.revision ?? 0) !== input.revision) throw conflict("timer_stale");
+    if (!timer?.projectId) throw conflict("timer_state");
+    const project = await lockTimeProject(db, workspaceId, timer.projectId);
+    if (project.archivedAt !== null) throw conflict("timer_project_archived");
+    const active = { ...scope, projectId: timer.projectId };
+    const details = await workDetails(db, active, input, timer);
+    await updateTimer(db, active, details);
+    return readTimerState(db, scope);
   }, timeWriteTransaction);
 }

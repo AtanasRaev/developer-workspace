@@ -579,9 +579,12 @@ describe("fresh migration", () => {
         WHERE n.nspname = ${SCHEMA} AND t.relname = 'TimeEntry' AND c.contype IN ('c', 'f')
         ORDER BY c.conname`;
       expect(timeConstraints.map(({ conname }) => conname)).toEqual([
+        "TimeEntry_description_check",
+        "TimeEntry_details_check",
         "TimeEntry_positive_interval_check",
         "TimeEntry_revision_check",
         "TimeEntry_session_fkey",
+        "TimeEntry_task_fkey",
         "TimeEntry_whole_seconds_check",
         "TimeEntry_workspaceId_projectId_fkey",
       ]);
@@ -974,6 +977,21 @@ describe("v0.0.7 migration upgrade", () => {
   );
 });
 
+// The current Prisma client also writes the revision default on inserts.
+// Use the previous column list to exercise the previous writer on both schemas.
+async function insertPreviousSession(
+  client: PrismaClient,
+  workspaceId: string,
+  projectId: string,
+  startRequestKey: string,
+  stoppedAt: Date,
+) {
+  const id = uuidv7();
+  await client.$executeRaw`INSERT INTO "CompletedTimerSession" (id,"workspaceId","projectId","startRequestKey","stoppedAt")
+ VALUES (${id}::uuid,${workspaceId}::uuid,${projectId}::uuid,${startRequestKey}::uuid,${stoppedAt})`;
+  return { id, workspaceId, projectId, startRequestKey, stoppedAt };
+}
+
 describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) => {
   const {
     schema,
@@ -1125,7 +1143,11 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
         });
       const readTimers = () =>
         Promise.all([
-          client.projectTimer.findMany({ where: { workspaceId }, include: { segments: true } }),
+          client.projectTimer.findMany({
+            where: { workspaceId },
+            omit: { taskId: true, description: true },
+            include: { segments: true },
+          }),
           client.projectTimerRequest.findMany({
             where: { workspaceId },
             orderBy: [{ inputRevision: "asc" }, { requestKey: "asc" }],
@@ -1142,6 +1164,7 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
         const startsAt = new Date("2025-11-25T01:00:00Z");
         const endsAt = new Date("2025-11-25T01:01:00Z");
         await client.projectTimer.create({
+          select: { workspaceId: true },
           data: {
             workspaceId,
             projectId: active.id,
@@ -1290,14 +1313,13 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
                 connectionRevision: 1,
                 creationKey: randomUUID(),
                 sessionId: (
-                  await client.completedTimerSession.create({
-                    data: {
-                      workspaceId,
-                      projectId: active.id,
-                      startRequestKey: legacyStartKey,
-                      stoppedAt: new Date("2026-12-01T12:00:00Z"),
-                    },
-                  })
+                  await insertPreviousSession(
+                    client,
+                    workspaceId,
+                    active.id,
+                    legacyStartKey,
+                    new Date("2026-12-01T12:00:00Z"),
+                  )
                 ).id,
               },
             })
@@ -1320,14 +1342,15 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
           legacyMixedStart,
           legacyWebStart,
         );
-        await client.completedTimerSession.createMany({
-          data: [legacyMixedStart, legacyWebStart].map((startRequestKey) => ({
+        for (const key of [legacyMixedStart, legacyWebStart]) {
+          await insertPreviousSession(
+            client,
             workspaceId,
-            projectId: active.id,
-            startRequestKey,
-            stoppedAt: new Date("2026-12-01T12:01:00Z"),
-          })),
-        });
+            active.id,
+            key,
+            new Date("2026-12-01T12:01:00Z"),
+          );
+        }
       }
       const timersBefore = preserveTimers ? await readTimers() : null;
       const linksBefore = preserveLinks ? await readLinks() : [];
@@ -3324,9 +3347,13 @@ it(
         const request = await client.projectTimerRequest.create({
           data: { ...scope, requestKey: randomUUID(), inputRevision, action: "start" },
         });
-        return client.completedTimerSession.create({
-          data: { ...scope, startRequestKey: request.requestKey, stoppedAt: new Date() },
-        });
+        return insertPreviousSession(
+          client,
+          workspaceId,
+          projectId,
+          request.requestKey,
+          new Date(),
+        );
       }
       const session = await saveSession(0);
       const saveTaskPr = (number: number) =>
@@ -3344,9 +3371,12 @@ it(
       expect(await appliedMigrations(schema)).toEqual(MIGRATIONS);
       expect(await client.gitHubAttachment.count()).toBe(0);
       expect(await client.task.findUnique({ where: { id: task.id } })).toEqual(task);
-      expect(await client.completedTimerSession.findUnique({ where: { id: session.id } })).toEqual(
-        session,
-      );
+      expect(await client.completedTimerSession.findUnique({ where: { id: session.id } })).toEqual({
+        ...session,
+        taskId: null,
+        description: null,
+        revision: 0,
+      });
       await client.gitHubAttachment.createMany({
         data: [{ taskId: task.id }, { sessionId: session.id }].map((parent) => ({
           ...scope,
@@ -4152,9 +4182,13 @@ it(
         });
         await client.$executeRaw`INSERT INTO "TimeEntry" (id,"workspaceId","projectId","creationKey","startsAt","endsAt","updatedAt",billable)
         VALUES (${uuidv7()}::uuid,${workspaceId}::uuid,${projectId}::uuid,${randomUUID()}::uuid,${new Date(+stoppedAt - 60000)},${stoppedAt},now(),false)`;
-        const session = await client.completedTimerSession.create({
-          data: { workspaceId, projectId, startRequestKey, stoppedAt },
-        });
+        const session = await insertPreviousSession(
+          client,
+          workspaceId,
+          projectId,
+          startRequestKey,
+          stoppedAt,
+        );
         await client.projectTimerRequest.create({
           data: {
             workspaceId,
@@ -4167,8 +4201,38 @@ it(
         return session;
       };
       const session = await previousStop(0);
+      await client.projectTimer.create({
+        data: { workspaceId, revision: 2 },
+        select: { workspaceId: true },
+      });
       await deployMigrations(schema);
       await previousStop(2);
+      expect(await client.completedTimerSession.findMany()).toMatchObject(
+        [0, 1].map(() => ({ taskId: null, description: null, revision: 0 })),
+      );
+      // Simulate the former writer on the expanded schema.
+      const legacyStart =
+        () => client.$executeRaw`UPDATE "ProjectTimer" SET "projectId"=${projectId}::uuid,
+        "runningSince"=date_trunc('second',now()), "lastTransitionAt"=date_trunc('second',now()),revision=revision+1`;
+      const legacyStop = () => client.$executeRaw`UPDATE "ProjectTimer" SET "projectId"=NULL,
+        "runningSince"=NULL,"lastTransitionAt"=NULL,revision=revision+1`;
+      await legacyStart();
+      await legacyStop();
+      await legacyStart();
+      await client.projectTimer.update({
+        where: { workspaceId },
+        data: { description: "Keep this" },
+      });
+      await expect(legacyStop()).rejects.toThrow("ProjectTimer_details_check");
+      expect(await client.projectTimer.findUnique({ where: { workspaceId } })).toMatchObject({
+        projectId,
+        description: "Keep this",
+      });
+      for (const description of ["", " ", " padded", "trailing ", "a\nb", "a\u202eb"]) {
+        await expect(
+          client.$executeRaw`UPDATE "TimeEntry" SET description=${description}`,
+        ).rejects.toThrow("TimeEntry_description_check");
+      }
       expect(await client.timeEntry.findMany({ select: { completedSessionId: true } })).toEqual([
         { completedSessionId: null },
         { completedSessionId: null },

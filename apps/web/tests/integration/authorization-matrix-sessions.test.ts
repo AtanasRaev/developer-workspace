@@ -230,6 +230,7 @@ const connectedWrites = new Set([
   "createCompletedSessionAssociation",
 ]);
 const extendedWrites = new Set([
+  "updateCompletedTimerSession",
   "createTaskGitHubAttachment",
   "removeTaskGitHubAttachment",
   "createCompletedSessionGitHubAttachment",
@@ -292,7 +293,7 @@ async function writeFixture(
   if (target === "personal") {
     // A GitHub binding is unique inside a workspace. Use a separate Personal workspace
     // for a permitted connection write or timer write so the read fixtures stay available.
-    if (connectedWrites.has(id) || id === "updateProjectTimer") {
+    if (connectedWrites.has(id) || id === "updateProjectTimer" || id === "setTimerDetails") {
       owner = await createSignedInUser(
         db,
         `matrix-session-${id.toLowerCase()}-${randomUUID()}@example.com`,
@@ -504,6 +505,7 @@ async function prepare(operation: Operation, principal: Principal, allowed: bool
     person &&
     allowed &&
     (op === "getCompletedTimerSession" ||
+      op === "updateCompletedTimerSession" ||
       op.includes("GitHubAttachment") ||
       op.includes("CompletedSession") ||
       op.includes("PullRequestLink"))
@@ -554,6 +556,16 @@ async function prepare(operation: Operation, principal: Principal, allowed: bool
     }
   }
   let timerRevision = 0;
+  if (op === "setTimerDetails" && person && allowed) {
+    timerRevision = (
+      await call(
+        "updateProjectTimer",
+        person,
+        { id },
+        { action: "start", projectId, requestKey: uuidv7(), revision: 0 },
+      )
+    ).revision;
+  }
   if (op === "updateProjectTimer") {
     timerRevision = (await call("getProjectTimer", owner, { id })).revision;
   }
@@ -647,6 +659,8 @@ async function prepare(operation: Operation, principal: Principal, allowed: bool
     updateTimeEntry: { body: { ...interval, revision: 0 } },
     issueProjectTerminalToken: { body: { purpose: "TASK_READ" }, status: 201 },
     revokeProjectTerminalToken: { body: {} },
+    setTimerDetails: { body: { revision: timerRevision, taskId, description: "Work" } },
+    updateCompletedTimerSession: { body: { revision: 0, taskId } },
     updateProjectTimer: {
       body: { action: "start", projectId, revision: timerRevision, requestKey: uuidv7() },
     },
@@ -731,9 +745,9 @@ async function validateSuccess(operation: Operation, response: Response, status:
 }
 
 it("has one case per published operation and session principal", () => {
-  expect(operations).toHaveLength(127);
+  expect(operations).toHaveLength(129);
   expect(principals).toHaveLength(10);
-  expect(cases).toHaveLength(1270);
+  expect(cases).toHaveLength(1290);
   expect(
     new Set(cases.map(({ operationId, principal }) => `${operationId}:${principal}`)).size,
   ).toBe(cases.length);

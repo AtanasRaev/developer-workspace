@@ -59,7 +59,13 @@ export async function downloadDataExport(
           return undefined;
         }
         const access = await requireWorkspaceExportAccess(principal, requestedWorkspaceId, db);
-        await writeWorkspaceRows(db, rows, access.workspaceId, access.userId);
+        await writeWorkspaceRows(
+          db,
+          rows,
+          access.workspaceId,
+          access.userId,
+          access.role === "OWNER",
+        );
         if (access.type === "PERSONAL" && access.role === "OWNER") {
           await writeAttachmentRows(db, rows, access.workspaceId);
         }

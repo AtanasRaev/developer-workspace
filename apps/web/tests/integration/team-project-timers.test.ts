@@ -6,7 +6,11 @@ import { GET as getTeam } from "@/app/api/v1/workspaces/[id]/route";
 import { GET as roster } from "@/app/api/v1/workspaces/[id]/members/route";
 import { GET as online } from "@/app/api/v1/workspaces/[id]/presence/online/route";
 import { GET as presence } from "@/app/api/v1/workspaces/[id]/presence/route";
-import { GET as getSession } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/completed-timer-sessions/[sessionId]/route";
+import { GET as listTasks } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/tasks/route";
+import {
+  GET as getSession,
+  PATCH as editSession,
+} from "@/app/api/v1/workspaces/[id]/projects/[projectId]/completed-timer-sessions/[sessionId]/route";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DELETE as leaveTeam } from "@/app/api/v1/workspaces/[id]/members/self/route";
 import {
@@ -40,6 +44,18 @@ function projectIn(workspaceId: string, name = "Synthetic project") {
   return db.project.create({ data: { workspaceId, name, creationKey: randomUUID() } });
 }
 
+function taskIn(workspaceId: string, projectId: string) {
+  return db.task.create({
+    data: {
+      workspaceId,
+      projectId,
+      title: "Synthetic assignment",
+      creationKey: randomUUID(),
+      type: "FEATURE",
+    },
+  });
+}
+
 async function fixture() {
   const owner = await createSignedInUser(db, "owner@example.com", "Team owner");
   const member = await createSignedInUser(db, "member@example.com", "Team member");
@@ -60,7 +76,7 @@ function timer(id: string, cookie: string, body?: UpdateTimerInput) {
   });
 }
 
-function start(projectId: string, revision = 0): UpdateTimerInput {
+function start(projectId: string, revision = 0): Extract<UpdateTimerInput, { action: "start" }> {
   return { action: "start", revision, projectId, requestKey: randomUUID() };
 }
 
@@ -182,7 +198,7 @@ describe("Team project timers", () => {
     });
     const response = await detail(team, project.id, session.id, member.cookie);
     expect((await response.json()).data).toMatchObject({ workedSeconds: 20, pausedSeconds: 48 });
-    await check("running", now, 0, start(project.id, 4));
+    await check("running", now, 0, { ...start(project.id, 4), description: "Instant" });
     await check("idle", null, 0, change("stop", 5));
     expect(await db.completedTimerSession.count()).toBe(1);
     expect(await db.timeEntry.count()).toBe(2);
@@ -203,9 +219,41 @@ describe("Team project timers", () => {
       where: { workspaceId_userId: { workspaceId: team, userId: member.userId } },
       data: { shareOnlinePresence: true, onlineUntil: new Date(Date.now() + 30000) },
     });
-    await snapshot(await timer(team, member.cookie, start(project.id)));
-    await snapshot(await timer(team, member.cookie));
-    const fields = /serverNow|runningSince|recordedSeconds/;
+    const task = await taskIn(team, project.id);
+    const description = "Private work sample";
+    const tasks = async () =>
+      (
+        await (
+          await apiRequest(listTasks, `/workspaces/${team}/projects/${project.id}/tasks`, {
+            params: { id: team, projectId: project.id },
+            cookie: owner.cookie,
+          })
+        ).json()
+      ).data;
+    const before = await tasks();
+    expect(JSON.stringify(before)).toContain(task.id);
+    const invalid = await timer(team, member.cookie, {
+      ...start(project.id),
+      description: description + "\n",
+    });
+    expect(invalid.status).toBe(400);
+    expect(await invalid.text()).not.toContain(description);
+    await snapshot(
+      await timer(team, member.cookie, { ...start(project.id), taskId: task.id, description }),
+    );
+    expect(await snapshot(await timer(team, member.cookie))).toMatchObject({
+      task: { id: task.id, title: task.title },
+      description,
+    });
+    expect(await snapshot(await timer(team, owner.cookie))).toMatchObject({
+      task: null,
+      description: null,
+    });
+    expect(await tasks()).toEqual(before);
+    expect(await db.outboxEvent.count()).toBe(0);
+    const fields = new RegExp(
+      `serverNow|runningSince|recordedSeconds|${task.id}|${task.title}|${description}`,
+    );
     for (const [handler, path] of [
       [getTeam, ""],
       [roster, "/members"],
@@ -234,6 +282,8 @@ describe("Team project timers", () => {
     );
     for (const result of started) {
       expect(result).toEqual({
+        task: null,
+        description: null,
         revision: 1,
         state: "running",
         projectId: project.id,
@@ -324,14 +374,17 @@ describe("Team project timers", () => {
     const mine = (await (await read(member.cookie)).json()).data;
     expect(mine.linked).toBe(true);
     expect(Object.keys(mine).sort()).toEqual([
+      "description",
       "id",
       "intervals",
       "linked",
       "pausedSeconds",
       "pauses",
       "project",
+      "revision",
       "startedAt",
       "stoppedAt",
+      "task",
       "workedSeconds",
     ]);
     for (const interval of mine.intervals)
@@ -369,7 +422,9 @@ describe("Team project timers", () => {
 
   it("replays an accepted billable stop after ownership changes and forbids a new billable stop", async () => {
     const { owner, member, team, project } = await fixture();
-    await snapshot(await timer(team, owner.cookie, start(project.id)));
+    await snapshot(
+      await timer(team, owner.cookie, { ...start(project.id), description: "Former owner" }),
+    );
     await backdateRunning(team, owner.userId);
     const stop = { action: "stop", revision: 1, requestKey: randomUUID(), billable: true } as const;
     expect(await snapshot(await timer(team, owner.cookie, stop))).toMatchObject({
@@ -380,7 +435,9 @@ describe("Team project timers", () => {
     const { membershipVersion } = await db.workspaceMember.findUniqueOrThrow({
       where: { workspaceId_userId: { workspaceId: team, userId: member.userId } },
     });
-    await snapshot(await timer(team, member.cookie, start(project.id)));
+    await snapshot(
+      await timer(team, member.cookie, { ...start(project.id), description: "Private transfer" }),
+    );
     await backdateRunning(team, member.userId);
     const transfer = await apiRequest(transferOwnership, `/workspaces/${team}/members`, {
       params: { id: team },
@@ -390,6 +447,7 @@ describe("Team project timers", () => {
       body: JSON.stringify({ userId: member.userId, membershipVersion }),
     });
     expect(transfer.status).toBe(200);
+    expect(await transfer.text()).not.toContain("Private transfer");
     expect(await snapshot(await timer(team, owner.cookie, stop))).toMatchObject({
       state: "idle",
       revision: 2,
@@ -401,6 +459,7 @@ describe("Team project timers", () => {
     const own = (await (await detail(team, project.id, old.id, owner.cookie)).json()).data;
     expect(JSON.stringify(own)).not.toMatch(/billable|amount|rate|invoice/i);
     const newOwner = (await (await detail(team, project.id, old.id, member.cookie)).json()).data;
+    expect(newOwner.description).toBe("Former owner");
     expect(newOwner.intervals[0]).toMatchObject({
       billable: true,
       hasMissingRate: true,
@@ -408,6 +467,7 @@ describe("Team project timers", () => {
     });
     expect(await snapshot(await timer(team, member.cookie))).toMatchObject({
       state: "running",
+      description: "Private transfer",
       revision: 1,
     });
     await snapshot(
@@ -555,7 +615,8 @@ describe("Team project timers", () => {
 
   it("closes a departing member's timer, retains completed work, and rejects new and retried requests", async () => {
     const { owner, member, second, team, project } = await fixture();
-    const starting = start(project.id);
+    const task = await taskIn(team, project.id);
+    const starting = { ...start(project.id), taskId: task.id, description: "Last changes" };
     await snapshot(await timer(team, member.cookie, starting));
     await backdateRunning(team, member.userId);
     await preference(team, member.userId, member.cookie, true, true);
@@ -593,6 +654,22 @@ describe("Team project timers", () => {
       where: { workspaceId: team },
       include: { entries: true },
     });
+    expect(saved).toMatchObject({ taskId: task.id, description: "Last changes" });
+    expect(
+      (
+        await apiRequest(
+          editSession,
+          `/workspaces/${team}/projects/${project.id}/completed-timer-sessions/${saved.id}`,
+          {
+            cookie: member.cookie,
+            headers,
+            params: { id: team, projectId: project.id, sessionId: saved.id },
+            method: "PATCH",
+            body: JSON.stringify({ revision: 0, description: null }),
+          },
+        )
+      ).status,
+    ).toBe(404);
     expect(saved.entries).toMatchObject([{ timerUserId: member.userId }]);
     expect((await detail(team, project.id, saved.id, member.cookie)).status).toBe(404);
     expect((await detail(team, project.id, saved.id, owner.cookie)).status).toBe(200);
@@ -601,7 +678,7 @@ describe("Team project timers", () => {
     });
     expect(rejoined).toMatchObject({ shareWorkStatus: false, shareWorkProject: false });
     const idle = await snapshot(await timer(team, member.cookie));
-    expect(idle).toMatchObject({ state: "idle", projectId: null });
+    expect(idle).toMatchObject({ state: "idle", projectId: null, task: null, description: null });
     expect(await snapshot(await timer(team, member.cookie, starting))).toMatchObject({
       state: "idle",
       revision: idle.revision,

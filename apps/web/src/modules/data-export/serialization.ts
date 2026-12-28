@@ -18,13 +18,13 @@ export const INVOICE_CSV_HEADER =
 interface TimeCsvRow {
   startsAt: Date;
   endsAt: Date;
-  billable: boolean | null;
+  billable: boolean | null | undefined;
 }
 
 export function timeCsvRow(entry: TimeCsvRow, projectName: string) {
   const day = entry.startsAt.toISOString().slice(0, 10);
   const seconds = Math.round((entry.endsAt.getTime() - entry.startsAt.getTime()) / 1000);
-  return `${csvTextCell(projectName)},${day},${seconds},${entry.billable === true}\r\n`;
+  return `${csvTextCell(projectName)},${day},${seconds},${entry.billable === undefined ? "" : entry.billable === true}\r\n`;
 }
 
 interface InvoiceCsvRow {
