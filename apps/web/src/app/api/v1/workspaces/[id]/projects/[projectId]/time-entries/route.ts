@@ -14,7 +14,6 @@ const route = "/api/v1/workspaces/[id]/projects/[projectId]/time-entries";
 export const GET = apiHandler({
   route,
   auth: true,
-  readOnlySession: true,
   params: ProjectIdParams,
   query: ListTimeEntriesQuery,
   response: TimeEntryItem.array(),

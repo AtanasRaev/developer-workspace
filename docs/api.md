@@ -578,7 +578,7 @@ Use `GET /api/v1/workspaces/{id}/projects/{projectId}/completed-timer-sessions` 
 
 - Linked list rows and the detail include `startedAt`, `workedSeconds` and `pausedSeconds`. These values come from the current linked entries. The first entry gives the start time. Only gaps between entries count as pauses. A stop during a pause adds no final gap.
 - The detail includes `id`, `project` with `id` and `name`, the original `stoppedAt`, `linked`, `intervals` and `pauses`. Both arrays use `startsAt`, `endsAt` and `durationSeconds` in time order. With no linked entries, `linked` is false, both arrays are empty and the three calculated fields are null. The list omits these fields for unlinked rows.
-- Only Owner intervals include `billable`, `hasMissingRate` and `amounts`. Each amount has a currency and a decimal string. The server sums saved price segments by currency before rounding. Non-billable work has an empty amount list. The response omits person, rate and invoice data.
+- Only Owner intervals include `billable`, `hasMissingRate` and `amounts`. Each amount has a currency and a decimal string. The server sums saved price segments by currency before rounding. Non-billable work has an empty amount list. The response omits person and rate data. Each Owner interval includes `invoice` (see [Invoice markers](#invoice-markers)).
 - A time correction can change the intervals and gaps. A billing change can change the amounts. Neither operation changes the link or the original stop time. Entry requests cannot supply a session ID.
 
 ## Work session details (Implemented, S2)
@@ -598,7 +598,7 @@ Use a browser session. Send the exact Origin on writes. Project-only work remain
 
 Use `POST /api/v1/workspaces/{id}/work-history/search` with a browser session and the exact Origin. Send all filters and the cursor in an `application/json` object of up to 4,096 bytes. Use `{}` for the defaults. The server rejects unknown fields. The search only reads data and returns `200` on success. It needs no idempotency key. Keep search text out of request URLs and page addresses.
 
-The Owner can read all work in the workspace. Other current Team members can read only their own work. The response has no recorder name or ID, invoice data, GitHub links or agent links.
+The Owner can read all work in the workspace. Other current Team members can read only their own work. The response has no recorder name or ID, GitHub links or agent links. An Owner session row shows an `invoice` only if one invoice claims every interval. A null value can also indicate a partial claim or several invoices. Read the session intervals to check each claim.
 
 - Set `from` and `to` to local calendar dates in ISO format. Both dates count toward the limit of 366 days. The default for `to` is today. The default for `from` is 29 days before `to`. The server uses the time zone of the signed-in user. The range is one continuous span from the first instant of `from` up to but excluding the first instant of the day after `to`. Each page returns `data.from`, `to`, `timeZone` and `timeZoneFallback`. An unknown zone gives UTC and a true fallback flag.
 - Combine `projectId`, `taskId` and `q` as necessary. A foreign or unknown ID gives an empty list. Set `q` to a literal part of the current task title or description. It ignores case. Supply 2 to 100 Unicode characters after trimming. The characters `%`, `_` and `\` have no special function.
@@ -690,6 +690,7 @@ Error:
 | ------------------------ | ----------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | `VALIDATION_ERROR`       | 400         | Path parameter, query, or request body is not valid                                                                                |
 | `TIMESHEET_EXPORT_LIMIT` | 400         | The export range exceeds 366 UTC calendar days, or the result exceeds 10,000 rows                                                  |
+| `CLIENT_TOTALS_LIMIT`    | 400         | The workspace has more than 500 clients. See [Client totals](#client-totals).                                                      |
 | `DATA_EXPORT_LIMIT`      | 400         | The export exceeds a size or record limit. See [Data export](#data-export-implemented-v08).                                        |
 | `UNAUTHENTICATED`        | 401         | No session, a changed (tampered) session, an expired session, or signed out                                                        |
 | `FORBIDDEN`              | 403         | Member without an allowed role, or project write without a trusted origin                                                          |
@@ -857,6 +858,32 @@ Send UTF-8 JSON with `Content-Type: application/json`. The body limit is 4,096 b
 | `requireAuth()` without arguments            | `requireAuth(headers)`. Route handlers pass `request.headers`. Tests can call it without a Next.js request scope.                                                                                                                                               |
 | Unknown exceptions are logged with the stack | No error message and no stack are logged for any error. The log line has the error class name and the safe code only. This keeps the v0.0.3 rule (see docs/security.md).                                                                                        |
 | No catch-all route and no `405` envelope     | Approved by the user as a narrow change: an unknown path gets `404 NOT_FOUND` and a wrong method gets `405 METHOD_NOT_ALLOWED`, both in the error envelope with `x-request-id`. `METHOD_NOT_ALLOWED` is a new error code. Refer to "Methods and unknown paths". |
+
+## Financial history and client totals (Implemented, F5a)
+
+Use a browser session as the current Personal or Team Owner. Both GET operations include archived projects. Both return `timeZone`, `timeZoneFallback` and `clientBasis`. An unknown time zone gives UTC and a true fallback flag. The server sends `Cache-Control: no-store`.
+
+The `clientBasis` field identifies the client for each amount. For `estimated`, `currentProject` means the current client of the project. For invoice amounts, payments, reversals and balances, `savedInvoice` means the client ID on the invoice. A project change can separate the estimate from the invoice. Each amount is a decimal string in one currency. The server rounds each amount once.
+
+### Financial history
+
+Use `GET /api/v1/workspaces/{id}/finance-history?from=2025-01-01&to=2025-03-31&interval=month`. Supply both local dates and an `interval` of `day`, `week` or `month`. Both dates count toward the limit of 92 days for `day` and 366 days for the other intervals. A reversed or long range gives `400 VALIDATION_ERROR` with `reversed_range` or `range_too_long` for `to`. You can combine `projectId`, `clientId` and `currency`. A foreign or unknown ID gives no amounts and zero seconds.
+
+The response repeats `from`, `to` and `interval`. The `periods` array gives the actual first and last dates of each period in order. Weeks start on Monday. The range can cut the first and last periods. Each period includes `noRateSeconds` for billable work without a price. A currency filter keeps these seconds.
+
+The `series` array contains one item per currency with activity, in currency code order. Each item contains `currency`, `periods` and `totals`. The amount at each index uses the dates at the same index in the main `periods` array. Empty periods have zero amounts. Range totals use the original values. The sum of rounded periods can differ.
+
+- `estimated` uses saved billable prices. Each second counts on its local day.
+- `invoiced` uses the full invoice total on the local date of `finalizedAt`. Drafts do not count.
+- `received` adds payments on their saved calendar date. It subtracts reversals on the local date of `recordedAt`. It can be negative. A payment on an older invoice counts in the payment period. The cost report calculates `netPaid` through the end date only for invoices finalized in its range.
+
+### Client totals
+
+Use `GET /api/v1/workspaces/{id}/client-totals` for all time. You can filter by `currency`. More than 500 clients gives `400 CLIENT_TOTALS_LIMIT`, also with a filter.
+
+The server sorts `rows` by current client name, client ID and currency code. Renames keep the saved invoice name intact. Projects without a client form the last group with `client: null`. Each row includes the current `projectCount` for that group and the finalized `invoiceCount` for that currency. Each currency row repeats the project count. A group without figures has null for `currency` and `amounts`.
+
+The `amounts` object gives `estimated`, `invoiced`, `received`, `outstanding` and `overdue`. All-time receipts exclude reversed payments. The outstanding and overdue amounts use the [workspace invoice rules](#workspace-invoices-implemented-f3).
 
 ## Uninvoiced work and lifetime budgets (Implemented, F4)
 

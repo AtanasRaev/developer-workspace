@@ -59,3 +59,57 @@ export const ProjectBudgets = z.object({
   ),
 });
 export type ProjectBudgets = z.infer<typeof ProjectBudgets>;
+
+export const ClientTotalsQuery = z.strictObject({ currency: ProjectCurrency.optional() });
+export type ClientTotalsQuery = z.infer<typeof ClientTotalsQuery>;
+const interval = z.enum(["day", "week", "month"]);
+const dates = z.object({ from: date, to: date });
+export const FinanceHistoryQuery = ClientTotalsQuery.extend({
+  ...dates.shape,
+  interval,
+  projectId: ProjectId.optional(),
+  clientId: z.uuid().optional(),
+});
+export type FinanceHistoryQuery = z.infer<typeof FinanceHistoryQuery>;
+
+const context = {
+  timeZone: z.string(),
+  timeZoneFallback: z.boolean(),
+  clientBasis: z.object({
+    estimated: z.literal("currentProject"),
+    invoiced: z.literal("savedInvoice"),
+    received: z.literal("savedInvoice"),
+  }),
+};
+const figures = z.object({ estimated: decimal, invoiced: decimal, received: decimal });
+export const FinanceHistory = dates.extend({
+  ...context,
+  interval,
+  periods: z.array(dates.extend({ noRateSeconds: count })),
+  series: z.array(
+    z.object({
+      currency: ProjectCurrency,
+      periods: z.array(figures),
+      totals: figures,
+    }),
+  ),
+});
+export type FinanceHistory = z.infer<typeof FinanceHistory>;
+
+export const ClientTotals = z.object({
+  ...context,
+  clientBasis: context.clientBasis.extend({
+    outstanding: z.literal("savedInvoice"),
+    overdue: z.literal("savedInvoice"),
+  }),
+  rows: z.array(
+    z.object({
+      client: ClientItem.nullable(),
+      projectCount: count,
+      invoiceCount: count,
+      currency: ProjectCurrency.nullable(),
+      amounts: figures.extend({ outstanding: decimal, overdue: decimal }).nullable(),
+    }),
+  ),
+});
+export type ClientTotals = z.infer<typeof ClientTotals>;

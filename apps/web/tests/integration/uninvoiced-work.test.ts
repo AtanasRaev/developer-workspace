@@ -285,6 +285,9 @@ it("clips the original draft and ready prices at both limits, including after co
   const invoice = await draft(p, [id]);
   await edit(p, id, 0, 91000, 92000, false);
   await pieces("draft");
+  expect(
+    (await read(p, dates("2025-01-02", "2025-01-04"))).projects[0]!.currencies[0]!.draft,
+  ).toEqual({ seconds: 93600, amount: "1872.00", invoices: 1 });
   await db.timeEntry.delete({ where: { id } });
   expect((await read(p)).projects[0]!.currencies[0]!.draft).toEqual({
     seconds: 93600,
@@ -674,4 +677,22 @@ it("keeps the original snapshot through finalization, payment and a project chan
   ]);
   expect((await read(p)).projects).toEqual([]);
   expect((await budget(p)).projects).toMatchObject([{ projectName: "After", used: "36.00" }]);
+});
+
+it("extends an active session on both time entry reads", async () => {
+  const p = await fixture();
+  const entryId = await entry(p, 0, 60);
+  const where = { userId: p.owner.userId };
+  const dayMs = 86400000;
+  for (const route of [list, detail]) {
+    await db.session.updateMany({ where, data: { expiresAt: new Date(Date.now() + 5 * dayMs) } });
+    const res =
+      route === list
+        ? await call(p, list, "time-entries")
+        : await call(p, detail, "time-entries/" + entryId, "GET", undefined, { entryId });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("set-cookie")).toContain("Max-Age=604800");
+    const session = await db.session.findFirstOrThrow({ where });
+    expect(+session.expiresAt).toBeGreaterThan(Date.now() + 6 * dayMs);
+  }
 });

@@ -46,6 +46,9 @@ function workSql(
   const draftUnits = range
     ? sql`CASE WHEN jsonb_array_length(l."rateBreakdown")=1
     THEN (l."rateBreakdown"->0->>'hourlyRate')::numeric*${seconds(sql`l`)}
+    WHEN l."startsAt">=${start} AND l."endsAt"<=${end}
+    THEN (SELECT sum((part->>'hourlyRate')::numeric*(part->>'billableSeconds')::bigint)
+      FROM jsonb_array_elements(l."rateBreakdown") part)
     ELSE (SELECT sum(rate*greatest(0,least(stop,extract(epoch FROM ${end}-l."startsAt"))
       - greatest(stop-duration,extract(epoch FROM ${start}-l."startsAt"))))
       FROM (SELECT (part->>'hourlyRate')::numeric AS rate,(part->>'billableSeconds')::bigint AS duration,
