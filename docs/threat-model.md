@@ -54,6 +54,12 @@ Only the caller's timer response includes elapsed time fields. Shared status, pr
 
 The completed session detail checks current membership and the start receipt in the same snapshot as the entries. A Team Member cannot read another person's session. Owners can read all sessions in their project. The entry query selects billing and price segments only for Owners. A scoped foreign key prevents a link across projects or workspaces. Entry corrections cannot move the link.
 
+## Work history (Implemented, S3)
+
+A filter or count could disclose another person's work or a billing decision. The query restricts entries and sessions to the caller's access before it calculates totals. It excludes Owner notes from Member searches. A foreign project or task ID gives the same empty result as an absent record. Only the Owner query reads prices. Other Team members receive `403` for billing filters.
+
+The cursor sets a position and gives no access rights. A change of Owner changes access on the next request. URL logs and traces can expose private search text. Clients send all filters in the POST body. The application excludes search text from logs and error responses.
+
 ## Team task writes (Implemented in the repository)
 
 A Member can create an unassigned task, claim an unassigned task or release their own assignment. The server rejects another user ID before it checks that user's membership. This prevents a Member from using the assignment route to identify Team members. Only the Owner can replace another assignee, list assignable members or use the general task update route.
@@ -151,6 +157,7 @@ Each route row gives the operation, authentication, browser Origin control, appl
 | `PUT /api/v1/workspaces/[id]/timer/details`                                                             | Personal Owner or current Team member session for own timer                                                         | Exact Origin                     | None                                                                    | Request log                           |
 | `PATCH /api/v1/workspaces/[id]/projects/[projectId]/completed-timer-sessions/[sessionId]`               | Personal Owner or current Team member who recorded the session                                                      | Exact Origin                     | None                                                                    | Request log                           |
 | `PATCH /api/v1/workspaces/[id]/timer`                                                                   | Personal Owner or current Team member session for own timer. Project timer bearer token for the Personal workspace. | Exact Origin or bearer exemption | None                                                                    | Request log, completed timer record   |
+| `POST /api/v1/workspaces/[id]/work-history/search`                                                      | Personal Owner or current Team member session                                                                       | Exact Origin                     | None                                                                    | Request log                           |
 | `PATCH /api/v1/workspaces/[id]/work-status`                                                             | Current Team member session for own preference                                                                      | Exact Origin                     | None                                                                    | Request log                           |
 | `POST /api/v1/workspaces`                                                                               | Verified account session                                                                                            | Exact Origin                     | None                                                                    | Request log                           |
 

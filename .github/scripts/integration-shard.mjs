@@ -35,6 +35,7 @@ const seconds = {
   "manual-links.test.ts": 17,
   "platform-plans.test.ts": 17,
   "feedback.test.ts": 17,
+  "work-history.test.ts": 16, // Local run with 10 cases.
   "team-invitations.test.ts": 15,
   "completed-timer-sessions.test.ts": 14,
   "data-export.test.ts": 14,

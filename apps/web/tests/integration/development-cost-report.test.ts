@@ -325,7 +325,7 @@ it("accepts 366 inclusive UTC dates and rejects longer or reversed ranges", asyn
 it("keeps all currencies at the project limit and rejects an over-limit range within five seconds", async () => {
   const owner = await personalOwner();
   const cap = MAX_DEVELOPMENT_COST_REPORT_PROJECTS;
-  const [seed] = await db.$queryRaw<
+  const insert = db.$queryRaw<
     { projectId: string; entryId: string; startsAt: Date; endsAt: Date }[]
   >`
     WITH projects AS (
@@ -350,6 +350,12 @@ it("keeps all currencies at the project limit and rejects an over-limit range wi
     SELECT saved.id AS "entryId", saved."projectId", saved."startsAt", saved."endsAt" FROM saved
     JOIN entries ON entries.project_id = saved."projectId" WHERE entries.priced
   `;
+  // After a reset, PostgreSQL can plan a table scan for each of the 10,001
+  // constraint checks. Prefer index lookups only while loading the fixture.
+  const [, [seed]] = await db.$transaction([
+    db.$executeRaw`SET LOCAL enable_seqscan = off`,
+    insert,
+  ]);
   const { entryId, projectId, startsAt, endsAt } = seed!;
   const middle = new Date(startsAt.getTime() + 1_000);
   await db.timeEntry.update({
