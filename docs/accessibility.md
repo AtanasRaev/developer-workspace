@@ -16,7 +16,7 @@ The theme buttons use `aria-pressed`. The checklist and notification switches us
 
 Security actions open a dialog. Escape cancels the action before submission. Focus returns to the button that opened the dialog. Each row uses `role="status"` to announce the latest result for its action. If the session ends and the page has a pending, successful or unknown result, the dialog closes. Focus moves to the session notice. Press Tab to go to the **Sign in** link. Results that arrive later stay in their rows.
 
-On **Integrations**, use Tab to move between **Project** and **Permission**. Use the arrow keys to select a value. The dialog selects the new CLI token. Use **Copy token** or the keyboard shortcut for Copy. Escape closes the dialog, clears the token and returns focus to **Create token**. After a revocation, the result receives focus. On **Data and privacy**, each download link has a status message.
+On **Integrations**, use Tab to move between **Project** and **Permission**. Use the arrow keys to select a value. The dialog selects the new CLI token. Use **Copy token** or the keyboard shortcut for Copy. Escape closes the dialog and clears the token. Focus returns to the button that opened the dialog. If **Create token** or **Revoke** is disabled while the list updates, the result receives focus first. When the button is available again, focus returns to it only if you kept focus on the result. After a successful revocation, focus stays on the result. On **Data and privacy**, each download link has a status message.
 
 Browser tests check keyboard operation, narrow screens at 360 CSS pixels, both color schemes and the password and token dialogs. They also check that the server sends readable content for each tab with JavaScript off.
 

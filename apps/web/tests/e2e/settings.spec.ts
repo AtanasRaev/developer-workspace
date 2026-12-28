@@ -1038,6 +1038,94 @@ async function createPersonalProject(page: Page) {
   return new URL(page.url()).pathname;
 }
 
+test("CLI tokens distinguish duplicate project names and save to the second project", async ({
+  page,
+}) => {
+  await signUp(page, E2E_USERS.settingsDuplicates);
+  const first = await createPersonalProject(page);
+  await page.goto("/app");
+  const second = await createPersonalProject(page);
+  const ids = [first, second].map((path) => path.split("/").at(-1)!).sort();
+  await page.goto(integrations);
+  await button(page, "Create token").press("Enter");
+  const dialog = page.getByRole("dialog");
+  const project = dialog.getByLabel("Project");
+  const options = project.getByRole("option");
+  const labels = await options.allTextContents();
+  expect(labels).toHaveLength(2);
+  expect(labels[0]).not.toBe(labels[1]);
+  for (const [index, id] of ids.entries()) {
+    const label = labels[index]!;
+    expect(label).toMatch(/^Studio website · [a-f0-9-]{8,}$/);
+    expect(id.startsWith(label.split(" · ")[1]!)).toBe(true);
+    await expect(options.nth(index)).toHaveAccessibleName(label);
+  }
+  await project.selectOption({ label: labels[1]! });
+  await confirm(page, "Create token").press("Enter");
+  await expect(dialog).toHaveAccessibleDescription(new RegExp(labels[1]! + " · Timer start"));
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("heading", { name: labels[1]!, exact: true })).toBeVisible();
+  const projects = first.slice(0, first.lastIndexOf("/")).replace("/app", "/api/v1");
+  async function savedTokens(id: string) {
+    const response = await page.request.get(projects + "/" + id + "/terminal-tokens");
+    expect(response.ok()).toBe(true);
+    return (await response.json()).data;
+  }
+  expect(await savedTokens(ids[0]!)).toHaveLength(0);
+  expect(await savedTokens(ids[1]!)).toHaveLength(1);
+  await button(page, "Revoke").press("Enter");
+  await expect(dialog).toHaveAccessibleDescription(new RegExp(labels[1]! + " · Timer start"));
+  await confirm(page, "Revoke token").press("Enter");
+  await expect(page.getByText("Token revoked.")).toBeVisible();
+});
+
+test("CLI tokens restore focus after a delayed refresh unless the user moves it", async ({
+  page,
+}) => {
+  await signUp(page, E2E_USERS.settingsFocus);
+  const project = await createPersonalProject(page);
+  await page.goto(integrations);
+  const create = button(page, "Create token");
+  const revoke = button(page, "Revoke");
+  const result = page.getByRole("main").getByRole("status");
+  const holdRefresh = () => holdRequest(page, integrations + "*", (route) => route.continue());
+  const refresh = await holdRefresh();
+  try {
+    await create.press("Enter");
+    await confirm(page, "Create token").press("Enter");
+    await expect(page.getByLabel("New CLI token")).toBeFocused();
+    await refresh.started;
+    await page.keyboard.press("Escape");
+    await expect(create).toBeDisabled();
+    await expect(result).toHaveText("Token created.");
+    await expect(result).toBeFocused();
+  } finally {
+    refresh.release();
+  }
+  await expect(create).toBeFocused();
+  const setup = page.getByRole("link", { name: "CLI setup instructions" });
+  for (const move of [false, true]) {
+    const held = await holdRefresh();
+    await refuse(page, project.replace("/app", "/api/v1") + "/terminal-tokens/*");
+    try {
+      await revoke.press("Enter");
+      await confirm(page, "Revoke token").press("Enter");
+      await held.started;
+      await expect(revoke).toBeDisabled();
+      await expect(result).toHaveText("The server refused the request.");
+      await expect(result).toBeFocused();
+      if (move) {
+        await page.keyboard.press("Tab");
+        await expect(setup).toBeFocused();
+      }
+    } finally {
+      held.release();
+    }
+    await expect(revoke).toBeEnabled();
+    await expect(move ? setup : revoke).toBeFocused();
+  }
+});
+
 test("CLI tokens support keyboard creation, one-time copy, close and revocation", async ({
   page,
 }, info) => {

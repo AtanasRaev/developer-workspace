@@ -1,6 +1,6 @@
 "use client";
 import { useRouter } from "next/navigation";
-import { useCallback, useLayoutEffect, useRef, useState, useTransition } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -8,6 +8,7 @@ import { ProjectMark } from "@/components/ui/project-mark";
 import { Select } from "@/components/ui/select";
 import { Badge } from "@/components/ui/surfaces";
 import type { PersonalTokens } from "@/modules/terminal-tokens/settings";
+import { projectNames } from "../projects/project-names";
 import { changeToken } from "../projects/token-change";
 import { SESSION_EXPIRED } from "../session-keep-alive";
 import { useHydrated } from "../use-hydrated";
@@ -60,6 +61,7 @@ function refusal(code?: string) {
 }
 
 export function TokenList({ workspaceId, projects, tokens, hasMore }: PersonalTokens) {
+  const names = useMemo(() => projectNames(projects), [projects]);
   const ready = useHydrated();
   const router = useRouter();
   const [refreshing, refresh] = useTransition();
@@ -72,6 +74,7 @@ export function TokenList({ workspaceId, projects, tokens, hasMore }: PersonalTo
   const [message, setMessage] = useState("");
   const [copyStatus, setCopyStatus] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
   const result = useRef<HTMLParagraphElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const attachInput = useCallback((field: HTMLInputElement | null) => {
@@ -90,7 +93,6 @@ export function TokenList({ workspaceId, projects, tokens, hasMore }: PersonalTo
     operation.current = null;
     if (input.current) input.current.value = "";
     dialog.current?.close();
-    if (document.activeElement === document.body) result.current?.focus();
     setAction(undefined);
     setPending(false);
     setCopyStatus("");
@@ -108,10 +110,22 @@ export function TokenList({ workspaceId, projects, tokens, hasMore }: PersonalTo
   useLayoutEffect(() => {
     if (action === "issued") input.current?.select();
     else if (action) dialog.current?.showModal();
+    else if (opener.current) {
+      // The dialog content must be gone before focus can leave it.
+      if (opener.current.disabled || !opener.current.isConnected) result.current?.focus();
+      else {
+        opener.current.focus();
+        opener.current = null;
+      }
+    }
   }, [action]);
   useLayoutEffect(() => {
-    if (message && !dialog.current?.open) result.current?.focus();
-  }, [message]);
+    if (action || disabled) return;
+    if (opener.current?.isConnected && document.activeElement === result.current) {
+      opener.current.focus();
+    }
+    opener.current = null;
+  }, [action, disabled]);
 
   async function submit() {
     if (operation.current || disabled) return;
@@ -189,7 +203,8 @@ export function TokenList({ workspaceId, projects, tokens, hasMore }: PersonalTo
         {projects.length > 0 && (
           <Button
             disabled={disabled}
-            onClick={() => {
+            onClick={(event) => {
+              opener.current = event.currentTarget;
               setIndex(0);
               setProjectId(projects[0]!.id);
               setAction("create");
@@ -203,7 +218,12 @@ export function TokenList({ workspaceId, projects, tokens, hasMore }: PersonalTo
       {tokens.map((token) => (
         <Row
           key={token.id}
-          title={<ProjectMark {...token.project} />}
+          title={
+            <ProjectMark
+              {...token.project}
+              name={names.get(token.project.id) ?? token.project.name}
+            />
+          }
           hint={
             <>
               {permission(token).title} · {token.id.slice(0, 8)}
@@ -217,7 +237,14 @@ export function TokenList({ workspaceId, projects, tokens, hasMore }: PersonalTo
         >
           <Badge>{token.state}</Badge>
           {token.state === "Active" && (
-            <Button variant="outline" disabled={disabled} onClick={() => setAction(token)}>
+            <Button
+              variant="outline"
+              disabled={disabled}
+              onClick={(event) => {
+                opener.current = event.currentTarget;
+                setAction(token);
+              }}
+            >
               Revoke
             </Button>
           )}
@@ -249,13 +276,14 @@ export function TokenList({ workspaceId, projects, tokens, hasMore }: PersonalTo
             <p className="wrap-anywhere text-muted-foreground" id="token-notice">
               {revoke ? (
                 <>
-                  {revoke.project.name} · {permission(revoke).title} · {revoke.id.slice(0, 8)}. The
-                  CLI will lose access immediately. You cannot undo this change.
+                  {names.get(revoke.project.id) ?? revoke.project.name} · {permission(revoke).title}{" "}
+                  · {revoke.id.slice(0, 8)}. The CLI will lose access immediately. You cannot undo
+                  this change.
                 </>
               ) : action === "issued" ? (
                 <>
-                  {projects.find((p) => p.id === projectId)?.name} · {selected.title}. You cannot
-                  see this token again after you close the dialog.
+                  {names.get(projectId)} · {selected.title}. You cannot see this token again after
+                  you close the dialog.
                 </>
               ) : (
                 "Select a Personal project and one permission. The token expires after 30 days."
@@ -272,7 +300,7 @@ export function TokenList({ workspaceId, projects, tokens, hasMore }: PersonalTo
                   >
                     {projects.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.name}
+                        {names.get(p.id)}
                       </option>
                     ))}
                   </Select>
