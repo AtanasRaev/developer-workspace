@@ -1,4 +1,4 @@
-import { newProject } from "./support/new-project";
+import { newProject, openCreatedProject } from "./support/new-project";
 import { randomUUID } from "node:crypto";
 import { ageGitHubE2eTimer } from "./support/test-db";
 import { E2E_USERS } from "./support/env";
@@ -16,6 +16,7 @@ test("issues a control token by keyboard, uses it to pause a timer, and issues a
   await newProject(page);
   await page.getByLabel("Project name").fill("Synthetic terminal project");
   await page.getByRole("button", { name: "Create project" }).press("Enter");
+  await openCreatedProject(page);
   await expect(page.getByRole("heading", { name: "Synthetic terminal project" })).toBeVisible();
 
   const projectUrl = new URL(page.url());

@@ -18,8 +18,8 @@
     "/app/workspaces/[workspaceId]/herdr-monitoring": 653088,
     "/app/workspaces/[workspaceId]/members": 645910,
     "/app/workspaces/[workspaceId]/presence": 644124,
-    "/app/workspaces/[workspaceId]/projects": 784322,
-    "/app/workspaces/[workspaceId]/projects/[projectId]": 788547,
+    "/app/workspaces/[workspaceId]/projects": 785456,
+    "/app/workspaces/[workspaceId]/projects/[projectId]": 787995,
     "/app/workspaces/[workspaceId]/projects/[projectId]/github": 664854,
     "/app/workspaces/[workspaceId]/projects/[projectId]/invoices": 638165,
     "/app/workspaces/[workspaceId]/projects/[projectId]/invoices/[invoiceId]": 763153,
@@ -42,5 +42,5 @@
     "/sign-up": 649364,
     "/verify-email": 650033
   },
-  "total": 1428988
+  "total": 1430122
 }

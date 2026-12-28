@@ -1,4 +1,4 @@
-import { newProject } from "./support/new-project";
+import { newProject, openCreatedProject } from "./support/new-project";
 import type { Locator, Page } from "@playwright/test";
 import { E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
@@ -55,6 +55,7 @@ test("refreshes the monthly dashboard after edits and timer actions, including B
   await newProject(page);
   await page.getByLabel("Project name").fill(projectName);
   await page.getByRole("button", { name: "Create project" }).press("Enter");
+  await openCreatedProject(page);
   await expect(page.getByRole("heading", { name: projectName, exact: true })).toBeVisible();
   await page.getByRole("link", { name: "Time", exact: true }).press("Enter");
 

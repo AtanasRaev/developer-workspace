@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
 import { BASE_URL, E2E_USERS, serverLogFile } from "./support/env";
 import { expect, expectNoHorizontalScroll, signUp, test } from "./support/fixtures";
-import { newProject } from "./support/new-project";
+import { newProject, openCreatedProject } from "./support/new-project";
 import { scanAccessibility } from "./support/scan-accessibility";
 import { seedDirectory } from "./support/test-db";
 
@@ -148,10 +148,13 @@ test("Personal projects render without scripts, page, sort and search without ex
   await search.fill("Atlas");
   await delayed.promise;
   await expect(main(page)).toContainText("Loading…");
+  const figures = page.waitForRequest(/\/project-figures\?/);
   await search.fill("Synthetic/Repo");
+  const requested = new URL((await figures).url()).searchParams.getAll("projectId");
   await expect(link(page, "Active 1")).toBeVisible();
   await expect(tiles).toHaveCount(1);
   await expect(tiles.first()).toContainText(orbit);
+  expect(requested).toEqual([(await link(page, orbit).getAttribute("href"))!.split("/").at(-1)]);
   release.resolve();
   await finished.promise;
   await expect(tiles.first()).toContainText(orbit);
@@ -290,13 +293,60 @@ test("Team roles share status while only the Owner receives time and budgets", a
     await expect(link(guest, "Open on GitHub")).toHaveCount(0);
     await guest.keyboard.press("Escape");
     await views(guest, "member");
-    const response = guest.waitForResponse(
-      (r) => r.request().method() === "POST" && !!r.request().headers()["next-action"],
+    const privateReads: string[] = [];
+    guest.on("request", (r) => {
+      if (/project-(figures|budgets)/.test(r.url())) privateReads.push(r.url());
+    });
+    const responses = ["**/work-status/shared", "**/projects/search"].map((path) =>
+      guest.waitForResponse(path),
     );
     await main(guest).getByRole("searchbox").fill("Orbit");
     await expect(link(guest, "Active 1")).toBeVisible();
-    expect(await (await response).text()).not.toMatch(reports);
+    for (const response of responses) expect(await (await response).text()).not.toMatch(reports);
+    await expect(main(guest).getByRole("table", { name: "Projects" })).toContainText(
+      "Jamie River · Paused",
+    );
+    expect(privateReads).toEqual([]);
     await expect(main(guest)).not.toContainText(reports);
+
+    const members = path.replace("/app/", "/api/v1/").replace("/projects", "/members");
+    async function transfer(owner: Page) {
+      const { userId, membershipVersion } = (
+        await (await owner.request.get(members)).json()
+      ).data.find((item: { role: string }) => item.role === "MEMBER");
+      expect(
+        (
+          await owner.request.patch(members, {
+            headers: { origin: BASE_URL },
+            data: { userId, membershipVersion },
+          })
+        ).ok(),
+      ).toBe(true);
+    }
+    for (let n = 1; n <= 7; n++) await addProject(page, path, "Poster " + n);
+    for (const action of ["Show more", "search", "edit"]) {
+      // The access boundary allows one automatic reload per history entry.
+      await page.goto("/app");
+      await page.goto(path);
+      await expect(grid(page)).toContainText("1500.00 USD");
+      if (action === "edit") await act(page, orbit, "Edit");
+      await transfer(page);
+      const reload = page.waitForResponse(
+        (r) => r.request().isNavigationRequest() && new URL(r.url()).pathname === path,
+      );
+      if (action === "edit") await button(page, "Save changes").click();
+      else if (action === "search") await main(page).getByRole("searchbox").fill("Orbit");
+      else await button(page, "Show more").click();
+      await expect(button(page, "New project")).toHaveCount(0);
+      await expect(grid(page)).toContainText(orbit);
+      expect(await (await reload).text()).not.toMatch(reports);
+      await expect(main(page)).not.toContainText(reports);
+      await expect(link(page, "Clients")).toHaveCount(0);
+      await expect(button(page, "New project")).toHaveCount(0);
+      await menu(page, "Actions for " + orbit).click();
+      await expect(main(page).locator("details[open] button")).toHaveCount(0);
+      await transfer(guest);
+    }
   } finally {
     await guest.close();
   }
@@ -327,6 +377,11 @@ test("Owner creates with a mark, edits, handles a conflict, archives and restore
   await button(page, "Create project").press("Enter");
   const result = (await (await saved).json()).data;
   expect(result).toMatchObject({ name: "Studio", color: "purple", icon: "logo" });
+  await expect(
+    main(page).getByRole("status").filter({ hasText: "Project created." }),
+  ).toBeFocused();
+  await expect(link(page, "Open project Studio")).toHaveAttribute("href", path + "/" + result.id);
+  await openCreatedProject(page);
   await expect(page).toHaveURL(path + "/" + result.id);
   await page.goBack();
   await expect(link(page, "Active 1")).toBeVisible();
@@ -420,8 +475,12 @@ test("Owner creates with a mark, edits, handles a conflict, archives and restore
   await name.fill("Archive demo");
   await dialog.getByRole("radio", { name: "Orbit" }).check();
   await button(page, "Create project").click();
+  const notice = main(page).getByRole("status").filter({ hasText: "Project created." });
+  await expect(notice).toBeFocused();
+  await expect(notice).toContainText("Project created. The icon and color were not saved.");
+  await expect(link(page, "Open project Archive demo")).toBeVisible();
+  await openCreatedProject(page);
   await expect(page.getByRole("heading", { level: 1, name: "Archive demo" })).toBeVisible();
-  await expect(page.getByText("Project created. The icon and color were not saved.")).toBeVisible();
   expect(creates).toBe(1);
   await page.goto(path);
   await expect(link(page, "Archive demo")).toHaveCount(2);
@@ -554,42 +613,37 @@ test("Cancel and Escape refresh a project archived elsewhere after an edit confl
   }
 });
 
-test("a slow project opening leaves a confirmed creation first in a usable list", async ({
-  page,
-}) => {
-  const path = await projects(page, E2E_USERS.directorySlow);
+test("creation stays on the list and the next edit dismisses the status", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.setViewportSize(desktop);
+  const path = await projects(page, E2E_USERS.directoryCreated);
   await addProject(page, path, "Other");
+  await link(page, "List").click();
   await menu(page, "Sort").click();
   await link(page, "Oldest").click();
   const search = main(page).getByRole("searchbox");
   await search.fill("Other");
   await expect(link(page, "Other")).toBeVisible();
-  const release = gate();
-  const started = gate();
-  await page.route(BASE_URL + path + "/*", async (route) => {
-    started.resolve();
-    await release.promise;
-    await route.continue();
-  });
-  try {
-    await newProject(page);
-    await page.getByLabel("Project name").fill("Saved");
-    await button(page, "Create project").click();
-    await started.promise;
-    await expect(page.getByRole("dialog")).toHaveCount(0);
-    await expect(main(page).getByRole("heading", { level: 1 })).toBeFocused();
-    await expect(link(page, "Active 2")).toHaveAttribute("aria-current", "page");
-    await expect(grid(page).getByRole("listitem").first()).toContainText("Saved");
-    await expect(search).toHaveValue("");
-    await expect(menu(page, "Sort")).toContainText("Recently updated");
-    await expect(page).toHaveURL(path);
-    await search.fill("Other");
-    await expect(link(page, "Active 1")).toBeVisible();
-    await expect(link(page, "Other")).toBeVisible();
-  } finally {
-    release.resolve();
-  }
-  await expect(page.getByRole("heading", { level: 1, name: "Saved" })).toBeVisible();
+  await newProject(page);
+  await page.getByLabel("Project name").fill("Saved");
+  await button(page, "Create project").click();
+  const status = main(page).getByRole("status").filter({ hasText: "Project created." });
+  await expect(status).toBeFocused();
+  await expect(status).toContainText("Project created.");
+  await expect(link(page, "Open project Saved")).toBeVisible();
+  await expect(link(page, "Active 2")).toHaveAttribute("aria-current", "page");
+  await expect(main(page).getByRole("row").nth(1)).toContainText("Saved");
+  await expect(search).toHaveValue("");
+  await expect(menu(page, "Sort")).toContainText("Recently updated");
+  await expect(page).toHaveURL(path + "?view=list");
+  await expect(main(page)).not.toContainText("Loading…");
+  await page.screenshot({ path: test.info().outputPath("created-dark.png") });
+  await act(page, "Other", "Edit");
+  await page.getByLabel("Project name").fill("Renamed");
+  await expect(status).toHaveCount(0);
+  await button(page, "Save changes").click();
+  await expect(link(page, "Renamed")).toBeVisible();
+  await expect(link(page, "Saved")).toBeVisible();
 });
 
 test("same-page Back and Forward restore controls and read the selected list", async ({ page }) => {
@@ -621,75 +675,106 @@ test("same-page Back and Forward restore controls and read the selected list", a
   await expect(main(page)).toContainText("No archived projects.");
 });
 
-for (const filtered of [false, true]) {
-  test(
-    "a timer refresh updates the open list " + (filtered ? "with search" : "without search"),
-    async ({ page }) => {
-      const path = await projects(
-        page,
-        filtered ? E2E_USERS.directoryFilter : E2E_USERS.directoryTimer,
-        true,
-      );
-      const id = await addProject(page, path, "Canvas");
-      await addProject(page, path, "Other");
-      await page.goto(path);
-      await link(page, "Canvas").click();
-      const timer = page.getByRole("region", { name: "Project timer" });
-      await timer.getByRole("button", { name: "Start timer" }).click();
-      await expect(timer.getByRole("status")).toHaveText("Timer running.");
-      const started = gate();
-      const release = gate();
+for (const scenario of ["without search", "with search", "after a newer rename"]) {
+  const filtered = scenario === "with search";
+  test("a timer refresh updates the open list " + scenario, async ({ page }) => {
+    const path = await projects(
+      page,
+      filtered
+        ? E2E_USERS.directoryFilter
+        : scenario === "without search"
+          ? E2E_USERS.directoryTimer
+          : E2E_USERS.directoryRefresh,
+      true,
+    );
+    const id = await addProject(page, path, "Canvas");
+    await addProject(page, path, "Other");
+    await page.goto(path);
+    await link(page, "Canvas").click();
+    const timer = page.getByRole("region", { name: "Project timer" });
+    await timer.getByRole("button", { name: "Start timer" }).click();
+    await expect(timer.getByRole("status")).toHaveText("Timer running.");
+    const started = gate();
+    const release = gate();
+    await page.route(
+      "**/timer",
+      async (route) => {
+        started.resolve();
+        await release.promise;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    await timer.getByRole("button", { name: "Stop timer" }).click();
+    await started.promise;
+    await page.goBack();
+    const search = main(page).getByRole("searchbox");
+    if (filtered) await search.fill("Canvas");
+    await expect(link(page, filtered ? "Active 1" : "Active 2")).toBeVisible();
+    await expect(link(page, "Canvas")).toBeVisible();
+    if (scenario === "after a newer rename") {
+      const captured = gate();
+      const deliver = gate();
       await page.route(
-        "**/timer",
+        path + "?*",
         async (route) => {
-          started.resolve();
-          await release.promise;
-          await route.continue();
+          const response = await route.fetch();
+          captured.resolve();
+          await deliver.promise;
+          await route.fulfill({ response });
         },
         { times: 1 },
       );
-      await timer.getByRole("button", { name: "Stop timer" }).click();
-      await started.promise;
-      await page.goBack();
-      const search = main(page).getByRole("searchbox");
-      if (filtered) await search.fill("Canvas");
-      await expect(link(page, filtered ? "Active 1" : "Active 2")).toBeVisible();
-      await expect(link(page, "Canvas")).toBeVisible();
-      const edit = await page.request.patch(path.replace("/app/", "/api/v1/") + "/" + id, {
-        headers: { origin: BASE_URL },
-        data: { revision: 0, name: "Canvas updated" },
-      });
-      expect(edit.ok()).toBe(true);
-      let searches = 0;
-      page.on("request", (r) => {
-        if (r.url().endsWith("/projects/search")) searches++;
-      });
       release.resolve();
+      await captured.promise;
+      await act(page, "Canvas", "Edit");
+      await page.getByLabel("Project name").fill("Canvas updated");
+      await button(page, "Save changes").click();
       await expect(link(page, "Canvas updated")).toBeVisible();
-      await expect(search).toHaveValue(filtered ? "Canvas" : "");
-      await expect(link(page, "Other")).toHaveCount(filtered ? 0 : 1);
-      expect(searches).toBe(filtered ? 2 : 0);
-    },
-  );
+      const read = page.waitForResponse("**/projects/search");
+      deliver.resolve();
+      await read;
+      await expect(grid(page)).toContainText("No budget");
+      await expect(link(page, "Canvas updated")).toBeVisible();
+      await expect(link(page, "Canvas")).toHaveCount(0);
+      return;
+    }
+    if (filtered) await act(page, "Canvas", "Edit");
+    const edit = await page.request.patch(path.replace("/app/", "/api/v1/") + "/" + id, {
+      headers: { origin: BASE_URL },
+      data: { revision: 0, name: "Canvas updated" },
+    });
+    expect(edit.ok()).toBe(true);
+    let searches = 0;
+    page.on("request", (r) => {
+      if (r.url().endsWith("/projects/search")) searches++;
+    });
+    release.resolve();
+    await expect(link(page, "Canvas updated")).toBeVisible();
+    await expect(search).toHaveValue(filtered ? "Canvas" : "");
+    await expect(link(page, "Other")).toHaveCount(filtered ? 0 : 1);
+    expect(searches).toBe(2);
+    if (filtered) {
+      await button(page, "Cancel").click();
+      await expect(main(page).getByRole("heading", { level: 1 })).toBeFocused();
+    }
+  });
 }
 
-test("one deadline covers search and details and a late reply cannot replace the retry", async ({
+test("a search timeout allows a retry and report timeouts leave the other fields usable", async ({
   page,
 }) => {
   const path = await projects(page, E2E_USERS.directoryDeadline);
-  const projectsByPhase = [
-    ["search", "Canvas", await addProject(page, path, "Canvas")],
-    ["details", "Other", await addProject(page, path, "Other")],
-  ] as const;
+  const id = await addProject(page, path, "Canvas");
   await page.goto(path);
   const expire = await controlDeadline(page);
   const search = main(page).getByRole("searchbox");
-  for (const [phase, title, id] of projectsByPhase) {
+  for (const phase of ["search", "budgets"]) {
     const started = gate();
     const release = gate();
     const finished = gate();
     await page.route(
-      phase === "search" ? "**/projects/search" : BASE_URL + path,
+      phase === "search" ? "**/projects/search" : "**/project-budgets",
       async (route) => {
         const response = await route.fetch();
         started.resolve();
@@ -699,21 +784,33 @@ test("one deadline covers search and details and a late reply cannot replace the
       },
       { times: 1 },
     );
-    await search.fill(title);
+    await search.fill(phase === "search" ? "Canvas" : "updated");
     await started.promise;
+    if (phase === "budgets") {
+      await expect(grid(page)).toContainText("0 h");
+      await expect(grid(page)).toContainText("Loading…");
+    }
     await expire();
-    await expect(main(page).getByRole("alert")).toContainText("Projects unavailable.");
-    await expect(grid(page)).toHaveCount(0);
-    const edit = await page.request.patch(path.replace("/app/", "/api/v1/") + "/" + id, {
-      headers: { origin: BASE_URL },
-      data: { revision: 0, name: title + " updated" },
-    });
-    expect(edit.ok()).toBe(true);
-    await button(page, "Try again").click();
-    await expect(link(page, title + " updated")).toBeVisible();
+    if (phase === "search") {
+      await expect(main(page).getByRole("alert")).toContainText("Projects unavailable.");
+      await expect(grid(page)).toHaveCount(0);
+      const edit = await page.request.patch(path.replace("/app/", "/api/v1/") + "/" + id, {
+        headers: { origin: BASE_URL },
+        data: { revision: 0, name: "Canvas updated" },
+      });
+      expect(edit.ok()).toBe(true);
+      await button(page, "Try again").click();
+    } else {
+      await expect(grid(page).getByText(/Lifetime budget\s*Unavailable/)).toHaveCount(1);
+      await expect(grid(page)).toContainText("0 h");
+      await expect(link(page, "Canvas updated")).toBeVisible();
+      await search.clear();
+    }
+    await expect(link(page, "Canvas updated")).toBeVisible();
+    await expect(grid(page)).toContainText("No budget");
     release.resolve();
     await finished.promise;
+    await expect(link(page, "Canvas")).toHaveCount(0);
     await expect(grid(page)).toContainText("No budget");
-    await expect(link(page, title)).toHaveCount(0);
   }
 });

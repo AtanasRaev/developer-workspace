@@ -1,3 +1,4 @@
+import { openCreatedProject } from "./support/new-project";
 import { E2E_USERS } from "./support/env";
 import { expect, signUp, test } from "./support/fixtures";
 
@@ -61,6 +62,7 @@ test("a new verified user completes the core checklist and can hide and show it"
   await expect(page.getByLabel("Project name")).toBeFocused();
   await page.getByLabel("Project name").fill("First project");
   await page.getByRole("button", { name: "Create project" }).press("Enter");
+  await openCreatedProject(page);
   await expect(page.getByRole("heading", { level: 1, name: "First project" })).toBeVisible();
   const projectPath = new URL(page.url()).pathname;
 

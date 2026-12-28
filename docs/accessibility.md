@@ -14,7 +14,7 @@ Use Tab to move through the project controls. Press Enter to open a menu. Press 
 
 **New project** puts focus in **Project name**. The setup checklist opens the same dialog for the Owner on **Active**. Use Tab to move between **Icon** and **Color**. Use the arrow keys to select a named option in each group. Select **Default** to use the project default. The edit, archive and restore dialogs show the repository or **No repository** and the full project ID. The narrow Team list shows **Shared status** in each row.
 
-During a project, security or CLI token action, focus moves to **Working…** while the controls are disabled. Tab and Shift+Tab keep focus on this status until the action returns a result or the request times out. Each write request has a 30-second limit. After a successful creation, focus moves to the Projects heading while the project opens.
+During a project, security or CLI token action, focus moves to **Working…** while the controls are disabled. Tab and Shift+Tab keep focus on this status until the action returns a result or the request times out. Each write request has a 30-second limit. After you create a project, focus moves to the result above the list. Press Tab to go to **Open project**. The link includes the project name for screen readers. If you cancel a dialog after its control disappears, focus moves to the Projects heading.
 
 ## Account settings (Implemented)
 

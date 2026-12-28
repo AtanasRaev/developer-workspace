@@ -48,6 +48,7 @@ function Tasks({ taskStatusCounts: { TODO, IN_PROGRESS, DONE } }: Project) {
 }
 
 function Budget({ budget: item }: Project) {
+  if (item === "loading") return <>Loading…</>;
   if (item === undefined) return <>Unavailable</>;
   if (!item) return <>No budget</>;
   return (
@@ -67,6 +68,7 @@ function Budget({ budget: item }: Project) {
 }
 
 function Shared({ shared }: Project) {
+  if (shared === "loading") return <>Loading…</>;
   if (!shared) return <>Unavailable</>;
   return shared.length ? (
     shared.map(({ name, state }, i) => (
@@ -81,7 +83,6 @@ function Shared({ shared }: Project) {
 }
 
 type Props = {
-  loading: boolean;
   items: Project[];
   path: string;
   period: Controls["period"];
@@ -89,7 +90,7 @@ type Props = {
   open: (action: Action) => void;
 };
 
-function rows({ items, path, period, team, open, loading }: Props) {
+function rows({ items, path, period, team, open }: Props) {
   return items.map((project) => {
     const { id, repository, tracked } = project;
     return {
@@ -119,9 +120,13 @@ function rows({ items, path, period, team, open, loading }: Props) {
       tasks: <Tasks {...project} />,
       time:
         period &&
-        (loading ? "Loading…" : tracked ? formatDuration(tracked[period]) || "0 h" : "Unavailable"),
-      budget: period && (loading ? "Loading…" : <Budget {...project} />),
-      status: team && (loading ? "Loading…" : <Shared {...project} />),
+        (tracked === "loading"
+          ? "Loading…"
+          : tracked
+            ? formatDuration(tracked[period]) || "0 h"
+            : "Unavailable"),
+      budget: period && <Budget {...project} />,
+      status: team && <Shared {...project} />,
       actions: (
         <Actions
           path={path}

@@ -29,10 +29,13 @@ chmod 600 .env
 
 ## Start work (Implemented, v0.1 to v0.8)
 
-1. In **Get started**, open your Personal workspace. Enter a project name. Select **Create project**.
-2. Open **Tasks** for the project. Enter a title and select a type. Select **Create task**.
-3. Return to the project. Open **Time**. Select **Start timer**. When you finish, select **Stop timer** to save the time.
-4. Open **Developer Workspace** to return to the overview. **Get started** shows the completed steps. Select **Hide checklist** to hide it. Select **Help / Get started** to show it again.
+1. In **Get started**, select **Enter a project name**.
+2. Enter a name for the project.
+3. Select **Create project**.
+4. Above the list, select **Open project**.
+5. Open **Tasks** for the project. Enter a title and select a type. Select **Create task**.
+6. Return to the project. Open **Time**. Select **Start timer**. When you finish, select **Stop timer** to save the time.
+7. Open **Developer Workspace** to return to the overview. **Get started** shows the completed steps. Select **Hide checklist** to hide it. Select **Help / Get started** to show it again.
 
 ## Use the CLI on Linux (Implemented, v0.2 to v0.8, optional)
 

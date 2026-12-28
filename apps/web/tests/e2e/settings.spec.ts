@@ -1,5 +1,5 @@
 import { controlDeadline } from "./support/deadline";
-import { newProject } from "./support/new-project";
+import { newProject, openCreatedProject } from "./support/new-project";
 import type { Page, Route } from "@playwright/test";
 import { BASE_URL, E2E_PASSWORD, E2E_USERS } from "./support/env";
 import {
@@ -1043,6 +1043,7 @@ async function createPersonalProject(page: Page) {
   await newProject(page);
   await page.getByLabel("Project name").fill("Studio website");
   await page.getByRole("button", { name: "Create project" }).click();
+  await openCreatedProject(page);
   await expect(page.getByRole("heading", { name: "Studio website" })).toBeVisible();
   return new URL(page.url()).pathname;
 }

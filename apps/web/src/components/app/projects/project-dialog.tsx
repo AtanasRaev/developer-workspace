@@ -1,13 +1,15 @@
 import { ProjectName } from "@devws/contracts/project-values";
-import { useRouter } from "next/navigation";
 import { useContext, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogWorking } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { CreationNotice } from "./creation-notice";
+import { AccessDenied } from "../workspace-access";
 import { MarkPicker } from "./mark-picker";
 import { change } from "./change";
 import type { Action } from "./directory";
+
+export type Created = { id: string; name: string; message: string };
+type Exit = "cancel" | "reload" | "recent" | Created;
 
 const labels = {
   create: "Create project",
@@ -25,7 +27,7 @@ export function ProjectDialog({
   action: Action;
   path: string;
   team: boolean;
-  close: (mode: "cancel" | "reload" | "recent") => void;
+  close: (mode: Exit) => void;
 }) {
   const { kind, project } = action;
   const form = kind === "create" || kind === "edit";
@@ -40,15 +42,14 @@ export function ProjectDialog({
   const pending = submission === "pending";
   const [issue, setIssue] = useState("");
   const [attempt, saveKey] = useState<{ key: string; data: FormData }>();
-  const notice = useContext(CreationNotice);
-  const router = useRouter();
+  const deny = useContext(AccessDenied);
   useLayoutEffect(() => {
     const dialog = modal.current!;
     dialog.showModal();
     return () => dialog.close();
   }, []);
 
-  function close(mode: "cancel" | "reload" | "recent") {
+  function close(mode: Exit) {
     modal.current?.close();
     onClose(mode);
   }
@@ -81,8 +82,8 @@ export function ProjectDialog({
           },
       project?.id,
     );
-    if (result.kind === "expired") {
-      window.location.replace("/sign-in");
+    if (result.kind === "expired" || result.kind === "denied") {
+      deny?.("Checking access…");
       return;
     }
     if (result.kind !== "confirmed") {
@@ -95,24 +96,20 @@ export function ProjectDialog({
       close("reload");
       return;
     }
-    const target = path + "/" + result.id;
+    let message = "Project created.";
     if (mark.icon || mark.color) {
       const second = await change(api, { revision: result.revision, ...mark }, result.id);
-      if (second.kind === "expired") {
-        window.location.replace("/sign-in");
+      if (second.kind === "expired" || second.kind === "denied") {
+        deny?.("Checking access…");
         return;
       }
       if (second.kind !== "confirmed")
-        notice({
-          path: target,
-          message:
-            second.kind === "unknown"
-              ? "Project created. We could not confirm that the icon and color were saved."
-              : "Project created. The icon and color were not saved.",
-        });
+        message =
+          second.kind === "unknown"
+            ? "Project created. We could not confirm that the icon and color were saved."
+            : "Project created. The icon and color were not saved.";
     }
-    close("recent");
-    router.push(target);
+    close({ id: result.id, name: name.data!, message });
   }
   return (
     <Dialog

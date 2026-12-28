@@ -1,4 +1,4 @@
-import { newProject } from "./support/new-project";
+import { newProject, openCreatedProject } from "./support/new-project";
 import { randomUUID } from "node:crypto";
 import { E2E_USERS } from "./support/env";
 import { capturedMail, expect, expectNoHorizontalScroll, signUp, test } from "./support/fixtures";
@@ -40,6 +40,7 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await newProject(page);
     await page.getByLabel("Project name").fill("Shared project");
     await page.getByRole("button", { name: "Create project" }).press("Enter");
+    await openCreatedProject(page);
     await expect(page.getByRole("heading", { name: "Shared project" })).toBeVisible();
     await expect(page.getByLabel("Hourly rate", { exact: true })).toBeVisible();
     const detailPath = new URL(page.url()).pathname;

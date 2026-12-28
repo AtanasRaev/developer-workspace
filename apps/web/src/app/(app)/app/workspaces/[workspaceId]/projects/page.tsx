@@ -3,7 +3,7 @@ import { ProjectDirectory } from "@/components/app/projects/project-directory";
 import { directoryControls, query } from "@/components/app/projects/directory";
 import { searchProjects } from "@/modules/projects";
 import { loadProjectPage } from "./page-data";
-import { details, directoryWorkspace, readDetails } from "./directory-data";
+import { details, directoryWorkspace } from "./directory-data";
 
 export const metadata: Metadata = { title: "Projects · DevAxis" };
 
@@ -44,7 +44,6 @@ export default async function ProjectListPage({
         total: page.total!,
         other: other.total!,
       }}
-      readDetails={readDetails.bind(null, id)}
     />
   );
 }

@@ -47,3 +47,20 @@ it.each([
     message: "We could not confirm the change. Reload the projects to see the result.",
   });
 });
+
+it.each([
+  [403, "FORBIDDEN"],
+  [404, "WORKSPACE_NOT_FOUND"],
+] as const)("checks access after %i %s", async (status, code) => {
+  vi.stubGlobal("fetch", async () => Response.json({ error: { code } }, { status }));
+  expect(await change("/projects", { revision: 0 }, id)).toEqual({ kind: "denied" });
+});
+it("keeps a missing project separate from a missing workspace", async () => {
+  vi.stubGlobal("fetch", async () =>
+    Response.json({ error: { code: "NOT_FOUND" } }, { status: 404 }),
+  );
+  expect(await change("/projects", { revision: 0 }, id)).toEqual({
+    kind: "refused",
+    message: "You cannot make this change.",
+  });
+});

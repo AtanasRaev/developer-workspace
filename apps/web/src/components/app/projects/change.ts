@@ -1,10 +1,12 @@
 import { ProjectId, ProjectRevision } from "@devws/contracts/project-values";
+import { workspaceDenied } from "./workspace-denied";
 import { readIssueCode } from "../resource-mutation";
 
 type Outcome =
   | { kind: "confirmed"; id: string; revision: number }
   | { kind: "refused"; message: string; saved?: true }
   | { kind: "expired" }
+  | { kind: "denied" }
   | { kind: "unknown"; message: string };
 
 export async function change(path: string, body: object, id?: string): Promise<Outcome> {
@@ -50,8 +52,10 @@ export async function change(path: string, body: object, id?: string): Promise<O
       return { kind: "refused", message: "Request limit reached. Try again later." };
     if (response.status === 400)
       return { kind: "refused", message: "Check the values and try again." };
-    if (response.status === 403 || response.status === 404)
+    if (response.status === 403 || response.status === 404) {
+      if (await workspaceDenied(response)) return { kind: "denied" };
       return { kind: "refused", message: "You cannot make this change." };
+    }
   } catch {
     return unknown;
   }

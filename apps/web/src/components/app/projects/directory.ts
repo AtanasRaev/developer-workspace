@@ -71,11 +71,49 @@ type Budget = Pick<
   "budget" | "used" | "usagePercent" | "otherCurrencies" | "unratedSeconds"
 >;
 export type Details = {
-  tracked?: ProjectFigures["projects"][number]["trackedSeconds"];
-  budget?: Budget | null;
-  shared?: Pick<SharedWorkStatuses[number], "name" | "state">[];
+  tracked?: ProjectFigures["projects"][number]["trackedSeconds"] | "loading";
+  budget?: Budget | null | "loading";
+  shared?: Pick<SharedWorkStatuses[number], "name" | "state">[] | "loading";
 };
 export type Project = ProjectListItem & Details;
 export type Action =
   | { kind: "create"; project?: undefined }
   | { kind: "edit" | "archive" | "restore"; project: Project };
+
+export type Reports = {
+  figures?: ProjectFigures | null;
+  budgets?: ProjectBudgets | null;
+  statuses?: SharedWorkStatuses | null;
+};
+
+export function projectDetails(ids: string[], reports: Reports) {
+  const { figures, budgets, statuses } = reports;
+  const result: Record<string, Details> = {};
+  for (const key of ids) {
+    const row: Details = {};
+    if (figures === undefined) row.tracked = "loading";
+    else if (figures) {
+      row.tracked = figures.projects.find((p) => p.projectId === key)?.trackedSeconds;
+    }
+    if (budgets === undefined) row.budget = "loading";
+    else if (budgets) {
+      const item = budgets.projects.find((p) => p.projectId === key);
+      row.budget = item
+        ? {
+            budget: item.budget,
+            used: item.used,
+            usagePercent: item.usagePercent,
+            unratedSeconds: item.unratedSeconds,
+            otherCurrencies: item.otherCurrencies,
+          }
+        : null;
+    }
+    if (statuses === undefined) row.shared = "loading";
+    else if (statuses)
+      row.shared = statuses
+        .filter((s) => s.project?.id === key)
+        .map(({ name, state }) => ({ name, state }));
+    result[key] = row;
+  }
+  return result;
+}

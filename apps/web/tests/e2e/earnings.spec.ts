@@ -1,4 +1,4 @@
-import { newProject } from "./support/new-project";
+import { newProject, openCreatedProject } from "./support/new-project";
 import { E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
 import { addE2eUnreviewedEntry, setE2eTimeZone } from "./support/test-db";
@@ -16,6 +16,7 @@ test("classifies saved time, excludes unfinished work, and shows historical Earn
   await newProject(page);
   await page.getByLabel("Project name").fill(name);
   await page.getByRole("button", { name: "Create project" }).press("Enter");
+  await openCreatedProject(page);
   await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
   const projectPath = new URL(page.url()).pathname;
   await addE2eUnreviewedEntry();

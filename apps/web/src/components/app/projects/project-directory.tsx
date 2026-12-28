@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import type { ProjectSearch, SearchProjectsInput } from "@devws/contracts";
 import {
   Fragment,
@@ -21,18 +22,19 @@ import { AccessDenied, useWorkspaceDenial } from "../workspace-access";
 import {
   address,
   directoryControls,
-  limit,
+  projectDetails,
   query,
   periods,
   sorts,
   type Action,
   type Controls,
   type Project,
-  type Details,
+  type Reports,
 } from "./directory";
 import { Grid, ProjectTable } from "./results";
 import { Menu } from "./menus";
-import { ProjectDialog } from "./project-dialog";
+import { workspaceDenied } from "./workspace-denied";
+import { ProjectDialog, type Created } from "./project-dialog";
 
 type Page = { items: Project[]; nextCursor: string | null; total: number; other: number };
 type Result = {
@@ -45,20 +47,15 @@ type Props = {
   workspace: { id: string; team: boolean; owner: boolean; name: string };
   initial: Controls;
   first: Page;
-  readDetails: (ids: string[]) => Promise<Record<string, Details> | null>;
 };
-export function ProjectDirectory({
-  workspace: { id, team, owner, name },
-  initial,
-  first,
-  readDetails,
-}: Props) {
+export function ProjectDirectory({ workspace: { id, team, owner, name }, initial, first }: Props) {
   const path = "/app/workspaces/" + id + "/projects";
   const ready = useHydrated();
   const deny = useWorkspaceDenial();
   const accessDenied = useContext(AccessDenied);
   const [controls, setControls] = useState(initial);
   const { list, sort, archived, period } = controls;
+  const [created, setCreated] = useState<Created>();
   const [action, open] = useState<Action>();
   const [search, setSearch] = useState({ text: "" });
   const { text } = search;
@@ -68,24 +65,30 @@ export function ProjectDirectory({
     [first, archived, sort, search],
   );
 
-  // A server response supplies one unfiltered page, once. For every other
-  // request hide the previous rows and totals before the browser paints.
-  function start(previous?: Result): Result {
+  // A restored page can reuse the same server response. Later responses can
+  // predate a write, so only a fresh mount may display the server rows.
+  const [result, setResult] = useState<Result>(() => ({
+    request,
+    page: first,
+    state: seen.has(first) ? "loading" : "ready",
+  }));
+  if (result.request !== request) {
     const length = [...text.trim()].length;
-    const direct =
-      !seen.has(first) &&
-      !text &&
-      initial.archived === archived &&
-      initial.sort === sort &&
-      (!previous || (previous.page.items.length <= limit && previous.state !== "more"));
-    const state = length === 1 || length > 100 ? "invalid" : direct ? "ready" : "loading";
-    return { request, page: first, state };
+    setResult({
+      request,
+      page: first,
+      state: length === 1 || length > 100 ? "invalid" : "loading",
+    });
   }
-  const [result, setResult] = useState<Result>(() => start());
-  if (result.request !== request) setResult(start(result));
   const { page, state } = result;
 
+  const notice = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    notice.current?.focus();
+  }, [created]);
+
   function clearNotice() {
+    setCreated(undefined);
     setResult((value) => (value.state === "changed" ? { ...value, state: "ready" } : value));
   }
 
@@ -133,13 +136,9 @@ export function ProjectDirectory({
   const read = useEffectEvent(async (controller: AbortController) => {
     let append = state === "more" ? page : undefined;
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]);
-    // The server action does not take a signal. Release the UI even if it never returns.
-    function stop() {
-      if (!controller.signal.aborted) setResult({ request, page, state: "error" });
-    }
-    signal.addEventListener("abort", stop);
+    const api = "/api/v1/workspaces/" + id + "/";
     async function find(body: SearchProjectsInput): Promise<ProjectSearch> {
-      const response = await fetch(path.replace("/app/", "/api/v1/") + "/search", {
+      const response = await fetch(api + "projects/search", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -176,26 +175,53 @@ export function ProjectDirectory({
         other: other?.total ?? page.other,
         nextCursor: active.nextCursor,
       };
-      // Next can queue the details action behind a pending navigation.
-      // Keep the search results usable while those reports load.
-      if (!append) {
-        setResult({ request, page: found, state: "details" });
-      }
       const ids = active.items.map((p) => p.id);
-      const extra: Record<string, Details> | null = ids.length ? await readDetails(ids) : {};
-      if (signal.aborted) return;
-      if (extra === null) {
-        accessDenied?.("Checking access…");
-        return;
+      const previous = append?.items.filter((p) => !ids.includes(p.id)) ?? [];
+      const reports: Reports = {
+        ...(!owner && { figures: null, budgets: null }),
+        ...(!team && { statuses: null }),
+      };
+      function publish() {
+        if (controller.signal.aborted) return;
+        const extra = projectDetails(ids, reports);
+        const items = [...previous, ...found.items.map((p) => ({ ...p, ...extra[p.id] }))];
+        const waiting =
+          ids.length &&
+          (reports.figures === undefined ||
+            reports.budgets === undefined ||
+            reports.statuses === undefined);
+        setResult({
+          request,
+          page: { ...found, items },
+          state: waiting ? "details" : restart ? "changed" : "ready",
+        });
       }
-      const rows = active.items.map((p) => ({ ...p, ...extra[p.id] }));
-      const items = append ? [...append.items.filter((p) => !ids.includes(p.id)), ...rows] : rows;
-      setResult({ request, page: { ...found, items }, state: restart ? "changed" : "ready" });
+
+      async function report(key: keyof Reports, route: string) {
+        const deadline = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]);
+        try {
+          const response = await fetch(api + route, { signal: deadline, cache: "no-store" });
+          if (!response.ok && (await workspaceDenied(response)) && !deadline.aborted) {
+            accessDenied?.("Checking access…");
+            return;
+          }
+          reports[key] = response.ok ? ((await response.json()).data ?? null) : null;
+        } catch {
+          reports[key] = null;
+        }
+        publish();
+      }
+      publish();
+      if (ids.length) {
+        if (owner) {
+          const params = new URLSearchParams(ids.map((id) => ["projectId", id]));
+          void report("figures", "project-figures?" + params);
+          void report("budgets", "project-budgets");
+        }
+        if (team) void report("statuses", "work-status/shared");
+      }
     } catch {
-      if (!signal.aborted) setResult({ request, page, state: "error" });
-    } finally {
-      signal.removeEventListener("abort", stop);
-      controller.abort();
+      if (!controller.signal.aborted) setResult({ request, page, state: "error" });
     }
   });
   const pending = state === "loading" || state === "more" || state === "details";
@@ -261,7 +287,7 @@ export function ProjectDirectory({
     "flex items-center gap-1.5 rounded-md px-3 py-1.5 hover:text-foreground aria-current:bg-card aria-current:text-accent-foreground aria-current:shadow-sm";
   return (
     <main
-      onClickCapture={state === "changed" ? clearNotice : undefined}
+      onClickCapture={created || state === "changed" ? clearNotice : undefined}
       data-project-directory
       id="main-content"
       tabIndex={-1}
@@ -346,7 +372,10 @@ export function ProjectDirectory({
             autoComplete="off"
             disabled={!ready}
             value={text}
-            onChange={(event) => setSearch({ text: event.target.value })}
+            onChange={(event) => {
+              setCreated(undefined);
+              setSearch({ text: event.target.value });
+            }}
           />
         </label>
         <div className="ml-auto flex flex-wrap justify-end gap-2">
@@ -364,6 +393,22 @@ export function ProjectDirectory({
           Only people who share their status and project appear here. Others may also be working.
         </p>
       )}
+      {created && (
+        <p
+          role="status"
+          tabIndex={-1}
+          ref={notice}
+          className="rounded-xl border bg-card p-4 text-sm"
+        >
+          {created.message}{" "}
+          <Link
+            className="font-medium text-accent-foreground underline"
+            href={path + "/" + created.id}
+          >
+            Open project<span className="sr-only"> {created.name}</span>
+          </Link>
+        </p>
+      )}
       {state === "changed" && <p role="status">The list changed. It starts from the beginning.</p>}
       {state === "invalid" ? (
         <p role="status">Enter 2 to 100 characters to search.</p>
@@ -375,14 +420,7 @@ export function ProjectDirectory({
         <p role="status">Loading…</p>
       ) : page.items.length ? (
         <>
-          <Results
-            loading={state === "details"}
-            items={page.items}
-            team={team}
-            path={path}
-            period={period}
-            open={open}
-          />
+          <Results items={page.items} team={team} path={path} period={period} open={open} />
           {page.nextCursor && (
             <Button
               className="justify-self-center"
@@ -415,13 +453,21 @@ export function ProjectDirectory({
           team={team}
           close={(mode) => {
             open(undefined);
-            if (mode === "cancel") return;
-            heading.current?.focus();
-            if (mode === "recent") {
+            if (mode === "cancel") {
+              if (
+                document.activeElement === document.body ||
+                document.activeElement?.closest("dialog")
+              )
+                heading.current?.focus();
+              return;
+            }
+            if (typeof mode === "object") setCreated(mode);
+            else heading.current?.focus();
+            if (mode !== "reload") {
               const next: Controls = { ...controls, archived: false, sort: "updated" };
               select(next);
             }
-            setSearch({ text: mode === "recent" ? "" : text });
+            setSearch({ text: mode === "reload" ? text : "" });
           }}
         />
       )}

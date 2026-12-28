@@ -1,4 +1,4 @@
-import { newProject } from "./support/new-project";
+import { newProject, openCreatedProject } from "./support/new-project";
 import { defaultProjectMark } from "@devws/contracts/project-mark";
 import type { Page } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
@@ -23,6 +23,7 @@ async function createProject(page: Page, listPath: string, name: string) {
   await newProject(page);
   await page.getByLabel("Project name").fill(name);
   await page.getByRole("button", { name: "Create project" }).press("Enter");
+  await openCreatedProject(page);
   await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
   return new URL(page.url()).pathname;
 }
@@ -218,6 +219,7 @@ test("keeps the dashboard timer inline and refreshes the mounted Team timer proj
   await newProject(page);
   await page.getByLabel("Project name").fill("Before");
   await page.getByRole("button", { name: "Create project" }).click();
+  await openCreatedProject(page);
   await timer.getByRole("button", { name: "Start timer" }).click();
   await expect(timer.getByText("Before", { exact: true })).toBeVisible();
   const billable = timer.getByRole("checkbox");

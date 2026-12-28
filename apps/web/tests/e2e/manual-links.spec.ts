@@ -1,4 +1,4 @@
-import { newProject } from "./support/new-project";
+import { newProject, openCreatedProject } from "./support/new-project";
 import type { Locator, Page } from "@playwright/test";
 import { E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
@@ -12,6 +12,7 @@ async function createProject(page: Page, user: { name: string; email: string }) 
   await newProject(page);
   await page.getByLabel("Project name").fill("Synthetic links project");
   await page.getByRole("button", { name: "Create project" }).press("Enter");
+  await openCreatedProject(page);
   await expect(
     page.getByRole("heading", { level: 1, name: "Synthetic links project" }),
   ).toBeVisible();

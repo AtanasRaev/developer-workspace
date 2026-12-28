@@ -1,11 +1,8 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { randomUUID } from "node:crypto";
+import { workspaceDenied } from "@/components/app/projects/workspace-denied";
 import { ApiError } from "@/lib/api/errors";
 import { loadProjectPage } from "@/app/(app)/app/workspaces/[workspaceId]/projects/page-data";
-import {
-  details,
-  readDetails,
-} from "@/app/(app)/app/workspaces/[workspaceId]/projects/directory-data";
+import { details } from "@/app/(app)/app/workspaces/[workspaceId]/projects/directory-data";
 
 const { figures, budgets, statuses } = vi.hoisted(() => ({
   figures: vi.fn(),
@@ -15,18 +12,6 @@ const { figures, budgets, statuses } = vi.hoisted(() => ({
 vi.mock("@/modules/time-tracking/project-figures", () => ({ getProjectFigures: figures }));
 vi.mock("@/modules/finance/project-budgets", () => ({ getProjectBudgets: budgets }));
 vi.mock("@/modules/workspaces/work-status", () => ({ listSharedWorkStatuses: statuses }));
-vi.mock("@/lib/page-session", () => ({ requirePageSession: async () => workspace.principal }));
-vi.mock("@/modules/workspaces/authorization", () => ({
-  requireWorkspaceMember: async () => ({ role: "OWNER", workspaceId: workspace.id }),
-}));
-vi.mock("@/modules/workspaces/queries", () => ({
-  getWorkspaceSummary: async () => ({
-    type: "TEAM",
-    ownerId: workspace.principal.userId,
-    name: workspace.name,
-  }),
-}));
-
 const workspace = {
   id: "workspace",
   name: "Team",
@@ -93,14 +78,22 @@ it.each([
   ["figures", figures, "UNAUTHENTICATED"],
   ["budgets", budgets, "FORBIDDEN"],
   ["statuses", statuses, "WORKSPACE_NOT_FOUND"],
-] as const)("handles lost access during %s on initial and later reads", async (_, read, code) => {
+] as const)("handles lost access during %s on initial reads", async (_, read, code) => {
   const error = new ApiError(code);
   error.message = "Report unavailable";
   read.mockRejectedValue(error);
   const expired = code === "UNAUTHENTICATED";
   const digest = expired ? expect.stringContaining(";/sign-in;") : "NEXT_HTTP_ERROR_FALLBACK;404";
   await expect(loadProjectPage(() => details(workspace, ["a"]))).rejects.toMatchObject({ digest });
-  const later = readDetails(randomUUID(), [randomUUID()]);
-  if (expired) await expect(later).rejects.toMatchObject({ digest });
-  else await expect(later).resolves.toBeNull();
+});
+
+it.each([
+  [401, "UNAUTHENTICATED", true],
+  [403, "FORBIDDEN", true],
+  [404, "WORKSPACE_NOT_FOUND", true],
+  [404, "NOT_FOUND", false],
+  [503, "UNAVAILABLE", false],
+] as const)("checks browser report access for %i %s", async (status, code, denied) => {
+  const response = Response.json({ error: { code } }, { status });
+  expect(await workspaceDenied(response)).toBe(denied);
 });
