@@ -1079,6 +1079,108 @@ test("CLI tokens distinguish duplicate project names and save to the second proj
   await expect(page.getByText("Token revoked.")).toBeVisible();
 });
 
+const archiveNotice = "Archived project. Restoring it revokes this token.";
+
+async function editTokenProject(page: Page, path: string, data: Record<string, unknown>) {
+  const response = await page.request.patch(path.replace("/app", "/api/v1"), {
+    headers: { origin: BASE_URL },
+    data,
+  });
+  expect(response.status()).toBe(200);
+}
+
+test("CLI tokens distinguish an archived namesake in both revoke confirmations", async ({
+  page,
+}) => {
+  await signUp(page, E2E_USERS.settingsArchivedTokens);
+  const current = await createPersonalProject(page);
+  await page.goto("/app");
+  const archived = await createPersonalProject(page);
+  const paths = [current, archived];
+  for (const path of paths) {
+    await editTokenProject(page, path, { revision: 0, icon: "layers", color: "mint" });
+  }
+  await page.goto(integrations);
+  const dialog = page.getByRole("dialog");
+  const create = button(page, "Create token");
+  const project = dialog.getByLabel("Project");
+  const labels = new Map<string, string>();
+  for (const path of paths) {
+    await create.click();
+    const id = path.split("/").at(-1)!;
+    await project.selectOption(id);
+    const label = await project.locator("option:checked").innerText();
+    expect(label).toMatch(/^Studio website · [a-f0-9-]{8,}$/);
+    expect(id.startsWith(label.split(" · ")[1]!)).toBe(true);
+    labels.set(path, label);
+    await confirm(page, "Create token").click();
+    await confirm(page, "Close").click();
+    await expect(create).toBeEnabled();
+  }
+  await editTokenProject(page, archived, { revision: 1, archive: true });
+  await page.reload();
+  await create.click();
+  await expect(project.getByRole("option")).toHaveText([labels.get(current)!]);
+  await page.keyboard.press("Escape");
+
+  for (const path of [archived, current]) {
+    const label = labels.get(path)!;
+    const heading = page.getByRole("heading", { name: label, exact: true });
+    const row = heading.locator("../..");
+    await expect(row.getByText("Active", { exact: true })).toBeVisible();
+    await expect(row.getByText(archiveNotice, { exact: true })).toHaveCount(
+      path === archived ? 1 : 0,
+    );
+    await row.getByRole("button", { name: "Revoke" }).click();
+    await expect(dialog).toHaveAccessibleDescription(new RegExp(label + " · Timer start"));
+    if (path === archived) {
+      await expect(dialog).toContainText(archiveNotice);
+      await expect(dialog).not.toContainText("The CLI will lose access immediately.");
+      await confirm(page, "Cancel").click();
+    } else {
+      await expect(dialog).not.toContainText(archiveNotice);
+      await expect(dialog).toContainText("The CLI will lose access immediately.");
+      await confirm(page, "Revoke token").click();
+      await expect(row.getByText("Revoked", { exact: true })).toBeVisible();
+    }
+  }
+  for (const path of paths) {
+    const response = await page.request.get(path.replace("/app", "/api/v1") + "/terminal-tokens");
+    expect(response.ok()).toBe(true);
+    expect((await response.json()).data).toMatchObject([
+      { revokedAt: path === current ? expect.any(String) : null },
+    ]);
+  }
+});
+
+test("CLI tokens keep the chosen name while a held refresh changes the project", async ({
+  page,
+}) => {
+  await signUp(page, E2E_USERS.settingsTokenLabel);
+  const path = await createPersonalProject(page);
+  await page.goto(integrations);
+  const dialog = page.getByRole("dialog");
+  const refresh = await holdRequest(page, integrations + "*", (route) => route.continue());
+  try {
+    await button(page, "Create token").click();
+    await confirm(page, "Create token").click();
+    await expect(dialog).toHaveAccessibleDescription(/Studio website · Timer start/);
+    await refresh.started;
+    await editTokenProject(page, path, { revision: 0, name: "Earlier website" });
+    await editTokenProject(page, path, { revision: 1, archive: true });
+  } finally {
+    refresh.release();
+  }
+  await expect(
+    page.getByRole("heading", { name: "Earlier website", includeHidden: true }),
+  ).toBeAttached();
+  await expect(dialog).toHaveAccessibleDescription(/Studio website · Timer start/);
+  await confirm(page, "Close").click();
+  await button(page, "Revoke").click();
+  await expect(dialog).toHaveAccessibleDescription(/Earlier website · Timer start/);
+  await expect(dialog).toContainText(archiveNotice);
+});
+
 test("CLI tokens restore focus after a delayed refresh unless the user moves it", async ({
   page,
 }) => {

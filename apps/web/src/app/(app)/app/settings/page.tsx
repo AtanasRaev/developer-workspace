@@ -65,7 +65,9 @@ export default async function AccountSettingsPage({
 async function Settings({ tab, query }: { tab: (typeof tabs)[number][0]; query: Query }) {
   if (tab === "integrations") {
     const principal = await requirePageSession({ readOnly: true });
-    const data = await withPageErrors(() => listPersonalTerminalTokens(principal));
+    const data = await withPageErrors(() =>
+      listPersonalTerminalTokens(principal, { includeArchiveStatus: true }),
+    );
     return <Integrations data={data} />;
   }
   const principal = await requirePageSession();

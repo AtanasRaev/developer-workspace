@@ -32,6 +32,12 @@ const permissions = [
   },
 ] as const;
 type Token = PersonalTokens["tokens"][number];
+type Action =
+  | { kind: "create" }
+  | { kind: "issued"; name: string }
+  | { kind: "revoke"; name: string; token: Token };
+const archiveNotice = "Archived project. Restoring it revokes this token.";
+
 function permission(token: Token) {
   return permissions[token.purpose === "TASK_READ" ? 2 : token.control ? 1 : 0];
 }
@@ -61,15 +67,22 @@ function refusal(code?: string) {
 }
 
 export function TokenList({ workspaceId, projects, tokens, hasMore }: PersonalTokens) {
-  const names = useMemo(() => projectNames(projects), [projects]);
+  const names = useMemo(() => {
+    const byId = new Map(projects.map((project) => [project.id, project]));
+    for (const { project } of tokens) {
+      if (!byId.has(project.id)) byId.set(project.id, project);
+    }
+    return projectNames([...byId.values()]);
+  }, [projects, tokens]);
   const ready = useHydrated();
   const router = useRouter();
   const [refreshing, refresh] = useTransition();
-  const [action, setAction] = useState<"create" | "issued" | Token>();
+  const [action, setAction] = useState<Action>();
   const [projectId, setProjectId] = useState("");
   const [index, setIndex] = useState(0);
   const selected = permissions[index]!;
-  const revoke = typeof action === "object" ? action : undefined;
+  const revoke = action?.kind === "revoke" ? action.token : undefined;
+  const issued = action?.kind === "issued";
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
   const [copyStatus, setCopyStatus] = useState("");
@@ -108,7 +121,7 @@ export function TokenList({ workspaceId, projects, tokens, hasMore }: PersonalTo
     };
   }, []);
   useLayoutEffect(() => {
-    if (action === "issued") input.current?.select();
+    if (action?.kind === "issued") input.current?.select();
     else if (action) dialog.current?.showModal();
     else if (opener.current) {
       // The dialog content must be gone before focus can leave it.
@@ -152,7 +165,7 @@ export function TokenList({ workspaceId, projects, tokens, hasMore }: PersonalTo
       // Keep the secret only in the open dialog's uncontrolled input, outside React state.
       input.current.value = outcome.token;
       setMessage("Token created.");
-      setAction("issued");
+      setAction({ kind: "issued", name: names.get(projectId)! });
     } else {
       close();
       setMessage(
@@ -207,7 +220,7 @@ export function TokenList({ workspaceId, projects, tokens, hasMore }: PersonalTo
               opener.current = event.currentTarget;
               setIndex(0);
               setProjectId(projects[0]!.id);
-              setAction("create");
+              setAction({ kind: "create" });
             }}
           >
             Create token
@@ -218,12 +231,7 @@ export function TokenList({ workspaceId, projects, tokens, hasMore }: PersonalTo
       {tokens.map((token) => (
         <Row
           key={token.id}
-          title={
-            <ProjectMark
-              {...token.project}
-              name={names.get(token.project.id) ?? token.project.name}
-            />
-          }
+          title={<ProjectMark {...token.project} name={names.get(token.project.id)!} />}
           hint={
             <>
               {permission(token).title} · {token.id.slice(0, 8)}
@@ -232,6 +240,7 @@ export function TokenList({ workspaceId, projects, tokens, hasMore }: PersonalTo
               <time dateTime={token.expiresAt}>
                 {token.expiresAt.slice(0, 16).replace("T", " ")} UTC
               </time>
+              {token.project.archived && <span className="block">{archiveNotice}</span>}
             </>
           }
         >
@@ -242,7 +251,7 @@ export function TokenList({ workspaceId, projects, tokens, hasMore }: PersonalTo
               disabled={disabled}
               onClick={(event) => {
                 opener.current = event.currentTarget;
-                setAction(token);
+                setAction({ kind: "revoke", name: names.get(token.project.id)!, token });
               }}
             >
               Revoke
@@ -267,29 +276,27 @@ export function TokenList({ workspaceId, projects, tokens, hasMore }: PersonalTo
         {action && (
           <div className="grid min-w-0 gap-4 text-sm">
             <h2 className="text-lg font-semibold" id="token-title">
-              {revoke
-                ? "Revoke CLI token?"
-                : action === "issued"
-                  ? "Copy your token now"
-                  : "Create CLI token"}
+              {revoke ? "Revoke CLI token?" : issued ? "Copy your token now" : "Create CLI token"}
             </h2>
             <p className="wrap-anywhere text-muted-foreground" id="token-notice">
-              {revoke ? (
+              {action.kind === "revoke" ? (
                 <>
-                  {names.get(revoke.project.id) ?? revoke.project.name} · {permission(revoke).title}{" "}
-                  · {revoke.id.slice(0, 8)}. The CLI will lose access immediately. You cannot undo
-                  this change.
+                  {action.name} · {permission(action.token).title} · {action.token.id.slice(0, 8)}.{" "}
+                  {action.token.project.archived
+                    ? archiveNotice
+                    : "The CLI will lose access immediately."}{" "}
+                  You cannot undo this change.
                 </>
-              ) : action === "issued" ? (
+              ) : action.kind === "issued" ? (
                 <>
-                  {names.get(projectId)} · {selected.title}. You cannot see this token again after
-                  you close the dialog.
+                  {action.name} · {selected.title}. You cannot see this token again after you close
+                  the dialog.
                 </>
               ) : (
                 "Select a Personal project and one permission. The token expires after 30 days."
               )}
             </p>
-            {action === "create" && (
+            {action.kind === "create" && (
               <>
                 <label className="grid gap-2">
                   Project
@@ -325,7 +332,7 @@ export function TokenList({ workspaceId, projects, tokens, hasMore }: PersonalTo
                 </p>
               </>
             )}
-            <div hidden={action !== "issued"}>
+            <div hidden={!issued}>
               <Input
                 ref={attachInput}
                 aria-label="New CLI token"
@@ -340,9 +347,9 @@ export function TokenList({ workspaceId, projects, tokens, hasMore }: PersonalTo
             </div>
             <div className="flex flex-wrap justify-end gap-2">
               <Button variant="outline" disabled={pending} onClick={close}>
-                {action === "issued" ? "Close" : "Cancel"}
+                {issued ? "Close" : "Cancel"}
               </Button>
-              {action === "issued" ? (
+              {issued ? (
                 <Button disabled={copyStatus === "Copying…"} onClick={copy}>
                   Copy token
                 </Button>

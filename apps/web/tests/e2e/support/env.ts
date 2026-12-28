@@ -35,6 +35,11 @@ export const E2E_USERS = {
   settingsMismatch: { name: "Alex Morgan", email: "e2e-settings-mismatch@example.test" },
   settingsLengthOnly: { name: "Alex Morgan", email: "e2e-settings-lengthonly@example.test" },
   settingsDuplicates: { name: "Alex Morgan", email: "e2e-settings-duplicates@example.test" },
+  settingsArchivedTokens: {
+    name: "Alex Morgan",
+    email: "e2e-settings-archived-tokens@example.test",
+  },
+  settingsTokenLabel: { name: "Alex Morgan", email: "e2e-settings-token-label@example.test" },
   settingsFocus: { name: "Alex Morgan", email: "e2e-settings-focus@example.test" },
   settingsTokens: { name: "Alex Morgan", email: "e2e-settings-tokens@example.test" },
   settingsLimits: { name: "Alex Morgan", email: "e2e-settings-limits@example.test" },

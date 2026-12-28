@@ -281,6 +281,23 @@ it("lists only the session owner's Personal tokens and eligible projects without
   expect(await listPersonalTerminalTokens(session)).toBeNull();
 });
 
+it("reports the archive flag for each token project in Settings", async () => {
+  const owner = await fixture();
+  const session = { authMethod: "session", userId: owner.userId, sessionId: randomUUID() } as const;
+  await newToken(owner);
+  await newToken({ ...owner, projectId: owner.otherProjectId });
+  await db.project.update({ where: { id: owner.projectId }, data: { archivedAt: new Date() } });
+
+  const result = await listPersonalTerminalTokens(session, { includeArchiveStatus: true });
+  expect(result?.tokens.map(({ project }) => project)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id: owner.projectId, archived: true }),
+      expect.objectContaining({ id: owner.otherProjectId, archived: false }),
+    ]),
+  );
+  expect(result?.projects).toEqual([{ id: owner.otherProjectId, name: "Other project" }]);
+});
+
 it("bounds the Personal token list after sorting active tokens before newer history", async () => {
   const owner = await fixture();
   const session = { authMethod: "session", userId: owner.userId, sessionId: randomUUID() } as const;
