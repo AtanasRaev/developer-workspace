@@ -12,6 +12,9 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Display names and Team names (Implemented, P4a and P7)
 
+<!-- api-breaking-change-approved: sha256:aae3fa2ac65c01c6587cc197b2ba1f89653fa0361976e1b74e1b186c6af105d1 Check the length of names after trimming. The server already does this. -->
+
+- OpenAPI now applies the length limits to the trimmed name. No server behavior changes.
 - Signed-in users can change their display name with `PATCH /api/v1/me`. Registration and activation now reject control characters in the trimmed name.
 - Team Owners can rename a Team with `PATCH /api/v1/workspaces/{id}`. Existing links, saved invoices and saved task attribution stay the same.
 - Strict API queries reject unknown keys such as `__proto__`.

@@ -3,6 +3,8 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   buildOpenApiDocument,
+  ChangeNameInput,
+  CreateTeamWorkspaceInput,
   ProjectName,
   ProjectResponseName,
   InvoiceItem,
@@ -675,7 +677,18 @@ describe("published API route coverage", () => {
 describe("published field boundaries", () => {
   const ajv = new Ajv2020({ strict: false, validateFormats: false });
 
+  const names = [
+    [" ", false],
+    [" " + "x".repeat(200), true],
+    ["\t" + "🧭".repeat(200) + "\n", true],
+    ["🧭".repeat(200) + "x ", false],
+    ["x".repeat(201), false],
+    ["a\nb", false],
+  ] as const;
+
   it.each([
+    ["changed name", "ChangeNameInput", ChangeNameInput, "name", names],
+    ["Team name", "CreateTeamWorkspaceInput", CreateTeamWorkspaceInput, "name", names],
     [
       "report title",
       "ReportInput",
