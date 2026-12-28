@@ -97,10 +97,15 @@ The page shows an **Online** indicator next to the name of each online member wh
 
 ## Projects and hourly-rate history (Implemented, v0.1 first slice)
 
-- From the Personal workspace on `/app`, open **Projects**. Use **Active projects** to create and open projects. Use **Archived projects** to view archived projects.
+- Open **Projects** in a Personal or Team workspace. **Active** and **Archived** show the number of matches. The first page shows the most recently updated projects first.
+- Select **Grid** or **List**. Use the sort menu to change the order. The first page, tabs and sort links work without JavaScript.
+- Enter 2 to 100 characters of a project name or repository name. The browser sends the text in the search request body. Select **Show more** for the next page. The repository status comes from the saved connection.
+- Owners can select **Today**, **This week**, **This month** or **All time** for tracked time. The budget always covers the life of the project. Only saved prices in the budget currency count toward usage. The page shows unpriced time and amounts in other currencies separately. If a report fails or exceeds its project limit, the page shows **Unavailable**.
+- To create a project as the Owner, select **New project** on **Active**. Enter a name. Select an icon and color if necessary. Select **Create project**. If the icon or color cannot be saved, the project still opens. Use **Edit project** to set them again.
+- Use the actions menu to edit, archive or restore a project. Finish all running and paused timers before you archive a project. If you cannot confirm a change, select **Reload projects**. Check the result before you try again.
 - The project page shows the current hourly rate and its history. Each history entry shows the amount, currency, and effective time in UTC. The latest entry is first.
 - The Owner can change a project name, set a rate, or archive a project. A change to the amount or currency adds a history entry. The rate history stays available after archive.
-- To restore a Personal or Team project, open **Archived projects** as the Owner. Open the project. Select **Restore project**. Issue new terminal tokens if necessary.
+- To restore a Personal or Team project, open **Archived** as the Owner. Select **Restore project** in the actions menu. This revokes active CLI tokens for the project. Issue new terminal tokens if necessary.
 - If an edit conflicts with another change, select **Reload project** and check the values before you edit again. If a create request conflicts after a retry, select **Reload projects** to see the result.
 - The browser sends project writes as JSON to `/api/v1`. When scripts are off, the forms submit to the page with POST. The page does not write project or rate data.
 
@@ -273,7 +278,7 @@ After a frame read error, the **Try again** link keeps focus when JavaScript sta
 
 ## Team projects (Implemented, v0.4)
 
-Open **Projects** on the Team card. Select a project to see its name and Team. The Team Owner can use **Create project** on the active projects page. The project detail page opens after creation. The Team Owner can rename, archive, or restore a project on its detail page. The Owner can also open **Time summary** on the Team card and manage project rates and time entries. Members who lose access to the Team also lose access to its project pages.
+Open **Projects** on the Team card. Select a project to see its name and Team. The Team Owner can select **New project** on **Active**. The project detail page opens after creation. The Team Owner can rename, archive, or restore a project on its detail page. The Owner can also open **Time summary** on the Team card and manage project rates and time entries. Members who lose access to the Team also lose access to its project pages.
 
 ## Team task reads (Implemented, v0.4)
 
@@ -289,7 +294,7 @@ In an active Team project, a Member can open an active task assigned to them, se
 
 ## Team project status overview (Implemented, v0.4)
 
-Open **Projects** in a Personal or Team workspace. **Active projects** and **Archived projects** show the task counts for **To do**, **In progress**, and **Done**. The counts exclude archived tasks.
+Open **Projects** in a Personal or Team workspace. **Active** and **Archived** show the task counts for **To do**, **In progress**, and **Done**. The counts exclude archived tasks. The Team list shows **Working** or **Paused** only for people who share their status and project. Other people can also work on the project. The server sends tracked time and budgets only to the Owner.
 
 ## Invoice preparation (Implemented, v0.6 fourth slice)
 

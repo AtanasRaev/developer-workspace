@@ -1,3 +1,4 @@
+import { newProject } from "./support/new-project";
 import type { Locator, Page } from "@playwright/test";
 import { E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
@@ -51,6 +52,7 @@ test("refreshes the monthly dashboard after edits and timer actions, including B
   await expect(month.getByRole("button", { name: "Refresh" })).toBeFocused();
   await projects.press("Enter");
   const projectName = "SyntheticDashboardProject".repeat(4);
+  await newProject(page);
   await page.getByLabel("Project name").fill(projectName);
   await page.getByRole("button", { name: "Create project" }).press("Enter");
   await expect(page.getByRole("heading", { name: projectName, exact: true })).toBeVisible();

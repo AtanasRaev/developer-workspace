@@ -209,3 +209,19 @@ body:has(.workspace-menu[open]) > a[href="#main-content"] {
     top: var(--hint-top, 0px);
   }
 }
+
+@layer base {
+  /* Without scripts the workspace loading boundary leaves the server content
+   in a separate hidden container after the frame. Keep the list in flow. */
+  @media (scripting: none) {
+    body:has([hidden] [data-project-directory]) .min-h-dvh:has(#open-menu) {
+      min-height: auto;
+    }
+    div[hidden]:has([data-project-directory]) {
+      display: block !important;
+      padding: 1rem;
+      max-width: 64rem;
+      margin-inline: auto;
+    }
+  }
+}

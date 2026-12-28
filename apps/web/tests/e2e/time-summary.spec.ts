@@ -1,3 +1,4 @@
+import { newProject } from "./support/new-project";
 import { readFile } from "node:fs/promises";
 import { BASE_URL, E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
@@ -15,6 +16,7 @@ test("navigates the owner-local calendar and reads corrected and archived time",
   await expect(page).toHaveURL("/app");
   await setE2eTimeZone(E2E_USERS.timeSummary.email, "Europe/Sofia");
   await page.getByRole("link", { name: "Projects", exact: true }).press("Enter");
+  await newProject(page);
   await page.getByLabel("Project name").fill(projectName);
   await page.getByRole("button", { name: "Create project" }).press("Enter");
   await expect(page.getByRole("heading", { name: projectName, exact: true })).toBeVisible();

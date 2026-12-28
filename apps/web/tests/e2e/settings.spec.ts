@@ -1,3 +1,4 @@
+import { newProject } from "./support/new-project";
 import type { Page, Route } from "@playwright/test";
 import { BASE_URL, E2E_PASSWORD, E2E_USERS } from "./support/env";
 import {
@@ -1035,6 +1036,7 @@ test("an unknown reset result keeps the session notice after the dialog closes",
 
 async function createPersonalProject(page: Page) {
   await page.getByRole("main").getByRole("link", { name: "Projects", exact: true }).click();
+  await newProject(page);
   await page.getByLabel("Project name").fill("Studio website");
   await page.getByRole("button", { name: "Create project" }).click();
   await expect(page.getByRole("heading", { name: "Studio website" })).toBeVisible();

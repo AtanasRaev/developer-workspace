@@ -4,6 +4,13 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Projects
+
+- Search by name or repository in **Active** and **Archived**. Select **Grid** or **List**. Each view shows task progress and saved repository status.
+- Owners can check tracked time and lifetime budgets. Teams can see the work status of people who share their status and project.
+- Owners can create, edit, archive and restore projects from the list. They can select an icon and color.
+- Project, security and CLI token dialogs keep keyboard focus during an action. Archived project tokens have a notice about revocation on restore.
+
 ### Account settings (Implemented)
 
 - Use **Account** to change your display name and verify your email.

@@ -8,6 +8,14 @@ The suite covers registration, sign-in, email verification, password recovery, a
 
 By default, the pages use the browser color scheme. The tests scan both schemes and check the reduced-motion preference.
 
+## Projects
+
+Use Tab to move through the project controls. Press Enter to open a menu. Press Escape to close it. The selected tab, view and sort order have `aria-current="page"`. The task counts and saved repository status have text labels.
+
+**New project** puts focus in **Project name**. The setup checklist opens the same dialog. Use Tab to move between **Icon** and **Color**. Use the arrow keys to select a named option in each group. Select **Default** to use the project default. If projects have the same name, the dialog shows part of the project ID.
+
+During a project, security or CLI token action, focus moves to **Working…** while the controls are disabled. The dialog keeps focus until the action returns a result.
+
 ## Account settings (Implemented)
 
 The **Settings** navigation contains links to six tabs. The selected link has `aria-current="page"`. Each tab retains the **Account settings** heading and one skip target. Use Tab to move between links. Press Enter to open a tab.

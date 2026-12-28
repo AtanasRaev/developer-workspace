@@ -1,0 +1,178 @@
+import { ProjectName } from "@devws/contracts/project-values";
+import { useRouter } from "next/navigation";
+import { useContext, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogWorking } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { CreationNotice } from "./creation-notice";
+import { MarkPicker } from "./mark-picker";
+import { change } from "./change";
+import type { Action } from "./directory";
+
+const labels = {
+  create: "Create project",
+  edit: "Save changes",
+  archive: "Archive project",
+  restore: "Restore project",
+};
+
+export function ProjectDialog({
+  action,
+  path,
+  team,
+  close,
+  reload,
+}: {
+  action: Action;
+  path: string;
+  team: boolean;
+  close: () => void;
+  reload: () => void;
+}) {
+  const { kind, project } = action;
+  const form = kind === "create" || kind === "edit";
+  const title =
+    kind === "create"
+      ? "New project"
+      : kind === "edit"
+        ? "Edit project"
+        : (kind === "archive" ? "Archive " : "Restore ") + action.label + "?";
+  const modal = useRef<HTMLDialogElement>(null);
+  const [pending, setPending] = useState(false);
+  const [issue, setIssue] = useState("");
+  const [attempt, saveKey] = useState<{ key: string; data: FormData }>();
+  const notice = useContext(CreationNotice);
+  const router = useRouter();
+  useLayoutEffect(() => {
+    const dialog = modal.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending) return;
+    const data = attempt?.data ?? new FormData(event.currentTarget);
+    const name = ProjectName.safeParse(data.get("name"));
+    if (form && !name.success) {
+      setIssue("Enter a project name between 1 and 200 characters.");
+      return;
+    }
+    const mark = { icon: data.get("icon") || null, color: data.get("color") || null };
+    const api = path.replace("/app/", "/api/v1/");
+    setIssue("");
+    setPending(true);
+    const key = attempt?.key ?? crypto.randomUUID();
+    const result = await change(
+      api,
+      !project
+        ? { name: name.data, creationKey: key }
+        : {
+            revision: project.revision,
+            ...(form ? { name: name.data, ...mark } : { archive: kind === "archive" }),
+          },
+      project?.id,
+    );
+    if (result.kind === "expired") {
+      window.location.replace("/sign-in");
+      return;
+    }
+    if (result.kind !== "confirmed") {
+      if (!project && result.kind === "unknown") saveKey({ key, data });
+      setIssue(result.message);
+      setPending(false);
+      return;
+    }
+    if (project) {
+      reload();
+      return;
+    }
+    const target = path + "/" + result.id;
+    if (mark.icon || mark.color) {
+      const second = await change(api, { revision: result.revision, ...mark }, result.id);
+      if (second.kind === "expired") {
+        window.location.replace("/sign-in");
+        return;
+      }
+      if (second.kind !== "confirmed")
+        notice({
+          path: target,
+          message:
+            second.kind === "unknown"
+              ? "Project created. We could not confirm that the icon and color were saved."
+              : "Project created. The icon and color were not saved.",
+        });
+    }
+    router.push(target);
+  }
+  return (
+    <Dialog
+      ref={modal}
+      aria-labelledby="change-title"
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!pending) close();
+      }}
+    >
+      <form className="grid gap-4 text-sm wrap-anywhere" method="post" onSubmit={submit}>
+        <h2 className="text-lg font-semibold" id="change-title">
+          {title}
+        </h2>
+        {form ? (
+          <>
+            <p className="text-muted-foreground">
+              {project ? (
+                <bdi>{action.label}</bdi>
+              ) : team ? (
+                "Visible to all current team members"
+              ) : (
+                "Private to you"
+              )}
+            </p>
+            <fieldset disabled={pending || !!attempt} className="grid min-w-0 gap-4">
+              <label className="grid gap-2 font-medium">
+                Project name
+                <Input
+                  id="create-project-name"
+                  name="name"
+                  autoComplete="off"
+                  defaultValue={project?.name}
+                  required
+                  maxLength={200}
+                />
+              </label>
+              <MarkPicker project={project} />
+            </fieldset>
+          </>
+        ) : (
+          <p>
+            {kind === "archive"
+              ? "This project will move to Archived and become read-only. All tasks, time entries and repository history will be preserved. You can restore it later."
+              : "This project will return to Active with its full history. Restoring this archived project revokes its active tokens."}
+          </p>
+        )}
+        {issue && (
+          <div>
+            <p
+              tabIndex={-1}
+              role="alert"
+              className="text-destructive"
+              ref={(node) => node?.focus()}
+            >
+              {issue}
+            </p>
+            <Button variant="outline" onClick={reload}>
+              Reload projects
+            </Button>
+          </div>
+        )}
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button variant="outline" disabled={pending} onClick={close}>
+            Cancel
+          </Button>
+          {pending ? <DialogWorking /> : <Button type="submit">{labels[kind]}</Button>}
+        </div>
+      </form>
+    </Dialog>
+  );
+}

@@ -666,3 +666,79 @@ export function setSettingsTokenLimit(projectId: string) {
     if (rowCount !== 101) throw new Error("Missing synthetic project.");
   });
 }
+
+export function seedDirectory(workspaceId: string, team = false) {
+  return withTestDatabase(async (client) => {
+    const owner = team ? E2E_USERS.directoryOwner : E2E_USERS.directoryPersonal;
+    const names = [
+      "Orbit dashboard",
+      "Atlas platform",
+      "Zenith mobile",
+      "Field notes",
+      "Signal studio",
+      "Northwind",
+      "Calendar sync",
+      "River maps",
+      "Library",
+      "Press kit",
+      "Wayfinder",
+      "Beacon",
+      "Search engine",
+    ];
+    const { rows } = await client.query<{ id: string; name: string }>(
+      `INSERT INTO "Project" (id,"workspaceId","creationKey",name,"createdAt","updatedAt",icon,color)
+       SELECT gen_random_uuid(),w.id,gen_random_uuid(), n,
+        now() - (CASE WHEN i=1 THEN 2 WHEN i=2 THEN 1 ELSE i END) * interval '1 day',
+        now() - i * interval '1 hour',
+        (ARRAY['orbit','layers','sun','folders','activity','grid-2x2'])[i],
+        (ARRAY['purple','blue','gold','orange','mint','pink'])[i]
+       FROM "Workspace" w JOIN "User" u ON u.id=w."ownerId"
+       CROSS JOIN unnest($3::text[]) WITH ORDINALITY AS sample(n,i)
+       WHERE w.id=$1 AND u.email=$2 RETURNING id,name`,
+      [workspaceId, owner.email, team ? names.slice(0, 6) : names],
+    );
+    const project = rows.find((p) => p.name === names[0]);
+    if (!project) throw new Error("Missing synthetic project");
+    await client.query(
+      `INSERT INTO "Task" (id,"workspaceId","projectId","creationKey",title,type,status,"updatedAt")
+     SELECT gen_random_uuid(),$1,p.id,gen_random_uuid(),'Task '||i,'BUG',
+     (CASE WHEN i<3 THEN 'DONE' WHEN i=3 THEN 'IN_PROGRESS' ELSE 'TODO' END)::"TaskStatus",now()
+     FROM "Project" p CROSS JOIN generate_series(1,4) i WHERE p."workspaceId"=$1`,
+      [workspaceId],
+    );
+    await client.query(
+      `UPDATE "Project" SET "budgetAmount"=1500, "budgetCurrency"='USD' WHERE id=$1`,
+      [project.id],
+    );
+    const entryId = randomUUID();
+    await client.query("BEGIN");
+    await client.query(
+      `INSERT INTO "TimeEntry"
+      (id,"workspaceId","projectId","creationKey","startsAt","endsAt",billable,"updatedAt")
+      VALUES ($1,$2,$3,gen_random_uuid(),'2024-01-03T08:00:00Z','2024-01-03T11:00:00Z',true,now())`,
+      [entryId, workspaceId, project.id],
+    );
+    await client.query(
+      `INSERT INTO "TimeEntryPriceSegment"
+      ("workspaceId","entryId","startsAt","endsAt","rateAmount",currency,"rateRevision")
+      VALUES ($1,$2,'2024-01-03T08:00:00Z','2024-01-03T09:00:00Z',75,'USD',1),
+      ($1,$2,'2024-01-03T09:00:00Z','2024-01-03T10:00:00Z',30,'EUR',2),
+      ($1,$2,'2024-01-03T10:00:00Z','2024-01-03T11:00:00Z',null,null,null)`,
+      [workspaceId, entryId],
+    );
+    await client.query("COMMIT");
+    await client.query(
+      `INSERT INTO "ProjectGitHubRepository"
+         ("workspaceId", "projectId", "revision", "binding", "repositoryId", "name", "url", "verifiedAt")
+       VALUES ($1,$2,1,$3,'44','Synthetic/Repo','https://github.com/Synthetic/Repo',now())`,
+      [workspaceId, project.id, "a".repeat(64)],
+    );
+    if (team)
+      await client.query(
+        `INSERT INTO "WorkspaceMember" ("workspaceId","userId",role,"updatedAt","shareWorkStatus","shareWorkProject")
+      SELECT $1,id,'MEMBER',now(),true,true FROM "User" WHERE email=$2`,
+        [workspaceId, E2E_USERS.directoryMember.email],
+      );
+    return project.id;
+  });
+}

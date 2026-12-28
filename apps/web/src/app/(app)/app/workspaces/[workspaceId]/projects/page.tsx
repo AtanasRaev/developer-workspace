@@ -1,132 +1,64 @@
-import { buttonVariants } from "@/components/ui/button";
-import { ProjectMark } from "@/components/ui/project-mark";
-import { ListProjectsQuery } from "@devws/contracts";
-import { TASK_STATUSES } from "@devws/contracts/task-values";
 import type { Metadata } from "next";
-import Link from "next/link";
-import { notFound } from "next/navigation";
-import { OverviewLink } from "@/components/app/overview-link";
-import { CreateProjectForm } from "@/components/app/projects/create-project-form";
-import { TASK_STATUS_LABELS } from "@/components/app/tasks/task-labels";
-import { EmptyState, Tabs } from "@/components/ui/surfaces";
-import { requirePageSession } from "@/lib/page-session";
-import { listProjects } from "@/modules/projects";
+import { ProjectDirectory } from "@/components/app/projects/project-directory";
+import { periods, query, sorts, type Controls } from "@/components/app/projects/directory";
+import { searchProjects } from "@/modules/projects";
 import { loadProjectPage } from "./page-data";
+import { details, directoryWorkspace, readDetails } from "./directory-data";
 
 export const metadata: Metadata = { title: "Projects · DevAxis" };
 
-interface ProjectListPageProps {
+export default async function ProjectListPage({
+  params,
+  searchParams,
+}: {
   params: Promise<{ workspaceId: string }>;
-  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
-}
-
-export default async function ProjectListPage({ params, searchParams }: ProjectListPageProps) {
-  const principal = await requirePageSession();
-  const [{ workspaceId }, { archived, cursor }] = await Promise.all([params, searchParams]);
-  const query = ListProjectsQuery.safeParse({ archived, cursor });
-  if (!query.success) notFound();
-
-  const { items, pagination, workspace } = await loadProjectPage(() =>
-    listProjects(principal, workspaceId, query.data),
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const [{ workspaceId }, { archived, view, sort, period }] = await Promise.all([
+    params,
+    searchParams,
+  ]);
+  const workspace = await loadProjectPage(() => directoryWorkspace(workspaceId));
+  const { principal, id, team, owner, name } = workspace;
+  const controls: Controls = {
+    archived: archived === "true",
+    list: view === "list",
+    sort:
+      typeof sort === "string" && Object.hasOwn(sorts, sort)
+        ? (sort as keyof typeof sorts)
+        : "updated",
+    ...(owner && {
+      period:
+        typeof period === "string" && Object.hasOwn(periods, period)
+          ? (period as keyof typeof periods)
+          : "week",
+    }),
+  };
+  const [page, other] = await loadProjectPage(() =>
+    Promise.all([
+      searchProjects(principal, id, query(controls)),
+      searchProjects(principal, id, {
+        ...query({ ...controls, archived: !controls.archived }),
+        limit: 1,
+      }),
+    ]),
   );
-  const isArchived = query.data.archived === true;
-  const path = `/app/workspaces/${workspaceId}/projects`;
-  const listPath = isArchived ? `${path}?archived=true` : path;
-  const nextParams = new URLSearchParams();
-  if (isArchived) nextParams.set("archived", "true");
-  if (pagination.nextCursor) nextParams.set("cursor", pagination.nextCursor);
-
+  const extra = await details(
+    workspace,
+    page.items.map((p) => p.id),
+  );
   return (
-    <main id="main-content" tabIndex={-1} className="grid gap-6">
-      <OverviewLink className="w-fit text-sm underline underline-offset-4">
-        Back to overview
-      </OverviewLink>
-      <h1 className="text-2xl font-semibold tracking-tight">Projects</h1>
-      {workspace.type === "TEAM" ? (
-        <p className="text-sm wrap-anywhere text-muted-foreground">{workspace.name}</p>
-      ) : null}
-      <Tabs label="Project lists">
-        <Link href={path} aria-current={isArchived ? undefined : "page"}>
-          Active projects
-        </Link>
-        <Link href={`${path}?archived=true`} aria-current={isArchived ? "page" : undefined}>
-          Archived projects
-        </Link>
-        {workspace.isOwner ? (
-          <Link href={`/app/workspaces/${workspaceId}/clients`}>Clients</Link>
-        ) : null}
-      </Tabs>
-      {!items.length && !query.data.cursor && (
-        <EmptyState>
-          {isArchived ? (
-            <>
-              No archived projects. Open{" "}
-              <Link href={path} className="underline">
-                Active projects
-              </Link>{" "}
-              to work on a project.
-            </>
-          ) : workspace.isOwner ? (
-            "No active projects. Create a project to add tasks and track time."
-          ) : (
-            "No active projects. Ask the workspace owner to create a project."
-          )}
-        </EmptyState>
-      )}
-      {!isArchived && workspace.isOwner ? (
-        <CreateProjectForm pagePath={path} workspaceId={workspaceId} />
-      ) : null}
-      {items.length > 0 ? (
-        <ul
-          aria-label="Projects"
-          className="divide-y divide-border rounded-lg border border-border"
-        >
-          {items.map(({ taskStatusCounts, ...project }) => (
-            <li key={project.id}>
-              <Link
-                href={`${path}/${project.id}`}
-                className="block rounded-lg px-4 py-3 text-sm font-medium wrap-anywhere hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring"
-              >
-                <ProjectMark
-                  id={project.id}
-                  name={project.name}
-                  color={project.color}
-                  icon={project.icon}
-                />
-              </Link>
-              {taskStatusCounts ? (
-                <dl className="flex flex-wrap gap-x-4 gap-y-1 px-4 pb-3 text-sm text-muted-foreground">
-                  {TASK_STATUSES.map((status) => (
-                    <div className="flex gap-1" key={status}>
-                      <dt>{TASK_STATUS_LABELS[status]}</dt>
-                      <dd className="font-medium text-foreground tabular-nums">
-                        {taskStatusCounts[status]}
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {query.data.cursor || pagination.nextCursor ? (
-        <nav aria-label="Project pages" className="flex flex-wrap gap-2">
-          {query.data.cursor ? (
-            <Link href={listPath} className={buttonVariants({ variant: "outline" })}>
-              First page
-            </Link>
-          ) : null}
-          {pagination.nextCursor ? (
-            <Link
-              href={`${path}?${nextParams.toString()}`}
-              className={buttonVariants({ variant: "outline" })}
-            >
-              Next page
-            </Link>
-          ) : null}
-        </nav>
-      ) : null}
-    </main>
+    <ProjectDirectory
+      key={JSON.stringify([id, controls])}
+      workspace={{ id, team, owner, name }}
+      initial={controls}
+      first={{
+        items: page.items.map((p) => ({ ...p, ...extra[p.id] })),
+        nextCursor: page.nextCursor,
+        total: page.total!,
+        other: other.total!,
+      }}
+      readDetails={readDetails.bind(null, id)}
+    />
   );
 }

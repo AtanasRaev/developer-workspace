@@ -57,6 +57,8 @@ test("a new verified user completes the core checklist and can hide and show it"
 
   await checklist.getByRole("link", { name: "Enter a project name" }).press("Enter");
   await expect(page.getByText("No active projects.", { exact: false })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "New project" })).toBeVisible();
+  await expect(page.getByLabel("Project name")).toBeFocused();
   await page.getByLabel("Project name").fill("First project");
   await page.getByRole("button", { name: "Create project" }).press("Enter");
   await expect(page.getByRole("heading", { level: 1, name: "First project" })).toBeVisible();
