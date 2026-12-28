@@ -4,6 +4,10 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Daily work per project (Implemented, F5b)
+
+- Owners can read daily work and billing time per project for up to 92 local days. Other Team members can read their own time. Daily totals include work on archived projects and projects beyond the first 100.
+
 ### Financial history and client totals (Implemented, F5a)
 
 - Owners can read daily, weekly and monthly financial history and all-time client totals by currency.

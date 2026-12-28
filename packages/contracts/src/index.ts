@@ -31,6 +31,7 @@ export * from "./timers";
 export * from "./terminal";
 export * from "./time-summary";
 export * from "./work-history";
+export * from "./daily-work";
 export { buildOpenApiDocument } from "./openapi";
 export * from "./timesheet-csv";
 export * from "./project-finance";

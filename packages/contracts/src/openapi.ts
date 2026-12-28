@@ -193,6 +193,7 @@ import {
   TerminalTokenSummary,
   TerminalTokenWriteInput,
 } from "./terminal";
+import { DailyWork, DailyWorkQuery } from "./daily-work";
 import { WorkHistory, SearchWorkHistoryInput } from "./work-history";
 import { TimeSummary, TimeSummaryQuery } from "./time-summary";
 import { TimesheetCsvQuery } from "./timesheet-csv";
@@ -365,6 +366,7 @@ const components = {
   IssuedTerminalTokenEnvelope: dataEnvelope(IssuedTerminalToken),
   TimeSummary,
   WorkHistory,
+  DailyWorkEnvelope: dataEnvelope(DailyWork),
   WorkHistoryEnvelope: dataEnvelope(WorkHistory),
   TimeSummaryEnvelope: dataEnvelope(TimeSummary),
   UninvoicedWorkEnvelope: dataEnvelope(UninvoicedWork),
@@ -2757,6 +2759,31 @@ export function buildOpenApiDocument(sessionCookieName: string) {
             "200": successResponse("Project totals.", "UninvoicedWorkEnvelope"),
             ...PROJECT_ERRORS,
             "400": errorResponse("Invalid query or too many projects."),
+            "404": errorResponse("The workspace was not found."),
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/daily-work": {
+        get: {
+          operationId: "getDailyWork",
+          summary:
+            "Read saved work per project for up to 92 local days. Only Owners see all work and billing groups.",
+          security: SESSION_SECURITY,
+          parameters: [
+            workspaceIdParameter,
+            ...(["from", "to", "projectId"] as const).map((name) => ({
+              name,
+              in: "query",
+              required: name !== "projectId",
+              schema: parameterSchema(DailyWorkQuery.shape[name]),
+            })),
+          ],
+          responses: {
+            "200": successResponse(
+              "Daily totals, up to 100 projects and the sum for the other projects.",
+              "DailyWorkEnvelope",
+            ),
+            ...PROJECT_ERRORS,
             "404": errorResponse("The workspace was not found."),
           },
         },

@@ -1,6 +1,7 @@
 import "server-only";
 import type { ProjectCurrency, SearchWorkHistoryInput } from "@devws/contracts";
 import { Prisma } from "@/generated/prisma/client";
+import { visibleSessions, workEntryScope } from "./work-read";
 import { foldCase } from "@/lib/search";
 
 export type Boundary = { endedAt: Date; id: string; session: boolean };
@@ -71,23 +72,12 @@ export function workHistorySql(
   const ws = sql`${workspaceId}::uuid`;
   const start = sql`to_timestamp(${range.start.getTime() / 1000}::double precision)`;
   const end = sql`to_timestamp(${range.end.getTime() / 1000}::double precision)`;
-  const scope = sql`e."workspaceId" = ${ws}
-    ${query.projectId ? sql`AND e."projectId" = ${query.projectId}::uuid` : empty}
-    ${member ? sql`AND e."timerUserId" = ${member}::uuid` : empty}`;
+  const scope = workEntryScope(workspaceId, member, query.projectId);
   const overlaps = sql`${start} < ${end} AND e."startsAt" < ${end} AND e."endsAt" > ${start}`;
   const clipped = sql`least(e."endsAt", ${end}) - greatest(e."startsAt", ${start})`;
   const checkSession = member || query.taskId || query.q;
   const sessions = checkSession
-    ? sql`AND e."completedSessionId" IN (
-    SELECT s.id FROM "CompletedTimerSession" s
-    ${
-      member
-        ? sql`JOIN "ProjectTimerRequest" r ON r."workspaceId" = s."workspaceId"
-      AND r."requestKey" = s."startRequestKey" AND r."timerUserId" = ${member}::uuid`
-        : empty
-    }
-    WHERE s."workspaceId" = ${ws} ${details(sql`s`, query, ws)}
-  )`
+    ? sql`AND ${visibleSessions(workspaceId, member, details(sql`s`, query, ws))}`
     : empty;
   // Only Owners can write details on legacy Team entries. Keep these notes
   // out of both the Member projection and the search predicates.

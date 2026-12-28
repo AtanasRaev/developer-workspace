@@ -70,6 +70,12 @@ A change to an entry, invoice or project during a report could count work twice 
 
 Client names can disclose business data in URLs and logs. The search accepts filters only in a POST body. The application logs the route template and excludes filter values from errors. Each request checks the session and current ownership in the same database snapshot as the rows and totals. A cursor gives no access rights. Unknown and foreign client or project IDs give the same empty result.
 
+## Daily work per project (Implemented, F5b)
+
+Project order, daily totals and the sum for other projects could disclose another person's work. The server applies the work history access checks before it groups or sorts entries. A project filter cannot extend access. A foreign project ID and an unknown ID give the same result.
+
+The query reads only saved intervals. It excludes active timers. A single snapshot prevents a Team transfer from changing access between the ownership check and the calculation. The next request checks the new Owner. Only the Owner receives billing fields.
+
 ## Work history (Implemented, S3)
 
 A filter or count could disclose another person's work or a billing decision. The query restricts entries and sessions to the caller's access before it calculates totals. It excludes Owner notes from Member searches. A foreign project or task ID gives the same empty result as an absent record. Only the Owner query reads prices. Other Team members receive `403` for billing filters.

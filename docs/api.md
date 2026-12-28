@@ -609,6 +609,18 @@ The Owner can read all work in the workspace. Other current Team members can rea
 - Only Owner rows include `billable`, `hasMissingRate` and `amounts` for the whole row. Each amount has a `currency` and a decimal string `amount`. Only saved price segments of billable intervals contribute. The server sums each currency before rounding.
 - Only the first page includes `data.totals`. It gives `rows` and `inRangeSeconds` for all matching rows. Owner totals also include `hasMissingRate` and `amounts`. These totals use only the part of each price segment inside the range. The server rounds once per currency across all matching rows.
 
+## Daily work per project (Implemented, F5b)
+
+Send `GET /api/v1/workspaces/{id}/daily-work?from=2025-01-01&to=2025-01-31` with a web session. The Owner can read all saved work in a Personal or Team workspace. Other current Team members can read only their own work. The server rejects tokens.
+
+- Supply both local dates in ISO format. The limit is 92 days, including both dates. Invalid dates, a reversed range or a longer range give `400 VALIDATION_ERROR`.
+- Set `projectId` to restrict the projects and all totals to one project. An unknown project or a project in another workspace gives empty project lists and zero totals.
+- Read `data.from`, `to`, `timeZone` and `timeZoneFallback` for the range and the time zone of the reader. If the saved zone is unknown, the server uses UTC and sets the flag to true.
+- The server splits each saved interval at the first instant of each local day. It excludes the first instant after the last day. Today includes only saved work. A running timer contributes no time until the server saves the entries.
+- `data.totals` contains one item per date in ascending order, including days with zero seconds. Each item has `date` and `seconds`. Only Owners also receive `billableSeconds`, `nonBillableSeconds` and `undecidedSeconds`. The last field counts entries with no billing decision. The three values add up to `seconds`.
+- `data.projects` contains up to 100 projects with work. Each project has `id`, the current `name`, `archived` and `days`. The server sorts projects by total seconds in descending order, then by name and ID in ascending order.
+- `data.otherProjects` contains the daily sums for all remaining projects. It is empty if all projects fit. This list and each project's `days` use the same fields and date order as `totals`. They omit dates without work. The daily totals include all matching projects, including the remaining projects.
+
 ## Time summary route (Implemented, v0.1 fifth slice)
 
 Use `GET /api/v1/workspaces/{id}/time-summary`. Only the actual workspace owner with `OWNER` membership has access.

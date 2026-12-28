@@ -286,6 +286,7 @@ export const apiAuthorizationMatrix: Record<string, AccessRule> = {
   getProjectTimer: { ...session("member"), machine: "timer" },
   updateProjectTimer: { ...session("member"), machine: "timerControl" },
   searchWorkHistory: session("member"),
+  getDailyWork: session("member"),
   getTimeSummary: session("owner"),
   exportPersonalData: session("account"),
   exportWorkspaceData: session("workspaceExport"),
