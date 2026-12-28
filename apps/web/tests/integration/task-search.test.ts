@@ -221,6 +221,39 @@ it("uses the same response for absent and foreign IDs and requires Personal owne
   expect((await request(member.cookie, { workspaceId: other.workspaceId })).status).toBe(404);
 });
 
+it("omits a Personal workspace when its owner has only MEMBER membership", async () => {
+  const { member, a } = await fixture();
+  const mine = await personal(member.userId);
+  await task(mine, 2, { status: "DONE" });
+  const visible = await task(a, 1);
+  const { workspaceId } = mine;
+  await db.workspaceMember.update({
+    where: { workspaceId_userId: { workspaceId, userId: member.userId } },
+    data: { role: "MEMBER" },
+  });
+  const page = await search(member.cookie);
+  expect(ids(page)).toEqual([visible]);
+  expect(page.countsByStatus).toEqual({ ...zeros, TODO: 1 });
+  const response = await request(member.cookie, { workspaceId });
+  expect(response.status).toBe(404);
+  expect((await response.json()).error.code).toBe("WORKSPACE_NOT_FOUND");
+});
+
+it("rejects an existing expired session in searchTasks", async () => {
+  const { userId } = await createSignedInUser(db, "expired@example.com");
+  const { id: sessionId } = await db.session.findFirstOrThrow({
+    where: { userId },
+    select: { id: true },
+  });
+  await db.session.update({
+    where: { id: sessionId },
+    data: { expiresAt: new Date(Date.now() - 60000) },
+  });
+  await expect(
+    searchTasks({ authMethod: "session", userId, sessionId }, SearchTasksInput.parse({})),
+  ).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
+});
+
 it("matches literal title text in Unicode and excludes descriptions", async () => {
   const { userId, cookie } = await createSignedInUser(db, "search@example.com");
   const scope = await personal(userId);
