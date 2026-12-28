@@ -7,7 +7,7 @@ import {
   type ListProjectsQuery,
   type Pagination,
   type ProjectDetailItem,
-  type ProjectItem,
+  ProjectItem,
   type ProjectListItem,
   type ProjectRateItem,
   type SetProjectRateInput,
@@ -28,7 +28,14 @@ import { requireTeamOwner, requireWorkspaceOwner } from "@/modules/workspaces/te
 type ProjectDb = Pick<Prisma.TransactionClient, "project" | "projectRate">;
 
 const budgetFields = { budgetAmount: true, budgetCurrency: true } as const;
-const projectFields = { id: true, name: true, archivedAt: true, revision: true } as const;
+const projectFields = {
+  id: true,
+  name: true,
+  color: true,
+  icon: true,
+  archivedAt: true,
+  revision: true,
+} as const;
 type ProjectRow = Prisma.ProjectGetPayload<{ select: typeof projectFields }>;
 type ProjectKey = { workspaceId: string; id: string };
 
@@ -65,6 +72,8 @@ function toProjectItem(row: ProjectRow): ProjectItem {
   return {
     id: row.id,
     name: row.name,
+    color: ProjectItem.shape.color.parse(row.color),
+    icon: ProjectItem.shape.icon.parse(row.icon),
     revision: row.revision,
     archivedAt: row.archivedAt?.toISOString() ?? null,
   };
@@ -140,7 +149,7 @@ export async function listProjects(
         workspaceId: workspace.workspaceId,
         projectId: { in: [...counts.keys()] },
         archivedAt: null,
-        project: scope,
+        project: teamReadScope(workspace.type, principal.userId),
       },
       _count: { _all: true },
     });
@@ -283,7 +292,7 @@ async function advanceRevision(
   revision: number,
   change: Pick<
     Prisma.ProjectUncheckedUpdateManyInput,
-    "name" | "archivedAt" | "clientId" | "budgetAmount" | "budgetCurrency"
+    "name" | "color" | "icon" | "archivedAt" | "clientId" | "budgetAmount" | "budgetCurrency"
   > = {},
 ): Promise<ProjectRow> {
   if (revision === 2147483647) throw new ApiError("CONFLICT");
@@ -311,14 +320,6 @@ export async function updateProject(
       true,
     );
     const key = projectKey(workspaceId, projectId);
-    if ("name" in input) {
-      const project = await editableProject(transaction, key, input.revision);
-      return toProjectItem(
-        input.name === project.name
-          ? project
-          : await advanceRevision(transaction, key, input.revision, { name: input.name }),
-      );
-    }
     if ("clientId" in input) {
       const { revision } = input;
       const clientId = input.clientId?.toLowerCase() ?? null;
@@ -346,6 +347,19 @@ export async function updateProject(
       if (sameAmount && project.budgetCurrency === budgetCurrency) return toProjectItem(project);
       return toProjectItem(
         await advanceRevision(transaction, key, revision, { budgetAmount, budgetCurrency }),
+      );
+    }
+    if (!("archive" in input)) {
+      const { revision, name, color, icon } = input;
+      const project = await editableProject(transaction, key, revision);
+      if (
+        (name === undefined || name === project.name) &&
+        (color === undefined || color === project.color) &&
+        (icon === undefined || icon === project.icon)
+      )
+        return toProjectItem(project);
+      return toProjectItem(
+        await advanceRevision(transaction, key, revision, { name, color, icon }),
       );
     }
     if (type === "PERSONAL") await lockWorkspaceForTimeWrite(transaction, workspaceId);

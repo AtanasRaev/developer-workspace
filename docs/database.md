@@ -255,6 +255,14 @@ Enums: `WorkspaceType` (`PERSONAL`, `TEAM`), `WorkspaceRole` (`OWNER`, `ADMIN`, 
 - The database checks for a nonnegative project revision, a positive rate revision, and a nonnegative rate amount. Rates use `Decimal(19,4)`. The server reads the database clock after it advances the project revision. Project revisions determine the history order when effective times are equal.
 - Renaming and archiving affect only the project row. The rate history remains available for archived projects. Refer to the [approved slice](projects-slice.md) for the supported currencies and retry rules.
 
+### Project colors and icons (Implemented, P6a)
+
+The migration `20261228200000_project_marks` adds two nullable text columns to `Project`. Existing rows keep all their data. Both new fields are null until the Owner saves a value. The database stores no calculated defaults.
+
+`Project_color_check` and `Project_icon_check` accept only null or a value from the [API lists](api.md#project-colors-and-icons-implemented-p6a). The checks use the `C` collation. The first migration uses `NOT VALID`. The separate migration `20261228201000_validate_project_marks` validates both checks. Each migration sets a two-second lock timeout.
+
+The hosted and self-hosted runtime roles have `SELECT`, `INSERT` and `UPDATE` on the table. These permissions apply to both new columns. No grant changes are necessary.
+
 ### Project tasks (Implemented, v0.1 second slice)
 
 - The migration adds the `Task` table and the type, priority, and status enums. It does not update existing rows.

@@ -426,6 +426,8 @@ it("selects only the caller's account records and only the selected workspace's 
     },
   });
   const sharedProject = await project(team, "Shared project");
+  const mark = { color: "pink", icon: "grid-2x2" };
+  await db.project.update({ where: { id: sharedProject.id }, data: mark });
   await db.projectGitHubRepository.create({
     data: {
       workspaceId: team,
@@ -531,7 +533,9 @@ it("selects only the caller's account records and only the selected workspace's 
   expect(JSON.parse(memberFiles["timeEntries.json"]!)).toMatchObject([{ id: teamEntry.id }]);
 
   const teamFiles = await exportFiles(await workspaceExport(team, owner.cookie));
-  expect(JSON.parse(teamFiles["projects.json"]!)).toMatchObject([{ id: sharedProject.id }]);
+  expect(JSON.parse(teamFiles["projects.json"]!)).toMatchObject([
+    { id: sharedProject.id, ...mark },
+  ]);
   expect(JSON.parse(teamFiles["timeEntries.json"]!)).toMatchObject([{ id: teamEntry.id }]);
   expect(Object.values(teamFiles).join("")).not.toContain(personalProject.id);
   expect(JSON.parse(teamFiles["githubRepositories.json"]!)).toMatchObject([
@@ -625,6 +629,7 @@ it("exports exactly the approved files and fields in both scopes", async () => {
   });
   expectExportFields("personal", [await exportFiles(await accountExport(owner.cookie))]);
   const team = await exportFiles(await workspaceExport(workspaceId, owner.cookie));
+  expect(JSON.parse(team["projects.json"]!)).toMatchObject([{ color: null, icon: null }]);
   expect(JSON.parse(team["invoiceLines.json"]!)).toMatchObject([{ text: null }]);
   const admin = await createSignedInUser(db, "export-admin-lines@example.test");
   await db.workspaceMember.create({ data: { workspaceId, userId: admin.userId, role: "ADMIN" } });

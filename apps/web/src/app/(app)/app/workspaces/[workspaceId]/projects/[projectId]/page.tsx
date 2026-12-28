@@ -94,7 +94,12 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
       </Link>
       <header className="grid gap-1">
         <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">
-          <ProjectMark id={project.id} name={project.name} />
+          <ProjectMark
+            id={project.id}
+            name={project.name}
+            color={project.color}
+            icon={project.icon}
+          />
         </h1>
         {!personal ? (
           <p className="text-sm wrap-anywhere text-muted-foreground">{workspace.name}</p>
@@ -155,7 +160,7 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
             />
           </div>
           <TerminalTokens
-            key={project.id}
+            key={`${project.id}:${project.archivedAt !== null}`}
             apiPath={`/api/v1/workspaces/${workspaceId}/projects/${projectId}/terminal-tokens`}
             archived={project.archivedAt !== null}
             tokens={terminalTokens}

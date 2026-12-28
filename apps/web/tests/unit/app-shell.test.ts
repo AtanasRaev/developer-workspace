@@ -1,3 +1,9 @@
+import {
+  defaultProjectMark as contractMark,
+  projectColors as colors,
+  projectIcons as icons,
+} from "@devws/contracts/project-mark";
+import { ProjectMark } from "@/components/ui/project-mark";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SidePanel, Table } from "@/components/ui/surfaces";
@@ -15,6 +21,45 @@ it("keeps the original project mark when other projects change", () => {
   expect(new Set(marks.map((mark) => mark.icon))).toEqual(new Set(projectIcons));
   expect(new Set(marks.map((mark) => mark.color))).toEqual(new Set(Object.keys(projectColors)));
   expect(defaultProjectMark(id)).toEqual(expected);
+});
+
+it("keeps the original order and calculates the same marks for clients", () => {
+  expect(colors).toEqual(["purple", "blue", "orange", "mint", "pink", "gold", "sky", "gray"]);
+  expect(icons).toEqual([
+    "logo",
+    "layers",
+    "clapperboard",
+    "dumbbell",
+    "folders",
+    "orbit",
+    "activity",
+    "sun",
+    "bug",
+    "grid-2x2",
+  ]);
+  expect(contractMark("018fa007-34ab-7802-9788-0ef212149bd1")).toEqual({
+    color: "mint",
+    icon: "bug",
+  });
+  expect(contractMark("00000000-0000-0000-0000-000000000000")).toEqual({
+    color: "purple",
+    icon: "activity",
+  });
+});
+
+it("uses the default only for a project field that is null", () => {
+  const project = { id: "018fa007-34ab-7802-9788-0ef212149bd1", name: "Work" };
+  const savedColor = renderToStaticMarkup(
+    createElement(ProjectMark, { ...project, color: "sky", icon: null }),
+  );
+  expect(savedColor).toContain(projectColors.Sky);
+  expect(savedColor).toContain('d="M6 12a6');
+  const savedIcon = renderToStaticMarkup(
+    createElement(ProjectMark, { ...project, color: null, icon: "logo" }),
+  );
+  expect(savedIcon).toContain(projectColors.Mint);
+  expect(savedIcon).toContain('fill="currentColor"');
+  expect(savedIcon).toContain("Work");
 });
 
 function luminance(hex: string) {

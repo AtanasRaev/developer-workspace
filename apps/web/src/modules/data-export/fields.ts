@@ -59,6 +59,8 @@ export const exportSelect = {
     id: true,
     workspaceId: true,
     name: true,
+    color: true,
+    icon: true,
     clientId: true,
     archivedAt: true,
     createdAt: true,

@@ -30,7 +30,7 @@ const personal = {
 
 const workspace = {
   workspace: "id name slug type ownerId createdAt updatedAt",
-  projects: "id workspaceId name clientId archivedAt createdAt updatedAt",
+  projects: "id workspaceId name color icon clientId archivedAt createdAt updatedAt",
   clients: "id workspaceId name updatedAt",
   rates: "id workspaceId projectId revision amount currency effectiveAt",
   tasks:

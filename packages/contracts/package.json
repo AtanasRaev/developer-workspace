@@ -10,6 +10,7 @@
     "./client-values": "./src/client-values.ts",
     "./github-repository-values": "./src/github-repository-values.ts",
     "./manual-link-values": "./src/manual-link-values.ts",
+    "./project-mark": "./src/project-mark.ts",
     "./project-values": "./src/project-values.ts",
     "./terminal": "./src/terminal.ts",
     "./herdr-consent": "./src/herdr-consent.ts",

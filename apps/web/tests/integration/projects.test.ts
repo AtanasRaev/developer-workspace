@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { ErrorResponse } from "@devws/contracts";
+import { ErrorResponse, projectColors, projectIcons, type ProjectItem } from "@devws/contracts";
 import { Client, type QueryConfig, type QueryResult } from "pg";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -95,7 +95,10 @@ function update(
   owner: Owner,
   projectId: string,
   revision: number,
-  patch: { name: string } | { archive: boolean } | { budget: unknown },
+  patch:
+    | Partial<Pick<ProjectItem, "name" | "color" | "icon">>
+    | { archive: boolean }
+    | { budget: unknown },
 ) {
   return projectRequest(patchProject, owner, {
     method: "PATCH",
@@ -253,7 +256,14 @@ describe("Personal projects and hourly rates", () => {
       results.find((response) => response.ok)!,
       200,
     );
-    expect(restored).toEqual({ id: project.id, name: project.name, archivedAt: null, revision: 2 });
+    expect(restored).toEqual({
+      id: project.id,
+      name: project.name,
+      color: null,
+      icon: null,
+      archivedAt: null,
+      revision: 2,
+    });
     await expectError(await restore(owner, 2), 409, "CONFLICT");
     await expectProject(await update(owner, project.id, 2, { archive: true }), 200);
     await db.project.update({ where: { id: project.id }, data: { revision: 2147483647 } });
@@ -549,6 +559,56 @@ describe("Personal projects and hourly rates", () => {
 });
 
 it.each(["PERSONAL", "TEAM"] as const)(
+  "keeps %s task counts if the project is archived or restored between reads",
+  async (type) => {
+    const owner = await personalOwner();
+    const workspaceId =
+      type === "PERSONAL" ? owner.workspaceId : await createTeamWorkspace(db, owner.userId);
+    const reader = { ...owner, workspaceId };
+    const { id } = await expectProject(await create(reader), 201);
+    await db.task.create({
+      data: {
+        workspaceId,
+        projectId: id,
+        title: "Work",
+        type: "FEATURE",
+        creationKey: randomUUID(),
+      },
+    });
+    const client: { query(config: QueryConfig): Promise<QueryResult> } = Client.prototype;
+    const run = client.query;
+    for (const archived of [false, true]) {
+      const spy = vi.spyOn(client, "query").mockImplementation(async function (
+        this: Client,
+        config,
+        ...rest: unknown[]
+      ) {
+        if (config.text?.includes('"Task"') && config.text.includes("GROUP BY")) {
+          await db.project.update({
+            where: { id },
+            data: { archivedAt: archived ? null : new Date() },
+          });
+        }
+        return Reflect.apply(run, this, [config, ...rest]);
+      });
+      try {
+        const response = await projectRequest(listProjects, reader, {
+          query: `?archived=${archived}`,
+        });
+        expect((await response.json()).data).toMatchObject([
+          { id, taskStatusCounts: { ...zeroCounts, TODO: 1 } },
+        ]);
+        expect((await db.project.findUniqueOrThrow({ where: { id } })).archivedAt !== null).toBe(
+          !archived,
+        );
+      } finally {
+        spy.mockRestore();
+      }
+    }
+  },
+);
+
+it.each(["PERSONAL", "TEAM"] as const)(
   "groups non-archived tasks once per active or archived %s project page",
   async (type) => {
     const owner = await personalOwner();
@@ -708,6 +768,8 @@ describe("Team projects", () => {
         {
           id: archived.id,
           name: archived.name,
+          color: null,
+          icon: null,
           revision: archived.revision,
           archivedAt: archived.archivedAt?.toISOString(),
           createdAt: archived.createdAt.toISOString(),
@@ -844,6 +906,158 @@ describe("Team projects", () => {
     await expectError(await detail(teamGuest), 404, "WORKSPACE_NOT_FOUND");
     expect(await db.project.count()).toBe(2);
     expect(await db.projectRate.count()).toBe(1);
+  });
+});
+
+describe("project colors and icons", () => {
+  it("saves each color and icon independently and resets each to null", async () => {
+    const owner = await personalOwner();
+    const project = await expectProject(await create(owner), 201);
+    expect(project).toMatchObject({ color: null, icon: null });
+    let revision = 0;
+    for (const color of projectColors) {
+      expect(
+        await expectProject(await update(owner, project.id, revision, { color }), 200),
+      ).toEqual({ ...project, revision: ++revision, color, icon: null });
+    }
+    const color = projectColors.at(-1)!;
+    for (const icon of projectIcons) {
+      expect(await expectProject(await update(owner, project.id, revision, { icon }), 200)).toEqual(
+        { ...project, revision: ++revision, color, icon },
+      );
+    }
+    const icon = projectIcons.at(-1)!;
+    expect(
+      await expectProject(await update(owner, project.id, revision, { color: null }), 200),
+    ).toEqual({ ...project, revision: ++revision, color: null, icon });
+    expect(
+      await expectProject(await update(owner, project.id, revision, { icon: null }), 200),
+    ).toEqual({ ...project, revision: ++revision });
+  });
+
+  it("saves a name and both fields once and rejects stale or archived edits", async () => {
+    const owner = await personalOwner();
+    const { id } = await expectProject(await create(owner), 201);
+    const change = { name: "Release", color: "mint", icon: "sun" } as const;
+    const saved = await expectProject(await update(owner, id, 0, change), 200);
+    expect(saved).toEqual({ id, ...change, archivedAt: null, revision: 1 });
+    const before = await db.project.findUniqueOrThrow({ where: { id } });
+    for (const same of [change, { color: change.color }, { icon: change.icon }]) {
+      expect(await expectProject(await update(owner, id, 1, same), 200)).toEqual(saved);
+    }
+    expect(await db.project.findUniqueOrThrow({ where: { id } })).toEqual(before);
+    await expectError(await update(owner, id, 0, { icon: null }), 409, "CONFLICT");
+    const mark = { color: "gray", icon: "activity" } as const;
+    const marked = await expectProject(await update(owner, id, 1, mark), 200);
+    expect(marked).toEqual({ ...saved, ...mark, revision: 2 });
+    const archived = await expectProject(await update(owner, id, 2, { archive: true }), 200);
+    expect(archived).toMatchObject({ ...mark, revision: 3 });
+    await expectError(await update(owner, id, 3, { color: null }), 409, "CONFLICT");
+    await expectError(await update(owner, id, 3, mark), 409, "CONFLICT");
+    const restored = await expectProject(await update(owner, id, 3, { archive: false }), 200);
+    expect(restored).toEqual({ ...marked, revision: 4 });
+    expect(
+      await expectProject(await update(owner, id, 4, { color: null, icon: null }), 200),
+    ).toEqual({ ...saved, color: null, icon: null, revision: 5 });
+  });
+
+  it("rejects empty edits, mixed forms and invalid values in the API and enforces both SQL checks", async () => {
+    const owner = await personalOwner();
+    const { id } = await expectProject(await create(owner), 201);
+    const invalid = [{ color: "green" }, { color: "Blue" }, { icon: "star" }, { icon: "Sun" }];
+    for (const patch of [
+      {},
+      ...invalid,
+      { name: null },
+      { color: 2 },
+      { icon: false },
+      { color: "gold", clientId: null },
+      { icon: null, budget: null },
+      { icon: "logo", archive: true },
+    ]) {
+      await expectError(
+        await projectRequest(patchProject, owner, {
+          method: "PATCH",
+          projectId: id,
+          body: { revision: 0, ...patch },
+        }),
+        400,
+        "VALIDATION_ERROR",
+      );
+    }
+    for (const { color, icon } of invalid) {
+      const constraint = color ? "Project_color_check" : "Project_icon_check";
+      await expect(db.$executeRaw`
+        UPDATE "Project" SET color = ${color ?? null}, icon = ${icon ?? null}
+        WHERE "workspaceId" = ${owner.workspaceId}::uuid AND id = ${id}::uuid
+      `).rejects.toMatchObject({
+        meta: {
+          driverAdapterError: {
+            cause: { code: "23514", message: expect.stringContaining(constraint) },
+          },
+        },
+      });
+    }
+  });
+
+  it("allows only the current Team Owner to edit and shows saved values to current members", async () => {
+    const personal = await personalOwner();
+    const other = await personalOwner("member@example.com");
+    const workspaceId = await createTeamWorkspace(db, personal.userId);
+    const owner = { ...personal, workspaceId };
+    const member = { ...other, workspaceId };
+    const { id } = await expectProject(await create(owner), 201);
+    const mark = { color: "blue", icon: "folders" } as const;
+    await expectError(await update({ ...owner, cookie: "" }, id, 0, mark), 401, "UNAUTHENTICATED");
+    await expectError(await update(other, id, 0, mark), 404, "NOT_FOUND");
+    const membership = await db.workspaceMember.create({
+      data: { workspaceId, userId: other.userId, role: "MEMBER" },
+    });
+    await expectError(await update(member, id, 0, mark), 403, "FORBIDDEN");
+    await expectProject(await update(owner, id, 0, mark), 200);
+    expect(await (await projectRequest(listProjects, member)).json()).toMatchObject({
+      data: [{ id, ...mark }],
+    });
+    expect(
+      await expectProject(await projectRequest(getProject, member, { projectId: id }), 200),
+    ).toMatchObject({ id, ...mark });
+    const transfer = await apiRequest(transferOwnership, `/workspaces/${workspaceId}/members`, {
+      method: "PATCH",
+      params: { id: workspaceId },
+      cookie: owner.cookie,
+      headers: { origin: BASE_URL, "content-type": "application/json" },
+      body: JSON.stringify({
+        userId: other.userId,
+        membershipVersion: membership.membershipVersion,
+      }),
+    });
+    expect(transfer.status).toBe(200);
+    await expectError(await update(owner, id, 1, { color: null }), 403, "FORBIDDEN");
+    await expectProject(await update(member, id, 1, { color: null }), 200);
+    await db.workspaceMember.delete({
+      where: { workspaceId_userId: { workspaceId, userId: owner.userId } },
+    });
+    await expectError(await update(owner, id, 2, mark), 404, "WORKSPACE_NOT_FOUND");
+    await expectError(
+      await projectRequest(getProject, owner, { projectId: id }),
+      404,
+      "WORKSPACE_NOT_FOUND",
+    );
+  });
+
+  it("accepts only one concurrent mark edit at the same revision", async () => {
+    const owner = await personalOwner();
+    const { id } = await expectProject(await create(owner), 201);
+    const results = await Promise.all([
+      update(owner, id, 0, { color: "sky" }),
+      update(owner, id, 0, { icon: "bug" }),
+    ]);
+    expect(results.map((response) => response.status).sort()).toEqual([200, 409]);
+    const saved = await expectProject(
+      results.find((response) => response.ok)!,
+      200,
+    );
+    expect(await db.project.findUnique({ where: { id } })).toMatchObject({ ...saved, revision: 1 });
   });
 });
 

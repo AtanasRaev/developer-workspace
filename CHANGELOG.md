@@ -4,6 +4,14 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Project colors and icons (Implemented, P6a)
+
+<!-- api-breaking-change-approved: sha256:72515708f3f697630078a6292bb5690e661af3466bfeeda0fea855920a075b7e Project PATCH accepts color and icon with or without a name. Existing requests stay valid. Clients need no migration. -->
+
+- Owners can save a project name, color and icon in one request. A null color or icon restores its default.
+- Project responses and workspace exports include both saved values. The project list, project page and project GitHub page show the saved color and icon with the name.
+- Task counts stay correct if a project changes archive state during a list request. The project page clears the new terminal token when the archive state changes.
+
 ### Personal and Team project directories (Implemented, P1)
 
 <!-- api-breaking-change-approved: sha256:14235b601de6c3cc6cee7cc5ece74e1c710e7f1e3a4a4461b5bbe5cf7520c169 Project PATCH removes Team from the archive description. Personal Owners can now restore projects. All request fields and values stay the same. -->

@@ -1,4 +1,5 @@
-import type { Page } from "@playwright/test";
+import { defaultProjectMark } from "@devws/contracts/project-mark";
+import type { Locator, Page } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, signUp, test } from "./support/fixtures";
 import { seedReceivedReports } from "./support/test-db";
@@ -189,8 +190,13 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
     await page.goto(projectPath);
   });
 
+  const tokens = page.getByRole("region", { name: "Terminal tokens" });
+  const secret = tokens.getByRole("textbox", { name: "New terminal token" });
+  await tokens.getByRole("button", { name: "Create terminal token", exact: true }).press("Enter");
+  await expect(secret).toBeVisible();
   await page.getByRole("button", { name: "Archive project" }).press("Enter");
   await expect(page.getByRole("button", { name: "Save rate" })).toHaveCount(0);
+  await expect(secret).toHaveCount(0);
   await expect(saveBudget).toHaveCount(0);
   await expect(
     page.getByRole("region", { name: "Project budget" }).getByText("3600 JPY"),
@@ -217,6 +223,8 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
 
   await page.getByRole("button", { name: "Restore project" }).press("Enter");
   await expect(page.getByRole("button", { name: "Save name" })).toBeVisible();
+  await expect(tokens.getByText("Revoked", { exact: true })).toBeVisible();
+  await expect(secret).toHaveCount(0);
   await expect(budgetAmount).toHaveValue("3600");
   await expect(budgetCurrency).toHaveValue("JPY");
   await expectNoHorizontalScroll(page);
@@ -226,13 +234,16 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
 });
 
 test("asks for reload after a stale edit and keeps the other edit", async ({ page }) => {
-  await openProjects(page, E2E_USERS.projectConflict);
+  const path = await openProjects(page, E2E_USERS.projectConflict);
   await createProject(page, "Original project");
 
   const projectApi = new URL(page.url()).pathname.replace(/^\/app/, "/api/v1");
+  const mark = defaultProjectMark(projectApi.split("/").at(-1)!);
+  const color = mark.color === "blue" ? "orange" : "blue";
+  const icon = mark.icon === "logo" ? "layers" : "logo";
   const response = await page.request.patch(projectApi, {
     headers: { origin: BASE_URL },
-    data: { revision: 0, name: "Other tab edit" },
+    data: { revision: 0, name: "Other tab edit", color, icon },
   });
   expect(response.status()).toBe(200);
 
@@ -243,6 +254,18 @@ test("asks for reload after a stale edit and keeps the other edit", async ({ pag
   await reload.press("Enter");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Other tab edit");
   await expect(page.getByLabel("Project name")).toHaveValue("Other tab edit");
+
+  async function expectMark(container: Locator) {
+    await expect(container).toHaveText("Other tab edit");
+    const svg = container.locator("svg");
+    await expect(svg).toHaveClass(color === "blue" ? /295dc1/ : /a54908/);
+    await expect(svg.locator("path")).toHaveAttribute("d", icon === "logo" ? /^M1 6/ : /^m2 7/);
+  }
+  await expectMark(page.getByRole("heading", { level: 1 }));
+  await page.getByRole("link", { name: "GitHub", exact: true }).press("Enter");
+  await expectMark(page.getByRole("link", { name: "Back to project Other tab edit" }));
+  await page.goto(path);
+  await expectMark(page.getByRole("link", { name: "Other tab edit" }));
 });
 
 test("retries a create with the original key when the first response is lost", async ({ page }) => {
