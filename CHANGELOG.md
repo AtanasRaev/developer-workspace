@@ -4,6 +4,11 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Tracked time per project (Implemented, P3)
+
+- Personal and Team Owners can read saved seconds for today, this week, this month and all time with `GET /api/v1/workspaces/{id}/project-figures`. The route includes archived projects and accepts up to 100 project IDs.
+- The Projects page redirects to sign-in if the session ends during a read.
+
 ### Project search (Implemented, P2)
 
 - Personal Owners and current Team members can search project and repository names in one workspace. They can sort by creation time, name or last project change.

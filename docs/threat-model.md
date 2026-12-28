@@ -88,6 +88,12 @@ A change to an entry, invoice or project during a report could count work twice 
 
 Client names can disclose business data in URLs and logs. The search accepts filters only in a POST body. The application logs the route template and excludes filter values from errors. Each request checks the session and current ownership in the same database snapshot as the rows and totals. A cursor gives no access rights. Unknown and foreign client or project IDs give the same empty result.
 
+## Tracked time per project (Implemented, P3)
+
+Project totals can disclose the work of other Team members. The server checks the current Owner and the web session in the same snapshot as the entries. A former Owner loses access on the next request. The authorization matrix checks this GET route for each role and credential type.
+
+The server restricts projects and entries to the authorized workspace. It omits both foreign and unknown IDs. The limit of 100 filter values includes duplicates. An unfiltered request can return up to 500 projects.
+
 ## Daily work per project (Implemented, F5b)
 
 Project order, daily totals and the sum for other projects could disclose another person's work. The server applies the work history access checks before it groups or sorts entries. A project filter cannot extend access. A foreign project ID and an unknown ID give the same result.

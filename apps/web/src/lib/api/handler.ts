@@ -61,6 +61,8 @@ export interface ApiRouteConfig<P, Q, A extends boolean, B> {
   authenticateBearer?: (authorization: string) => Promise<TerminalPrincipal>;
   params?: z.ZodType<P>;
   query?: z.ZodType<Q>;
+  /** Collect all values for this array field, even when the request has only one. */
+  repeatableQueryKey?: keyof Q & string;
   body?: z.ZodType<B>;
   /** Override the JSON body limit, or cap an opaque body when no schema is set. */
   maxBodyBytes?: number;
@@ -76,16 +78,21 @@ function schemaKeys(schema: z.ZodType): ReadonlySet<string> {
 }
 
 /**
- * Returns the query parameters as an object. A key that occurs more than once gives 400
+ * Returns the query parameters as an object. Unless the route allows repetition, a duplicate key gives 400
  * VALIDATION_ERROR (`duplicate_parameter`), so `?limit=5&limit=500` cannot pass one value to
  * the check and another to a later reader. The detail path shows the key only when the query
  * schema of the route has that key. For other keys the path is empty, so the response does not
  * echo client text.
  */
-function queryObject(url: string, knownKeys: ReadonlySet<string>): Record<string, string> {
-  const query: Record<string, string> = {};
+function queryObject(url: string, knownKeys: ReadonlySet<string>, repeatableKey?: string) {
+  const query: Record<string, string | string[]> = {};
   const seen = new Set<string>();
-  for (const [key, value] of new URL(url).searchParams) {
+  const params = new URL(url).searchParams;
+  for (const [key, value] of params) {
+    if (key === repeatableKey) {
+      query[key] ??= params.getAll(key);
+      continue;
+    }
     if (seen.has(key)) {
       throw new ApiError("VALIDATION_ERROR", {
         details: [{ path: knownKeys.has(key) ? [key] : [], code: "duplicate_parameter" }],
@@ -106,9 +113,12 @@ function parseOrThrow<T>(schema: z.ZodType<T>, value: unknown): T {
 }
 
 /** Makes a reader for a route's query parameters. */
-export function apiQuery<Q>(schema: z.ZodType<Q>): (request: Request) => Q {
+export function apiQuery<Q>(
+  schema: z.ZodType<Q>,
+  repeatableKey?: keyof Q & string,
+): (request: Request) => Q {
   const keys = schemaKeys(schema);
-  return (request) => parseOrThrow(schema, queryObject(request.url, keys));
+  return (request) => parseOrThrow(schema, queryObject(request.url, keys, repeatableKey));
 }
 
 /**
@@ -124,7 +134,7 @@ export function apiQuery<Q>(schema: z.ZodType<Q>): (request: Request) => Q {
 export function apiHandler<P = undefined, Q = undefined, A extends boolean = false, B = undefined>(
   config: ApiRouteConfig<P, Q, A, B>,
 ): (request: Request, context?: RouteContext) => Promise<Response> {
-  const readQuery = config.query && apiQuery(config.query);
+  const readQuery = config.query && apiQuery(config.query, config.repeatableQueryKey);
   return async (request, context) => {
     const start = performance.now();
     const requestId = resolveRequestId(request.headers);

@@ -3,10 +3,13 @@ import type {
   DailyWork,
   DevelopmentCostReport,
   ProjectCurrency,
+  ProjectFigures,
   TimeSummary,
   WorkHistory,
 } from "@devws/contracts";
-import { afterAll, beforeEach, expect, it } from "vitest";
+import { Client, type QueryConfig, type QueryResult } from "pg";
+import { afterAll, beforeEach, expect, it, vi } from "vitest";
+import { GET as projectFigures } from "@/app/api/v1/workspaces/[id]/project-figures/route";
 import { GET as dailyWork } from "@/app/api/v1/workspaces/[id]/daily-work/route";
 import { GET as timeSummary } from "@/app/api/v1/workspaces/[id]/time-summary/route";
 import { GET as costReport } from "@/app/api/v1/workspaces/[id]/development-cost-report/route";
@@ -16,6 +19,7 @@ import { POST as issue } from "@/app/api/v1/workspaces/[id]/projects/[projectId]
 import { PATCH as correct } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/time-entries/[entryId]/route";
 import { PATCH as timer } from "@/app/api/v1/workspaces/[id]/timer/route";
 import { getDb } from "@/lib/db";
+import * as clock from "@/modules/invoices/clock";
 import { API_BASE_URL, apiRequest } from "../setup/api-request";
 import { BASE_URL } from "../setup/auth-request";
 import { captureLogs } from "../setup/logs";
@@ -101,6 +105,23 @@ async function fixture(team = false) {
   };
   return { owner, id, scope, task, history, read, path, readDaily, daily };
 }
+function readFigures(id: string, cookie?: string, ids: string[] = [], authorization?: string) {
+  const query = new URLSearchParams(ids.map((value) => ["projectId", value]));
+  return apiRequest(projectFigures, `/workspaces/${id}/project-figures?${query}`, {
+    params: { id },
+    cookie,
+    headers: authorization ? { authorization } : {},
+  });
+}
+
+async function figures(id: string, cookie: string, ids?: string[]): Promise<ProjectFigures> {
+  const response = await readFigures(id, cookie, ids);
+  expect(response.status).toBe(200);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  expect(response.headers.get("set-cookie")).toBeNull();
+  return (await response.json()).data;
+}
+
 async function session(scope: Scope, { timerUserId, description, taskId }: Detail = {}) {
   const requestKey = randomUUID();
   await db.projectTimerRequest.create({
@@ -641,11 +662,17 @@ it("restricts Team work to its recorder, checks removal and transfer, and hides 
     );
     expect(response.status).toBe(200);
   };
+  expect((await readFigures(id, a.cookie)).status).toBe(403);
+  const before = await figures(id, owner.cookie);
+  expect(before.projects[0]?.trackedSeconds.allTime).toBe(40);
   await change("DELETE", a.userId);
+  expect((await readFigures(id, a.cookie)).status).toBe(404);
   expect((await read(day, a.cookie)).status).toBe(404);
   expect((await readDaily(day, a.cookie)).status).toBe(404);
   expect(await daily()).toEqual(dailyAll);
   await change("PATCH", b.userId);
+  expect((await readFigures(id, owner.cookie)).status).toBe(403);
+  expect((await figures(id, b.cookie)).projects).toEqual(before.projects);
   expect(await daily(day, b.cookie)).toEqual(dailyAll);
   expect(await daily()).toEqual({
     ...mineOnly,
@@ -677,6 +704,8 @@ it("excludes unfinished work and rejects a terminal token or mixed credentials",
   );
   expect(response.status).toBe(201);
   const authorization = "Bearer " + (await response.json()).data.token;
+  expect((await readFigures(id, undefined, [], authorization)).status).toBe(401);
+  expect((await readFigures(id, owner.cookie, [], authorization)).status).toBe(400);
   expect((await readDaily(day, undefined, authorization)).status).toBe(401);
   expect((await readDaily(day, owner.cookie, authorization)).status).toBe(400);
   expect((await read({}, undefined, authorization)).status).toBe(401);
@@ -705,6 +734,9 @@ it("excludes unfinished work and rejects a terminal token or mixed credentials",
     }),
   });
   expect(start.status).toBe(200);
+  expect((await figures(id, owner.cookie)).projects).toStrictEqual([
+    { projectId, trackedSeconds: { today: 0, week: 0, month: 0, allTime: 0 } },
+  ]);
   const today = new Date().toISOString().slice(0, 10);
   expect((await daily({ from: today, to: today })).totals).toEqual([workDay(today, 0, 0, 0)]);
   expect(await history({})).toMatchObject({ items: [], totals: emptyTotals });
@@ -955,4 +987,186 @@ it("agrees with the Owner cost report trackedSeconds for local dates across proj
   expect(result.totals[0]!.seconds).toBe(
     report.projects.reduce((sum, p) => sum + p.trackedSeconds, 0),
   );
+});
+
+async function figuresAt(id: string, cookie: string, now: string, ids?: string[]) {
+  const original = clock.invoiceClock;
+  const spy = vi.spyOn(clock, "invoiceClock").mockImplementationOnce(async (tx, ...args) => ({
+    ...(await original(tx, ...args)),
+    now: new Date(now),
+  }));
+  try {
+    return await figures(id, cookie, ids);
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+it("clips project figures at both ends of each local range and agrees with daily work and costs", async () => {
+  const { id, scope, owner, daily } = await fixture(true);
+  const timeZone = "America/New_York";
+  await db.userPreferences.update({
+    where: { userId: owner.userId },
+    data: { timezone: timeZone },
+  });
+  const instant = (date: string) => (Date.parse(date) - +at(0)) / 1000;
+  // The month starts before the clock change. The week ends before the month.
+  for (const [index, boundary] of [
+    "2025-03-01T05:00Z",
+    "2025-03-24T04:00Z",
+    "2025-03-27T04:00Z",
+    "2025-03-28T04:00Z",
+    "2025-03-31T04:00Z",
+    "2025-04-01T04:00Z",
+  ].entries()) {
+    const t = instant(boundary);
+    await entry(scope, t - 2, t + index + 1);
+  }
+  await db.project.update({ where: { id: scope.projectId }, data: { archivedAt: new Date() } });
+  const ranges = {
+    today: { from: "2025-03-27", to: "2025-03-27" },
+    week: { from: "2025-03-24", to: "2025-03-30" },
+    month: { from: "2025-03-01", to: "2025-03-31" },
+    allTime: { from: null, to: null },
+  };
+  const result = await figuresAt(id, owner.cookie, "2025-03-28T02:00:00Z", [scope.projectId]);
+  expect(result).toStrictEqual({
+    timeZone,
+    timeZoneFallback: false,
+    ranges,
+    projects: [
+      {
+        projectId: scope.projectId,
+        trackedSeconds: { today: 5, week: 15, month: 25, allTime: 33 },
+      },
+    ],
+  });
+  const { trackedSeconds } = result.projects[0]!;
+  for (const key of ["today", "week", "month"] as const) {
+    const { totals } = await daily(ranges[key]);
+    expect(trackedSeconds[key]).toBe(totals.reduce((sum, d) => sum + d.seconds, 0));
+  }
+  const response = await apiRequest(
+    costReport,
+    `/workspaces/${id}/development-cost-report?start=2025-02-28&end=2025-04-01&dates=local`,
+    { params: { id }, cookie: owner.cookie },
+  );
+  expect(response.status).toBe(200);
+  const report: DevelopmentCostReport = (await response.json()).data;
+  expect(trackedSeconds.allTime).toBe(report.projects[0]!.trackedSeconds);
+});
+
+it("counts the short and long local days and falls back to UTC for project figures", async () => {
+  const { id, scope, owner } = await fixture();
+  for (const [timezone, start, hours] of [
+    ["America/New_York", "2025-03-09T05:00Z", 23],
+    ["America/New_York", "2025-11-02T04:00Z", 25],
+    ["Not/AZone", "2025-12-01T00:00Z", 24],
+  ] as const) {
+    await db.userPreferences.update({ where: { userId: owner.userId }, data: { timezone } });
+    const first = (Date.parse(start) - +at(0)) / 1000;
+    await entry(scope, first - 1, first + hours * 3600 + 1);
+    const result = await figuresAt(id, owner.cookie, start);
+    expect(result.timeZoneFallback).toBe(hours === 24);
+    expect(result.timeZone).toBe(hours === 24 ? "UTC" : timezone);
+    expect(result.projects[0]?.trackedSeconds.today).toBe(hours * 3600);
+  }
+});
+
+it("does not refresh the session or repair missing preferences on a project figures read", async () => {
+  const { id, owner } = await fixture();
+  const where = { userId: owner.userId };
+  const expiresAt = new Date(Date.now() + 60000);
+  await db.session.updateMany({ where, data: { expiresAt } });
+  await db.userPreferences.delete({ where });
+  expect(await figures(id, owner.cookie)).toMatchObject({
+    timeZone: "UTC",
+    timeZoneFallback: false,
+  });
+  expect(await db.session.count({ where: { ...where, expiresAt } })).toBe(1);
+  expect(await db.userPreferences.count({ where })).toBe(0);
+});
+
+it("limits project figures by matching projects and counts repeated IDs before removing duplicates", async () => {
+  const { owner, scope, id } = await fixture();
+  const foreign = await project(await createTeamWorkspace(db, owner.userId));
+  await entry(foreign.scope, 0, 60);
+  await entry(scope, 0, 30);
+  const ids = Array.from({ length: 499 }, () => randomUUID());
+  await db.project.createMany({
+    data: ids.map((key) => ({
+      id: key,
+      name: "Other",
+      workspaceId: id,
+      creationKey: randomUUID(),
+    })),
+  });
+  const all = await figures(id, owner.cookie);
+  expect(all.projects).toHaveLength(500);
+  const expected = {
+    ...all,
+    projects: all.projects.filter((p) => p.projectId === scope.projectId),
+  };
+  expect(expected.projects[0]?.trackedSeconds.allTime).toBe(30);
+  await project(id);
+  const overflow = await readFigures(id, owner.cookie);
+  expect(overflow.status).toBe(400);
+  expect((await overflow.json()).error.code).toBe("DEVELOPMENT_COST_REPORT_LIMIT");
+  expect(await figures(id, owner.cookie, [scope.projectId])).toEqual(expected);
+  expect(
+    await figures(id, owner.cookie, [
+      scope.projectId,
+      scope.projectId,
+      foreign.scope.projectId,
+      randomUUID(),
+    ]),
+  ).toEqual(expected);
+  expect((await figures(id, owner.cookie, [foreign.scope.projectId])).projects).toEqual([]);
+  const unknown = await apiRequest(
+    projectFigures,
+    `/workspaces/${id}/project-figures?unexpected=1`,
+    {
+      params: { id },
+      cookie: owner.cookie,
+    },
+  );
+  expect((await unknown.json()).error.code).toBe("VALIDATION_ERROR");
+  const hundred = ids.slice(0, 100);
+  const selected = await figures(id, owner.cookie, hundred);
+  expect(selected.projects.map((p) => p.projectId).sort()).toEqual(hundred.sort());
+  for (const invalid of [[""], ["bad"], [...hundred, hundred[0]!]]) {
+    const response = await readFigures(id, owner.cookie, invalid);
+    expect(response.status).toBe(400);
+    expect((await response.json()).error.code).toBe("VALIDATION_ERROR");
+  }
+});
+
+it("reads all project figures in one entry query from the same snapshot during an edit", async () => {
+  const { owner, scope, id } = await fixture();
+  await entry(scope, 0, 10);
+  const other = await project(id);
+  const client: { query(config: QueryConfig): Promise<QueryResult> } = Client.prototype;
+  const run = client.query;
+  let reads = 0;
+  const spy = vi.spyOn(client, "query").mockImplementation(async function (
+    this: Client,
+    config,
+    ...rest: unknown[]
+  ) {
+    if (config.text?.includes('"TimeEntry"') && config.text.includes("GROUP BY")) {
+      reads++;
+      await entry(other.scope, 0, 20);
+    }
+    return Reflect.apply(run, this, [config, ...rest]);
+  });
+  try {
+    const result = await figures(id, owner.cookie);
+    expect(reads).toBe(1);
+    expect(result.projects.map((p) => p.trackedSeconds.allTime).sort()).toEqual([0, 10]);
+  } finally {
+    spy.mockRestore();
+  }
+  expect(
+    (await figures(id, owner.cookie, [other.scope.projectId])).projects[0]?.trackedSeconds.allTime,
+  ).toBe(20);
 });
