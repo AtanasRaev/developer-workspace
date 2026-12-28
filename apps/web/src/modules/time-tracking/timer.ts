@@ -12,6 +12,7 @@ import type {
 import { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
+import { requireActiveTerminalToken } from "@/modules/terminal-tokens";
 import { saveBillableEntryPrices } from "@/modules/finance/pricing";
 import {
   type Principal,
@@ -185,6 +186,7 @@ export async function getTerminalProjectTimer(
         projectId,
         transaction,
       );
+      await requireActiveTerminalToken(transaction, principal);
       const project = await transaction.project.findUnique({
         where: { workspaceId_id: { workspaceId: scope.workspaceId, id: scope.projectId } },
         select: { archivedAt: true },
@@ -456,6 +458,7 @@ async function applyTimerTransition(
     const terminalProject = terminalProjectId
       ? await lockTimeProject(transaction, workspaceId, terminalProjectId)
       : undefined;
+    if (terminal) await requireActiveTerminalToken(transaction, principal);
     const receiptProjectId = input.action === "start" ? null : (terminalProjectId ?? null);
 
     const requestKey = input.requestKey.toLowerCase();

@@ -11,6 +11,9 @@ import {
   PATCH as updateTask,
 } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/tasks/[taskId]/route";
 import { GET as readTimer, PATCH as changeTimer } from "@/app/api/v1/workspaces/[id]/timer/route";
+import { getTask as readTask, listTasks as readTasks } from "@/modules/tasks";
+import { authenticateTaskReadToken } from "@/modules/terminal-tokens";
+import { PATCH as patchProject } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/route";
 import { getDb } from "@/lib/db";
 import { apiRequest, type ApiRequestOptions } from "../setup/api-request";
 import { BASE_URL } from "../setup/auth-request";
@@ -132,6 +135,32 @@ describe("terminal task reads", () => {
     expect((await list(owner, token)).status).toBe(200);
     expect((await detail(owner, tasks[0]!.id, token)).status).toBe(200);
     expect((await issue(owner, owner.cookie)).status).toBe(409);
+  });
+
+  it("refuses task tokens after restore even if authentication finished before restore", async () => {
+    const owner = await projectFixture("restore@example.com");
+    const { id, projectId, cookie } = owner;
+    const task = await seedTask(owner, "Task");
+    const { token } = await credential(owner, cookie);
+    await db.project.update({ where: { id: projectId }, data: { archivedAt: new Date() } });
+    const principal = await authenticateTaskReadToken(`Bearer ${token}`);
+    const restore = await apiRequest(patchProject, path(owner), {
+      params: { id, projectId },
+      method: "PATCH",
+      cookie,
+      headers: origin,
+      body: JSON.stringify({ revision: 0, archive: false }),
+    });
+    expect(restore.status).toBe(200);
+    expect((await list(owner, token)).status).toBe(401);
+    await expect(readTasks(principal, id, projectId, {})).rejects.toMatchObject({
+      code: "UNAUTHENTICATED",
+    });
+    await expect(readTask(principal, id, projectId, task.id)).rejects.toMatchObject({
+      code: "UNAUTHENTICATED",
+    });
+    const fresh = await credential(owner, cookie);
+    expect((await list(owner, fresh.token)).status).toBe(200);
   });
 
   it("shows Personal archive dates to a task token but rejects archive and restore", async () => {

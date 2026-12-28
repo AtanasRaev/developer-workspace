@@ -214,6 +214,15 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(renamed);
   await expect(history.getByText("0.0000 USD", { exact: true })).toBeVisible();
   await expect(history.getByText("0.0000 EUR", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Restore project" }).press("Enter");
+  await expect(page.getByRole("button", { name: "Save name" })).toBeVisible();
+  await expect(budgetAmount).toHaveValue("3600");
+  await expect(budgetCurrency).toHaveValue("JPY");
+  await expectNoHorizontalScroll(page);
+  await page.getByRole("link", { name: "Back to projects" }).press("Enter");
+  await expect(page).toHaveURL(path);
+  await expect(projectLink).toBeVisible();
 });
 
 test("asks for reload after a stale edit and keeps the other edit", async ({ page }) => {

@@ -93,7 +93,8 @@ The page shows an **Online** indicator next to the name of each online member wh
 
 - From the Personal workspace on `/app`, open **Projects**. Use **Active projects** to create and open projects. Use **Archived projects** to view archived projects.
 - The project page shows the current hourly rate and its history. Each history entry shows the amount, currency, and effective time in UTC. The latest entry is first.
-- The owner can change a project name, set a rate, or archive a project. A change to the amount or currency adds a history entry. An archived project and its rate history are read-only.
+- The Owner can change a project name, set a rate, or archive a project. A change to the amount or currency adds a history entry. The rate history stays available after archive.
+- To restore a Personal or Team project, open **Archived projects** as the Owner. Open the project. Select **Restore project**. Issue new terminal tokens if necessary.
 - If an edit conflicts with another change, select **Reload project** and check the values before you edit again. If a create request conflicts after a retry, select **Reload projects** to see the result.
 - The browser sends project writes as JSON to `/api/v1`. When scripts are off, the forms submit to the page with POST. The page does not write project or rate data.
 
@@ -252,7 +253,7 @@ In an active Team project, a Member can open an active task assigned to them, se
 
 ## Team project status overview (Implemented, v0.4)
 
-Open **Projects** on the Team card. On **Active projects**, each project shows its active task counts for **To do**, **In progress**, and **Done**.
+Open **Projects** in a Personal or Team workspace. **Active projects** and **Archived projects** show the task counts for **To do**, **In progress**, and **Done**. The counts exclude archived tasks.
 
 ## Invoice preparation (Implemented, v0.6 fourth slice)
 

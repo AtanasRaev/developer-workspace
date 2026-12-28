@@ -94,12 +94,35 @@ async function authenticateProjectToken(
 
   return {
     authMethod: "token",
+    tokenId: id,
     userId: token.userId,
     workspaceId: token.workspaceId,
     projectId: token.projectId,
     purpose: token.purpose,
     control: token.control,
   };
+}
+
+/** Restore can revoke the token between request authentication and project access. */
+export async function requireActiveTerminalToken(
+  db: Pick<Prisma.TransactionClient, "projectTerminalToken">,
+  { tokenId, workspaceId, projectId, userId }: TerminalPrincipal,
+) {
+  if (
+    !tokenId ||
+    !(await db.projectTerminalToken.findUnique({
+      where: {
+        id: tokenId,
+        workspaceId,
+        projectId,
+        userId,
+        revokedAt: null,
+        expiresAt: { gt: new Date() },
+      },
+      select: { id: true },
+    }))
+  )
+    throw new ApiError("UNAUTHENTICATED");
 }
 
 export function authenticateTerminalToken(authorization: string): Promise<TerminalPrincipal> {
@@ -201,6 +224,19 @@ export async function issueProjectTerminalToken(
     });
     return { ...summary(saved), token };
   }, timeWriteTransaction);
+}
+
+/** Restore holds the workspace and project locks until the token update commits. */
+export async function revokeActiveProjectTokens(
+  db: Prisma.TransactionClient,
+  workspaceId: string,
+  projectId: string,
+) {
+  const now = new Date();
+  await db.projectTerminalToken.updateMany({
+    where: { workspaceId, projectId, revokedAt: null, expiresAt: { gt: now } },
+    data: { revokedAt: now },
+  });
 }
 
 export async function revokeProjectTerminalToken(

@@ -18,6 +18,7 @@ import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 import { isUniqueViolation } from "@/lib/prisma-errors";
 import { getProjectDetail } from "@/modules/projects";
+import { requireActiveTerminalToken } from "@/modules/terminal-tokens";
 import {
   type Principal,
   requirePersonalWorkspaceOwner,
@@ -192,6 +193,7 @@ export async function listTasks(
     }));
   } else {
     rows = (await db.task.findMany({ ...pageQuery, select: taskListFields })).map(toTaskListItem);
+    if (principal.authMethod === "token") await requireActiveTerminalToken(db, principal);
   }
   const items = rows.slice(0, limit);
   const last = items.at(-1);
@@ -217,7 +219,9 @@ export async function getTask(
   const db = getDb();
   const key = { ...where, ...taskKey(scope, taskId) };
   if (workspace.type === "PERSONAL") {
-    return { task: toTaskItem(await findTask(db, key)), project, workspace };
+    const task = toTaskItem(await findTask(db, key));
+    if (principal.authMethod === "token") await requireActiveTerminalToken(db, principal);
+    return { task, project, workspace };
   }
   // Read the task and its membership from the same snapshot during a concurrent removal.
   const [row] = await db.$transaction(

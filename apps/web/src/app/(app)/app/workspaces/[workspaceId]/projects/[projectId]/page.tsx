@@ -162,7 +162,7 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
           />
         </>
       ) : null}
-      {!personal && workspace.isOwner && project.archivedAt ? (
+      {workspace.isOwner && project.archivedAt ? (
         <ArchiveForm
           key={project.revision}
           resource="project"

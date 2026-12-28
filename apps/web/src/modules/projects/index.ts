@@ -11,7 +11,6 @@ import {
   type ProjectListItem,
   type ProjectRateItem,
   type SetProjectRateInput,
-  type TaskStatusCounts,
   type UpdateProjectInput,
 } from "@devws/contracts";
 import { projectCurrencyMinorUnitDigits } from "@devws/contracts/project-values";
@@ -20,6 +19,7 @@ import { decodeCursor, encodeCursor } from "@/lib/api/cursor";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 import { isUniqueViolation } from "@/lib/prisma-errors";
+import { revokeActiveProjectTokens } from "@/modules/terminal-tokens";
 import { lockWorkspaceForTimeWrite, timeWriteTransaction } from "@/modules/time-tracking/locks";
 import { type Principal, requireWorkspaceMember } from "@/modules/workspaces/authorization";
 import { getWorkspaceSummary } from "@/modules/workspaces/queries";
@@ -68,6 +68,10 @@ function toProjectItem(row: ProjectRow): ProjectItem {
     revision: row.revision,
     archivedAt: row.archivedAt?.toISOString() ?? null,
   };
+}
+
+function toProjectReadItem(row: ProjectRow & { createdAt: Date }) {
+  return { ...toProjectItem(row), createdAt: row.createdAt.toISOString() };
 }
 
 function pageResult<Row extends { id: string }, Item>(
@@ -122,42 +126,30 @@ export async function listProjects(
     where: { ...scope, ...(after === undefined ? {} : { id: { lt: after } }) },
     orderBy: { id: "desc" },
     take: limit + 1,
-    select: projectFields,
+    select: { ...projectFields, createdAt: true },
   });
-  const { items, pagination } = pageResult(rows, limit, toProjectItem);
-  const projects: ProjectListItem[] =
-    workspace.type === "TEAM" && !query.archived && items.length > 0
-      ? await addTeamTaskStatusCounts(items, workspace.workspaceId, principal.userId)
-      : items;
-  return { items: projects, pagination, workspace };
-}
-
-async function addTeamTaskStatusCounts(
-  projects: ProjectItem[],
-  workspaceId: string,
-  userId: string,
-): Promise<ProjectListItem[]> {
-  const counts = new Map(
-    projects.map((project) => [
-      project.id,
-      { TODO: 0, IN_PROGRESS: 0, DONE: 0 } satisfies TaskStatusCounts,
-    ]),
-  );
-  const groups = await getDb().task.groupBy({
-    by: ["projectId", "status"],
-    where: {
-      workspaceId,
-      projectId: { in: [...counts.keys()] },
-      archivedAt: null,
-      project: { archivedAt: null, ...teamReadScope("TEAM", userId) },
-    },
-    _count: { _all: true },
-  });
-  for (const group of groups) {
-    const projectCounts = counts.get(group.projectId);
-    if (projectCounts) projectCounts[group.status] = group._count._all;
+  const { items, pagination } = pageResult(rows, limit, (row): ProjectListItem => ({
+    ...toProjectReadItem(row),
+    taskStatusCounts: { TODO: 0, IN_PROGRESS: 0, DONE: 0 },
+  }));
+  if (items.length) {
+    const counts = new Map(items.map((item) => [item.id, item.taskStatusCounts]));
+    const groups = await db.task.groupBy({
+      by: ["projectId", "status"],
+      where: {
+        workspaceId: workspace.workspaceId,
+        projectId: { in: [...counts.keys()] },
+        archivedAt: null,
+        project: scope,
+      },
+      _count: { _all: true },
+    });
+    for (const group of groups) {
+      const projectCounts = counts.get(group.projectId);
+      if (projectCounts) projectCounts[group.status] = group._count._all;
+    }
   }
-  return projects.map((project) => ({ ...project, taskStatusCounts: counts.get(project.id) }));
+  return { items, pagination, workspace };
 }
 
 export async function getProjectDetail(
@@ -180,13 +172,14 @@ export async function getProjectDetail(
     },
     select: {
       ...projectFields,
+      createdAt: true,
       clientId: workspace.isOwner,
       budgetAmount: workspace.isOwner,
       budgetCurrency: workspace.isOwner,
     },
   });
   if (!row) throw new ApiError("NOT_FOUND");
-  const project: ProjectDetailItem = toProjectItem(row);
+  const project: ProjectDetailItem = toProjectReadItem(row);
   if (workspace.isOwner) {
     project.clientId = row.clientId;
     project.budget =
@@ -355,8 +348,8 @@ export async function updateProject(
         await advanceRevision(transaction, key, revision, { budgetAmount, budgetCurrency }),
       );
     }
+    if (type === "PERSONAL") await lockWorkspaceForTimeWrite(transaction, workspaceId);
     if (!input.archive) {
-      if (type !== "TEAM") throw new ApiError("VALIDATION_ERROR");
       if (input.revision === 2147483647) throw new ApiError("CONFLICT");
       await findProject(transaction, key);
       const [restored] = await transaction.project.updateManyAndReturn({
@@ -365,9 +358,9 @@ export async function updateProject(
         select: projectFields,
       });
       if (!restored) throw new ApiError("CONFLICT");
+      await revokeActiveProjectTokens(transaction, workspaceId, restored.id);
       return toProjectItem(restored);
     }
-    if (type === "PERSONAL") await lockWorkspaceForTimeWrite(transaction, workspaceId);
     await editableProject(transaction, key, input.revision);
     const timer =
       type === "PERSONAL"

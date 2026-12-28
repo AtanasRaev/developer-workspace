@@ -64,7 +64,9 @@ const ProjectBudget = z
     "A positive decimal string with at most 15 integer digits and the currency's minor unit precision.",
   );
 
-export const ProjectDetailItem = ProjectItem.extend({
+const ProjectReadItem = ProjectItem.extend({ createdAt: z.iso.datetime() });
+
+export const ProjectDetailItem = ProjectReadItem.extend({
   clientId: ClientId.nullable().optional().describe("Available to the workspace owner."),
   budget: ProjectBudget.nullable().optional().describe("Available to the workspace owner."),
 });
@@ -73,8 +75,8 @@ export type ProjectDetailItem = z.infer<typeof ProjectDetailItem>;
 const TaskStatusCounts = z.record(TaskStatus, z.int().nonnegative());
 export type TaskStatusCounts = z.infer<typeof TaskStatusCounts>;
 
-export const ProjectListItem = ProjectItem.extend({
-  taskStatusCounts: TaskStatusCounts.optional().describe("Counts for an active Team project."),
+export const ProjectListItem = ProjectReadItem.extend({
+  taskStatusCounts: TaskStatusCounts.describe("Counts of tasks that are not archived, by status."),
 });
 export type ProjectListItem = z.infer<typeof ProjectListItem>;
 
@@ -95,7 +97,7 @@ export const UpdateProjectInput = z.union([
   z.strictObject({ revision: ProjectRevision, budget: ProjectBudget.nullable() }),
   z.strictObject({
     revision: ProjectRevision,
-    archive: z.boolean().describe("Use false to restore an archived Team project."),
+    archive: z.boolean().describe("Use false to restore an archived project."),
   }),
 ]);
 export type UpdateProjectInput = z.infer<typeof UpdateProjectInput>;

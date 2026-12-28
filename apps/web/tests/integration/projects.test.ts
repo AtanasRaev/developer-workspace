@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { ErrorResponse } from "@devws/contracts";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { Client, type QueryConfig, type QueryResult } from "pg";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   GET as getProject,
   PATCH as patchProject,
@@ -137,6 +138,16 @@ async function readRates(owner: Owner, projectId: string, query = "") {
   return (await response.json()) as { data: Rate[]; pagination: { nextCursor: string | null } };
 }
 
+async function creationDate(id: string) {
+  const { createdAt } = await db.project.findUniqueOrThrow({
+    where: { id },
+    select: { createdAt: true },
+  });
+  return createdAt.toISOString();
+}
+
+const zeroCounts = { TODO: 0, IN_PROGRESS: 0, DONE: 0 };
+
 describe("Personal projects and hourly rates", () => {
   it("keeps all exact rate entries after a currency-only change, rename, and archive", async () => {
     const owner = await personalOwner();
@@ -194,7 +205,12 @@ describe("Personal projects and hourly rates", () => {
     });
     expect(
       await expectProject(await projectRequest(getProject, owner, { projectId: project.id }), 200),
-    ).toEqual({ ...archived, clientId: null, budget: null });
+    ).toEqual({
+      ...archived,
+      createdAt: await creationDate(project.id),
+      clientId: null,
+      budget: null,
+    });
     expect((await readRates(owner, project.id)).data).toEqual(history);
 
     const activeList = await projectRequest(listProjects, owner);
@@ -202,7 +218,9 @@ describe("Personal projects and hourly rates", () => {
     expect((await activeList.json()).data).toEqual([]);
     const archivedList = await projectRequest(listProjects, owner, { query: "?archived=true" });
     expect(archivedList.status).toBe(200);
-    expect((await archivedList.json()).data).toEqual([archived]);
+    expect((await archivedList.json()).data).toEqual([
+      { ...archived, createdAt: await creationDate(project.id), taskStatusCounts: zeroCounts },
+    ]);
 
     await expectError(
       await update(owner, project.id, 5, { name: "Forbidden rename" }),
@@ -211,6 +229,35 @@ describe("Personal projects and hourly rates", () => {
     );
     await expectError(await rate(owner, project.id, 5, "12", "EUR"), 409, "CONFLICT");
     expect((await readRates(owner, project.id)).data).toEqual(history);
+  });
+
+  it("restores a Personal project once at the current revision for its Owner", async () => {
+    const owner = await personalOwner();
+    const other = await personalOwner("other@example.com");
+    const project = await expectProject(await create(owner), 201);
+    const restore = (user: Owner, revision: number) =>
+      update(user, project.id, revision, { archive: false });
+    await expectProject(await update(owner, project.id, 0, { archive: true }), 200);
+    await expectError(await restore({ ...owner, cookie: "" }, 1), 401, "UNAUTHENTICATED");
+    await expectError(await restore(other, 1), 404, "NOT_FOUND");
+    const guest = { ...other, workspaceId: owner.workspaceId };
+    await expectError(await restore(guest, 1), 404, "WORKSPACE_NOT_FOUND");
+    await db.workspaceMember.create({
+      data: { workspaceId: owner.workspaceId, userId: other.userId, role: "MEMBER" },
+    });
+    await expectError(await restore(guest, 1), 403, "FORBIDDEN");
+    await expectError(await restore(owner, 0), 409, "CONFLICT");
+    const results = await Promise.all([restore(owner, 1), restore(owner, 1)]);
+    expect(results.map((response) => response.status).sort()).toEqual([200, 409]);
+    const restored = await expectProject(
+      results.find((response) => response.ok)!,
+      200,
+    );
+    expect(restored).toEqual({ id: project.id, name: project.name, archivedAt: null, revision: 2 });
+    await expectError(await restore(owner, 2), 409, "CONFLICT");
+    await expectProject(await update(owner, project.id, 2, { archive: true }), 200);
+    await db.project.update({ where: { id: project.id }, data: { revision: 2147483647 } });
+    await expectError(await restore(owner, 2147483647), 409, "CONFLICT");
   });
 
   it("treats a create key as workspace-scoped and allows duplicate names", async () => {
@@ -501,6 +548,82 @@ describe("Personal projects and hourly rates", () => {
   });
 });
 
+it.each(["PERSONAL", "TEAM"] as const)(
+  "groups non-archived tasks once per active or archived %s project page",
+  async (type) => {
+    const owner = await personalOwner();
+    const guest = await personalOwner("reader@example.com");
+    const workspaceId =
+      type === "PERSONAL"
+        ? owner.workspaceId
+        : await createTeamWorkspace(db, owner.userId, [{ userId: guest.userId, role: "MEMBER" }]);
+    const reader = type === "PERSONAL" ? owner : { ...guest, workspaceId };
+    const client: { query(config: QueryConfig): Promise<QueryResult> } = Client.prototype;
+    async function page(archived: boolean, cursor?: string) {
+      const queries = vi.spyOn(client, "query");
+      try {
+        const query = `?archived=${archived}&limit=2${cursor ? "&cursor=" + cursor : ""}`;
+        const response = await projectRequest(listProjects, reader, { query });
+        expect(response.status).toBe(200);
+        const sql = queries.mock.calls
+          .map(([config]) => config.text)
+          .filter((text) => text?.includes('"Task"'));
+        expect(sql).toHaveLength(1);
+        expect(sql[0]).toContain("GROUP BY");
+        if (type === "TEAM") expect(sql[0]).toContain('"WorkspaceMember"');
+        return await response.json();
+      } finally {
+        queries.mockRestore();
+      }
+    }
+
+    for (const archived of [false, true]) {
+      const expected = [];
+      for (const count of [2, 0, 1]) {
+        const { id } = await db.project.create({
+          data: { workspaceId, name: "Project", creationKey: randomUUID() },
+        });
+        if (count) {
+          await db.task.createMany({
+            data: Array.from({ length: count + 1 }, (_, index) => ({
+              workspaceId,
+              projectId: id,
+              title: "Work",
+              type: "FEATURE" as const,
+              creationKey: randomUUID(),
+              archivedAt: index === count ? new Date() : null,
+            })),
+          });
+        }
+        if (archived)
+          await expectProject(
+            await update({ ...owner, workspaceId }, id, 0, { archive: true }),
+            200,
+          );
+        expected.unshift({ id, taskStatusCounts: { ...zeroCounts, TODO: count } });
+      }
+      const first = await page(archived);
+      expect(first.data).toMatchObject(expected.slice(0, 2));
+      expect(first.pagination.nextCursor).toBeTruthy();
+      const last = await page(archived, first.pagination.nextCursor);
+      expect(last.data).toMatchObject(expected.slice(2));
+      expect(last.pagination.nextCursor).toBeNull();
+    }
+    if (type === "TEAM") {
+      await db.workspaceMember.delete({
+        where: { workspaceId_userId: { workspaceId, userId: guest.userId } },
+      });
+      for (const query of ["", "?archived=true"]) {
+        await expectError(
+          await projectRequest(listProjects, reader, { query }),
+          404,
+          "WORKSPACE_NOT_FOUND",
+        );
+      }
+    }
+  },
+);
+
 describe("Team projects", () => {
   it("returns only per-project task counts for current members of the requested Team", async () => {
     const owner = await personalOwner();
@@ -553,14 +676,15 @@ describe("Team projects", () => {
 
     await expectError(await list(otherTeamGuest), 404, "WORKSPACE_NOT_FOUND");
     const activeCounts = { TODO: 2, IN_PROGRESS: 1, DONE: 1 };
-    const emptyCounts = { TODO: 0, IN_PROGRESS: 0, DONE: 0 };
+    const emptyCreatedAt = await creationDate(empty.id);
+    const activeCreatedAt = await creationDate(active.id);
     for (const user of [teamGuest, teamOwner]) {
       const response = await list(user);
       expect(response.status).toBe(200);
       expect(await response.json()).toStrictEqual({
         data: [
-          { ...empty, taskStatusCounts: emptyCounts },
-          { ...active, taskStatusCounts: activeCounts },
+          { ...empty, createdAt: emptyCreatedAt, taskStatusCounts: zeroCounts },
+          { ...active, createdAt: activeCreatedAt, taskStatusCounts: activeCounts },
         ],
         pagination: { nextCursor: null },
       });
@@ -569,11 +693,11 @@ describe("Team projects", () => {
     const page = await list(teamGuest, "?limit=1");
     expect(page.status).toBe(200);
     const { data, pagination } = await page.json();
-    expect(data).toEqual([{ ...empty, taskStatusCounts: emptyCounts }]);
+    expect(data).toEqual([{ ...empty, createdAt: emptyCreatedAt, taskStatusCounts: zeroCounts }]);
     const nextPage = await list(teamGuest, `?limit=1&cursor=${pagination.nextCursor}`);
     expect(nextPage.status).toBe(200);
     expect(await nextPage.json()).toStrictEqual({
-      data: [{ ...active, taskStatusCounts: activeCounts }],
+      data: [{ ...active, createdAt: activeCreatedAt, taskStatusCounts: activeCounts }],
       pagination: { nextCursor: null },
     });
 
@@ -586,6 +710,8 @@ describe("Team projects", () => {
           name: archived.name,
           revision: archived.revision,
           archivedAt: archived.archivedAt?.toISOString(),
+          createdAt: archived.createdAt.toISOString(),
+          taskStatusCounts: { ...zeroCounts, DONE: 1 },
         },
       ],
       pagination: { nextCursor: null },
@@ -593,7 +719,14 @@ describe("Team projects", () => {
     const personalPage = await list(guest);
     expect(personalPage.status).toBe(200);
     expect(await personalPage.json()).toStrictEqual({
-      data: [{ ...personal, revision: 1 }],
+      data: [
+        {
+          ...personal,
+          revision: 1,
+          createdAt: await creationDate(personal.id),
+          taskStatusCounts: { ...zeroCounts, DONE: 1 },
+        },
+      ],
       pagination: { nextCursor: null },
     });
 
@@ -626,7 +759,10 @@ describe("Team projects", () => {
     const shared = await list(teamGuest);
     expect(shared.status).toBe(200);
     expect(await shared.json()).toMatchObject({ data: [project] });
-    expect(await expectProject(await detail(teamGuest), 200)).toEqual(project);
+    expect(await expectProject(await detail(teamGuest), 200)).toEqual({
+      ...project,
+      createdAt: await creationDate(project.id),
+    });
     await expectError(await create(teamGuest), 403, "FORBIDDEN");
     await expectError(await detail(teamGuest, personal.id), 404, "NOT_FOUND");
     const otherPersonal = { ...guest, workspaceId: owner.workspaceId };
@@ -750,12 +886,11 @@ describe("project budgets", () => {
         await expectProject(await update(owner, project.id, 3, { budget: changed }), 200),
       ).toMatchObject({ revision: 4 });
       expect((await detail()).budget).toEqual(changed);
-      if (type === "TEAM") {
-        await expectProject(await update(owner, project.id, 4, { archive: true }), 200);
-        expect((await detail()).budget).toEqual(changed);
-        await expectError(await update(owner, project.id, 5, { budget: null }), 409, "CONFLICT");
-        await expectProject(await update(owner, project.id, 5, { archive: false }), 200);
-      }
+      await expectProject(await update(owner, project.id, 4, { archive: true }), 200);
+      expect((await detail()).budget).toEqual(changed);
+      await expectError(await update(owner, project.id, 5, { budget: null }), 409, "CONFLICT");
+      await expectProject(await update(owner, project.id, 5, { archive: false }), 200);
+      expect((await detail()).budget).toEqual(changed);
       const revision = (await detail()).revision;
       await expectProject(await update(owner, project.id, revision, { budget: null }), 200);
       expect((await detail()).budget).toBeNull();

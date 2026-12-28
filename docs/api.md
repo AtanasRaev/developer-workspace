@@ -169,20 +169,22 @@ The route returns `200` with an empty body after a successful transaction. It al
 
 Each route starts with `/api/v1/workspaces/{id}/projects`. These rules apply to the Personal workspace. Only its owner can use these routes. The owner must have `OWNER` membership. Rate access has a separate check. Project list and detail responses contain no rate data.
 
-| Method  | Path after `projects` | Request                                                                | Result                                                                                                          |
-| ------- | --------------------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `GET`   | None                  | Optional `archived`, `limit`, and `cursor` query parameters            | `200` with one page of projects, newest first. `archived=true` lists archived projects. The default is `false`. |
-| `POST`  | None                  | `name`, `creationKey`                                                  | `201` with the new project. The creation key is a client-generated UUID.                                        |
-| `GET`   | `/{projectId}`        | None                                                                   | `200` with the project.                                                                                         |
-| `PATCH` | `/{projectId}`        | `revision` and one of `name`, `archive: true`, `clientId`, or `budget` | `200` with the project.                                                                                         |
-| `GET`   | `/{projectId}/rates`  | Optional `limit` and `cursor` query parameters                         | `200` with rates in descending revision order. The first entry on the first page is the current rate.           |
-| `POST`  | `/{projectId}/rates`  | `revision`, `amount`, `currency`                                       | `200` with the project. Read the rates to get the new history.                                                  |
+| Method  | Path after `projects` | Request                                                          | Result                                                                                                          |
+| ------- | --------------------- | ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `GET`   | None                  | Optional `archived`, `limit`, and `cursor` query parameters      | `200` with one page of projects, newest first. `archived=true` lists archived projects. The default is `false`. |
+| `POST`  | None                  | `name`, `creationKey`                                            | `201` with the new project. The creation key is a client-generated UUID.                                        |
+| `GET`   | `/{projectId}`        | None                                                             | `200` with the project.                                                                                         |
+| `PATCH` | `/{projectId}`        | `revision` and one of `name`, `archive`, `clientId`, or `budget` | `200` with the project.                                                                                         |
+| `GET`   | `/{projectId}/rates`  | Optional `limit` and `cursor` query parameters                   | `200` with rates in descending revision order. The first entry on the first page is the current rate.           |
+| `POST`  | `/{projectId}/rates`  | `revision`, `amount`, `currency`                                 | `200` with the project. Read the rates to get the new history.                                                  |
 
 - A project has `id`, `name`, `archivedAt`, and `revision`. An active project has `archivedAt: null`. A name has 1 to 200 characters after the server removes leading and trailing spaces. Duplicate names are permitted.
 - A rate has `amount`, `currency`, `effectiveAt`, and `revision`. The request amount is a nonnegative decimal string with at most 15 digits before the decimal point and up to four digits after it. The response has four digits after the decimal point. See [the approved slice](projects-slice.md) for the supported currencies.
 - Use a page limit from 1 to 100. The default is 20. Use the cursor from the same project list or rate history. A cursor that is outside the list scope or is no longer valid gives `400 VALIDATION_ERROR`. Reload the first page.
 - A workspace that does not exist, a workspace in which the user is not a member, or a workspace that is outside the Personal owner scope gives `404 WORKSPACE_NOT_FOUND`. A member without the Owner role gets `403 FORBIDDEN`. A project ID outside the authorized workspace gives `404 NOT_FOUND`.
-- A project starts at revision 0. If a change succeeds, it increases the revision by one. A stale revision and an edit to an archived project give `409 CONFLICT`. Read the current project before another edit. Saving the current name or the current amount and currency at the current revision leaves the revision unchanged.
+- A project starts at revision 0. If a change succeeds, it increases the revision by one. A stale revision or an edit to an archived project gives `409 CONFLICT`. Read the current project before another edit. Saving the current name or the current amount and currency at the current revision leaves the revision unchanged.
+- Use an Owner browser session and the current `revision`. Send `archive: true` to archive an active project. Send `archive: false` to restore an archived project. A restore gives `409 CONFLICT` if the project is active or the revision is stale or at its maximum.
+- A restore revokes all active timer and task read tokens for the project in the same transaction. Expired and revoked tokens keep their dates. Issue new tokens after the restore.
 - Reusing a creation key in the same workspace gives `409 CONFLICT` and creates no second project. If the result of a create request is unknown, use the same key on retry. Read the list after a conflict.
 
 ## Team projects (Implemented, v0.4)
@@ -193,9 +195,11 @@ Use a browser session. Current Team members can list and read projects. Only the
 
 Only the Team Owner can list and set project rates, list and read time entries, create and correct time entries, and read the time summary with earnings. These operations use the existing routes. A Member gets `403 FORBIDDEN`. Archived projects permit financial reads. For Team access, see [Team GitHub items](#team-github-items-implemented-g5-part-2) and [Team connections](#team-github-app-connections-implemented-g5-part-1).
 
-### Team project status overview (Implemented, v0.4)
+### Personal and Team project lists (Implemented, P1)
 
-The active Team project list adds `taskStatusCounts` to each project on the page. It contains the number of active tasks in each status for that project. The keys are `TODO`, `IN_PROGRESS`, and `DONE`. A status with no tasks has a count of zero. The field is absent from archived project lists, Personal project lists, and project detail responses.
+Project lists and project details include `createdAt` in UTC. Write responses omit this field.
+
+Each item in **Active projects** and **Archived projects** includes `taskStatusCounts`. The server counts the tasks in that project that are not archived. The keys are `TODO`, `IN_PROGRESS`, and `DONE`. A status with no tasks has a count of zero. Project details and write responses omit these counts.
 
 ## Client records and project assignment (Implemented, v0.6 second slice)
 
@@ -295,7 +299,7 @@ The response is `200` with the task. An archived project, an archived task, or a
 ### Terminal task reads (Implemented, v0.2)
 
 - The list and detail GET routes accept a project-scoped task read token in the Bearer authorization header. Both responses include `archivedAt` for each task. Do not send session cookies with it.
-- A signed-in owner can issue a task read token through the project token route with `{"purpose":"TASK_READ"}`. The token works only for its project, including after archive. New tokens require an active project.
+- A signed-in owner can issue a task read token through the project token route with `{"purpose":"TASK_READ"}`. The token works only for its project. It can read tasks while the project is archived. A restore revokes the token. New tokens require an active project.
 - Timer tokens keep their existing permissions. Task read tokens have no timer access or task write access.
 
 ## Manual link routes (Implemented, v0.1 eighth slice)

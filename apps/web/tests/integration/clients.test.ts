@@ -135,7 +135,13 @@ it("keeps client records and project assignments private to the actual workspace
   await rejected(await memberApi.create("Other"), 403, "FORBIDDEN");
   await rejected(await memberApi.rename(client.id, "Other"), 403, "FORBIDDEN");
   await rejected(await memberApi.assign(project.id, 1, null), 403, "FORBIDDEN");
-  const visibleProject = { id: project.id, name: project.name, revision: 1, archivedAt: null };
+  const visibleProject = {
+    createdAt: project.createdAt.toISOString(),
+    id: project.id,
+    name: project.name,
+    revision: 1,
+    archivedAt: null,
+  };
   expect(await read(await memberApi.detail(project.id))).toEqual(visibleProject);
   expect(await read(await memberApi.projects())).toEqual([
     { ...visibleProject, taskStatusCounts: { TODO: 0, IN_PROGRESS: 0, DONE: 0 } },
