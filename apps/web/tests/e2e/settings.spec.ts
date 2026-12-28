@@ -22,7 +22,7 @@ const root = "/app/settings";
 const security = root + "?tab=security";
 const preferences = root + "?tab=preferences";
 const me = "/api/v1/me";
-const password = "/api/v1/account/password";
+const changeEndpoint = "/api/v1/account/password";
 const sessions = "/api/v1/account/sessions/revoke-others";
 const nextPassword = E2E_PASSWORD + "-replacement";
 const button = (page: Page, name: string) =>
@@ -353,7 +353,7 @@ test("keyboard password dialog clears entries, reports refusals and ends the sec
     await page.keyboard.press("Tab");
     await page.keyboard.press("Tab");
     await expect(submit).toBeFocused();
-    const request = page.waitForRequest(password);
+    const request = page.waitForRequest(changeEndpoint);
     const checked = page.waitForResponse(me);
     await page.keyboard.press("Enter");
     expect((await request).postDataJSON().revokeDevices).toBe(true);
@@ -459,7 +459,7 @@ for (const timing of ["before", "after"] as const) {
     try {
       await button(page, change).click();
       await fillPassword(page);
-      const changed = page.waitForResponse(password);
+      const changed = page.waitForResponse(changeEndpoint);
       const checked = page.waitForResponse(me);
       if (timing === "before") {
         await page.route(
