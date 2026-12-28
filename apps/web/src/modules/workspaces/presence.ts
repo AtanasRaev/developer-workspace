@@ -4,6 +4,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 import { requireWorkspaceMember, type Principal } from "./authorization";
+import { sharedOnline } from "./shared-activity";
 
 export async function getTeamPresencePreference(
   principal: Principal,
@@ -72,7 +73,7 @@ export function listOnlineTeamMembers(principal: Principal, requestedWorkspaceId
         FROM "WorkspaceMember" member
         JOIN "User" account ON account.id = member."userId"
         WHERE member."workspaceId" = ${workspaceId}::uuid
-          AND member."shareOnlinePresence" AND member."onlineUntil" > statement_timestamp()
+          AND ${sharedOnline}
         ORDER BY account.name, member."userId"
       `;
     },

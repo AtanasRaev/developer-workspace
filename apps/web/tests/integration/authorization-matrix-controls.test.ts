@@ -105,6 +105,7 @@ function workspaceErrors(...fields: string[]): Record<string, ErrorCode> {
 }
 const pathDenialCodes: Record<string, Record<string, ErrorCode>> = {
   getWorkspace: workspaceErrors(),
+  listTeamOverview: workspaceErrors(),
   listTeamMembers: workspaceErrors(),
   removeTeamMember: workspaceErrors(),
   transferTeamOwnership: workspaceErrors(),
@@ -619,6 +620,9 @@ async function prepare(operation: Operation) {
       ],
     },
     getWorkspace: { data: record({ id, ownerId: owner.userId }) },
+    listTeamOverview: {
+      data: includes({ ...member, role: "MEMBER", online: null, workStatus: null, project: null }),
+    },
     listTeamMembers: { data: includes({ ...member, role: "MEMBER" }) },
     removeTeamMember: {
       body: { ...membership, ...member },
@@ -1601,7 +1605,7 @@ it("keeps the single-field and parent-field denial pairs", () => {
   expect(parentPairs.filter((items) => items.length > 0)).toHaveLength(64);
   expect(
     pairs.flat().filter((pair) => pair.foreignFields.length === 1 && !pair.relatedBody),
-  ).toHaveLength(215);
+  ).toHaveLength(216);
   expect(pairs.flat().filter((pair) => pair.relatedBody)).toHaveLength(8);
 });
 

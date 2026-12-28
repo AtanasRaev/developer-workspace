@@ -42,6 +42,12 @@ The manager can stop and disable the fixed unit name even if the file is missing
 
 The service sends only fixed connector notices to the journal. Standard error goes to the null device. The manager can record process and exit information. The unit sets `NoNewPrivileges=yes`, `UMask=0077` and `LimitCORE=0`. Check that the host [core dump handler](https://man7.org/linux/man-pages/man5/core.5.html) honors this limit. A pipe to a separate handler can bypass the kernel limit. The service shares the endpoint lock directory with terminal runs. It needs the session bus, the socket, network access and process start times in `/proc`. It does not isolate these resources.
 
+## Team member overview (Implemented, T1)
+
+A Team member can copy the directory. On 2026-12-24 the owner approved access to all current members' names and roles for every current member. The directory includes user IDs. The server checks Team membership and reads the page in one `RepeatableRead` transaction. A removal after the snapshot can leave the member in that response. The next request checks membership again.
+
+A caller could try to detect a private timer or a sharing setting. The server uses one database time for presence on the page. It restricts timers and projects to the same Team. It returns `null` for each unavailable value and gives no reason. The response has the same fields for each member. Only names and user IDs affect the order and page boundaries. The response has no activity counts.
+
 ## Team work status (Implemented in the repository)
 
 Current Team members can already read the ID and name of each Team project. The link between a member and the project on their unfinished timer needs separate consent. Only that member can change either preference. Turning off status sharing clears project sharing. Removal or departure deletes both preferences.

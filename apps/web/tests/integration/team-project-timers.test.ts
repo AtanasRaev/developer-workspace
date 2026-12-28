@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { TeamTimerSnapshot, type UpdateTimerInput } from "@devws/contracts";
+import { TeamTimerSnapshot, type TeamOverviewItem, type UpdateTimerInput } from "@devws/contracts";
 import { Client, type QueryConfig, type QueryResult } from "pg";
 import * as logger from "@/lib/logger";
 import { GET as getTeam } from "@/app/api/v1/workspaces/[id]/route";
 import { GET as roster } from "@/app/api/v1/workspaces/[id]/members/route";
 import { GET as online } from "@/app/api/v1/workspaces/[id]/presence/online/route";
+import { GET as getOverview } from "@/app/api/v1/workspaces/[id]/team-overview/route";
+import { encodeCursor } from "@/lib/api/cursor";
 import { GET as presence } from "@/app/api/v1/workspaces/[id]/presence/route";
 import { GET as listTasks } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/tasks/route";
 import {
@@ -26,6 +28,7 @@ import { GET as getTimer, PATCH as patchTimer } from "@/app/api/v1/workspaces/[i
 import { PATCH as setSharing } from "@/app/api/v1/workspaces/[id]/work-status/route";
 import { GET as getShared } from "@/app/api/v1/workspaces/[id]/work-status/shared/route";
 import { getDb } from "@/lib/db";
+import * as teamPresence from "@/modules/workspaces/presence";
 import { apiRequest } from "../setup/api-request";
 import { BASE_URL } from "../setup/auth-request";
 import { resetTestDatabase } from "../setup/reset-db";
@@ -259,6 +262,7 @@ describe("Team project timers", () => {
       [roster, "/members"],
       [presence, "/presence"],
       [online, "/presence/online"],
+      [getOverview, "/team-overview"],
       [getShared, "/work-status/shared"],
     ] as const) {
       const response = await apiRequest(handler, `/workspaces/${team}${path}`, {
@@ -271,6 +275,7 @@ describe("Team project timers", () => {
       expect(body).not.toMatch(fields);
     }
     expect(logs.join("")).toContain("/timer");
+    expect(logs.join("")).not.toContain("/team-overview");
     expect(logs.join("")).not.toMatch(fields);
   });
 
@@ -611,6 +616,9 @@ describe("Team project timers", () => {
       },
     });
     expect(await (await shared(team, owner.cookie)).json()).toEqual({ data: [] });
+    expect((await overview(team, owner.cookie)).data).toContainEqual(
+      expect.objectContaining({ userId: member.userId, workStatus: null, project: null }),
+    );
   });
 
   it("closes a departing member's timer, retains completed work, and rejects new and retried requests", async () => {
@@ -728,5 +736,374 @@ describe("Team project timers", () => {
       await timer(team, member.cookie, start(project.id, 2)),
       "timer_project_archived",
     );
+  });
+});
+
+function readOverview(id: string, cookie: string, query = "") {
+  return apiRequest(getOverview, `/workspaces/${id}/team-overview${query}`, {
+    params: { id },
+    cookie,
+  });
+}
+
+async function overview(id: string, cookie: string, query = "") {
+  const response = await readOverview(id, cookie, query);
+  expect(response.status).toBe(200);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  expect(response.headers.has("set-cookie")).toBe(false);
+  return (await response.json()) as {
+    data: TeamOverviewItem[];
+    pagination: { nextCursor: string | null };
+  };
+}
+
+const hidden = { online: null, workStatus: null, project: null };
+const shareAll = { shareOnlinePresence: true, shareWorkStatus: true, shareWorkProject: true };
+
+describe("Team member overview", () => {
+  it("gives every role the same directory and applies each sharing switch even to the caller", async () => {
+    const owner = await createSignedInUser(db, "owner@example.com", "Owner");
+    const admin = await createSignedInUser(db, "admin@example.com", "Admin");
+    const member = await createSignedInUser(db, "member@example.com", "Member");
+    const viewer = await createSignedInUser(db, "viewer@example.com", "Viewer");
+    const team = await createTeamWorkspace(db, owner.userId, [
+      { userId: admin.userId, role: "ADMIN" },
+      { userId: member.userId, role: "MEMBER" },
+      { userId: viewer.userId, role: "VIEWER" },
+    ]);
+    const project = await projectIn(team);
+    const onlineUntil = new Date(Date.now() + 300_000);
+    const since = new Date("2025-01-02T03:00:00Z");
+    for (const person of [admin, member, owner, viewer]) {
+      await db.teamProjectTimer.create({
+        data: {
+          workspaceId: team,
+          projectId: project.id,
+          userId: person.userId,
+          revision: 1,
+          lastTransitionAt: since,
+          runningSince: person === viewer ? null : since,
+        },
+      });
+    }
+    const where = (userId: string) => ({ workspaceId_userId: { workspaceId: team, userId } });
+    await db.workspaceMember.update({
+      where: where(admin.userId),
+      data: { shareOnlinePresence: true, onlineUntil },
+    });
+    await db.workspaceMember.update({
+      where: where(member.userId),
+      data: { shareWorkStatus: true },
+    });
+    await db.workspaceMember.update({
+      where: where(viewer.userId),
+      data: { ...shareAll, onlineUntil },
+    });
+    const { membershipVersion } = await db.workspaceMember.findUniqueOrThrow({
+      where: where(owner.userId),
+    });
+    const projectOnly = await apiRequest(setSharing, `/workspaces/${team}/work-status`, {
+      method: "PATCH",
+      cookie: owner.cookie,
+      params: { id: team },
+      headers,
+      body: JSON.stringify({ membershipVersion, shareWorkStatus: false, shareWorkProject: true }),
+    });
+    expect(projectOnly.status).toBe(400);
+    for (const caller of [admin, member, owner, viewer]) {
+      const result = await overview(team, caller.cookie);
+      expect(result).toEqual({
+        data: [
+          {
+            ...hidden,
+            userId: admin.userId,
+            name: "Admin",
+            role: "ADMIN",
+            isYou: caller === admin,
+            online: true,
+          },
+          {
+            ...hidden,
+            userId: member.userId,
+            name: "Member",
+            role: "MEMBER",
+            isYou: caller === member,
+            workStatus: "Working",
+          },
+          {
+            ...hidden,
+            userId: owner.userId,
+            name: "Owner",
+            role: "OWNER",
+            isYou: caller === owner,
+          },
+          {
+            userId: viewer.userId,
+            name: "Viewer",
+            role: "VIEWER",
+            isYou: caller === viewer,
+            online: true,
+            workStatus: "Paused",
+            project: { id: project.id, name: project.name },
+          },
+        ],
+        pagination: { nextCursor: null },
+      });
+      const present = await apiRequest(online, `/workspaces/${team}/presence/online`, {
+        params: { id: team },
+        cookie: caller.cookie,
+      });
+      expect((await present.json()).data).toEqual(
+        result.data.filter((row) => row.online).map(({ userId, name }) => ({ userId, name })),
+      );
+      expect((await (await shared(team, caller.cookie)).json()).data).toEqual(
+        result.data
+          .filter((row) => row.workStatus)
+          .map(({ userId, name, workStatus, project }) => ({
+            userId,
+            name,
+            state: workStatus,
+            project,
+          })),
+      );
+    }
+  });
+
+  it("returns identical bytes for private and expired activity and isolates another Team", async () => {
+    const { owner, team, member } = await fixture();
+    const other = await createTeamWorkspace(db, member.userId);
+    const project = await projectIn(other);
+    await snapshot(await timer(other, member.cookie, start(project.id)));
+    await db.workspaceMember.updateMany({
+      where: { workspaceId: other },
+      data: { ...shareAll, onlineUntil: new Date(Date.now() + 300_000) },
+    });
+    expect((await overview(other, member.cookie)).data[0]).toMatchObject({
+      online: true,
+      workStatus: "Working",
+      project: { id: project.id },
+    });
+    const expiresAt = new Date(Date.now() + 5 * 86_400_000);
+    const where = { userId: member.userId };
+    await db.session.updateMany({ where, data: { expiresAt } });
+    const bytes = async () =>
+      Promise.all(
+        [owner, member].map(async (caller) => {
+          const response = await readOverview(team, caller.cookie);
+          expect(response.status).toBe(200);
+          expect(response.headers.has("set-cookie")).toBe(false);
+          return response.text();
+        }),
+      );
+    const before = await bytes();
+    expect(JSON.parse(before[0]!).data).toContainEqual(
+      expect.objectContaining({ userId: member.userId, ...hidden }),
+    );
+    await db.$executeRaw`
+      UPDATE "WorkspaceMember" SET "shareOnlinePresence" = true, "shareWorkStatus" = true,
+        "shareWorkProject" = true, "onlineUntil" = statement_timestamp() - INTERVAL '1 millisecond'
+      WHERE "workspaceId" = ${team}::uuid AND "userId" = ${member.userId}::uuid
+    `;
+    expect(await bytes()).toEqual(before);
+    expect(await db.session.count({ where: { ...where, expiresAt } })).toBeGreaterThan(0);
+    const personal = await db.workspace.findFirstOrThrow({
+      where: { type: "PERSONAL", ownerId: owner.userId },
+    });
+    for (const id of [personal.id, other]) {
+      const denied = await readOverview(id, owner.cookie);
+      expect(denied.status).toBe(404);
+      expect((await denied.json()).error.code).toBe("WORKSPACE_NOT_FOUND");
+    }
+  });
+
+  it("pages by name and user ID with the roster cursor and rejects forged or departed members", async () => {
+    const { owner, member, second, team } = await fixture();
+    await db.user.updateMany({
+      where: { id: { in: [member.userId, second.userId] } },
+      data: { name: "Equal" },
+    });
+    const [first, next] = [member.userId, second.userId].sort() as [string, string];
+    const page = await overview(team, owner.cookie, "?limit=1");
+    expect(page.data.map((row) => row.userId)).toEqual([first]);
+    expect(page.pagination.nextCursor).toBe(encodeCursor(first));
+    await db.workspaceMember.updateMany({
+      where: { workspaceId: team, userId: next },
+      data: { shareOnlinePresence: true, onlineUntil: new Date(Date.now() + 300_000) },
+    });
+    const rest = await overview(team, owner.cookie, `?cursor=${page.pagination.nextCursor}`);
+    expect(rest.data.map((row) => [row.userId, row.online])).toEqual([
+      [next, true],
+      [owner.userId, null],
+    ]);
+    expect(rest.pagination.nextCursor).toBeNull();
+    expect(
+      (await overview(team, owner.cookie, `?cursor=${encodeCursor(owner.userId)}`)).data,
+    ).toEqual([]);
+    await db.workspaceMember.deleteMany({ where: { workspaceId: team, userId: first } });
+    for (const cursor of ["forged", encodeCursor(randomUUID()), page.pagination.nextCursor]) {
+      const response = await readOverview(team, owner.cookie, `?cursor=${cursor}`);
+      expect(response.status).toBe(400);
+      expect((await response.json()).error.details).toEqual([
+        { path: ["cursor"], code: "invalid_cursor" },
+      ]);
+    }
+    for (const limit of [0, 101])
+      expect((await readOverview(team, owner.cookie, `?limit=${limit}`)).status).toBe(400);
+  });
+
+  it("uses one membership and timer snapshot if the Owner removes the caller during the read", async () => {
+    const { owner, team, member, project } = await fixture();
+    const { membershipVersion } = await db.workspaceMember.update({
+      where: { workspaceId_userId: { workspaceId: team, userId: member.userId } },
+      data: { ...shareAll, onlineUntil: new Date(Date.now() + 300_000) },
+    });
+    await snapshot(await timer(team, member.cookie, start(project.id)));
+    const check = teamPresence.getTeamPresencePreference;
+    vi.spyOn(teamPresence, "getTeamPresencePreference").mockImplementationOnce(async (...args) => {
+      const current = await check(...args);
+      const removed = await apiRequest(removeMember, `/workspaces/${team}/members`, {
+        method: "DELETE",
+        headers,
+        params: { id: team },
+        cookie: owner.cookie,
+        body: JSON.stringify({ userId: member.userId, membershipVersion }),
+      });
+      expect(removed.status).toBe(200);
+      return current;
+    });
+    expect((await overview(team, member.cookie)).data).toContainEqual({
+      userId: member.userId,
+      name: "Team member",
+      role: "MEMBER",
+      isYou: true,
+      online: true,
+      workStatus: "Working",
+      project: { id: project.id, name: project.name },
+    });
+    expect((await readOverview(team, member.cookie)).status).toBe(404);
+    expect((await overview(team, owner.cookie)).data.map((row) => row.userId)).not.toContain(
+      member.userId,
+    );
+  });
+
+  it("keeps consent through transfers in both directions and clears it on leave and rejoin", async () => {
+    const { team, member, owner, project } = await fixture();
+    const where = (userId: string) => ({ workspaceId_userId: { workspaceId: team, userId } });
+    await db.workspaceMember.update({
+      where: where(member.userId),
+      data: { ...shareAll, onlineUntil: new Date(Date.now() + 300_000) },
+    });
+    await snapshot(await timer(team, member.cookie, start(project.id)));
+    await snapshot(await timer(team, owner.cookie, start(project.id)));
+    for (const [from, to] of [
+      [owner, member],
+      [member, owner],
+    ] as const) {
+      const { membershipVersion } = await db.workspaceMember.findUniqueOrThrow({
+        where: where(to.userId),
+      });
+      const result = await apiRequest(transferOwnership, `/workspaces/${team}/members`, {
+        method: "PATCH",
+        headers,
+        params: { id: team },
+        cookie: from.cookie,
+        body: JSON.stringify({ userId: to.userId, membershipVersion }),
+      });
+      expect(result.status).toBe(200);
+      for (const caller of [from, to]) {
+        const { data } = await overview(team, caller.cookie);
+        expect(data.find((row) => row.userId === member.userId)).toMatchObject({
+          role: to === member ? "OWNER" : "MEMBER",
+          online: true,
+          workStatus: "Working",
+          project: { id: project.id },
+        });
+        expect(data.find((row) => row.userId === owner.userId)).toMatchObject({
+          role: to === owner ? "OWNER" : "MEMBER",
+          ...hidden,
+        });
+      }
+    }
+    const { membershipVersion } = await db.workspaceMember.findUniqueOrThrow({
+      where: where(member.userId),
+    });
+    const left = await apiRequest(leaveTeam, `/workspaces/${team}/members/self`, {
+      method: "DELETE",
+      headers,
+      params: { id: team },
+      cookie: member.cookie,
+      body: JSON.stringify({ membershipVersion }),
+    });
+    expect(left.status).toBe(200);
+    expect((await readOverview(team, member.cookie)).status).toBe(404);
+    const joined = await db.workspaceMember.create({
+      data: { workspaceId: team, userId: member.userId, role: "MEMBER" },
+    });
+    expect(joined).toMatchObject({
+      shareOnlinePresence: false,
+      onlineUntil: null,
+      shareWorkStatus: false,
+      shareWorkProject: false,
+    });
+    const idle = await snapshot(await timer(team, member.cookie));
+    await snapshot(await timer(team, member.cookie, start(project.id, idle.revision)));
+    expect((await overview(team, member.cookie)).data.find((row) => row.isYou)).toMatchObject(
+      hidden,
+    );
+  });
+
+  it("reads one page query for 1,000 members with active timers", async () => {
+    const owner = await createSignedInUser(db, "owner@example.com", "Owner");
+    const users = Array.from({ length: 999 }, (_, i) => ({
+      id: randomUUID(),
+      name: "Member",
+      email: `member-${i}@example.com`,
+    }));
+    await db.user.createMany({ data: users });
+    const team = await createTeamWorkspace(db, owner.userId);
+    await db.workspaceMember.createMany({
+      data: users.map(({ id }) => ({ workspaceId: team, userId: id, role: "MEMBER" as const })),
+    });
+    await db.workspaceMember.updateMany({
+      where: { workspaceId: team },
+      data: { ...shareAll, onlineUntil: new Date(Date.now() + 300_000) },
+    });
+    const project = await projectIn(team);
+    const since = new Date("2025-01-02T03:00:00Z");
+    await db.teamProjectTimer.createMany({
+      data: [owner.userId, ...users.map((user) => user.id)].map((userId) => ({
+        workspaceId: team,
+        userId,
+        projectId: project.id,
+        revision: 1,
+        lastTransitionAt: since,
+        runningSince: since,
+      })),
+    });
+    const client: { query(config: QueryConfig): Promise<QueryResult> } = Client.prototype;
+    const queries = vi.spyOn(client, "query");
+    const page = await overview(team, owner.cookie);
+    expect(page.data).toHaveLength(20);
+    let cursor = "";
+    const ids = new Set<string>();
+    for (let i = 0; i < 10; i++) {
+      queries.mockClear();
+      const { data, pagination } = await overview(team, owner.cookie, `?limit=100${cursor}`);
+      expect(
+        queries.mock.calls.filter(([config]) => config.text?.includes('"TeamProjectTimer"')),
+      ).toHaveLength(1);
+      expect(data).toHaveLength(100);
+      for (const row of data) {
+        expect(row).toMatchObject({
+          online: true,
+          workStatus: "Working",
+          project: { id: project.id },
+        });
+        ids.add(row.userId);
+      }
+      cursor = pagination.nextCursor ? `&cursor=${pagination.nextCursor}` : "";
+    }
+    expect(cursor).toBe("");
+    expect(ids.size).toBe(1000);
   });
 });

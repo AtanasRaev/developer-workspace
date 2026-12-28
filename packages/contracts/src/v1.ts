@@ -118,6 +118,15 @@ export const OnlineTeamMembers = z.array(
 );
 export type OnlineTeamMembers = z.infer<typeof OnlineTeamMembers>;
 
+export const TeamOverviewItem = z.strictObject({
+  ...TeamMemberItem.pick({ userId: true, name: true, role: true }).shape,
+  isYou: z.boolean(),
+  online: z.literal(true).nullable(),
+  workStatus: SharedWorkStatuses.element.shape.state.nullable(),
+  project: SharedWorkStatuses.element.shape.project,
+});
+export type TeamOverviewItem = z.infer<typeof TeamOverviewItem>;
+
 export const AccountEmailVerificationInput = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("request") }),
   z.strictObject({ action: z.literal("confirm"), code: z.string().regex(/^[0-9a-f]{32}$/) }),
