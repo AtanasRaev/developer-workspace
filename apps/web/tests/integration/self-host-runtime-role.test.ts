@@ -350,6 +350,15 @@ it("uses the restricted login for registration, project work, time tracking and 
   `,
   ).toEqual([{ update: false, execute: false }]);
 
+  const linked = await db.timeEntry.findFirstOrThrow({
+    where: { workspaceId: id, completedSessionId: { not: null } },
+    select: { completedSessionId: true },
+  });
+  expect(
+    await db.completedTimerSession.count({
+      where: { workspaceId: id, id: linked.completedSessionId! },
+    }),
+  ).toBe(1);
   // Give the historical entry a rate in effect on its start date.
   await fixtureDb.projectRate.create({
     data: {
@@ -460,6 +469,29 @@ it("removes extra routine and sequence privileges on the second startup", async 
   } finally {
     await client.end();
   }
+});
+
+it("restores column grants after an older setup reinstates table privileges", async () => {
+  // The current setup ran in beforeAll. A rollback can restore these former grants
+  // without changing the migration ledger.
+  await operator.query(`
+    GRANT UPDATE ON public."TimeEntry" TO devws_app_runtime;
+    GRANT INSERT, UPDATE ON public."User" TO devws_app_runtime;
+    GRANT SELECT, INSERT, UPDATE ON public."ProjectGitHubRepository" TO devws_app_runtime;
+  `);
+  const { database } = databaseIdentity(operatorUrl);
+  await provisionSelfHostRuntime(operator, database, new URL(runtimeUrl).password);
+
+  const { rows } = await operator.query(`
+    SELECT has_table_privilege('devws_app_runtime', 'public."TimeEntry"', 'UPDATE') AS whole,
+      has_column_privilege('devws_app_runtime', 'public."TimeEntry"', 'completedSessionId', 'UPDATE') AS link,
+      has_column_privilege('devws_app_runtime', 'public."TimeEntry"', 'billable', 'UPDATE') AS billing,
+      has_table_privilege('devws_app_runtime', 'public."User"', 'INSERT') AS account,
+      has_table_privilege('devws_app_runtime', 'public."ProjectGitHubRepository"', 'SELECT') AS repository
+  `);
+  expect(rows).toEqual([
+    { whole: false, link: false, billing: true, account: false, repository: false },
+  ]);
 });
 
 it("rejects extra system routine privileges before changing the password", async () => {
@@ -876,6 +908,11 @@ it("enforces the production grants for existing runtime and backup roles", async
       await reader.query('SELECT 1 FROM public."_prisma_migrations" LIMIT 1');
       await reader.query('SELECT "finishedPositions" FROM public."HerdrSubmission" LIMIT 0');
       await app.query('SELECT "finishedPositions" FROM public."HerdrSubmission" LIMIT 0');
+      await reader.query('SELECT "completedSessionId" FROM public."TimeEntry" LIMIT 0');
+      await app.query('SELECT "completedSessionId" FROM public."TimeEntry" LIMIT 0');
+      await app.query(
+        'UPDATE public."TimeEntry" SET "startsAt"="startsAt","endsAt"="endsAt",billable=false,"updatedAt"=now(), revision=revision WHERE false',
+      );
       await reader.query('SELECT * FROM public."HerdrAlert" LIMIT 0');
       await app.query('SELECT * FROM public."HerdrAlert" LIMIT 0');
       await app.query('UPDATE public."HerdrAlert" SET "readAt"=now() WHERE false');
@@ -888,6 +925,8 @@ it("enforces the production grants for existing runtime and backup roles", async
       // A user-settable PostgreSQL default cannot confer write privileges.
       await reader.query("SET default_transaction_read_only = off");
       for (const statement of [
+        'UPDATE public."TimeEntry" SET "completedSessionId"=NULL WHERE false',
+        'INSERT INTO public."TimeEntry" DEFAULT VALUES',
         'UPDATE public."Project" SET name = name WHERE false',
         'DELETE FROM public."Project" WHERE false',
         'UPDATE public."HerdrAlert" SET "readAt"=now() WHERE false',
@@ -911,6 +950,8 @@ it("enforces the production grants for existing runtime and backup roles", async
         'UPDATE public."Account" SET password = password, "updatedAt" = "updatedAt" WHERE false',
       );
       for (const statement of [
+        'UPDATE public."TimeEntry" SET "completedSessionId"=NULL WHERE false',
+        'DELETE FROM public."TimeEntry" WHERE false',
         'INSERT INTO public."HerdrAlert" DEFAULT VALUES',
         'DELETE FROM public."HerdrAlert" WHERE false',
         'UPDATE public."HerdrAlert" SET "resolvedAt"=now() WHERE false',

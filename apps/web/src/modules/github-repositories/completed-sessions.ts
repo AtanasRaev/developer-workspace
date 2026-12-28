@@ -12,6 +12,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { decodeCursor, encodeCursor } from "@/lib/api/cursor";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
+import { sessionTimes } from "@/modules/time-tracking/completed-session";
 import { type Principal } from "@/modules/workspaces/authorization";
 
 import { requireGitHubPullRequestConnection } from ".";
@@ -121,6 +122,11 @@ export function listCompletedTimerSessions(
         },
       });
       const page = rows.slice(0, pageSize);
+      const times = await sessionTimes(
+        db,
+        scope,
+        page.map(({ id }) => id),
+      );
       const pageLinks = page.flatMap((row) => row.pullRequests);
       const links = pageLinks.filter((link) => link.connectionId === null);
       const appLinks = pageLinks.filter((link) => link.connectionId !== null);
@@ -186,6 +192,7 @@ export function listCompletedTimerSessions(
         return {
           id: row.id,
           stoppedAt: row.stoppedAt.toISOString(),
+          ...times.get(row.id),
           gitContext,
           pullRequest: link
             ? {

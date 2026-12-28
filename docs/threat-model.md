@@ -48,6 +48,12 @@ Current Team members can already read the ID and name of each Team project. The 
 
 The server checks current Team membership and reads shared status in one `RepeatableRead` transaction. It excludes archived projects and timers from other workspaces. When a member shares their status, the list shows their user ID, name and state. The project is null unless both preferences are on. The server then includes only the project ID and name. The list excludes start times, durations, tasks, rates and branches.
 
+## Timer and session reads (Implemented, S1)
+
+Only the caller's timer response includes elapsed time fields. Shared status, presence, Team overview and logs exclude these fields. Terminal clients have a separate response.
+
+The completed session detail checks current membership and the start receipt in the same snapshot as the entries. A Team Member cannot read another person's session. Owners can read all sessions in their project. The entry query selects billing and price segments only for Owners. A scoped foreign key prevents a link across projects or workspaces. Entry corrections cannot move the link.
+
 ## Team task writes (Implemented in the repository)
 
 A Member can create an unassigned task, claim an unassigned task or release their own assignment. The server rejects another user ID before it checks that user's membership. This prevents a Member from using the assignment route to identify Team members. Only the Owner can replace another assignee, list assignable members or use the general task update route.

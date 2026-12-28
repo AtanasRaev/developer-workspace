@@ -24,7 +24,7 @@ const excluded = {
   ProjectRate: [],
   Task: ["completedAssignees", "creationKey", "revision"],
   TeamTaskAssignment: [],
-  TimeEntry: ["creationKey", "revision"],
+  TimeEntry: ["creationKey", "revision", "completedSessionId"],
   TimeEntryPriceSegment: [],
   ProjectTimer: [],
   ProjectTimerSegment: [],

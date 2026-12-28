@@ -3,6 +3,8 @@ import { CompletedTimerSessionItem, type UpdateTimerInput } from "@devws/contrac
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { GET as openAssociation } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/completed-timer-sessions/[sessionId]/pull-request/[associationId]/route";
 import * as association from "@/app/api/v1/workspaces/[id]/projects/[projectId]/completed-timer-sessions/[sessionId]/pull-request/route";
+import { GET as readSession } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/completed-timer-sessions/[sessionId]/route";
+import { POST as invoice } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/invoices/route";
 import { GET as listSessions } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/completed-timer-sessions/route";
 import { GET as listPullRequests } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/github-repository/pull-requests/route";
 import { POST as changeRepository } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/github-repository/route";
@@ -129,6 +131,13 @@ function list(target: Target, cursor?: string, extraHeaders = {}) {
   const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
   return projectRequest(listSessions, target, `/completed-timer-sessions${query}`, {
     headers: extraHeaders,
+  });
+}
+
+function detail(target: Target, sessionId: string, bearer?: string) {
+  return projectRequest(readSession, target, `/completed-timer-sessions/${sessionId}`, {
+    params: { ...target, sessionId },
+    ...(bearer ? { cookie: undefined, headers: { authorization: `Bearer ${bearer}` } } : {}),
   });
 }
 
@@ -281,16 +290,26 @@ it("creates one session for concurrent browser and CLI stops, including retries,
   const sessionRows = await db.completedTimerSession.findMany();
   expect(sessionRows).toHaveLength(1);
   expect(sessionRows[0]).toMatchObject({ startRequestKey: requestKey });
+  const entries = await db.timeEntry.findMany({ orderBy: { startsAt: "asc" } });
+  expect(entries.map((entry) => entry.completedSessionId)).toEqual([
+    sessionRows[0]!.id,
+    sessionRows[0]!.id,
+  ]);
+  await failure(await detail(target, sessionRows[0]!.id, bearer), 401);
+  const workedSeconds = 60 + (+entries[1]!.endsAt - +entries[1]!.startsAt) / 1000;
+  const pausedSeconds = (+entries[1]!.startsAt - +entries[0]!.endsAt) / 1000;
   const sessions = await listed(target);
   expect(sessions).toEqual([
     {
       id: sessionRows[0]!.id,
+      startedAt: entries[0]!.startsAt.toISOString(),
+      workedSeconds,
+      pausedSeconds,
       stoppedAt: sessionRows[0]!.stoppedAt.toISOString(),
       gitContext: { state: "named", branch: "feature/<safe-text>" },
       pullRequest: null,
     },
   ]);
-  const entries = await db.timeEntry.findMany({ orderBy: { startsAt: "asc" } });
   expect(entries).toHaveLength(2);
   expect(entries.every((entry) => entry.billable === false)).toBe(true);
   expect(entries[0]!.endsAt.getTime()).toBeLessThan(entries[1]!.startsAt.getTime());
@@ -306,7 +325,14 @@ it("creates one session for concurrent browser and CLI stops, including retries,
       }),
     }),
   );
-  expect(await listed(target)).toEqual(sessions);
+  expect(await listed(target)).toEqual([
+    { ...sessions[0], workedSeconds: workedSeconds + 60, pausedSeconds: pausedSeconds - 60 },
+  ]);
+  expect(await responseData(await detail(target, sessionRows[0]!.id))).toMatchObject({
+    workedSeconds: workedSeconds + 60,
+    pausedSeconds: pausedSeconds - 60,
+    intervals: [{ durationSeconds: 120 }, { durationSeconds: workedSeconds - 60 }],
+  });
 });
 
 it("creates no session for a zero-work stop and rolls back a positive stop if session persistence fails", async () => {
@@ -361,6 +387,20 @@ it("bounds cursor pages by project and orders equal stop times without duplicate
   const { data: page, pagination } = await first.json();
   const rest = await responseData(await list(target, pagination.nextCursor));
   expect(page).toHaveLength(20);
+  const unknown = { startedAt: null, workedSeconds: null, pausedSeconds: null };
+  expect(page[0]).not.toHaveProperty("workedSeconds");
+  expect(await responseData(await detail(target, page[0].id))).toMatchObject({
+    ...unknown,
+    linked: false,
+    intervals: [],
+    pauses: [],
+  });
+  await failure(await detail(target, foreign.id), 404);
+  await failure(await detail({ ...target, cookie: other.cookie }, page[0].id), 404);
+  const sibling = await db.project.create({
+    data: { workspaceId: target.id, creationKey: randomUUID(), name: "Other" },
+  });
+  await failure(await detail({ ...target, projectId: sibling.id }, page[0].id), 404);
   expect(rest).toHaveLength(2);
   const ids = [...page, ...rest].map(({ id }) => id);
   expect(ids).toEqual([...new Set(ids)].sort().reverse());
@@ -718,4 +758,131 @@ it("refuses a managed owner before saving a session pull request", async () => {
   provider({ name: "owner_org/Renamed" });
   await failure(await select(target, session.id), 409, "github_owner_unsupported");
   expect((await listed(target))[0]?.pullRequest).toBeNull();
+});
+
+it("links a paused CLI stop once and reads only the gaps between saved intervals", async () => {
+  const target = await owner();
+  const { token: bearer } = await responseData(
+    await projectRequest(issueToken, target, "/terminal-tokens", {
+      method: "POST",
+      body: JSON.stringify({ purpose: "TIMER", control: true }),
+    }),
+    201,
+  );
+  await start(target, 0, bearer);
+  const scope = { workspaceId: target.id, projectId: target.projectId };
+  const at = (minute: number) => new Date(Date.UTC(2025, 0, 1, 1, minute));
+  await db.projectTimer.update({
+    where: { workspaceId: target.id },
+    data: { runningSince: null, lastTransitionAt: at(9), revision: 6 },
+  });
+  await db.projectTimerSegment.createMany({
+    data: [7, 0, 3].map((minute) => ({ ...scope, startsAt: at(minute), endsAt: at(minute + 2) })),
+  });
+  const input = { action: "stop", revision: 6, billable: false, requestKey: randomUUID() } as const;
+  for (const replayed of [false, true]) {
+    const result = await responseData(await timer(target, input, bearer));
+    expect(result).toMatchObject({ replayed, state: "idle" });
+    expect(JSON.stringify(result)).not.toMatch(/serverNow|runningSince|recordedSeconds/);
+  }
+  const [session] = await listed(target);
+  const span = (start: number, end: number) => ({
+    startsAt: at(start).toISOString().replace(".000Z", "Z"),
+    endsAt: at(end).toISOString().replace(".000Z", "Z"),
+    durationSeconds: (end - start) * 60,
+  });
+  const totals = { startedAt: at(0).toISOString(), workedSeconds: 360, pausedSeconds: 180 };
+  expect(session).toMatchObject(totals);
+  expect(await responseData(await detail(target, session!.id))).toEqual({
+    ...totals,
+    id: session!.id,
+    project: { id: target.projectId, name: "Synthetic work sessions" },
+    stoppedAt: session!.stoppedAt,
+    linked: true,
+    intervals: [0, 3, 7].map((start) => ({
+      ...span(start, start + 2),
+      billable: false,
+      amounts: [],
+      hasMissingRate: false,
+    })),
+    pauses: [span(2, 3), span(5, 7)],
+  });
+  await db.timeEntry.deleteMany({ where: { ...scope, startsAt: at(3) } });
+  expect(await responseData(await detail(target, session!.id))).toMatchObject({
+    workedSeconds: 240,
+    pausedSeconds: 300,
+    pauses: [span(2, 7)],
+  });
+  await db.timeEntry.deleteMany({ where: scope });
+  expect(await responseData(await detail(target, session!.id))).toMatchObject({
+    linked: false,
+    intervals: [],
+    pauses: [],
+    workedSeconds: null,
+  });
+});
+
+it("uses both saved prices after a rate change and preserves the invoice when billing changes", async () => {
+  const target = await owner();
+  const scope = { workspaceId: target.id, projectId: target.projectId };
+  const { id: clientId } = await db.client.create({
+    data: { workspaceId: target.id, name: "Session client" },
+  });
+  await db.project.update({ where: { id: target.projectId }, data: { clientId } });
+  const at = (minute: number) => new Date(Date.UTC(2025, 0, 1, 1, minute));
+  const rate = (revision: number, minute: number, amount: number) =>
+    db.projectRate.create({
+      data: { ...scope, revision, effectiveAt: at(minute), amount, currency: "EUR" },
+    });
+  await rate(1, 0, 20);
+  await start(target);
+  await rate(2, 30, 40);
+  await db.projectTimer.update({
+    where: { workspaceId: target.id },
+    data: { runningSince: null, lastTransitionAt: at(60) },
+  });
+  await db.projectTimerSegment.create({ data: { ...scope, startsAt: at(0), endsAt: at(60) } });
+  await responseData(
+    await timer(target, { action: "stop", revision: 1, requestKey: randomUUID(), billable: true }),
+  );
+  const entry = await db.timeEntry.findFirstOrThrow({ where: scope });
+  const sessionId = entry.completedSessionId!;
+  await rate(3, 30, 100);
+  const read = async () => responseData(await detail(target, sessionId));
+  const saved = {
+    billable: true,
+    hasMissingRate: false,
+    amounts: [{ currency: "EUR", amount: "30.00" }],
+  };
+  expect((await read()).intervals).toMatchObject([saved]);
+  const draft = await responseData(
+    await projectRequest(invoice, target, "/invoices", {
+      method: "POST",
+      body: JSON.stringify({ clientId, entryIds: [entry.id] }),
+    }),
+    201,
+  );
+  const lines = () => db.invoiceLine.findMany({ where: { invoiceId: draft.id } });
+  const before = await lines();
+  expect(before).toMatchObject([{ sourceEntryId: entry.id }]);
+  for (const [revision, billable] of [false, true].entries()) {
+    await responseData(
+      await projectRequest(correctEntry, target, `/time-entries/${entry.id}`, {
+        method: "PATCH",
+        params: { ...target, entryId: entry.id },
+        body: JSON.stringify({
+          revision,
+          billable,
+          startsAt: "2025-01-01T01:00:00Z",
+          endsAt: "2025-01-01T02:00:00Z",
+        }),
+      }),
+    );
+    expect((await read()).intervals).toMatchObject([
+      billable ? saved : { billable: false, amounts: [] },
+    ]);
+    expect(await lines()).toEqual(before);
+  }
+  await db.project.update({ where: { id: target.projectId }, data: { archivedAt: new Date() } });
+  expect((await read()).intervals).toMatchObject([saved]);
 });

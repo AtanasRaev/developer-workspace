@@ -315,6 +315,7 @@ const errorGroups: [number[], string[]][] = [
       "listRepositoryLinks",
       "listPullRequestLinks",
       "listCompletedTimerSessions",
+      "getCompletedTimerSession",
       "listTaskGitHubAttachments",
       "listCompletedSessionGitHubAttachments",
       "listTimeEntries",

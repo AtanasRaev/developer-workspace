@@ -390,6 +390,15 @@ describe("timer intervals", () => {
       orderBy: { startsAt: "asc" },
     });
     expect(entries).toHaveLength(2);
+    const session = await db.completedTimerSession.findFirstOrThrow({
+      where: { projectId: tracked.id },
+    });
+    expect(entries.map((entry) => entry.completedSessionId)).toEqual([session.id, session.id]);
+    expect(
+      await db.timeEntry.count({
+        where: { projectId: manual.id, completedSessionId: { not: null } },
+      }),
+    ).toBe(0);
     expect(entries[0]).toMatchObject({ startsAt: firstStart, endsAt: firstEnd });
     expect(entries[1]).toMatchObject({ startsAt: secondStart });
     expect(elapsed(entries[1]!)).toBeGreaterThan(0);
@@ -647,6 +656,7 @@ describe("timer write ordering", () => {
         FOR EACH ROW EXECUTE FUNCTION timer_test_reject_second_entry()`;
       await expectError(await updateTimer(owner, stop), 500, "INTERNAL_ERROR");
       expect(await db.timeEntry.count()).toBe(0);
+      expect(await db.completedTimerSession.count()).toBe(0);
       expect(await db.projectTimerSegment.findMany()).toEqual([firstWork]);
       expect(await db.projectTimerRequest.count()).toBe(1);
       expect(await expectTimer(await timerRequest(owner))).toMatchObject({

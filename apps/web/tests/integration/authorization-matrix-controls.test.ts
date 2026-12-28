@@ -159,6 +159,7 @@ const pathDenialCodes: Record<string, Record<string, ErrorCode>> = {
   createCompletedSessionGitHubAttachment: workspaceErrors("projectId", "sessionId"),
   openCompletedSessionGitHubAttachment: workspaceErrors("projectId", "sessionId", "attachmentId"),
   removeCompletedSessionGitHubAttachment: workspaceErrors("projectId", "sessionId", "attachmentId"),
+  getCompletedTimerSession: workspaceErrors("projectId", "sessionId"),
   listCompletedTimerSessions: workspaceErrors("projectId"),
   createCompletedSessionAssociation: workspaceErrors("projectId", "sessionId"),
   removeCompletedSessionAssociation: workspaceErrors("projectId", "sessionId"),
@@ -250,6 +251,7 @@ const extendedOperations = new Set([
   "updatePullRequestLink",
   "removePullRequestLink",
   "listCompletedTimerSessions",
+  "getCompletedTimerSession",
   "createCompletedSessionAssociation",
   "removeCompletedSessionAssociation",
   "resolveCompletedSessionPullRequest",
@@ -1097,6 +1099,7 @@ async function prepare(operation: Operation) {
         },
       ],
     },
+    getCompletedTimerSession: { data: record({ id: params.sessionId }) },
     listCompletedTimerSessions: { data: includes({ id: params.sessionId }) },
     createCompletedSessionAssociation: {
       body: selectedPull,
@@ -1520,11 +1523,11 @@ afterAll(() => db.$disconnect());
 it("keeps the single-field and parent-field denial pairs", () => {
   const pairs = operations.map(pathDenialPairs);
   const parentPairs = pairs.map((items) => items.filter((pair) => pair.foreignFields.length > 1));
-  expect(parentPairs.flat()).toHaveLength(100);
-  expect(parentPairs.filter((items) => items.length > 0)).toHaveLength(62);
+  expect(parentPairs.flat()).toHaveLength(102);
+  expect(parentPairs.filter((items) => items.length > 0)).toHaveLength(63);
   expect(
     pairs.flat().filter((pair) => pair.foreignFields.length === 1 && !pair.relatedBody),
-  ).toHaveLength(199);
+  ).toHaveLength(202);
   expect(pairs.flat().filter((pair) => pair.relatedBody)).toHaveLength(8);
 });
 

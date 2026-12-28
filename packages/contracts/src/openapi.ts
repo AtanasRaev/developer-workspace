@@ -83,6 +83,7 @@ import { z } from "zod";
 import {
   CompletedSessionAssociationParams,
   CompletedSessionAssociationResult,
+  CompletedTimerSessionDetail,
   CompletedTimerSessionItem,
   CompletedTimerSessionParams,
   RemoveCompletedSessionAssociation,
@@ -234,6 +235,7 @@ const components = {
   }),
   GitHubAttachmentReceiptEnvelope: dataEnvelope(GitHubAttachmentReceipt),
   RemovedGitHubAttachmentEnvelope: dataEnvelope(RemovedGitHubAttachment),
+  CompletedTimerSessionEnvelope: dataEnvelope(CompletedTimerSessionDetail),
   CompletedTimerSessionListEnvelope: listEnvelope(CompletedTimerSessionItem).extend({
     rights: GitHubItemRights.optional(),
   }),
@@ -2237,6 +2239,20 @@ export function buildOpenApiDocument(sessionCookieName: string) {
               "Completed timer sessions.",
               "CompletedTimerSessionListEnvelope",
             ),
+            ...PROJECT_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/projects/{projectId}/completed-timer-sessions/{sessionId}": {
+        get: {
+          operationId: "getCompletedTimerSession",
+          description:
+            "Only the Owner and the current Team member who started the timer can read the session. Only the Owner receives billing fields.",
+          summary: "Read the work intervals and pauses of one completed timer session.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, projectIdParameter, completedSessionIdParameter],
+          responses: {
+            "200": successResponse("Completed timer session.", "CompletedTimerSessionEnvelope"),
             ...PROJECT_ERRORS,
           },
         },

@@ -25,7 +25,10 @@ interface TimerIssue {
   message: string;
 }
 
-function readSnapshot(body: unknown, team: boolean): TimerSnapshot | TeamTimerSnapshot {
+// This page also accepts Team responses from the previous server.
+type TeamState = Pick<TeamTimerSnapshot, "revision" | "state" | "projectId" | "projectName">;
+
+function readSnapshot(body: unknown, team: boolean): TimerSnapshot | TeamState {
   // Validate the response without loading an object schema that probes for eval.
   if (typeof body !== "object" || body === null || !("data" in body)) {
     throw new Error("Missing timer data.");
@@ -85,7 +88,7 @@ function readSnapshot(body: unknown, team: boolean): TimerSnapshot | TeamTimerSn
   throw new Error("Invalid timer state.");
 }
 
-function hasElapsed(snapshot: TimerSnapshot | TeamTimerSnapshot): snapshot is TimerSnapshot {
+function hasElapsed(snapshot: TimerSnapshot | TeamState): snapshot is TimerSnapshot {
   return "serverNow" in snapshot;
 }
 
@@ -121,7 +124,7 @@ export function ProjectTimer({
 }) {
   const router = useRouter();
   const busy = useRef(false);
-  const [local, setLocal] = useState<TimerSnapshot | TeamTimerSnapshot>();
+  const [local, setLocal] = useState<TimerSnapshot | TeamState>();
   const [pending, setPending] = useState(false);
   const [retry, setRetry] = useState<UpdateTimerInput>();
   const [needsReload, setNeedsReload] = useState(false);
@@ -262,7 +265,7 @@ export function ProjectTimer({
               Stop this timer before you start another.
             </p>
           ) : null}
-          {hasElapsed(snapshot) ? (
+          {!team && hasElapsed(snapshot) ? (
             <Elapsed key={`${snapshot.revision}-${snapshot.serverNow}`} snapshot={snapshot} />
           ) : null}
         </div>
