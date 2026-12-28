@@ -1,7 +1,7 @@
 import "server-only";
 import type { ProjectCurrency, SearchWorkHistoryInput } from "@devws/contracts";
 import { Prisma } from "@/generated/prisma/client";
-import { visibleSessions, workEntryScope } from "./work-read";
+import { visibleSessionIds, workEntryScope } from "./work-read";
 import { foldCase } from "@/lib/search";
 
 export type Boundary = { endedAt: Date; id: string; session: boolean };
@@ -77,7 +77,7 @@ export function workHistorySql(
   const clipped = sql`least(e."endsAt", ${end}) - greatest(e."startsAt", ${start})`;
   const checkSession = member || query.taskId || query.q;
   const sessions = checkSession
-    ? sql`AND ${visibleSessions(workspaceId, member, details(sql`s`, query, ws))}`
+    ? sql`AND e."completedSessionId" IN (${visibleSessionIds(workspaceId, member, details(sql`s`, query, ws))})`
     : empty;
   // Only Owners can write details on legacy Team entries. Keep these notes
   // out of both the Member projection and the search predicates.

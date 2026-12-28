@@ -54,15 +54,13 @@ export function workEntryScope(workspaceId: string, member: string | null, proje
 }
 
 // A linked entry also needs a start receipt for the same recorder.
-export function visibleSessions(workspaceId: string, member: string | null, filters = empty) {
-  return sql`e."completedSessionId" IN (
-    SELECT s.id FROM "CompletedTimerSession" s
+export function visibleSessionIds(workspaceId: string, member: string | null, filters = empty) {
+  return sql`SELECT s.id FROM "CompletedTimerSession" s
     ${
       member
         ? sql`JOIN "ProjectTimerRequest" r ON r."workspaceId" = s."workspaceId"
       AND r."requestKey" = s."startRequestKey" AND r."timerUserId" = ${member}::uuid`
         : empty
     }
-    WHERE s."workspaceId" = ${workspaceId}::uuid ${filters}
-  )`;
+    WHERE s."workspaceId" = ${workspaceId}::uuid ${filters}`;
 }
