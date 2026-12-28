@@ -4,6 +4,8 @@ import { EXPECTED_FEEDBACK_UPDATED_AT_HEADER } from "@devws/contracts/feedback-v
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Client } from "pg";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { PATCH as changeDisplayName } from "@/app/api/v1/me/route";
+import { PATCH as renameTeamWorkspace } from "@/app/api/v1/workspaces/[id]/route";
 import { PATCH as changePreferences } from "@/app/api/v1/me/preferences/route";
 import { PATCH as setOnboardingPreference } from "@/app/api/v1/account/onboarding/route";
 import {
@@ -60,7 +62,7 @@ import {
 } from "../setup/auth-request";
 import { exportFiles } from "../setup/export-zip";
 import { resetTestDatabase } from "../setup/reset-db";
-import { createSignedInUser } from "../setup/users";
+import { createSignedInUser, createTeamWorkspace } from "../setup/users";
 
 const operatorUrl = process.env.TEST_DATABASE_URL!;
 const operator = new Client(poolConfig(operatorUrl));
@@ -912,6 +914,27 @@ it("saves only the signed-in user's checklist preference under runtime grants", 
     db.$executeRaw`UPDATE "UserPreferences" SET "createdAt" = now() WHERE false`,
   ).rejects.toThrow();
   await expect(db.$executeRaw`DELETE FROM "UserPreferences" WHERE false`).rejects.toThrow();
+});
+
+it("updates names with the runtime login but cannot change a workspace slug or type", async () => {
+  const db = runtimeDb!;
+  const { cookie, userId } = await createSignedInUser(db, "names@example.test");
+  const id = await createTeamWorkspace(db, userId);
+  const options = {
+    method: "PATCH",
+    cookie,
+    headers: { origin: BASE_URL, "content-type": "application/json" },
+    body: JSON.stringify({ name: "New name" }),
+  };
+  const user = await apiRequest(changeDisplayName, "/me", options);
+  expect(await user.json()).toMatchObject({ data: { id: userId, name: "New name" } });
+  const team = await apiRequest(renameTeamWorkspace, `/workspaces/${id}`, {
+    ...options,
+    params: { id },
+  });
+  expect(await team.json()).toMatchObject({ data: { id, name: "New name" } });
+  await expect(db.$executeRaw`UPDATE "Workspace" SET slug = slug WHERE false`).rejects.toThrow();
+  await expect(db.$executeRaw`UPDATE "Workspace" SET type = type WHERE false`).rejects.toThrow();
 });
 
 it("updates the time zone and currency with the restricted runtime login", async () => {

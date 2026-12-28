@@ -9,6 +9,8 @@ import {
 } from "@devws/contracts";
 import { Client } from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { PATCH as renameTeam } from "@/app/api/v1/workspaces/[id]/route";
+import { PATCH as changeName } from "@/app/api/v1/me/route";
 import { PATCH as transferOwnership } from "@/app/api/v1/workspaces/[id]/members/route";
 import { GET as workspaceExport } from "@/app/api/v1/workspaces/[id]/export.zip/route";
 import { getInvoice } from "@/modules/invoices";
@@ -1173,6 +1175,27 @@ describe("Manual invoice payments", () => {
     if (finalized) await data(await finalize(project, invoice.id), 200);
     return invoice.id;
   }
+
+  it("keeps a finalized invoice unchanged when the Owner changes both names", async () => {
+    const { project, owner } = await setup();
+    await rate(project, 1, 0, "360", "EUR");
+    const invoiceId = await makeInvoice(project);
+    const read = async () => data(await request(project, GET, "GET", { invoiceId }), 200);
+    const before = await read();
+    const id = project.workspaceId;
+    const options = {
+      method: "PATCH",
+      cookie: owner.cookie,
+      headers,
+      body: JSON.stringify({ name: "New name" }),
+    };
+    await data(await apiRequest(changeName, "/me", options), 200);
+    await data(
+      await apiRequest(renameTeam, `/workspaces/${id}`, { ...options, params: { id } }),
+      200,
+    );
+    expect(await read()).toEqual(before);
+  });
 
   it("recalculates overdue after local midnight, a zone change, payments, reversal and Team transfer", async () => {
     const { project, owner, member } = await setup();

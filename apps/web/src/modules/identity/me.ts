@@ -6,12 +6,16 @@ import { ApiError } from "@/lib/api/errors";
 import { localCalendar } from "@/lib/calendar-range";
 import { getDb } from "@/lib/db";
 import type { Principal } from "@/modules/workspaces/authorization";
+import { lockAccount } from "./account-lock";
 
 /**
  * Returns the user and the preferences of the principal. `requireAuth()` makes sure that the
  * preferences exist, so a missing row is an internal error.
  */
-export async function getMe(principal: Principal, db: PrismaClient = getDb()): Promise<MeResponse> {
+export async function getMe(
+  principal: Principal,
+  db: Pick<PrismaClient, "user"> = getDb(),
+): Promise<MeResponse> {
   const user = await db.user.findUniqueOrThrow({
     where: { id: principal.userId },
     select: {
@@ -36,6 +40,21 @@ export async function getMe(principal: Principal, db: PrismaClient = getDb()): P
     },
     preferences: { timezone: user.preferences.timezone, currency: user.preferences.currency },
   };
+}
+
+export async function changeDisplayName(principal: Principal, name: string) {
+  if (principal.authMethod !== "session") throw new ApiError("UNAUTHENTICATED");
+  return getDb().$transaction(async (db) => {
+    await lockAccount(db, principal.userId);
+    const { user } = await getMe(principal, db);
+    if (user.name === name) return user;
+    await db.user.update({
+      where: { id: principal.userId },
+      data: { name },
+      select: { id: true },
+    });
+    return { ...user, name };
+  });
 }
 
 export async function changePreferences(principal: Principal, input: ChangePreferences) {

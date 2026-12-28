@@ -4,6 +4,12 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Display names and Team names (Implemented, P4a and P7)
+
+- Signed-in users can change their display name with `PATCH /api/v1/me`. Registration and activation now reject control characters in the trimmed name.
+- Team Owners can rename a Team with `PATCH /api/v1/workspaces/{id}`. Existing links, saved invoices and saved task attribution stay the same.
+- Strict API queries reject unknown keys such as `__proto__`.
+
 ### Tracked time per project (Implemented, P3)
 
 - Personal and Team Owners can read saved seconds for today, this week, this month and all time with `GET /api/v1/workspaces/{id}/project-figures`. The route includes archived projects and accepts up to 100 project IDs.

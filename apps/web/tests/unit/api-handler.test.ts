@@ -182,6 +182,21 @@ describe("apiHandler: validation", () => {
     });
   });
 
+  it.each(["constructor", "toString", "__proto__"])(
+    "rejects a single unknown key %s in a strict query",
+    async (key) => {
+      const strict = apiHandler({
+        route: "/api/v1/test",
+        auth: false,
+        query: z.strictObject({ limit: z.string().optional() }),
+        handle: async () => ({ data: {} }),
+      });
+      const response = await apiRequest(strict, `/test?${key}=x`);
+      expect(response.status).toBe(400);
+      expect((await response.json()).error.code).toBe("VALIDATION_ERROR");
+    },
+  );
+
   it("validates the query", async () => {
     const id = USER_ID;
     const bad = await apiRequest(handler, `/workspaces/${id}?limit=SECRET`, { params: { id } });

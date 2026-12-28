@@ -105,6 +105,7 @@ function workspaceErrors(...fields: string[]): Record<string, ErrorCode> {
 }
 const pathDenialCodes: Record<string, Record<string, ErrorCode>> = {
   getWorkspace: workspaceErrors(),
+  renameTeamWorkspace: workspaceErrors(),
   listTeamOverview: workspaceErrors(),
   listTeamMembers: workspaceErrors(),
   removeTeamMember: workspaceErrors(),
@@ -593,6 +594,8 @@ async function prepare(operation: Operation) {
   const listAttachments = {
     data: includes({ id: params.attachmentId, number: 42, kind: "ISSUE", canOpen: false }),
   };
+  // The account survives the fixture reset between the two permitted writes.
+  const displayName = `Member ${uuidv7()}`;
   const bodyAndEffect: Record<string, Control> = {
     listTaskGitHubAttachments: listAttachments,
     listCompletedSessionGitHubAttachments: listAttachments,
@@ -605,6 +608,12 @@ async function prepare(operation: Operation) {
     getHealth: { data: { status: "ok" } },
     getReady: { data: { status: "ready" } },
     getOpenApiDocument: {},
+    changeDisplayName: {
+      body: { name: displayName },
+      data: record({ id: owner.userId, name: displayName }),
+      changes: ["User"],
+      effects: [{ table: "User", fields: { id: owner.userId, name: displayName } }],
+    },
     getMe: { data: record({ user: record({ id: owner.userId }) }) },
     listWorkspaces: { data: includes({ id: personal.id }) },
     createTeamWorkspace: {
@@ -624,6 +633,12 @@ async function prepare(operation: Operation) {
           responseId: "workspaceId",
         },
       ],
+    },
+    renameTeamWorkspace: {
+      body: { name: newName },
+      data: record({ id, name: newName, ownerId: owner.userId }),
+      changes: ["Workspace"],
+      effects: [{ table: "Workspace", fields: { id, name: newName, ownerId: owner.userId } }],
     },
     getWorkspace: { data: record({ id, ownerId: owner.userId }) },
     listTeamOverview: {
@@ -1642,7 +1657,7 @@ it("keeps the single-field and parent-field denial pairs", () => {
   expect(parentPairs.filter((items) => items.length > 0)).toHaveLength(64);
   expect(
     pairs.flat().filter((pair) => pair.foreignFields.length === 1 && !pair.relatedBody),
-  ).toHaveLength(220);
+  ).toHaveLength(221);
   expect(pairs.flat().filter((pair) => pair.relatedBody)).toHaveLength(8);
 });
 

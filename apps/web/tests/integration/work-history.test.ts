@@ -1170,3 +1170,31 @@ it("reads all project figures in one entry query from the same snapshot during a
     (await figures(id, owner.cookie, [other.scope.projectId])).projects[0]?.trackedSeconds.allTime,
   ).toBe(20);
 });
+
+it("reads one entry group for a selected project and skips entries when no project matches", async () => {
+  const { owner, scope, id } = await fixture();
+  const other = await project(id);
+  await entry(scope, 0, 10);
+  await entry(other.scope, 0, 20);
+  const client: { query(config: QueryConfig): Promise<QueryResult> } = Client.prototype;
+  const run = client.query;
+  const counts: (number | null)[] = [];
+  const spy = vi.spyOn(client, "query").mockImplementation(async function (
+    this: Client,
+    config,
+    ...rest: unknown[]
+  ) {
+    const result = await Reflect.apply(run, this, [config, ...rest]);
+    if (config.text?.includes('"TimeEntry"')) counts.push(result.rowCount);
+    return result;
+  });
+  try {
+    const result = await figures(id, owner.cookie, [scope.projectId]);
+    expect(result.projects.map((p) => p.trackedSeconds.allTime)).toEqual([10]);
+    expect(counts).toEqual([1]);
+    expect((await figures(id, owner.cookie, [randomUUID()])).projects).toEqual([]);
+    expect(counts).toEqual([1]);
+  } finally {
+    spy.mockRestore();
+  }
+});

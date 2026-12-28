@@ -91,6 +91,23 @@ async function tokenFor(kind: "verify" | "reset") {
   return new URLSearchParams(link.hash.slice(1)).get("token")!;
 }
 
+it("rejects control characters at registration and activation and saves the trimmed name", async () => {
+  expect((await signUp(PASSWORD, "Bad\nname")).status).toBe(400);
+  expect(await db.user.count()).toBe(0);
+  expect((await signUp(PASSWORD, "  Valid name  ")).status).toBe(200);
+  expect((await db.user.findUniqueOrThrow({ where: { email } })).name).toBe("");
+  const token = await tokenFor("verify");
+  await deleteCapturedMail("verify", email);
+  const activate = (name: string) =>
+    authRequest("/verify-email", {
+      origin: BASE_URL,
+      body: { token, newPassword, name },
+    });
+  expect((await activate("Bad\u007fname")).status).toBe(400);
+  expect((await activate("  Valid 🌱  ")).status).toBe(200);
+  expect((await db.user.findUniqueOrThrow({ where: { email } })).name).toBe("Valid 🌱");
+});
+
 it("requires the exact Origin to activate an account without cookies or Fetch Metadata", async () => {
   const body = {
     token: randomBytes(32).toString("base64url"),

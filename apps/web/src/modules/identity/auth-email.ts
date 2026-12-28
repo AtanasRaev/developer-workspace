@@ -1,6 +1,7 @@
 import "server-only";
 import { createHash, randomBytes } from "node:crypto";
 import { APIError, createAuthEndpoint, formCsrfMiddleware } from "better-auth/api";
+import { ChangeNameInput } from "@devws/contracts";
 import { z } from "zod";
 import type { Prisma, PrismaClient } from "@/generated/prisma/client";
 import { findAddressAccounts, lockAccount } from "./account-lock";
@@ -11,7 +12,6 @@ type Deliver = (kind: Kind, email: string, token: string) => Promise<void> | voi
 const lifetime = { verify: 24 * 60 * 60_000, reset: 30 * 60_000 };
 const address = z.email().transform((email) => email.toLowerCase());
 const tokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
-const name = z.string().trim().min(1).max(200);
 export const passwordLength = { min: 15, max: 128 };
 
 function digest(token: string) {
@@ -116,7 +116,11 @@ export function authEmailPlugin(
       {
         method: "POST",
         use: [formCsrfMiddleware],
-        body: z.object({ token: tokenSchema, newPassword: z.string(), name: name.optional() }),
+        body: z.object({
+          token: tokenSchema,
+          newPassword: z.string(),
+          name: ChangeNameInput.shape.name.optional(),
+        }),
       },
       async (ctx) => {
         if (kind === "verify" && ctx.request?.headers.get("origin") !== origin) {
@@ -146,7 +150,7 @@ export function authEmailPlugin(
         {
           method: "POST",
           use: [formCsrfMiddleware],
-          body: z.object({ email: address, name }),
+          body: z.object({ email: address, name: ChangeNameInput.shape.name }),
         },
         async (ctx) => {
           await issue(ctx.body.email, "verify", true);

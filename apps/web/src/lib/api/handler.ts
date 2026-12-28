@@ -85,7 +85,7 @@ function schemaKeys(schema: z.ZodType): ReadonlySet<string> {
  * echo client text.
  */
 function queryObject(url: string, knownKeys: ReadonlySet<string>, repeatableKey?: string) {
-  const query: Record<string, string | string[]> = {};
+  const query: Record<string, string | string[]> = Object.create(null);
   const seen = new Set<string>();
   const params = new URL(url).searchParams;
   for (const [key, value] of params) {

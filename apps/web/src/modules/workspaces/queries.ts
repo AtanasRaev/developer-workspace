@@ -71,7 +71,7 @@ export async function listWorkspacesForUser(
 /** Returns the details of a workspace. `access` comes from requireWorkspaceMember. */
 export async function getWorkspaceDetail(
   access: WorkspaceAccess,
-  db: PrismaClient = getDb(),
+  db: Pick<PrismaClient, "workspace"> = getDb(),
 ): Promise<WorkspaceDetail> {
   const workspace = await db.workspace.findUniqueOrThrow({
     where: { id: access.workspaceId },
