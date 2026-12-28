@@ -4,6 +4,11 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Personal task archive and restore (Implemented, R5)
+
+- The Personal Owner can archive and restore tasks in an active project. Use the task page or send a separate `PATCH` with `revision` and `archive`.
+- Personal task responses include `archivedAt`. Archived tasks keep their sessions, invoice lines and links.
+
 ### Team last active (Implemented, T2)
 
 - The server saves online presence and the last active hour in one update. An opt-out between two writes can no longer leave the old hour in the Team overview. Ownership transfer reads only the user ID from the updated membership.

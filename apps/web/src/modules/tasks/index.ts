@@ -34,6 +34,7 @@ const taskListFields = {
   type: true,
   priority: true,
   status: true,
+  archivedAt: true,
 } as const;
 const taskDetailFields = {
   ...taskListFields,
@@ -49,7 +50,6 @@ const assignmentFields = { select: { member: { select: assigneeFields } } } as c
 const teamTaskFields = {
   assignment: assignmentFields,
   completedAssignees: true,
-  archivedAt: true,
 } as const;
 
 function toAssignee({ userId, user }: { userId: string; user: { name: string } }) {
@@ -59,10 +59,8 @@ function toAssignee({ userId, user }: { userId: string; user: { name: string } }
 function toTeamTaskFields({
   assignment,
   completedAssignees,
-  archivedAt,
 }: Prisma.TaskGetPayload<{ select: typeof teamTaskFields }>) {
   return {
-    archivedAt: archivedAt?.toISOString() ?? null,
     assignee: assignment ? toAssignee(assignment.member) : null,
     ...(completedAssignees === null
       ? {}
@@ -92,8 +90,20 @@ function taskKey(scope: TaskScope, id: string): TaskKey {
   return { ...scope, id };
 }
 
-function toTaskItem(row: TaskRow): TaskItem {
-  return { ...row, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString() };
+function toTaskListItem(
+  row: Prisma.TaskGetPayload<{ select: typeof taskListFields }>,
+): TaskListItem {
+  return { ...row, archivedAt: row.archivedAt?.toISOString() ?? null };
+}
+
+function toTaskItem({ description, revision, createdAt, updatedAt, ...task }: TaskRow): TaskItem {
+  return {
+    ...toTaskListItem(task),
+    description,
+    revision,
+    createdAt: createdAt.toISOString(),
+    updatedAt: updatedAt.toISOString(),
+  };
 }
 
 async function requireTaskReadScope(
@@ -176,12 +186,12 @@ export async function listTasks(
       ],
       { isolationLevel: "RepeatableRead" },
     );
-    rows = tasks.map(({ assignment, completedAssignees, archivedAt, ...task }) => ({
-      ...task,
-      ...toTeamTaskFields({ assignment, completedAssignees, archivedAt }),
+    rows = tasks.map(({ assignment, completedAssignees, ...task }) => ({
+      ...toTaskListItem(task),
+      ...toTeamTaskFields({ assignment, completedAssignees }),
     }));
   } else {
-    rows = await db.task.findMany({ ...pageQuery, select: taskListFields });
+    rows = (await db.task.findMany({ ...pageQuery, select: taskListFields })).map(toTaskListItem);
   }
   const items = rows.slice(0, limit);
   const last = items.at(-1);
@@ -220,10 +230,10 @@ export async function getTask(
     { isolationLevel: "RepeatableRead" },
   );
   if (!row) throw new ApiError("NOT_FOUND");
-  const { assignment, completedAssignees, archivedAt, ...fields } = row;
+  const { assignment, completedAssignees, ...fields } = row;
   const task: TaskItem = {
     ...toTaskItem(fields),
-    ...toTeamTaskFields({ assignment, completedAssignees, archivedAt }),
+    ...toTeamTaskFields({ assignment, completedAssignees }),
   };
   return { task, project, workspace };
 }
@@ -350,13 +360,17 @@ export async function updateTeamTaskStatus(
       select: { ...taskDetailFields, ...teamTaskFields },
     });
     if (!row) throw new ApiError("NOT_FOUND");
-    const { assignment, completedAssignees, archivedAt, ...task } = row;
-    const assignments = toTeamTaskFields({ assignment, completedAssignees, archivedAt });
+    const { assignment, completedAssignees, ...task } = row;
+    const assignments = toTeamTaskFields({ assignment, completedAssignees });
     const isAssignedMember = role === "MEMBER" && assignments.assignee?.userId === userId;
     if (!isOwner && !isAssignedMember) {
       throw new ApiError("FORBIDDEN");
     }
-    if (project.archivedAt !== null || archivedAt !== null || task.revision !== input.revision) {
+    if (
+      project.archivedAt !== null ||
+      task.archivedAt !== null ||
+      task.revision !== input.revision
+    ) {
       throw new ApiError("CONFLICT");
     }
     if (task.status === input.status) return { ...toTaskItem(task), ...assignments };
@@ -370,9 +384,9 @@ async function saveTaskChange(
   db: Prisma.TransactionClient,
   key: TaskKey,
   task: TaskRow,
-  change: Partial<Pick<TaskRow, "title" | "description" | "type" | "priority" | "status">> & {
-    archivedAt?: Date | null;
-  },
+  change: Partial<
+    Pick<TaskRow, "title" | "description" | "type" | "priority" | "status" | "archivedAt">
+  >,
 ) {
   if (task.revision === MAX_TASK_REVISION) throw new ApiError("CONFLICT");
   const [updated] = await db.task.updateManyAndReturn({
@@ -410,7 +424,7 @@ export async function createTask(
       });
       return {
         ...toTaskItem(row),
-        ...(isTeam ? { archivedAt: null, assignee: null } : {}),
+        ...(isTeam ? { assignee: null } : {}),
       };
     });
   } catch (error) {
@@ -445,20 +459,18 @@ export async function updateTask(
       select: { ...taskDetailFields, ...teamTaskFields },
     });
     if (!row) throw new ApiError("NOT_FOUND");
-    const { assignment, completedAssignees, archivedAt, ...task } = row;
+    const { assignment, completedAssignees, ...task } = row;
     if (project.archivedAt !== null || task.revision !== input.revision) {
       throw new ApiError("CONFLICT");
     }
-    const assignments =
-      type === "TEAM" ? toTeamTaskFields({ assignment, completedAssignees, archivedAt }) : {};
+    const assignments = type === "TEAM" ? toTeamTaskFields({ assignment, completedAssignees }) : {};
     if (input.archive !== undefined) {
-      if (type !== "TEAM") throw new ApiError("VALIDATION_ERROR");
-      if (input.archive === (archivedAt !== null)) throw new ApiError("CONFLICT");
+      if (input.archive === (task.archivedAt !== null)) throw new ApiError("CONFLICT");
       const changed = input.archive ? new Date() : null;
       const updated = await saveTaskChange(transaction, key, task, { archivedAt: changed });
-      return { ...toTaskItem(updated), ...assignments, archivedAt: changed?.toISOString() ?? null };
+      return { ...toTaskItem(updated), ...assignments };
     }
-    if (archivedAt !== null) throw new ApiError("CONFLICT");
+    if (task.archivedAt !== null) throw new ApiError("CONFLICT");
 
     const change = {
       title: input.title ?? task.title,

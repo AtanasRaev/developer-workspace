@@ -112,7 +112,7 @@ async function account(cookie: string) {
 }
 
 it("keeps running and paused edits on the same revision, replays the present state and rejects delayed writes", async () => {
-  const { id, user, task, transition, put } = await fixture();
+  const { id, user, task, transition, put, archiveTask, call, path } = await fixture();
   const requestKey = randomUUID();
   const selected = { id: task.id, title: task.title };
   await conflict(await put(0, null), "timer_state");
@@ -149,7 +149,7 @@ it("keeps running and paused edits on the same revision, replays the present sta
     description: null,
   });
   await data(await put(2, "Paused"));
-  await db.task.update({ where: { id: task.id }, data: { archivedAt: new Date() } });
+  const archived = await data(await archiveTask());
   await data(await put(2, "Retained"));
   expect(await data(await transition("stop", 2))).toMatchObject({ task: null, description: null });
   await expect(
@@ -170,6 +170,13 @@ it("keeps running and paused edits on the same revision, replays the present sta
     description: "Retained",
     taskId: task.id,
   });
+  expect(await data(await call(sessions, path + "/completed-timer-sessions"))).toMatchObject([
+    { task: { ...selected, archived: true }, description: "Retained" },
+  ]);
+  const exported = await exportFiles(await call(workspace, "/export.zip"));
+  expect(JSON.parse(exported["tasks.json"]!)).toMatchObject([
+    { id: task.id, archivedAt: archived.archivedAt },
+  ]);
   await data(await transition("stop", 4));
   const next = await project(id);
   expect(

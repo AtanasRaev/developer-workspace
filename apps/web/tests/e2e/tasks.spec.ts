@@ -89,6 +89,17 @@ test("creates, edits, completes, reopens, and reads archived tasks at 320 px", a
   await expect(page.getByRole("definition").filter({ hasText: /^In progress$/ })).toBeVisible();
   await page.getByRole("link", { name: "Back to tasks" }).press("Enter");
   await expect(taskRow).toContainText("In progress");
+  await taskLink.press("Enter");
+  await page.getByRole("button", { name: "Archive task" }).press("Enter");
+  await expect(page.getByText("Archived task", { exact: true })).toBeVisible();
+  await expect(edit).toHaveCount(0);
+  await page.getByRole("link", { name: "Back to tasks" }).press("Enter");
+  await expect(taskRow.getByText("Archived", { exact: true })).toBeVisible();
+  await taskLink.press("Enter");
+  await page.getByRole("button", { name: "Restore task" }).press("Enter");
+  await expect(status).toHaveValue("IN_PROGRESS");
+  await page.getByRole("link", { name: "Back to tasks" }).press("Enter");
+  await expect(taskRow).not.toContainText("Archived");
   await page.getByRole("link", { name: "Back to project" }).press("Enter");
   await expect(page).toHaveURL(projectPath);
   await expect(history.getByText("20.0000 EUR", { exact: true })).toBeVisible();
@@ -106,6 +117,7 @@ test("creates, edits, completes, reopens, and reads archived tasks at 320 px", a
   await taskLink.press("Enter");
   await expect(page).toHaveURL(taskPath);
   await expect(page.getByRole("button", { name: "Save task" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Archive task" })).toHaveCount(0);
   await expect(displayedDescription).toBeVisible();
   expect(await displayedDescription.textContent()).toBe(description);
   await expectNoHorizontalScroll(page);

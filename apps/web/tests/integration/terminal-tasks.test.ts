@@ -134,6 +134,28 @@ describe("terminal task reads", () => {
     expect((await issue(owner, owner.cookie)).status).toBe(409);
   });
 
+  it("shows Personal archive dates to a task token but rejects archive and restore", async () => {
+    const owner = await projectFixture("cli-tasks@example.com");
+    const { token } = await credential(owner, owner.cookie);
+    const task = await seedTask(owner, "Read only");
+    for (const archivedAt of [null, new Date()]) {
+      await db.task.update({ where: { id: task.id }, data: { archivedAt } });
+      const expected = { id: task.id, archivedAt: archivedAt?.toISOString() ?? null };
+      expect((await (await list(owner, token)).json()).data).toMatchObject([expected]);
+      expect((await (await detail(owner, task.id, token)).json()).data).toMatchObject(expected);
+      expect(
+        (
+          await apiRequest(updateTask, `${path(owner)}/tasks/${task.id}`, {
+            method: "PATCH",
+            headers: { ...origin, ...bearer(token) },
+            params: { id: owner.id, projectId: owner.projectId, taskId: task.id },
+            body: JSON.stringify({ revision: task.revision, archive: archivedAt === null }),
+          })
+        ).status,
+      ).toBe(401);
+    }
+  });
+
   it("requires a current owner with a task token and keeps timer and browser permissions separate", async () => {
     const owner = await projectFixture("cli-tasks@example.com");
     const otherOwner = await projectFixture("cli-tasks-foreign@example.com");

@@ -71,7 +71,7 @@ export const UpdateTaskInput = z
   .meta({
     minProperties: 2,
     description:
-      "Only the workspace Owner can edit fields. Send the revision and the changes. For a Team task, send the revision and archive alone to archive or restore it.",
+      "Only the workspace Owner can edit fields. Send the revision and the changes. Send the revision and archive alone to archive or restore it.",
   });
 export type UpdateTaskInput = z.infer<typeof UpdateTaskInput>;
 

@@ -37,6 +37,7 @@ import { HerdrObservations } from "@/components/app/herdr-observations";
 import type { PrismaClient } from "@/generated/prisma/client";
 import * as database from "@/lib/db";
 import { getHerdrMonitoring, getHerdrMonitoringPageData } from "@/modules/herdr/monitoring";
+import { updateTask } from "@/modules/tasks";
 import { requireAuth } from "@/modules/workspaces/authorization";
 import {
   herdrBaseline,
@@ -423,6 +424,25 @@ it("links each type, serializes duplicate attempts, and unlinks only the selecte
   expect((await write({ type: "workSession", projectId, workSessionId })).status).toBe(201);
   expect((await write({ type: "workSession", projectId, workSessionId }, second)).status).toBe(201);
 
+  const taskOptions = async () => {
+    const response = await targets(
+      browser("GET", undefined, cookie, `/targets?type=task&search=${taskId}`),
+      context(),
+    );
+    expect(response.status).toBe(200);
+    return (await response.json()).data.items;
+  };
+  expect(await taskOptions()).toHaveLength(1);
+  await updateTask(
+    { authMethod: "session", userId, sessionId: randomUUID() },
+    workspaceId,
+    projectId,
+    taskId,
+    { revision: 0, archive: true },
+  );
+  expect(await taskOptions()).toEqual([]);
+  expect((await write({ type: "task", projectId, taskId }, second)).status).toBe(409);
+
   const raw = await snapshot();
   const digest = createHash("sha256").update(credential.split(".")[2]!).digest("hex");
   for (const value of [
@@ -436,6 +456,13 @@ it("links each type, serializes duplicate attempts, and unlinks only the selecte
     expect(raw.raw.includes(value)).toBe(false);
   }
   expect(raw.data.associations).toHaveLength(4);
+  expect(raw.data.associations).toContainEqual(
+    expect.objectContaining({
+      agent,
+      target: { type: "task", projectId, taskId },
+      archived: true,
+    }),
+  );
   expect(raw.data.associations.find(({ target }) => target.type === "task")?.label).toContain(
     "<b>Fixture task</b>",
   );
