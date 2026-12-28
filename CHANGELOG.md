@@ -4,6 +4,14 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Invoice due dates (Implemented, F2)
+
+- Owners can set or remove a draft due date through the API. Finalization fixes the date and rejects a date before the Owner's local day. Apply the invoice migration before the server update.
+- Invoice details include the overdue flag for finalized invoices. The invoice document and the workspace export include the due date.
+- Account preferences reject the `SystemV/` time zone prefix in any case.
+
+<!-- api-breaking-change-approved: sha256:96bb12aa034ee79a66465f9efd5e41970fefac0cc963f8005b8dfe4076297044 Invoice PATCH adds a draft update form and keeps the finalize form. The payment summary adds overdue. Existing clients need no changes. -->
+
 ### Account preferences and local cost reports (Implemented, F1)
 
 - A signed-in user can change the time zone and suggested currency with `PATCH /api/v1/me/preferences`. Apply the column grant migration before the server update.

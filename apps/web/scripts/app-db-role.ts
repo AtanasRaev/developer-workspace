@@ -302,7 +302,7 @@ export const runtimeGrants: Grant[] = [
   },
   { table: "Workspace", privilege: "UPDATE", columns: ["name", "ownerId", "updatedAt"] },
   { table: "Client", privilege: "UPDATE", columns: ["name", "updatedAt"] },
-  { table: "Invoice", privilege: "UPDATE", columns: ["number", "finalizedAt"] },
+  { table: "Invoice", privilege: "UPDATE", columns: ["number", "finalizedAt", "dueDate"] },
   { table: "TeamInvitation", privilege: "UPDATE", columns: ["acceptedAt", "revokedAt"] },
 ];
 

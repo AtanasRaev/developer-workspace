@@ -34,6 +34,8 @@ Open `feedback.json` for the submissions from your account. The file contains th
 
 The ZIP file contains projects and their budgets, tasks and assignments, time entries and saved rates, clients, invoices and invoice lines, payments and reversals, member names and roles, repository and pull request links, and your Herdr links in the workspace. Each Herdr link includes its saved agent type. For durable sessions the optional `durable` field is true. The field `streamId` identifies the first stream and `origin` gives `automatic` or `manual`. Durable links use the stored session type. Legacy links use the current reading when the server creates the link. Only a legacy link gets a null type if there is no current reading. Invoice lines use `invoiceId` to identify their invoice. The archive includes time entry and invoice CSV files.
 
+In `invoices.json`, `dueDate` is a date in `YYYY-MM-DD` format or `null`. The last column of `invoices.csv` is **Due date**. It contains the same date or an empty field. The other columns keep their positions. The export excludes the calculated `overdue` flag.
+
 ## GitHub attachments (Implemented in the repository)
 
 Only the Personal workspace Owner receives `githubAttachments.json` in the workspace ZIP. The manifest includes the count, also when the file is empty. Each active record includes the attachment, workspace, project and parent IDs, kind, repository ID and saved name, target and creation time. A branch record includes the initial verified tip SHA. Opening a branch through the [API](github-attachments.md) does not update that value. Issue numbers use decimal strings.

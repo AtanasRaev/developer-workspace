@@ -56,7 +56,7 @@ Response fields:
 
 Send `PATCH /api/v1/me/preferences` with a web session and the exact Origin. Use a JSON object such as `{"timezone":"Europe/Sofia","currency":"EUR"}`. Supply one or both fields. The server rejects other fields. It uses the same account setup check as `GET /api/v1/me`. It does not accept tokens.
 
-- Use `UTC` or an IANA name with a slash and the correct case. The limit is 64 characters. The server calendar and PostgreSQL must both recognize the name. An offset, an abbreviation other than `UTC`, or an unknown name gives `400 VALIDATION_ERROR`.
+- Use `UTC` or an IANA name with a slash and the correct case. The limit is 64 characters. The server calendar and PostgreSQL must both recognize the name. The server rejects all names with the prefix `SystemV/` in any case. An offset, an abbreviation other than `UTC`, or an unknown name gives `400 VALIDATION_ERROR`.
 - Use a currency from `SUPPORTED_PROJECT_CURRENCIES`. An older saved currency stays readable. The currency is only a suggestion for new rates, budgets and invoices in forms. It changes no saved amount and no server default of an existing route. The server does no currency conversion.
 - The response gives both saved fields in `data`. An omitted field stays unchanged. If two tabs change the same field, the last write sets its value.
 - Time summary, the monthly dashboard, work history and Herdr history use the new time zone on the next request. Finished agent days that the server already saved keep their original start and end instants.
@@ -866,8 +866,9 @@ Use a browser session for every request. Only the current workspace owner with t
 | ----------------------- | --------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | `GET`                   | Optional `after` from `pagination.nextCursor` | `200` with up to 20 saved invoices.                                                      |
 | `GET /eligible-entries` | Optional `after` from `data.nextAfter`        | `200` with the project name, the assigned client, and up to 100 eligible source entries. |
-| `POST`                  | `{ clientId, entryIds }`                      | `201` with the saved draft and its lines.                                                |
+| `POST`                  | `{ clientId, entryIds, dueDate? }`            | `201` with the saved draft and its lines.                                                |
 | `GET /{invoiceId}`      | None                                          | `200` with the saved invoice and its lines.                                              |
+| `PATCH /{invoiceId}`    | `{ action: "update", dueDate }`               | `200` with the updated draft.                                                            |
 | `PATCH /{invoiceId}`    | `{ action: "finalize" }`                      | `200` with the finalized invoice. A retry returns the same saved invoice.                |
 | `DELETE /{invoiceId}`   | `{ action: "discard" }`                       | `200` with the discarded draft ID.                                                       |
 
@@ -877,11 +878,17 @@ An entry must belong to the requested project in the authorized workspace. It mu
 
 Each saved line includes a `rateBreakdown` array in work time order. Each segment has an `hourlyRate` string with four decimal places, integer `billableSeconds`, and an `amount` string in the invoice currency. The segment amounts add to the line amount. A correction or deletion of the source entry cannot change the saved rate breakdown.
 
+Invoice lists, items and details include `dueDate`. Use a calendar date in `YYYY-MM-DD` format with a year from 0001 to 9999. Omit the field on creation or use `null` for no due date. To remove a due date from a draft, send `{"action":"update","dueDate":null}`. An update to a finalized invoice gives `409 CONFLICT`.
+
+A draft can have a past due date. The server compares the due date with the day of finalization in the signed-in Owner's time zone. A date before that day gives `409 CONFLICT` with detail code `due_date_past` for `dueDate`. The same day is valid. A retry of a completed finalization returns the saved invoice even after the due date.
+
 An invoice number is a decimal string. Its value is null on a draft. See [Invoice records](database.md#invoice-records-implemented-v06-fourth-slice) for rounding, claims, and numbering.
 
 ## Manual invoice payments (Implemented, v0.6 fifth slice)
 
-The invoice detail response has a `payments` field. It is null for a draft. For a finalized invoice, it contains `netPaid`, `outstanding`, `status`, and `history`. The possible status values are `unpaid`, `partially_paid`, and `paid`. Each history record has a recording time in UTC. A payment includes its payment date. A reversal includes the original payment ID. The amount on each record is positive. Subtract reversals when you calculate the net amount paid.
+The invoice detail response has a `payments` field. It is null for a draft. For a finalized invoice, it contains `netPaid`, `outstanding`, `status`, `overdue` and `history`. The possible status values are `unpaid`, `partially_paid`, and `paid`. Each history record has a recording time in UTC. A payment includes its payment date. A reversal includes the original payment ID. The amount on each record is positive. Subtract reversals when you calculate the net amount paid.
+
+The server sets `overdue` to `true` only if a balance remains and the due date precedes today in the reader's time zone. A reversal can make the invoice overdue again. Without a due date, `overdue` is always `false`. The payment and reversal routes return only the saved record.
 
 Use a browser session as the current workspace owner with the Owner role. This rule applies to the invoice detail and both payment writes. Writes require the permitted Origin. These paths follow `/api/v1/workspaces/{id}/projects/{projectId}/invoices/{invoiceId}`.
 

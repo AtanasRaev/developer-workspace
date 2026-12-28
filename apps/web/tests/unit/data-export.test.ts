@@ -128,9 +128,12 @@ describe("data export", () => {
         currency: "EUR",
         total: new Prisma.Decimal("12.50"),
         createdAt: startsAt,
+        dueDate: new Date("2025-02-01"),
         finalizedAt: null,
       }),
-    ).toBe(`synthetic-id,42,"'+Project","Client, Inc.",EUR,12.50,2025-01-02T00:00:00.000Z,\r\n`);
+    ).toBe(
+      `synthetic-id,42,"'+Project","Client, Inc.",EUR,12.50,2025-01-02T00:00:00.000Z,,2025-02-01\r\n`,
+    );
   });
 
   it.each([
@@ -148,6 +151,7 @@ describe("data export", () => {
         total: new Prisma.Decimal(12),
         createdAt: new Date("2025-01-02T00:00:00Z"),
         finalizedAt: null,
+        dueDate: null,
       }).split(",")[5],
     ).toBe(total);
   });

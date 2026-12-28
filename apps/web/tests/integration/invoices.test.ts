@@ -8,7 +8,9 @@ import {
   TimeEntryItem,
 } from "@devws/contracts";
 import { Client } from "pg";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { PATCH as transferOwnership } from "@/app/api/v1/workspaces/[id]/members/route";
+import * as clock from "@/modules/invoices/clock";
 import {
   DELETE,
   GET,
@@ -160,6 +162,200 @@ function discard(project: Project, invoiceId: string) {
   return request(project, DELETE, "DELETE", { invoiceId, body: { action: "discard" } });
 }
 
+function updateDate(project: Project, invoiceId: string, dueDate: string | null) {
+  return request(project, PATCH, "PATCH", { invoiceId, body: { action: "update", dueDate } });
+}
+
+function setZone(userId: string, timezone: string) {
+  return db.userPreferences.update({ where: { userId }, data: { timezone } });
+}
+
+// Keep the real preference read in the transaction. Set only the database instant.
+function controlClock(instant: string) {
+  const read = clock.invoiceClock;
+  const state = { now: new Date(instant) };
+  vi.spyOn(clock, "invoiceClock").mockImplementation(async (...args) => ({
+    ...(await read(...args)),
+    now: state.now,
+  }));
+  return state;
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+// Queue both API calls behind a workspace lock in a known order.
+async function queuedWrites(
+  project: Project,
+  first: () => Promise<Response>,
+  second: () => Promise<Response>,
+) {
+  const holder = new Client(poolConfig(process.env.TEST_DATABASE_URL!));
+  await holder.connect();
+  try {
+    assertConnectedToTestDatabase(
+      (await holder.query("SELECT current_database() AS name")).rows[0].name,
+    );
+    await holder.query("BEGIN");
+    await holder.query('SELECT id FROM "Workspace" WHERE id = $1 FOR NO KEY UPDATE', [
+      project.workspaceId,
+    ]);
+    const wait = (count: number) =>
+      expect
+        .poll(
+          async () => {
+            const [row] = await db.$queryRaw<[{ waiting: number }]>`
+        SELECT count(*)::int AS waiting FROM pg_stat_activity
+        WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%"Workspace"%FOR NO KEY UPDATE%'
+      `;
+            return row.waiting;
+          },
+          { interval: 20, timeout: 3500 },
+        )
+        .toBe(count);
+    const a = first();
+    await wait(1);
+    const b = second();
+    await wait(2);
+    await holder.query("COMMIT");
+    return await Promise.all([a, b]);
+  } finally {
+    await holder.end();
+  }
+}
+
+describe("Invoice due dates", () => {
+  it("accepts only plain dates and changes or clears the draft date on an archived project", async () => {
+    const { project } = await setup();
+    await rate(project, 1, 0, "36", "EUR");
+    const entryIds = [(await entry(project, 1, 2)).id];
+    const make = (dueDate: unknown) =>
+      request(project, POST, "POST", {
+        body: { entryIds, clientId: project.clientId, dueDate },
+      });
+    const invalid = [
+      "0000-01-01",
+      "10000-01-01",
+      "2025-02-29",
+      "2024-01-01T00:00:00Z",
+      "2026-2-01",
+      0,
+    ];
+    for (const date of invalid) expect((await make(date)).status).toBe(400);
+    const empty = await data(await make(null), 201);
+    expect(empty.dueDate).toBeNull();
+    await data(await discard(project, empty.id), 200);
+    const invoice = InvoiceItem.parse(await data(await make("0001-01-01"), 201));
+    expect(invoice.dueDate).toBe("0001-01-01");
+    await db.project.update({ where: { id: project.projectId }, data: { archivedAt: new Date() } });
+    for (const body of [
+      ...invalid.map((dueDate) => ({ action: "update", dueDate })),
+      { action: "update" },
+      { action: "update", dueDate: null, total: "1.00" },
+      { action: "finalize", dueDate: null },
+    ])
+      expect((await request(project, PATCH, "PATCH", { invoiceId: invoice.id, body })).status).toBe(
+        400,
+      );
+    for (const dueDate of ["2024-02-29", "9999-12-31", null]) {
+      const updated = await data(await updateDate(project, invoice.id, dueDate), 200);
+      expect(updated).toEqual({ ...invoice, dueDate });
+      expect(await data(await request(project, list), 200)).toMatchObject([
+        { id: invoice.id, dueDate },
+      ]);
+      expect(
+        await data(await request(project, GET, "GET", { invoiceId: invoice.id }), 200),
+      ).toEqual({ ...updated, payments: null });
+    }
+    const final = await data(await finalize(project, invoice.id), 200);
+    expect(final.dueDate).toBeNull();
+    expect((await updateDate(project, invoice.id, "9999-12-31")).status).toBe(409);
+    expect(await data(await finalize(project, invoice.id), 200)).toEqual(final);
+  });
+
+  it.each([
+    ["Pacific/Kiritimati", "2025-03-08T10:00:00.000Z"],
+    ["Pacific/Pago_Pago", "2025-03-10T10:59:59.999Z"],
+    ["America/New_York", "2025-03-10T03:59:59.999Z"],
+  ])("checks yesterday, today and tomorrow on March 9 in %s", async (zone, instant) => {
+    const { project, owner } = await setup();
+    await setZone(owner.userId, zone);
+    await rate(project, 1, 0, "36", "EUR");
+    const time = controlClock(instant);
+    const { id } = await draft(project, [(await entry(project, 1, 2)).id]);
+    await data(await updateDate(project, id, "2025-03-08"), 200);
+    const refused = await finalize(project, id);
+    expect(refused.status).toBe(409);
+    expect((await refused.json()).error).toMatchObject({
+      code: "CONFLICT",
+      details: [{ path: ["dueDate"], code: "due_date_past" }],
+    });
+    await data(await updateDate(project, id, "2025-03-09"), 200);
+    const final = await data(await finalize(project, id), 200);
+    expect(final).toMatchObject({ number: "1", dueDate: "2025-03-09", finalizedAt: instant });
+    const future = await draft(project, [(await entry(project, 2, 3)).id]);
+    await data(await updateDate(project, future.id, "2025-03-10"), 200);
+    expect((await finalize(project, future.id)).status).toBe(200);
+    time.now = new Date("2025-03-12");
+    expect(await data(await finalize(project, id), 200)).toEqual(final);
+    expect((await updateDate(project, id, null)).status).toBe(409);
+  });
+
+  it("serializes the date update and finalization in both lock orders", async () => {
+    const { project } = await setup();
+    await rate(project, 1, 0, "36", "EUR");
+    for (const i of [1, 2]) {
+      const { id } = await draft(project, [(await entry(project, i, i + 1)).id]);
+      const update = () => updateDate(project, id, "9999-12-31");
+      const finish = () => finalize(project, id);
+      const [first, second] =
+        i === 1
+          ? await queuedWrites(project, update, finish)
+          : await queuedWrites(project, finish, update);
+      const dueDate = i === 1 ? "9999-12-31" : null;
+      expect((await data(first, 200)).dueDate).toBe(dueDate);
+      if (i === 1) expect((await data(second, 200)).dueDate).toBe(dueDate);
+      else expect(second.status).toBe(409);
+      expect(await data(await finalize(project, id), 200)).toMatchObject({
+        dueDate,
+        number: String(i),
+      });
+    }
+  });
+
+  it("blocks mixed changes, a date too early for any zone and changes after finalization in owner SQL", async () => {
+    const { project } = await setup();
+    await rate(project, 1, 0, "36", "EUR");
+    const { id } = await draft(project, [(await entry(project, 1, 2)).id]);
+    const sql = new Client(poolConfig(process.env.TEST_DATABASE_URL!));
+    await sql.connect();
+    try {
+      assertConnectedToTestDatabase(
+        (await sql.query("SELECT current_database() AS name")).rows[0].name,
+      );
+      const change = (fields: string) =>
+        sql.query(`UPDATE "Invoice" SET ${fields} WHERE id=$1`, [id]);
+      const due = `"dueDate" = '2025-02-01'`;
+      const finish = `number = 1, "finalizedAt" = '2025-02-03 00:01Z'`;
+      for (const fields of [`${due}, "clientName" = 'Change'`, `${due}, ${finish}`]) {
+        await expect(change(fields)).rejects.toMatchObject({ constraint: "Invoice_state_guard" });
+      }
+      await change(due);
+      await sql.query("SET TIME ZONE 'America/Los_Angeles'");
+      await expect(change(finish)).rejects.toMatchObject({ constraint: "Invoice_dueDate_check" });
+      await change(`"dueDate" = '2025-02-02'`);
+      await change(finish);
+      const saved = () => db.invoice.findUniqueOrThrow({ where: { id }, include: { lines: true } });
+      const before = await saved();
+      await expect(change('"dueDate" = NULL')).rejects.toMatchObject({
+        constraint: "Invoice_state_guard",
+      });
+      expect(await saved()).toEqual(before);
+    } finally {
+      await sql.end();
+    }
+  });
+});
+
 describe("Invoice preparation", () => {
   it("allows mixed rates in one currency and preserves the exact rate breakdown through source changes", async () => {
     const { project } = await setup();
@@ -178,6 +374,7 @@ describe("Invoice preparation", () => {
     expect(invoice).toMatchObject({
       number: null,
       finalizedAt: null,
+      dueDate: null,
       clientName: "Private invoice client",
       projectName: "Private invoice project",
       currency: "EUR",
@@ -241,7 +438,13 @@ describe("Invoice preparation", () => {
     await db.timeEntry.deleteMany({ where: { id: { in: [first.id, second.id, third.id] } } });
     expect(await data(await request(project, GET, "GET", { invoiceId: invoice.id }), 200)).toEqual({
       ...finalized,
-      payments: { netPaid: "0.00", outstanding: finalized.total, status: "unpaid", history: [] },
+      payments: {
+        netPaid: "0.00",
+        outstanding: finalized.total,
+        status: "unpaid",
+        overdue: false,
+        history: [],
+      },
     });
     expect(await db.invoiceLine.count({ where: { workspaceId, invoiceId: invoice.id } })).toBe(3);
     expect((await discard(project, invoice.id)).status).toBe(409);
@@ -501,6 +704,16 @@ describe("Invoice preparation", () => {
     const source = await entry(project, 1, 2);
     const invoice = await draft(project, [source.id]);
     const otherProject = await setupProject(project.workspaceId, owner.cookie);
+    expect((await updateDate(otherProject, invoice.id, null)).status).toBe(404);
+    expect((await updateDate(project, randomUUID(), null)).status).toBe(404);
+    const personal = await db.workspace.findFirstOrThrow({
+      where: { ownerId: owner.userId, type: "PERSONAL" },
+    });
+    const foreign = await setupProject(personal.id, owner.cookie);
+    expect((await updateDate(foreign, invoice.id, null)).status).toBe(404);
+    expect(
+      (await updateDate({ ...project, workspaceId: foreign.workspaceId }, invoice.id, null)).status,
+    ).toBe(404);
     expect((await request(otherProject, GET, "GET", { invoiceId: invoice.id })).status).toBe(404);
 
     for (const [cookie, status] of [
@@ -510,6 +723,7 @@ describe("Invoice preparation", () => {
     ] as const) {
       const responses = await Promise.all([
         request(project, list, "GET", { cookie }),
+        updateDate({ ...project, cookie }, invoice.id, "2025-02-01"),
         request(project, picker, "GET", { cookie, suffix: "/eligible-entries" }),
         request(project, GET, "GET", { cookie, invoiceId: invoice.id }),
         request(project, POST, "POST", {
@@ -586,6 +800,72 @@ describe("Manual invoice payments", () => {
     if (finalized) await data(await finalize(project, invoice.id), 200);
     return invoice.id;
   }
+
+  it("recalculates overdue after local midnight, a zone change, payments, reversal and Team transfer", async () => {
+    const { project, owner, member } = await setup();
+    await rate(project, 1, 0, "360", "EUR");
+    await setZone(owner.userId, "America/New_York");
+    await setZone(member.userId, "Pacific/Pago_Pago");
+    const time = controlClock("2025-03-10T03:59:59.999Z");
+    const id = await makeInvoice(project, 0, false);
+    await data(await updateDate(project, id, "2025-03-09"), 200);
+    const final = await data(await finalize(project, id), 200);
+    const summary = async () => (await detail(project, id)).payments;
+    expect(await summary()).toMatchObject({ status: "unpaid", overdue: false });
+    time.now = new Date("2025-03-10T04:00:00.000Z");
+    expect(await summary()).toMatchObject({ status: "unpaid", overdue: true });
+    await setZone(owner.userId, "Pacific/Pago_Pago");
+    expect((await summary())?.overdue).toBe(false);
+    await setZone(owner.userId, "UTC");
+    await data(await record(project, id, paymentInput("0.10")), 201);
+    expect(await summary()).toMatchObject({
+      status: "partially_paid",
+      overdue: true,
+      outstanding: "0.20",
+    });
+    const full = await data(await record(project, id, paymentInput("0.20")), 201);
+    expect(await summary()).toMatchObject({ status: "paid", overdue: false, outstanding: "0.00" });
+    await data(await reverse(project, id, full.id), 200);
+    expect(await summary()).toMatchObject({
+      status: "partially_paid",
+      overdue: true,
+      outstanding: "0.20",
+    });
+    const pending = await makeInvoice(project, 4, false);
+    const workspaceId = project.workspaceId;
+    const target = await db.workspaceMember.findUniqueOrThrow({
+      where: { workspaceId_userId: { workspaceId, userId: member.userId } },
+      select: { userId: true, membershipVersion: true },
+    });
+    const transfer = await apiRequest(transferOwnership, `/workspaces/${workspaceId}/members`, {
+      method: "PATCH",
+      cookie: owner.cookie,
+      headers,
+      params: { id: workspaceId },
+      body: JSON.stringify(target),
+    });
+    expect(transfer.status).toBe(200);
+    expect((await updateDate(project, pending, null)).status).toBe(403);
+    expect((await request(project, GET, "GET", { invoiceId: id })).status).toBe(403);
+    const next = { ...project, cookie: member.cookie };
+    expect(await detail(next, id)).toMatchObject({ ...final, payments: { overdue: false } });
+    await data(await updateDate(next, pending, "2025-03-09"), 200);
+    expect((await finalize(next, pending)).status).toBe(200);
+  });
+
+  it("records a competing payment only after finalization", async () => {
+    const { project } = await setup();
+    await rate(project, 1, 0, "360", "EUR");
+    const id = await makeInvoice(project, 0, false);
+    await data(await updateDate(project, id, "9999-12-31"), 200);
+    const [closed, paid] = await queuedWrites(
+      project,
+      () => finalize(project, id),
+      () => record(project, id, paymentInput("0.30")),
+    );
+    expect([closed.status, paid.status]).toEqual([200, 201]);
+    expect((await detail(project, id)).payments).toMatchObject({ status: "paid", overdue: false });
+  });
 
   describe("database payment guards", () => {
     let runtime: Client;
@@ -778,6 +1058,7 @@ describe("Manual invoice payments", () => {
       ).rejects.toMatchObject({ code: "23514", constraint: "InvoicePayment_balance_guard" });
       expect((await detail(project, id)).payments).toMatchObject({
         netPaid: "0.30",
+        overdue: false,
         history: [{ id: paid }],
       });
     });
@@ -838,6 +1119,7 @@ describe("Manual invoice payments", () => {
         const { id: reversalId } = reversal.rows[0]!;
         expect((await detail(project, id)).payments).toMatchObject({
           netPaid: "0.00",
+          overdue: false,
           history: [{ id: paymentId }, { id: reversalId, paymentId }],
         });
         expect(reversal.rows).toEqual([{ id: reversalId, usesStatementTime: true }]);
@@ -1079,6 +1361,7 @@ describe("Manual invoice payments", () => {
       netPaid: "0.00",
       outstanding: "0.30",
       status: "unpaid",
+      overdue: false,
       history: [],
     });
 
@@ -1089,6 +1372,7 @@ describe("Manual invoice payments", () => {
       netPaid: "0.10",
       outstanding: "0.20",
       status: "partially_paid",
+      overdue: false,
       history: [payment],
     });
     expect((await record(project, id, paymentInput("0.21"))).status).toBe(409);
@@ -1136,6 +1420,7 @@ describe("Manual invoice payments", () => {
       netPaid: "0.00",
       outstanding: "0.00",
       status: "paid",
+      overdue: false,
       history: [],
     });
     expect((await record(project, zero, paymentInput("0.001"))).status).toBe(400);
@@ -1169,6 +1454,7 @@ describe("Manual invoice payments", () => {
       netPaid: "0.00",
       outstanding: "0.30",
       status: "unpaid",
+      overdue: false,
       history: [payment, reversal],
     });
     expect(await data(await record(project, id, inputs[winner]!), 201)).toEqual(payment);
@@ -1184,6 +1470,7 @@ describe("Manual invoice payments", () => {
       netPaid: "0.30",
       outstanding: "0.00",
       status: "paid",
+      overdue: false,
       history: [payment, reversal, first],
     });
   });

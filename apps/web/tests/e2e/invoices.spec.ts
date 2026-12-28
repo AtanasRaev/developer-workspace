@@ -130,6 +130,14 @@ test("the owner prepares billing from saved time and reconciles the report", asy
     await expect(page.getByRole("heading", { name: "Draft invoice" })).toBeVisible();
     const detailPath = new URL(page.url()).pathname;
     const detailApi = detailPath.replace(/^\/app/, "/api/v1");
+    await expect(page.getByText("Due date", { exact: true })).toHaveCount(0);
+    const dated = await page.request.patch(detailApi, {
+      headers,
+      data: { action: "update", dueDate: "9999-12-31" },
+    });
+    expect(dated.status()).toBe(200);
+    await page.reload();
+    await expect(page.getByText("Due date", { exact: true })).toBeVisible();
     await page.getByRole("link", { name: "Print view" }).press("Enter");
     await expect(page.getByRole("button", { name: "Print invoice" })).toBeVisible();
     await page.evaluate(() => {
@@ -146,6 +154,8 @@ test("the owner prepares billing from saved time and reconciles the report", asy
     await page.setViewportSize({ width: 320, height: 640 });
     await expect(page.locator("#open-menu")).toBeHidden();
     await expect(page.getByRole("button", { name: "Print invoice" })).toBeHidden();
+    await expect(page.getByText("Due date", { exact: true })).toBeVisible();
+    await expect(page.locator('time[datetime="9999-12-31"]')).toHaveText("9999-12-31");
     await expect(page.getByRole("heading", { name: "Draft invoice" })).toBeVisible();
     await expect(page.getByRole("row", { name: "Total 0.02 EUR" })).toBeVisible();
     await expect(page.getByRole("columnheader", { name: "Amount (EUR)" })).toBeVisible();

@@ -1,14 +1,14 @@
 import {
   DiscardInvoiceInput,
   InvoiceDetailItem,
-  FinalizeInvoiceInput,
+  PatchInvoiceInput,
   InvoiceIdItem,
   InvoiceIdParams,
   InvoiceItem,
 } from "@devws/contracts";
 import { getExplicitRouteFallbackHandlers } from "@/lib/api/fallback";
 import { apiHandler } from "@/lib/api/handler";
-import { discardInvoice, finalizeInvoice, getInvoiceDetail } from "@/modules/invoices";
+import { discardInvoice, patchInvoice, getInvoiceDetail } from "@/modules/invoices";
 
 const route = "/api/v1/workspaces/[id]/projects/[projectId]/invoices/[invoiceId]";
 
@@ -26,10 +26,10 @@ export const PATCH = apiHandler({
   route,
   auth: true,
   params: InvoiceIdParams,
-  body: FinalizeInvoiceInput,
+  body: PatchInvoiceInput,
   response: InvoiceItem,
-  async handle({ principal, params: { id: workspaceId, projectId, invoiceId } }) {
-    return { data: await finalizeInvoice(principal, { workspaceId, projectId }, invoiceId) };
+  async handle({ principal, body, params: { id: workspaceId, projectId, invoiceId } }) {
+    return { data: await patchInvoice(principal, { workspaceId, projectId }, invoiceId, body) };
   },
 });
 

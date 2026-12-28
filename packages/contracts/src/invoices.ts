@@ -8,10 +8,15 @@ export const INVOICE_CREATE_MAX_BODY_BYTES = 8192;
 export const InvoiceIdParams = ProjectIdParams.extend({ invoiceId: z.uuid() });
 export const InvoiceListQuery = z.object({ after: z.uuid().optional() });
 
+const dueDate = z.iso
+  .date()
+  .refine((date) => !date.startsWith("0000-"))
+  .nullable();
 const entryIds = z.array(z.uuid().toLowerCase()).min(1).max(INVOICE_ENTRY_LIMIT);
 
 export const CreateInvoiceInput = z.strictObject({
   clientId: ClientId.toLowerCase(),
+  dueDate: dueDate.optional(),
   entryIds: entryIds
     .refine((ids) => new Set(ids).size === ids.length, "Select each entry once.")
     .meta({ uniqueItems: true }),
@@ -19,6 +24,11 @@ export const CreateInvoiceInput = z.strictObject({
 export type CreateInvoiceInput = z.infer<typeof CreateInvoiceInput>;
 
 export const FinalizeInvoiceInput = z.strictObject({ action: z.literal("finalize") });
+export const PatchInvoiceInput = z.discriminatedUnion("action", [
+  FinalizeInvoiceInput,
+  z.strictObject({ action: z.literal("update"), dueDate }),
+]);
+export type PatchInvoiceInput = z.infer<typeof PatchInvoiceInput>;
 export const DiscardInvoiceInput = z.strictObject({ action: z.literal("discard") });
 export const InvoiceIdItem = z.object({ id: z.uuid() });
 const amount = z.string().regex(/^[0-9]+(?:\.[0-9]{2})?$/);
@@ -35,6 +45,7 @@ export const InvoiceListItem = InvoiceIdItem.extend({
     .nullable(),
   createdAt: z.iso.datetime(),
   finalizedAt: z.iso.datetime().nullable(),
+  dueDate,
   total: amount,
 });
 
@@ -106,6 +117,7 @@ export const InvoicePaymentSummary = z.object({
   netPaid: amount,
   outstanding: amount,
   status: z.enum(["unpaid", "partially_paid", "paid"]),
+  overdue: z.boolean(),
   history: z.array(z.discriminatedUnion("kind", [InvoicePaymentItem, InvoicePaymentReversalItem])),
 });
 export type InvoicePaymentSummary = z.infer<typeof InvoicePaymentSummary>;
