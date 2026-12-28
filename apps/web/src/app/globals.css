@@ -215,7 +215,17 @@ body:has(.workspace-menu[open]) > a[href="#main-content"] {
    in a separate hidden container after the frame. Keep the list in flow. */
   @media (scripting: none) {
     body:has([hidden] [data-project-directory]) .min-h-dvh:has(#open-menu) {
-      min-height: auto;
+      min-height: auto !important;
+    }
+    @media (width >= 64rem) {
+      body:has([hidden] [data-project-directory]) {
+        padding-left: var(--spacing-sidebar);
+      }
+      body:has([hidden] [data-project-directory]) #server-menu {
+        position: fixed !important;
+        left: 0;
+        width: var(--spacing-sidebar) !important;
+      }
     }
     div[hidden]:has([data-project-directory]) {
       display: block !important;

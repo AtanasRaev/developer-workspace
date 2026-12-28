@@ -4,7 +4,6 @@ import { Icon } from "@/components/ui/icon";
 import { formatDuration } from "../time-entries/duration";
 import { periods, type Action, type Controls, type Project } from "./directory";
 import { Actions } from "./menus";
-import { projectNames } from "./project-names";
 
 function Tasks({ taskStatusCounts: { TODO, IN_PROGRESS, DONE } }: Project) {
   const total = TODO + IN_PROGRESS + DONE;
@@ -90,7 +89,6 @@ type Props = {
 };
 
 function rows({ items, path, period, team, open }: Props) {
-  const names = projectNames(items);
   return items.map((project) => {
     const { id, repository, tracked } = project;
     return {
@@ -125,7 +123,7 @@ function rows({ items, path, period, team, open }: Props) {
         <Actions
           path={path}
           project={project}
-          manage={period ? (kind) => open({ kind, project, label: names.get(id)! }) : undefined}
+          manage={period ? (kind) => open({ kind, project }) : undefined}
         />
       ),
     };
@@ -229,7 +227,12 @@ export function ProjectTable(props: Props) {
                 </td>
               </>
             )}
-            {team && <td>{r.status}</td>}
+            {team && (
+              <td>
+                <span className="block font-medium xl:hidden">Shared status</span>
+                {r.status}
+              </td>
+            )}
             <td className="max-xl:col-start-2! max-xl:row-start-1">{r.actions}</td>
           </tr>
         ))}

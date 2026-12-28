@@ -21,13 +21,11 @@ export function ProjectDialog({
   path,
   team,
   close,
-  reload,
 }: {
   action: Action;
   path: string;
   team: boolean;
-  close: () => void;
-  reload: () => void;
+  close: (mode: "cancel" | "reload" | "recent") => void;
 }) {
   const { kind, project } = action;
   const form = kind === "create" || kind === "edit";
@@ -36,9 +34,10 @@ export function ProjectDialog({
       ? "New project"
       : kind === "edit"
         ? "Edit project"
-        : (kind === "archive" ? "Archive " : "Restore ") + action.label + "?";
+        : (kind === "archive" ? "Archive " : "Restore ") + project.name + "?";
   const modal = useRef<HTMLDialogElement>(null);
   const [pending, setPending] = useState(false);
+  const [uncertain, setUncertain] = useState(false);
   const [issue, setIssue] = useState("");
   const [attempt, saveKey] = useState<{ key: string; data: FormData }>();
   const notice = useContext(CreationNotice);
@@ -48,6 +47,11 @@ export function ProjectDialog({
     dialog.showModal();
     return () => dialog.close();
   }, []);
+
+  function dismiss() {
+    if (attempt) close("recent");
+    else close(uncertain ? "reload" : "cancel");
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -78,13 +82,16 @@ export function ProjectDialog({
       return;
     }
     if (result.kind !== "confirmed") {
-      if (!project && result.kind === "unknown") saveKey({ key, data });
+      if (result.kind === "unknown" || result.saved) {
+        if (project) setUncertain(true);
+        else saveKey({ key, data });
+      }
       setIssue(result.message);
       setPending(false);
       return;
     }
     if (project) {
-      reload();
+      close("reload");
       return;
     }
     const target = path + "/" + result.id;
@@ -111,39 +118,44 @@ export function ProjectDialog({
       aria-labelledby="change-title"
       onCancel={(e) => {
         e.preventDefault();
-        if (!pending) close();
+        if (!pending) dismiss();
       }}
     >
       <form className="grid gap-4 text-sm wrap-anywhere" method="post" onSubmit={submit}>
         <h2 className="text-lg font-semibold" id="change-title">
           {title}
         </h2>
-        {form ? (
-          <>
-            <p className="text-muted-foreground">
-              {project ? (
-                <bdi>{action.label}</bdi>
-              ) : team ? (
-                "Visible to all current team members"
-              ) : (
-                "Private to you"
-              )}
+        {project ? (
+          <div className="text-muted-foreground">
+            {form && (
+              <p>
+                <bdi>{project.name}</bdi>
+              </p>
+            )}
+            <p className="text-xs">
+              <bdi>{project.repository?.name ?? "No repository"}</bdi> · <bdi>{project.id}</bdi>
             </p>
-            <fieldset disabled={pending || !!attempt} className="grid min-w-0 gap-4">
-              <label className="grid gap-2 font-medium">
-                Project name
-                <Input
-                  id="create-project-name"
-                  name="name"
-                  autoComplete="off"
-                  defaultValue={project?.name}
-                  required
-                  maxLength={200}
-                />
-              </label>
-              <MarkPicker project={project} />
-            </fieldset>
-          </>
+          </div>
+        ) : (
+          <p className="text-muted-foreground">
+            {team ? "Visible to all current team members" : "Private to you"}
+          </p>
+        )}
+        {form ? (
+          <fieldset disabled={pending || !!attempt} className="grid min-w-0 gap-4">
+            <label className="grid gap-2 font-medium">
+              Project name
+              <Input
+                id="create-project-name"
+                name="name"
+                autoComplete="off"
+                defaultValue={project?.name}
+                required
+                maxLength={200}
+              />
+            </label>
+            <MarkPicker project={project} />
+          </fieldset>
         ) : (
           <p>
             {kind === "archive"
@@ -161,13 +173,13 @@ export function ProjectDialog({
             >
               {issue}
             </p>
-            <Button variant="outline" onClick={reload}>
+            <Button variant="outline" onClick={() => close(attempt ? "recent" : "reload")}>
               Reload projects
             </Button>
           </div>
         )}
         <div className="flex flex-wrap justify-end gap-2">
-          <Button variant="outline" disabled={pending} onClick={close}>
+          <Button variant="outline" disabled={pending} onClick={dismiss}>
             Cancel
           </Button>
           {pending ? <DialogWorking /> : <Button type="submit">{labels[kind]}</Button>}

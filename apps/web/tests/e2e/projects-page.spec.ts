@@ -17,7 +17,7 @@ const desktop = { width: 1440, height: 960 };
 const mobile = { width: 360, height: 800 };
 const orbit = "Orbit dashboard";
 const reports =
-  /budget|trackedSeconds|tracked time|1500\.00|unratedSeconds|otherCurrencies|usagePercent|\btracked\b/i;
+  /Completed sessions only|budget|trackedSeconds|tracked time|1500\.00|unratedSeconds|otherCurrencies|usagePercent|\btracked\b/i;
 const main = (page: Page) => page.getByRole("main");
 const link = (page: Page, name: string) => main(page).getByRole("link", { name, exact: true });
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
@@ -58,6 +58,10 @@ async function views(page: Page, role: string) {
     ).toBeVisible();
     await inspect(page, role + "-" + view);
     await page.setViewportSize(mobile);
+    if (view === "List" && role !== "personal") {
+      const row = page.getByRole("row").filter({ hasText: orbit });
+      await expect(row.getByText("Shared status", { exact: true })).toBeVisible();
+    }
     await inspect(page, role + "-" + view + "-360");
     await page.setViewportSize(desktop);
   }
@@ -81,10 +85,16 @@ test("Personal projects render without scripts, page, sort and search without ex
     baseURL: BASE_URL,
     storageState: await page.context().storageState(),
     javaScriptEnabled: false,
+    viewport: { width: 1280, height: 840 },
   });
   try {
     await plain.goto(path + "?cursor=old");
     await expect(grid(plain).getByRole("listitem").first()).toContainText(orbit);
+    await expect(main(plain).getByRole("heading", { name: "Projects" })).toBeInViewport({
+      ratio: 1,
+    });
+    await expect(link(plain, orbit)).toBeInViewport({ ratio: 1 });
+    await plain.screenshot({ path: test.info().outputPath("without-scripts.png") });
     await menu(plain, "Sort").click();
     await link(plain, "Oldest").click();
     await expect(grid(plain).getByRole("listitem").first()).toContainText("Search engine");
@@ -102,6 +112,7 @@ test("Personal projects render without scripts, page, sort and search without ex
   await expect(main(page)).not.toContainText("Shared status");
   await button(page, "Show more").click();
   await expect(tiles).toHaveCount(13);
+  const last = await link(page, "Search engine").getAttribute("href");
   await expect(button(page, "Show more")).toHaveCount(0);
   for (const [sort, name] of [
     ["Oldest", "Search engine"],
@@ -152,6 +163,15 @@ test("Personal projects render without scripts, page, sort and search without ex
   expect((await readFile(serverLogFile(), "utf8")).includes(privateQuery)).toBe(false);
   await search.clear();
   await expect(main(page)).toContainText("No archived projects.");
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        window.addEventListener("hashchange", () => resolve(), { once: true });
+        location.hash = "create-project-name";
+      }),
+  );
+  await expect(link(page, "Archived 0")).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.route("**/projects/search", (route) => route.fulfill({ status: 503 }), { times: 1 });
   await link(page, "Active 13").click();
   await button(page, "Try again").click();
@@ -162,6 +182,38 @@ test("Personal projects render without scripts, page, sort and search without ex
   await search.clear();
   await expect(tiles).toHaveCount(12);
   await views(page, "personal");
+
+  await link(page, "Grid").click();
+  const renamed = await page.request.patch(last!.replace("/app/", "/api/v1/"), {
+    headers: { origin: BASE_URL },
+    data: { revision: 0, name: orbit },
+  });
+  expect(renamed.ok()).toBe(true);
+  await button(page, "Show more").click();
+  await expect(main(page).getByRole("status")).toHaveText(
+    "The list changed. It starts from the beginning.",
+  );
+  await expect(link(page, "Active 13")).toBeVisible();
+  await expect(tiles).toHaveCount(12);
+  await expect(tiles.first().getByRole("link", { name: orbit })).toHaveAttribute("href", last!);
+  await button(page, "Show more").click();
+  await expect(tiles).toHaveCount(13);
+  await expect(link(page, orbit)).toHaveCount(2);
+  await search.fill("Synthetic/Repo");
+  await expect(link(page, "Active 1")).toBeVisible();
+  const selected = await link(page, orbit).getAttribute("href");
+  for (const action of ["Edit", "Archive"]) {
+    await act(page, orbit, action);
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toContainText("Synthetic/Repo");
+    await expect(dialog).toContainText(selected!.split("/").at(-1)!);
+    await expect(dialog).not.toContainText(last!.split("/").at(-1)!);
+    if (action === "Archive") {
+      await page.emulateMedia({ colorScheme: "dark" });
+      await page.screenshot({ path: test.info().outputPath("archive-dark.png") });
+    }
+    await page.keyboard.press("Escape");
+  }
 });
 
 test("Team roles share status while only the Owner receives time and budgets", async ({
@@ -181,6 +233,7 @@ test("Team roles share status while only the Owner receives time and budgets", a
     await page.goto(path);
     const tile = grid(page).getByRole("listitem").first();
     await expect(tile).toContainText("Jamie River · Working");
+    await expect(main(page).getByText("Completed sessions only")).toBeVisible();
     await expect(main(page)).toContainText("Others may also be working.");
     for (const period of ["Today", "This week", "This month", "All time"]) {
       await menu(page, "Tracked time").click();
@@ -256,8 +309,12 @@ test("Owner creates with a mark, edits, handles a conflict, archives and restore
   const result = (await (await saved).json()).data;
   expect(result).toMatchObject({ name: "Studio", color: "purple", icon: "logo" });
   await expect(page).toHaveURL(path + "/" + result.id);
-  await page.goto(path);
+  await page.goBack();
+  await expect(link(page, "Active 1")).toBeVisible();
+  await expect(link(page, "Archived 0")).toBeVisible();
   await act(page, "Studio", "Edit");
+  await expect(dialog).toContainText(result.id);
+  await expect(dialog).toContainText("No repository");
   await page.setViewportSize(desktop);
   await inspect(page, "edit");
   await page.setViewportSize(mobile);
@@ -276,6 +333,24 @@ test("Owner creates with a mark, edits, handles a conflict, archives and restore
   await dialog.getByRole("group", { name: "Icon" }).getByRole("radio", { name: "Default" }).check();
   await dialog.getByRole("radio", { name: "Mint" }).check();
   await button(page, "Save changes").click();
+  await link(page, "Archive demo").click();
+  await expect(page).toHaveURL(path + "/" + result.id);
+  const historyRead = gate();
+  await page.route(
+    api + "/search",
+    async (route) => {
+      await historyRead.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await page.goBack();
+  await expect(main(page).getByRole("status")).toHaveText("Loading…");
+  await expect(grid(page)).toHaveCount(0);
+  await expect(link(page, "Active 1")).toHaveCount(0);
+  historyRead.resolve();
+  await expect(link(page, "Archive demo")).toBeVisible();
+  await expect(link(page, "Studio design")).toHaveCount(0);
   await act(page, "Archive demo", "Edit");
   await expect(dialog.getByRole("radio", { name: "Mint" })).toBeChecked();
   await expect(
@@ -283,10 +358,33 @@ test("Owner creates with a mark, edits, handles a conflict, archives and restore
   ).toBeChecked();
   await button(page, "Cancel").click();
   await act(page, "Archive demo", "Archive");
+  const release = gate();
+  await page.route(
+    api + "/" + result.id,
+    async (route) => {
+      await release.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
   await button(page, "Archive project").click();
+  const working = dialog.getByRole("status");
+  await expect(working).toBeFocused();
+  for (const key of ["Escape", "Tab", "Shift+Tab"]) {
+    await page.keyboard.press(key);
+    await expect(working).toBeFocused();
+  }
+  release.resolve();
   await expect(main(page)).toContainText("No active projects.");
   await link(page, "Archived 1").click();
+  await link(page, "Archive demo").click();
+  await expect(page).toHaveURL(path + "/" + result.id);
+  await page.goBack();
+  await expect(link(page, "Active 0")).toBeVisible();
+  await expect(link(page, "Archived 1")).toHaveAttribute("aria-current", "page");
   await act(page, "Archive demo", "Restore");
+  await expect(dialog).toContainText(result.id);
+  await expect(dialog).toContainText("No repository");
   await button(page, "Restore project").click();
   await expect(main(page)).toContainText("No archived projects.");
   await link(page, "Active 1").click();
@@ -310,7 +408,87 @@ test("Owner creates with a mark, edits, handles a conflict, archives and restore
   await expect(link(page, "Archive demo")).toHaveCount(2);
   for (const action of ["Edit", "Archive"]) {
     await act(page, "Archive demo", action);
-    await expect(dialog).toContainText(/Archive demo · [a-f0-9]{8}/);
+    const first = await link(page, "Archive demo").first().getAttribute("href");
+    await expect(dialog).toContainText("Archive demo");
+    await expect(dialog).toContainText(first!.split("/").at(-1)!);
     await button(page, "Cancel").click();
   }
+});
+
+test("Leaving an unconfirmed change reloads the list and both counts", async ({ page }) => {
+  const path = await projects(page, E2E_USERS.directoryRecovery);
+  const api = path.replace("/app/", "/api/v1/");
+  const dialog = page.getByRole("dialog");
+  const search = main(page).getByRole("searchbox");
+  const name = dialog.getByLabel("Project name");
+  for (const [index, exit] of ["Reload projects", "Cancel", "Escape"].entries()) {
+    await menu(page, "Sort").click();
+    await link(page, "Oldest").click();
+    await search.fill("Hidden");
+    await expect(link(page, "Active 0")).toBeVisible();
+    await page.route(
+      api,
+      async (route) => {
+        const response = await route.fetch();
+        expect(response.status()).toBe(201);
+        await route.abort();
+      },
+      { times: 1 },
+    );
+    await newProject(page);
+    const title = "Saved " + index;
+    await name.fill(title);
+    await button(page, "Create project").click();
+    await expect(dialog.getByRole("alert")).toHaveText(
+      "We could not confirm that the project was created. Reload the projects. If it was saved, it is first in the list.",
+    );
+    if (exit === "Escape") await page.keyboard.press("Escape");
+    else await button(page, exit!).click();
+    await expect(link(page, "Active " + (index + 1))).toHaveAttribute("aria-current", "page");
+    await expect(link(page, "Archived 0")).toBeVisible();
+    await expect(grid(page).getByRole("listitem").first()).toContainText(title);
+    await expect(search).toHaveValue("");
+    await expect(menu(page, "Sort")).toContainText("Recently updated");
+    await expect(page).toHaveURL(path);
+  }
+
+  await page.route("**/projects/*", async (route) => {
+    if (route.request().method() !== "PATCH") return route.continue();
+    expect((await route.fetch()).ok()).toBe(true);
+    await route.abort();
+  });
+  await act(page, "Saved 0", "Archive");
+  await button(page, "Archive project").click();
+  await expect(dialog.getByRole("alert")).toContainText("We could not confirm the change.");
+  await button(page, "Cancel").click();
+  await expect(link(page, "Active 2")).toBeVisible();
+  await expect(link(page, "Archived 1")).toBeVisible();
+  await expect(link(page, "Saved 0")).toHaveCount(0);
+  await page.unroute("**/projects/*");
+  await link(page, "Saved 1").click();
+  await expect(page.getByRole("heading", { level: 1, name: "Saved 1" })).toBeVisible();
+  await page.goBack();
+  await expect(link(page, "Active 2")).toBeVisible();
+  await expect(link(page, "Archived 1")).toBeVisible();
+  await expect(link(page, "Saved 0")).toHaveCount(0);
+
+  await page.goBack();
+  await expect(page.getByRole("list", { name: "Workspaces" })).toBeVisible();
+  await page.goForward();
+  await expect(link(page, "Active 2")).toBeVisible();
+  await expect(link(page, "Archived 1")).toBeVisible();
+  await link(page, "Saved 1").click();
+  await page.getByLabel("Project name").fill("From project");
+  await button(page, "Save name").click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("From project");
+  await page.goBack();
+  await expect(link(page, "From project")).toBeVisible();
+  await expect(link(page, "Saved 1")).toHaveCount(0);
+  await link(page, "From project").click();
+  await button(page, "Archive project").click();
+  await expect(button(page, "Restore project")).toBeVisible();
+  await page.goBack();
+  await expect(link(page, "Active 1")).toBeVisible();
+  await expect(link(page, "Archived 2")).toBeVisible();
+  await expect(link(page, "From project")).toHaveCount(0);
 });

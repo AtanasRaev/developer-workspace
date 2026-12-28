@@ -1,5 +1,6 @@
 import "server-only";
 import { ProjectFiguresQuery, WorkspaceIdParams } from "@devws/contracts";
+import { ApiError } from "@/lib/api/errors";
 import { requirePageSession } from "@/lib/page-session";
 import { requireWorkspaceMember } from "@/modules/workspaces/authorization";
 import { getWorkspaceSummary } from "@/modules/workspaces/queries";
@@ -22,6 +23,19 @@ export async function directoryWorkspace(id: string) {
   };
 }
 
+function lostAccess(error: unknown) {
+  return (
+    error instanceof ApiError &&
+    ["WORKSPACE_NOT_FOUND", "FORBIDDEN", "NOT_FOUND"].includes(error.code)
+  );
+}
+
+function unavailable(error: unknown) {
+  if (lostAccess(error) || (error instanceof ApiError && error.code === "UNAUTHENTICATED"))
+    throw error;
+  return null;
+}
+
 export async function details(
   { principal, id, owner, team }: Awaited<ReturnType<typeof directoryWorkspace>>,
   ids: string[],
@@ -29,9 +43,9 @@ export async function details(
   const result: Record<string, Details> = {};
   if (!ids.length) return result;
   const [figures, budgets, statuses] = await Promise.all([
-    owner ? getProjectFigures(principal, id, { projectId: ids }).catch(() => null) : null,
-    owner ? getProjectBudgets(principal, id, {}).catch(() => null) : null,
-    team ? listSharedWorkStatuses(principal, id).catch(() => null) : null,
+    owner ? getProjectFigures(principal, id, { projectId: ids }).catch(unavailable) : null,
+    owner ? getProjectBudgets(principal, id, {}).catch(unavailable) : null,
+    team ? listSharedWorkStatuses(principal, id).catch(unavailable) : null,
   ]);
   for (const key of ids) {
     const row: Details = {};
@@ -65,5 +79,13 @@ export async function readDetails(workspaceId: string, ids: string[]) {
   const { id } = WorkspaceIdParams.parse({ id: workspaceId });
   const { projectId } = ProjectFiguresQuery.parse({ projectId: ids });
   if (!projectId) return {};
-  return loadProjectPage(async () => details(await directoryWorkspace(id), projectId));
+  return loadProjectPage(async () => {
+    try {
+      return await details(await directoryWorkspace(id), projectId);
+    } catch (error) {
+      // The client must clear the workspace frame before it reloads the page.
+      if (lostAccess(error)) return null;
+      throw error;
+    }
+  });
 }

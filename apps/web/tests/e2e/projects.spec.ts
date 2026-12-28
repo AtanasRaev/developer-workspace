@@ -303,6 +303,9 @@ test("retries a create with the original key when the first response is lost", a
   );
 
   const name = "Retry project";
+  const search = page.getByRole("searchbox");
+  await search.fill("Other");
+  await expect(page.getByRole("link", { name: "Active 0" })).toBeVisible();
   await newProject(page);
   await page.getByLabel("Project name").fill(name);
   const create = page.getByRole("button", { name: "Create project" });
@@ -321,6 +324,7 @@ test("retries a create with the original key when the first response is lost", a
   expect(response.status()).toBe(409);
 
   await page.getByRole("button", { name: "Reload projects" }).press("Enter");
+  await expect(search).toHaveValue("");
   await expect(page.getByRole("link", { name, exact: true })).toHaveCount(1);
 });
 

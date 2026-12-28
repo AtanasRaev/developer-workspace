@@ -3,15 +3,17 @@ import { readIssueCode } from "../resource-mutation";
 
 type Outcome =
   | { kind: "confirmed"; id: string; revision: number }
-  | { kind: "refused"; message: string }
+  | { kind: "refused"; message: string; saved?: true }
   | { kind: "expired" }
   | { kind: "unknown"; message: string };
-const unknown = {
-  kind: "unknown",
-  message: "We could not confirm the change. Reload the projects to see the result.",
-} as const;
 
 export async function change(path: string, body: object, id?: string): Promise<Outcome> {
+  const unknown = {
+    kind: "unknown",
+    message: id
+      ? "We could not confirm the change. Reload the projects to see the result."
+      : "We could not confirm that the project was created. Reload the projects. If it was saved, it is first in the list.",
+  } as const;
   try {
     const response = await fetch(id ? path + "/" + id : path, {
       method: id ? "PATCH" : "POST",
@@ -30,14 +32,18 @@ export async function change(path: string, body: object, id?: string): Promise<O
       };
     }
     if (response.status === 409) {
+      if (!id)
+        return {
+          kind: "refused",
+          saved: true,
+          message: "This request was already saved. Reload the projects to see the result.",
+        };
       const timer = (await readIssueCode(response)) === "timer_unfinished";
       return {
         kind: "refused",
         message: timer
           ? "Unfinished timer. Finish all running and paused timers on this project before archiving. Pausing a timer keeps the session open."
-          : id
-            ? "The project changed elsewhere or reached its revision limit. Reload the projects to check it."
-            : "This request was already saved. Reload the projects to see the result.",
+          : "The project changed elsewhere or reached its revision limit. Reload the projects to check it.",
       };
     }
     if (response.status === 429)

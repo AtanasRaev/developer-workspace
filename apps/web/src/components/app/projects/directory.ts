@@ -59,4 +59,4 @@ export type Details = {
 export type Project = ProjectListItem & Details;
 export type Action =
   | { kind: "create"; project?: undefined }
-  | { kind: "edit" | "archive" | "restore"; project: Project; label: string };
+  | { kind: "edit" | "archive" | "restore"; project: Project };

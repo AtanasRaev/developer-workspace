@@ -12,9 +12,9 @@ By default, the pages use the browser color scheme. The tests scan both schemes 
 
 Use Tab to move through the project controls. Press Enter to open a menu. Press Escape to close it. The selected tab, view and sort order have `aria-current="page"`. The task counts and saved repository status have text labels.
 
-**New project** puts focus in **Project name**. The setup checklist opens the same dialog. Use Tab to move between **Icon** and **Color**. Use the arrow keys to select a named option in each group. Select **Default** to use the project default. If projects have the same name, the dialog shows part of the project ID.
+**New project** puts focus in **Project name**. The setup checklist opens the same dialog for the Owner on **Active**. Use Tab to move between **Icon** and **Color**. Use the arrow keys to select a named option in each group. Select **Default** to use the project default. The edit, archive and restore dialogs show the repository or **No repository** and the full project ID. The narrow Team list shows **Shared status** in each row.
 
-During a project, security or CLI token action, focus moves to **Working…** while the controls are disabled. The dialog keeps focus until the action returns a result.
+During a project, security or CLI token action, focus moves to **Working…** while the controls are disabled. Tab and Shift+Tab keep focus on this status until the action returns a result.
 
 ## Account settings (Implemented)
 

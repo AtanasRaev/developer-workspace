@@ -43,9 +43,11 @@ export default async function ProjectListPage({
       }),
     ]),
   );
-  const extra = await details(
-    workspace,
-    page.items.map((p) => p.id),
+  const extra = await loadProjectPage(() =>
+    details(
+      workspace,
+      page.items.map((p) => p.id),
+    ),
   );
   return (
     <ProjectDirectory

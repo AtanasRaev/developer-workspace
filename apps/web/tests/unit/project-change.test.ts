@@ -29,6 +29,7 @@ it("distinguishes a creation conflict from an expired session", async () => {
   );
   expect(await change("/projects", {})).toEqual({
     kind: "refused",
+    saved: true,
     message: expect.stringContaining("already saved"),
   });
   expect(await change("/projects", {})).toEqual({ kind: "expired" });

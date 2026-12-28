@@ -7,8 +7,9 @@ All notable changes to this project are in this file. The format is based on [Ke
 ### Projects
 
 - Search by name or repository in **Active** and **Archived**. Select **Grid** or **List**. Each view shows task progress and saved repository status.
-- Owners can check tracked time and lifetime budgets. Teams can see the work status of people who share their status and project.
-- Owners can create, edit, archive and restore projects from the list. They can select an icon and color.
+- Owners can check tracked time for completed sessions and lifetime budgets. Teams can see the work status of people who share their status and project.
+- Owners can create, edit, archive and restore projects from the list. They can select an icon and color. The edit, archive and restore dialogs show the repository and full project ID.
+- Projects reloads the list and both counts after an unconfirmed change and on return through browser history. If the final count changes during paging, the list starts again at the first page.
 - Project, security and CLI token dialogs keep keyboard focus during an action. Archived project tokens have a notice about revocation on restore.
 
 ### Account settings (Implemented)
