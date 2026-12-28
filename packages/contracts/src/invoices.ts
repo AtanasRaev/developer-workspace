@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { ClientId } from "./client-values";
 import { PROJECT_NAME_MAX_LENGTH, ProjectCurrency } from "./project-values";
+import { TimeSummaryDate } from "./time-summary";
+import { SearchWorkHistoryInput } from "./work-history";
 import { ProjectIdParams } from "./projects";
 
 export const INVOICE_ENTRY_LIMIT = 100;
@@ -55,7 +57,7 @@ export const DiscardInvoiceInput = z.strictObject({ action: z.literal("discard")
 export const InvoiceIdItem = z.object({ id: z.uuid() });
 const amount = z.string().regex(/^[0-9]+(?:\.[0-9]{2})?$/);
 
-export const InvoiceListItem = InvoiceIdItem.extend({
+const InvoiceFields = InvoiceIdItem.extend({
   projectId: z.uuid(),
   projectName: z.string(),
   clientId: ClientId,
@@ -87,7 +89,7 @@ export const InvoiceRateBreakdown = z
   )
   .min(1);
 
-export const InvoiceItem = InvoiceListItem.extend({
+export const InvoiceItem = InvoiceFields.extend({
   lines: z.array(
     sourceInterval.extend({
       sourceEntryId: z.uuid(),
@@ -136,11 +138,13 @@ export const InvoicePaymentReversalItem = paymentRecord.extend({
   paymentId: z.uuid(),
 });
 
-export const InvoicePaymentSummary = z.object({
+const paymentBalance = z.object({
   netPaid: amount,
   outstanding: amount,
   status: z.enum(["unpaid", "partially_paid", "paid"]),
   overdue: z.boolean(),
+});
+export const InvoicePaymentSummary = paymentBalance.extend({
   history: z.array(z.discriminatedUnion("kind", [InvoicePaymentItem, InvoicePaymentReversalItem])),
 });
 export type InvoicePaymentSummary = z.infer<typeof InvoicePaymentSummary>;
@@ -148,3 +152,42 @@ export type InvoicePaymentSummary = z.infer<typeof InvoicePaymentSummary>;
 export const InvoiceDetailItem = InvoiceItem.extend({
   payments: InvoicePaymentSummary.nullable(),
 });
+
+export const InvoiceListItem = InvoiceFields.extend({ payments: paymentBalance.nullable() });
+export const SearchWorkspaceInvoicesInput = z
+  .strictObject({
+    state: paymentBalance.shape.status.or(z.literal("draft")).optional(),
+    overdue: z.literal(true).optional(),
+    clientId: ClientId.optional(),
+    projectId: SearchWorkHistoryInput.shape.projectId,
+    currency: ProjectCurrency.optional(),
+    from: SearchWorkHistoryInput.shape.from,
+    to: SearchWorkHistoryInput.shape.to,
+    text: SearchWorkHistoryInput.shape.q,
+    sort: z.enum(["newest", "due"]).optional(),
+    limit: z.int().min(1).max(50).optional(),
+    cursor: SearchWorkHistoryInput.shape.cursor,
+  })
+  .refine(({ from, to }) => (from === undefined) === (to === undefined));
+export type SearchWorkspaceInvoicesInput = z.infer<typeof SearchWorkspaceInvoicesInput>;
+
+const invoiceTotal = z.object({ count: z.int().nonnegative(), amount });
+export const WorkspaceInvoices = z.object({
+  timeZone: z.string(),
+  timeZoneFallback: z.boolean(),
+  from: TimeSummaryDate.nullable(),
+  to: TimeSummaryDate.nullable(),
+  items: z.array(InvoiceListItem).max(50),
+  nextCursor: z.base64url().nullable(),
+  allTimeTotals: z
+    .array(
+      z.object({
+        currency: ProjectCurrency,
+        outstanding: invoiceTotal,
+        overdue: invoiceTotal,
+        drafts: invoiceTotal,
+      }),
+    )
+    .optional(),
+});
+export type WorkspaceInvoices = z.infer<typeof WorkspaceInvoices>;

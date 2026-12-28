@@ -29,6 +29,7 @@ import {
 } from "@/modules/time-tracking/locks";
 import type { Principal } from "@/modules/workspaces/authorization";
 import { requireWorkspaceOwner } from "@/modules/workspaces/team-owner";
+import { invoiceFields, listItem, readBalances } from "./balances";
 import { invoiceClock, isPastDueDate } from "./clock";
 import { readInvoicePayments, saveInvoicePayment, saveInvoicePaymentReversal } from "./payments";
 
@@ -80,26 +81,10 @@ function interval(row: { startsAt: Date; endsAt: Date; durationSeconds: bigint }
   };
 }
 
-function toListItem(row: Omit<Invoice, "lines">) {
-  return {
-    id: row.id,
-    projectId: row.projectId,
-    projectName: row.projectName,
-    clientId: row.clientId,
-    clientName: row.clientName,
-    currency: row.currency,
-    number: row.number?.toString() ?? null,
-    createdAt: row.createdAt.toISOString(),
-    finalizedAt: row.finalizedAt?.toISOString() ?? null,
-    dueDate: row.dueDate?.toISOString().slice(0, 10) ?? null,
-    total: row.total.toFixed(projectCurrencyMinorUnitDigits(row.currency)),
-  };
-}
-
 function toItem({ lines, ...row }: Invoice): InvoiceItem {
   const digits = projectCurrencyMinorUnitDigits(row.currency);
   return {
-    ...toListItem(row),
+    ...invoiceFields(row),
     lines: lines.map((line) => ({
       ...interval(line),
       sourceEntryId: line.sourceEntryId,
@@ -205,8 +190,16 @@ export function listInvoices(principal: Principal, requested: Scope, after?: str
       where: { ...scope, ...(after ? { id: { lt: after } } : {}) },
       orderBy: { id: "desc" },
       take: listLimit + 1,
+      select: { id: true },
     });
-    const items = rows.slice(0, listLimit).map(toListItem);
+    const page = rows.slice(0, listLimit);
+    const balances = await readBalances(
+      db,
+      scope.workspaceId,
+      principal.userId,
+      page.map((row) => row.id),
+    );
+    const items = page.map((row) => listItem(balances.get(row.id)!));
     return {
       items,
       pagination: { nextCursor: rows.length > listLimit ? (items.at(-1)?.id ?? null) : null },

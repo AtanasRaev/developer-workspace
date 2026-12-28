@@ -1,6 +1,7 @@
 import "server-only";
 import type { ProjectCurrency, SearchWorkHistoryInput } from "@devws/contracts";
 import { Prisma } from "@/generated/prisma/client";
+import { foldCase } from "@/lib/search";
 
 export type Boundary = { endedAt: Date; id: string; session: boolean };
 type Prices = { currency: ProjectCurrency | null; units: string }[] | null;
@@ -29,11 +30,6 @@ export type HistoryResult = {
 };
 
 const { sql, empty } = Prisma;
-
-// Final sigma and medial sigma must match even when a search ends inside a word.
-function foldCase(value: Prisma.Sql) {
-  return sql`translate(lower(${value}::text COLLATE "und-x-icu"), 'ς', 'σ')`;
-}
 
 // Search the record that owns the text. A linked entry has neither field.
 function details(alias: Prisma.Sql, query: SearchWorkHistoryInput, ws: Prisma.Sql) {

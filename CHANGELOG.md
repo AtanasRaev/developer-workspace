@@ -4,6 +4,10 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Workspace invoices (Implemented, F3)
+
+- Owners can search saved invoices and read all-time balances by currency. Each project invoice list now includes payment status and balances.
+
 ### Invoice line text (Implemented, F2b)
 
 - A task title with only spaces and format characters uses the project name on invoice line creation and reset. The OpenAPI schema now requires a field to change in a draft update.

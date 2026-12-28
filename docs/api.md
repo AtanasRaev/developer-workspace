@@ -858,6 +858,20 @@ Send UTF-8 JSON with `Content-Type: application/json`. The body limit is 4,096 b
 | Unknown exceptions are logged with the stack | No error message and no stack are logged for any error. The log line has the error class name and the safe code only. This keeps the v0.0.3 rule (see docs/security.md).                                                                                        |
 | No catch-all route and no `405` envelope     | Approved by the user as a narrow change: an unknown path gets `404 NOT_FOUND` and a wrong method gets `405 METHOD_NOT_ALLOWED`, both in the error envelope with `x-request-id`. `METHOD_NOT_ALLOWED` is a new error code. Refer to "Methods and unknown paths". |
 
+## Workspace invoices (Implemented, F3)
+
+Use `POST /api/v1/workspaces/{id}/invoices/search` as the Personal or Team Owner. Use a browser session and the exact Origin. Send `{}` or the filters in an `application/json` body of up to 4,096 bytes. Keep search text out of URLs. The server rejects unknown fields. The request only reads data.
+
+- Set `state` to `draft`, `unpaid`, `partially_paid` or `paid`. Use `"overdue": true` to select only overdue invoices. All filters apply together.
+- Use `clientId` for the client saved on the invoice. Use `projectId` or `currency` to restrict the result further. The search includes archived projects. Unknown and foreign IDs give empty results.
+- Set both `from` and `to` to local dates for up to 366 days inclusive. The server uses `finalizedAt` for a finalized invoice and `createdAt` for a draft. Omit both dates for all time. Each page returns `from` and `to` (both null for all time), `timeZone` and `timeZoneFallback`. An unknown time zone gives UTC and a true fallback flag.
+- Set `text` to 2 to 100 Unicode characters after trimming. The server searches the saved client and project names and the invoice number, for example `12` or `INV-12`. It ignores case. It treats `%`, `_` and `\` as literal characters.
+- Set `sort` to `newest` (default) for descending order by the date above and then ID. Use `due` for ascending order by due date and then ID. Invoices without a due date come last. Set `limit` to an integer from 1 to 50 (default 50).
+- Read `data.items`. Send `data.nextCursor` as `cursor` with the same filters and order. A null cursor indicates the last page. Each request reads a new snapshot. A change to a sort date can move an invoice across the cursor.
+- Only the first page includes `data.allTimeTotals`. The server applies only `clientId`, `projectId` and `currency` to these totals. It ignores `state`, `overdue`, `from`, `to` and `text`. Each currency has a separate row in code order. Each of `outstanding`, `overdue` and `drafts` has a `count` and a decimal string `amount`. Outstanding and overdue amounts use the remaining balance. Drafts use the invoice total.
+
+The workspace and project lists include `dueDate` and `payments` on each invoice. A draft has `payments: null`. Other rows include `netPaid`, `outstanding`, `status` and `overdue` as in the invoice detail. The lists omit invoice lines and payment history.
+
 ## Invoice preparation (Implemented, v0.6 fourth slice)
 
 Use a browser session for every request. Only the current workspace owner with the Owner role can read or write invoice data. Writes require the permitted Origin. Each route starts with `/api/v1/workspaces/{id}/projects/{projectId}/invoices`.
@@ -878,7 +892,7 @@ An entry must belong to the requested project in the authorized workspace. It mu
 
 Each saved line includes a `rateBreakdown` array in work time order. Each segment has an `hourlyRate` string with four decimal places, integer `billableSeconds`, and an `amount` string in the invoice currency. The segment amounts add to the line amount. A correction or deletion of the source entry cannot change the saved rate breakdown.
 
-Invoice items and details include `text` on each line. At creation, the server copies the task title from the entry or its completed session. This includes archived tasks. The server replaces runs of line breaks and control characters with a space. It removes spaces at the ends. If there is no usable title, the server uses the saved project name. Older lines have `null`. Finalization keeps the exact draft values, including `null`.
+Invoice items and details include `text` on each line. At creation, the server copies the task title from the entry or its completed session. This includes archived tasks. The server replaces runs of line breaks and control characters with a space. It removes spaces at the ends. If the title is absent or contains only spaces and format characters, the server uses the saved project name. Older lines have `null`. Finalization keeps the exact draft values, including `null`.
 
 To change a draft, send `dueDate`, `lines` or both. The PATCH body limit is 262,144 bytes. For example, send `{"action":"update","lines":[{"sourceEntryId":"00000000-0000-4000-8000-000000000001","text":"Design review"}]}`.
 
