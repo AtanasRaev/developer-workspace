@@ -13,7 +13,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import { POST as intake } from "@/app/api/v1/herdr/intake/route";
 import { POST as linkHerdr } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/associations/route";
 import { DELETE as unlinkHerdr } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/associations/[associationId]/route";
-import { PrismaClient } from "@/generated/prisma/client";
+import { Prisma, PrismaClient } from "@/generated/prisma/client";
 import { createAuth } from "@/lib/auth";
 import * as database from "@/lib/db";
 import { getAuthEnv } from "@/lib/env/server";
@@ -4157,6 +4157,113 @@ it(
   },
 );
 
+// The previous server clears the timer before it writes the session and its intervals.
+// It does not send taskId or description in any of these statements.
+async function previousTimerStop(client: PrismaClient, mode: "web" | "terminal" | "removal") {
+  const owner = await insertBaselineUser(client, mode + "@example.com", mode);
+  const member =
+    mode === "removal"
+      ? await insertBaselineUser(client, "departing@example.com", "Departing")
+      : null;
+  const workspaceId = member
+    ? await createTeamWorkspace(client, owner.id, [{ userId: member.id, role: "MEMBER" }])
+    : (await ensurePersonalWorkspace(owner.id, client)).workspaceId;
+  const project = (name: string) =>
+    client.project.create({
+      data: { workspaceId, name, creationKey: randomUUID() },
+    });
+  const { id: projectId } = await project("First");
+  const other = await project("Second");
+  const { id: taskId } = await client.task.create({
+    data: { workspaceId, projectId, title: "Work", type: "FEATURE", creationKey: randomUUID() },
+  });
+  const startsAt = new Date("2025-01-03T08:00:00Z");
+  const endsAt = new Date("2025-01-03T08:01:00Z");
+  const timer = {
+    workspaceId,
+    projectId,
+    taskId,
+    description: "Current run",
+    revision: 1,
+    runningSince: startsAt,
+    lastTransitionAt: startsAt,
+  };
+  if (member) await client.teamProjectTimer.create({ data: { ...timer, userId: member.id } });
+  else await client.projectTimer.create({ data: timer });
+  const table = member ? Prisma.sql`"TeamProjectTimer"` : Prisma.sql`"ProjectTimer"`;
+  const where = Prisma.sql`WHERE "workspaceId" = ${workspaceId}::uuid`;
+  const read = () =>
+    client.$queryRaw`SELECT "projectId","taskId",description FROM ${table} ${where}`;
+  // A repeated project value must preserve both details.
+  await client.$executeRaw`UPDATE ${table} SET "projectId"="projectId" ${where}`;
+  expect(await read()).toEqual([{ projectId, taskId, description: timer.description }]);
+  // One changed field means that the writer supplied new details.
+  await client.$executeRaw`UPDATE ${table} SET "projectId"=${other.id}::uuid, "taskId"=NULL ${where}`;
+  expect(await read()).toEqual([
+    { projectId: other.id, taskId: null, description: timer.description },
+  ]);
+  await client.$executeRaw`UPDATE ${table} SET "projectId"=${projectId}::uuid, description='New' ${where}`;
+  expect(await read()).toEqual([{ projectId, taskId: null, description: "New" }]);
+  await client.$executeRaw`UPDATE ${table} SET "taskId"=${taskId}::uuid ${where}`;
+  await client.$executeRaw`UPDATE ${table} SET "projectId"=${other.id}::uuid,
+    "runningSince"=${startsAt}, "lastTransitionAt"=${startsAt}, revision=revision+1 ${where}`;
+  expect(await read()).toEqual([{ projectId: other.id, taskId: null, description: null }]);
+  await client.$executeRaw`UPDATE ${table} SET "projectId"=${projectId}::uuid,
+    "taskId"=${taskId}::uuid, description='Current run',revision=revision+1 ${where}`;
+  expect(await read()).toEqual([{ projectId, taskId, description: timer.description }]);
+  const startRequestKey = randomUUID();
+  await client.projectTimerRequest.create({
+    data: {
+      workspaceId,
+      projectId,
+      requestKey: startRequestKey,
+      inputRevision: 2,
+      action: "start",
+      timerUserId: member?.id ?? null,
+      memberRequestKey: member ? randomUUID() : null,
+    },
+  });
+  const id = uuidv7();
+  await client.$transaction(async (tx) => {
+    expect(
+      await tx.$executeRaw`UPDATE ${table} SET "projectId"=NULL, "runningSince"=NULL,
+      "lastTransitionAt"=NULL,revision=revision+1 ${where}`,
+    ).toBe(1);
+    await tx.$executeRaw`INSERT INTO "CompletedTimerSession" (id,"workspaceId","projectId","startRequestKey","stoppedAt")
+      VALUES (${id}::uuid,${workspaceId}::uuid,${projectId}::uuid,${startRequestKey}::uuid,${endsAt})`;
+    await tx.$executeRaw`INSERT INTO "TimeEntry"
+      (id,"workspaceId","projectId","creationKey","startsAt","endsAt","updatedAt",billable,"completedSessionId","timerUserId")
+      VALUES (${uuidv7()}::uuid,${workspaceId}::uuid,${projectId}::uuid,${randomUUID()}::uuid,
+      ${startsAt},${endsAt},now(),false,${id}::uuid,${member?.id ?? null}::uuid)`;
+    if (member)
+      await tx.workspaceMember.delete({
+        where: { workspaceId_userId: { workspaceId, userId: member.id } },
+      });
+    else
+      await tx.projectTimerRequest.create({
+        data: {
+          workspaceId,
+          requestKey: randomUUID(),
+          action: "stop",
+          inputRevision: 3,
+          billable: false,
+          terminalProjectId: mode === "terminal" ? projectId : null,
+        },
+      });
+  });
+  expect(await read()).toEqual([{ projectId: null, taskId: null, description: null }]);
+  expect(
+    await client.completedTimerSession.findUniqueOrThrow({
+      where: { id },
+      include: { entries: true },
+    }),
+  ).toMatchObject({
+    taskId: null,
+    description: null,
+    entries: [{ startsAt, endsAt, timerUserId: member?.id ?? null }],
+  });
+}
+
 it(
   "keeps a filled timer history unlinked and permits previous timer writes",
   { timeout: 180_000 },
@@ -4238,12 +4345,13 @@ it(
       await legacyStart();
       await client.projectTimer.update({
         where: { workspaceId },
-        data: { description: "Keep this" },
+        data: { description: "Previous run" },
       });
-      await expect(legacyStop()).rejects.toThrow("ProjectTimer_details_check");
+      await legacyStop();
       expect(await client.projectTimer.findUnique({ where: { workspaceId } })).toMatchObject({
-        projectId,
-        description: "Keep this",
+        projectId: null,
+        taskId: null,
+        description: null,
       });
       for (const description of ["", " ", " padded", "trailing ", "a\nb", "a\u202eb"]) {
         await expect(
@@ -4272,6 +4380,9 @@ it(
             },
           }),
         ).rejects.toMatchObject({ code: "P2003" });
+      }
+      for (const mode of ["web", "terminal", "removal"] as const) {
+        await previousTimerStop(client, mode);
       }
     } finally {
       await client.$disconnect();

@@ -496,6 +496,16 @@ it("restores column grants after an older setup reinstates table privileges", as
   const { database } = databaseIdentity(operatorUrl);
   await provisionSelfHostRuntime(operator, database, new URL(runtimeUrl).password);
 
+  expect(
+    (
+      await operator.query(`
+    SELECT prosecdef, proconfig, has_function_privilege('devws_app_runtime', oid, 'EXECUTE') AS callable
+    FROM pg_proc WHERE oid = 'public.clear_previous_timer_details()'::regprocedure
+  `)
+    ).rows,
+  ).toEqual([
+    { prosecdef: false, proconfig: ["search_path=pg_catalog, public, pg_temp"], callable: false },
+  ]);
   const { rows } = await operator.query(`
     SELECT has_table_privilege('devws_app_runtime', 'public."CompletedTimerSession"', 'UPDATE') AS sessions,
       has_column_privilege('devws_app_runtime', 'public."CompletedTimerSession"', 'description', 'UPDATE') AS details,

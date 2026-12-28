@@ -11,6 +11,7 @@ export const appCallableRoutines = [
   teamTimerOverlap,
 ];
 export const appRoutines = [
+  "public.clear_previous_timer_details()",
   "public.guard_project_archive_with_timer()",
   ...appCallableRoutines,
   "public.guard_time_entry_with_timer()",

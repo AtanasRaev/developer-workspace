@@ -166,6 +166,21 @@ it("keeps running and paused edits on the same revision, replays the present sta
     description: "Retained",
     taskId: task.id,
   });
+  await data(await transition("stop", 4));
+  const next = await project(id);
+  expect(
+    await data(
+      await transition("start", 5, {
+        projectId: next.projectId,
+        taskId: next.task.id,
+        description: "Next project",
+      }),
+    ),
+  ).toMatchObject({
+    projectId: next.projectId,
+    task: { id: next.task.id, title: next.task.title },
+    description: "Next project",
+  });
 });
 
 it("hides unknown and foreign tasks and scopes manual details to the project in the API and database", async () => {
@@ -260,7 +275,10 @@ it("restricts Team edits to the recorder, serializes two tabs and filters saved 
   const saved = await data(tabs.find((r) => r.ok)!);
   expect(saved).toMatchObject({ revision: 1, task: { id: task.id, archived: false } });
   expect(JSON.stringify(saved)).not.toMatch(/billable|amounts|rateAmount/);
-  await data(await transition("start", 2));
+  expect(await data(await transition("start", 2, selected))).toMatchObject({
+    task: { id: task.id, title: task.title },
+    description: selected.description,
+  });
   await data(await put(3, "Unfinished"));
   await data(await archiveTask());
   const kept = await data(await change(user.cookie, { revision: 1, ...selected }));

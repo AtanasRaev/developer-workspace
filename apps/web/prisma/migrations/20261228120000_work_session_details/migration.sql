@@ -50,6 +50,30 @@ ALTER TABLE "TimeEntry"
     ) NOT VALID,
     ADD CONSTRAINT "TimeEntry_details_check" CHECK ("completedSessionId" IS NULL OR ("taskId" IS NULL AND description IS NULL)) NOT VALID;
 
+-- Previous servers change the project without writing either detail.
+CREATE FUNCTION clear_previous_timer_details() RETURNS trigger
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+    IF NEW."projectId" IS DISTINCT FROM OLD."projectId"
+       AND NEW."taskId" IS NOT DISTINCT FROM OLD."taskId"
+       AND NEW.description IS NOT DISTINCT FROM OLD.description THEN
+        NEW."taskId" := NULL;
+        NEW.description := NULL;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION clear_previous_timer_details() FROM PUBLIC;
+
+CREATE TRIGGER "ProjectTimer_clear_previous_details"
+BEFORE UPDATE OF "projectId" ON "ProjectTimer"
+FOR EACH ROW EXECUTE FUNCTION clear_previous_timer_details();
+
+CREATE TRIGGER "TeamProjectTimer_clear_previous_details"
+BEFORE UPDATE OF "projectId" ON "TeamProjectTimer"
+FOR EACH ROW EXECUTE FUNCTION clear_previous_timer_details();
+
 DO $access$
 BEGIN
     IF to_regrole('devws_app_runtime') IS NOT NULL THEN

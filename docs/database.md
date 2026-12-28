@@ -348,7 +348,9 @@ The first transaction adds the constraints with `NOT VALID`. Migration `20261228
 
 The runtime role can update only `taskId`, `description` and `revision` on completed sessions. Entry updates gain only the two detail columns. Role setup removes prior broad grants on each run. The backup role retains read access.
 
-Keep the expanded schema and current migration service on rollback. Stop timers with details on the new version before replacing the web image. Older writers omit the fields and can still stop project-only timers. If an older server tries to clear a timer with details, the idle check rolls back the transaction. This can also block member removal. Restore the new web version and repeat the stop or removal. Keep saved data in place.
+For an application rollback, keep the expanded schema and the current migration service. You can restore the previous server while timers run. A web stop, a terminal stop or a Team member removal still saves the time. **The previous server loses the task and description for that run.** Previously saved sessions keep their details.
+
+The trigger function `clear_previous_timer_details()` runs before an update of `projectId` on either timer table. If the project changes or becomes null and both details stay unchanged, the trigger clears both fields. This prevents a later project from inheriting the details. The current server reads the details before it clears the timer. It saves them on the session in the same transaction. The idle checks still apply.
 
 ### Online presence (Implemented, v0.4)
 
