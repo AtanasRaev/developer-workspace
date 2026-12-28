@@ -633,3 +633,22 @@ export function removeGitHubProject(projectId: string) {
     if (rowCount !== 1) throw new Error("Missing synthetic GitHub project.");
   });
 }
+
+export function prepareSettingsMember() {
+  return withTestDatabase(async (client) => {
+    const { rowCount } = await client.query(
+      `INSERT INTO "WorkspaceMember" ("workspaceId", "userId", role, "updatedAt")
+       SELECT w.id, u.id, 'MEMBER', now() FROM "Workspace" w, "User" u, "User" owner
+       WHERE w.type = 'TEAM' AND owner.id = w."ownerId"
+         AND owner.email = $1 AND u.email = $2`,
+      [E2E_USERS.settingsOwner.email, E2E_USERS.settingsMember.email],
+    );
+    if (rowCount !== 1) throw new Error("Missing synthetic Team membership.");
+    const removed = await client.query(
+      `DELETE FROM "Workspace" w USING "User" u
+       WHERE w."ownerId" = u.id AND u.email = $1 AND w.type = 'PERSONAL'`,
+      [E2E_USERS.settingsMember.email],
+    );
+    if (removed.rowCount !== 1) throw new Error("Missing synthetic Personal workspace.");
+  });
+}

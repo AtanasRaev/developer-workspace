@@ -163,11 +163,15 @@ Both routes require a verified web session and an `Origin` that matches the app 
 - A wrong current password or a missing password credential gives `400 WRONG_CURRENT_PASSWORD`. An equal password after normalization gives `400 PASSWORD_UNCHANGED`. Both errors keep the session.
 - Send `POST /api/v1/account/sessions/revoke-others` without a body. This request keeps the current cookie and ends all other web sessions for the account. It requires no password. The response gives the count, for example `{"data":{"sessions":2}}`.
 
-The old cookie stops working when the password change commits. If the response is lost, sign in with the new password. A request with a stale session gives `401`. The [account limits](security.md#password-and-session-controls-implemented-p5) apply separately to each route. Excess requests give `429`.
+The old cookie stops working when the password change commits. If the response is lost, the client cannot confirm the change. At the next sign-in, try the new password first. If it fails, try the previous password. A request with a stale session gives `401`. The [account limits](security.md#password-and-session-controls-implemented-p5) apply separately to each route. Excess requests give `429`.
 
 A request can start before the password change and return a response after it. This can happen in another tab or during a concurrent request, including an automatic session refresh. The late response can replace the new cookie with the old one or clear it. The password has changed in both cases.
 
-After a `200` response to the password change, the client must check the session with `GET /api/v1/me`. If this check gives `401`, the client must tell the user that the password changed and ask the user to sign in with the new password.
+After a `200` response, the client must show the password change confirmation immediately. Then it must check the session with `GET /api/v1/me`. The Security tab stops this check after ten seconds. Only a `401` response affects the page. It indicates that the session ended.
+
+Only a response that sets or clears the same session cookie can cause this loss. A refresh can set the old value. Even a read-only API request can clear a stale cookie. Server components cannot set cookies.
+
+The replacement session stays valid on the server until it expires or the server revokes it. A new sign-in creates another session. A late response can arrive after a successful `GET /api/v1/me`. If the check or a later request gives `401`, keep the latest result for each Security action visible. Show a separate sign-in link if any request is pending, succeeded or has an unknown result. Otherwise, go to sign-in. A new password attempt replaces the previous password result.
 
 ## Team invitation routes (Implemented, v0.4)
 

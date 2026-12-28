@@ -115,7 +115,7 @@ test("a platform admin can grant and revoke Pro and the recipient can see the pl
 
   await signUp(page, E2E_USERS.planRecipient);
   await expectUnknownAdminRoutes(page.request);
-  await page.goto("/app/settings");
+  await page.goto("/app/settings?tab=billing");
   await expect(page.getByRole("definition").filter({ hasText: /^Free$/ })).toBeVisible();
   const billing = page.getByRole("region", { name: "Billing" });
   await expect(billing.getByText("Free plan", { exact: true })).toBeVisible();
@@ -130,7 +130,7 @@ test("a platform admin can grant and revoke Pro and the recipient can see the pl
     const forwarded = { headers: { authorization: "Basic Zml4dHVyZTpyZWxheQ==" } };
     expect((await admin.request.get("/admin", forwarded)).status()).toBe(200);
     expect((await admin.request.get("/api/v1/admin/users", forwarded)).status()).toBe(404);
-    await admin.goto("/app/settings");
+    await admin.goto("/app/settings?tab=billing");
     await expect(admin.getByRole("link", { name: "Platform administration" })).toBeVisible();
     const adminResponse = await admin.goto("/admin/");
     const adminRedirect = await adminResponse?.request().redirectedFrom()?.response();
@@ -167,7 +167,7 @@ test("a platform admin can grant and revoke Pro and the recipient can see the pl
     await admin.getByRole("button", { name: "Revoke grant" }).click();
     await expect(admin.getByText(/^Revoked \d{4}-/)).toBeVisible();
     await expect(admin.getByRole("definition").filter({ hasText: /^Free$/ })).toBeVisible();
-    await page.goto("/app/settings");
+    await page.goto("/app/settings?tab=billing");
     await expect(page.getByRole("definition").filter({ hasText: /^Free$/ })).toBeVisible();
     await seedE2eStripeBilling("planRecipient", true);
     await page.reload();

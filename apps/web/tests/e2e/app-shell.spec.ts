@@ -1628,7 +1628,7 @@ test("Account settings keeps one skip target during loading and on the complete 
     await scripts.send("Emulation.setScriptExecutionDisabled", { value: disabled });
     for (const width of [1280, 390, 320]) {
       await page.setViewportSize({ width, height: 820 });
-      await page.goto("/app/settings");
+      await page.goto("/app/settings?tab=data");
       if (disabled) await expect(download).toBeHidden();
       else await expect(download).toBeVisible();
       await page.keyboard.press("Tab");

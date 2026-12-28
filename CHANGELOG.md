@@ -4,6 +4,13 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Account settings (Implemented)
+
+- Use **Account** to change your display name and verify your email.
+- Use **Preferences** to set your theme, time zone, currency, setup checklist and agent notifications. The saved theme applies immediately.
+- Use **Security** to change your password, request a reset link or sign out of this session or other sessions.
+- **Billing** contains the plan and the administration link for platform administrators. **Data** contains exports and the feedback link. Existing checkout and export page links still work.
+
 ### Account security (Implemented, P5)
 
 - Signed-in users can change their password through the API. The change replaces the current cookie, ends other sessions and cancels open reset links. Users can also revoke terminal tokens and Herdr devices in the same request.

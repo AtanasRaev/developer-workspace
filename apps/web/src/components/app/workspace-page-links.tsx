@@ -31,7 +31,10 @@ export function WorkspacePageLinks({
         </a>
       ) : null}
       {nextCursor ? (
-        <a href={`${path}?cursor=${nextCursor}`} className="underline underline-offset-4">
+        <a
+          href={`${path}${path.includes("?") ? "&" : "?"}cursor=${nextCursor}`}
+          className="underline underline-offset-4"
+        >
           Next workspace page
         </a>
       ) : null}

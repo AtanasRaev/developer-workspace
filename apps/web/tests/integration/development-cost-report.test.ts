@@ -524,6 +524,9 @@ it("keeps all currencies at the project limit and rejects an over-limit range wi
   const [seed] = await db.$transaction(
     async (tx) => {
       await tx.$executeRaw`SET LOCAL enable_seqscan = off`;
+      // Check coverage after each batch. Otherwise COMMIT must check all
+      // 10,001 entries within the time limit for one query.
+      await tx.$executeRaw`SET CONSTRAINTS "TimeEntry_price_coverage_guard" IMMEDIATE`;
       type Seed = { projectId: string; entryId: string; startsAt: Date; endsAt: Date };
       const seeds: Seed[] = [];
       for (let first = 1; first <= 10_001; first += 1_000) {

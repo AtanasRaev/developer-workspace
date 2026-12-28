@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import { useHydrated } from "../use-hydrated";
+import { SESSION_EXPIRED } from "../session-keep-alive";
 import { Tooltip } from "@/components/ui/tooltip";
 
 const titles: Record<string, string> = {
@@ -199,6 +200,7 @@ export function Sidebar({
     menu.addEventListener("beforetoggle", toggle, options);
     narrow.addEventListener("change", reset, options);
     window.addEventListener("pagehide", reset, options);
+    window.addEventListener(SESSION_EXPIRED, reset, options);
     window.addEventListener(
       "pageshow",
       (event) => {
@@ -229,7 +231,7 @@ export function Sidebar({
       onMouseOver={schedule}
       onMouseOut={schedule}
       onKeyDown={schedule}
-      className="static m-0 block w-full max-w-none shrink-0 border-0 bg-transparent p-0 text-foreground lg:sticky lg:top-0 lg:h-dvh lg:w-auto lg:overflow-clip"
+      className="static m-0 block w-full max-w-none shrink-0 border-0 bg-transparent p-0 text-foreground lg:sticky lg:top-0 lg:z-10 lg:h-dvh lg:w-auto lg:overflow-clip"
       onClick={(event) => {
         if (
           !event.defaultPrevented &&

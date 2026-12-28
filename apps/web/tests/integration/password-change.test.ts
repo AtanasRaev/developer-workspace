@@ -283,6 +283,7 @@ it.each(["after refresh", "before lookup"] as const)(
       data: { expiresAt: new Date(Date.now() + 5 * day) },
     });
     const other = sessionCookie(await signIn());
+    expect(await status(other)).toBe(200);
     const store = new Map([[SESSION_COOKIE, user.cookie]]);
     function applyCookies(response: Response) {
       for (const header of response.headers.getSetCookie()) {

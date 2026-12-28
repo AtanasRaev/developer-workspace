@@ -6,7 +6,17 @@ CI runs axe-core 4.14.1 in Playwright Chromium against the production build and 
 
 The suite covers registration, sign-in, email verification, password recovery, and the getting-started guide. In an authenticated session it covers the overview and checklist, account and workspace settings, project and task pages, timers and time entries, clients, invoices and print view, reports, team invitations, and Herdr devices and monitoring. The project header links to the GitHub page. The GitHub tests check the four lists, the details panel, the link dialog, Team consent and the Member view. They use synthetic accounts and local responses.
 
-The pages follow the browser light or dark preference. The tests scan both schemes and check the reduced-motion preference.
+By default, the pages use the browser color scheme. The tests scan both schemes and check the reduced-motion preference.
+
+## Account settings (Implemented)
+
+The **Settings** navigation contains links to five tabs. The selected link has `aria-current="page"`. Each tab retains the **Account settings** heading and one skip target. Use Tab to move between links. Press Enter to open a tab.
+
+The theme buttons use `aria-pressed`. The checklist and notification switches use `aria-checked`. Press Space to change a switch. Status messages announce saves. Alerts identify errors near the controls.
+
+Security actions open a dialog. Escape cancels the action before submission. Focus returns to the button that opened the dialog. Each row uses `role="status"` to announce the latest result for its action. If the session ends and the page has a pending, successful or unknown result, the dialog closes. Focus moves to the session notice. Press Tab to go to the **Sign in** link. Results that arrive later stay in their rows.
+
+Browser tests check keyboard operation, narrow screens at 360 CSS pixels, both color schemes and the password dialog. They also check that the server sends readable content for each tab with JavaScript off.
 
 ## Herdr pages (Implemented, v0.9 slice 3)
 

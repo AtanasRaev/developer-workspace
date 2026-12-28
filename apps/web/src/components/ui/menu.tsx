@@ -12,6 +12,7 @@ export function Menu({
   children: ReactNode;
 }) {
   const menu = useRef<HTMLDetailsElement>(null);
+  const lastPress = useRef<{ link: Element; time: number } | null>(null);
   const restore = useEffectEvent(() => {
     // The native disclosure can open before hydration.
     if (menu.current?.open) onToggle(true);
@@ -69,12 +70,22 @@ export function Menu({
         }
       }}
       onClick={(event) => {
-        if (
-          event.target instanceof Element &&
-          event.target.closest("a[href]") &&
-          !event.defaultPrevented
-        )
+        if (event.defaultPrevented || !(event.target instanceof Element)) return;
+        const link = event.target.closest("a[href]");
+        if (!link) return;
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || !event.detail) {
           event.currentTarget.open = false;
+          return;
+        }
+        // Keep the list and the narrow popover over the page until pagehide.
+        // Otherwise a second tap can follow a different link behind this one.
+        event.stopPropagation();
+        const previous = lastPress.current;
+        if (previous?.link === link && event.timeStamp - previous.time < 500) {
+          event.preventDefault();
+          return;
+        }
+        lastPress.current = { link, time: event.timeStamp };
       }}
       onKeyDown={(event) => {
         if (event.key === "Escape" && event.currentTarget.open) {
