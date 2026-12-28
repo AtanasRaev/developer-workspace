@@ -34,6 +34,8 @@ Open `feedback.json` for the submissions from your account. The file contains th
 
 The ZIP file contains projects and their budgets, tasks and assignments, time entries and saved rates, clients, invoices and invoice lines, payments and reversals, member names and roles, repository and pull request links, and your Herdr links in the workspace. Each Herdr link includes its saved agent type. For durable sessions the optional `durable` field is true. The field `streamId` identifies the first stream and `origin` gives `automatic` or `manual`. Durable links use the stored session type. Legacy links use the current reading when the server creates the link. Only a legacy link gets a null type if there is no current reading. Invoice lines use `invoiceId` to identify their invoice. The archive includes time entry and invoice CSV files.
 
+Each row in `projects.json` includes the saved `color` and `icon`. A field with no saved value contains JSON `null`. The file omits calculated defaults. The ZIP keeps schema version 1. The personal export has no `projects.json` file.
+
 In `invoices.json`, `dueDate` is a date in `YYYY-MM-DD` format or `null`. The last column of `invoices.csv` is **Due date**. It contains the same date or an empty field. The other columns keep their positions. The export excludes the calculated `overdue` flag.
 
 In the Owner's `invoiceLines.json`, `text` contains the saved invoice line text or `null` for a line without text. The export does not look up a title or a name for this field. The Admin's ZIP excludes this field. The workspace ZIP has no invoice line CSV file.

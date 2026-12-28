@@ -45,6 +45,7 @@ const TIMER_LOCK_MIGRATIONS = [
 ].map((item) => ({ ...item, schema: `timer_lock_${randomBytes(6).toString("hex")}` }));
 const BASELINE_MIGRATIONS = ["20261130170000_init", "20261130200000_auth"];
 // Compare only the columns present in both schemas.
+const projectMarkColumns = { color: true, icon: true } as const;
 const pilotColumns = {
   workspaceId: true,
   projectId: true,
@@ -1037,7 +1038,7 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
       });
       const active = await client.project.create({
         data: { workspaceId, name: "Active fixture", creationKey: randomUUID(), revision: 2 },
-        omit: { clientId: true, budgetAmount: true, budgetCurrency: true },
+        omit: { ...projectMarkColumns, clientId: true, budgetAmount: true, budgetCurrency: true },
       });
       const archived = await client.project.create({
         data: {
@@ -1047,7 +1048,7 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
           revision: 3,
           archivedAt: new Date("2026-03-01T00:00:00Z"),
         },
-        omit: { clientId: true, budgetAmount: true, budgetCurrency: true },
+        omit: { ...projectMarkColumns, clientId: true, budgetAmount: true, budgetCurrency: true },
       });
       for (const project of [active, archived]) {
         await client.projectRate.createMany({
@@ -1375,7 +1376,12 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
               include: {
                 projects: {
                   orderBy: { id: "asc" },
-                  omit: { clientId: true, budgetAmount: true, budgetCurrency: true },
+                  omit: {
+                    ...projectMarkColumns,
+                    clientId: true,
+                    budgetAmount: true,
+                    budgetCurrency: true,
+                  },
                   include: { rates: { orderBy: { revision: "asc" } } },
                 },
               },
@@ -1545,11 +1551,16 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
       expect(
         await client.project.findMany({
           where: { workspaceId },
-          select: { clientId: true, budgetAmount: true, budgetCurrency: true },
+          select: {
+            ...projectMarkColumns,
+            clientId: true,
+            budgetAmount: true,
+            budgetCurrency: true,
+          },
         }),
       ).toEqual([
-        { clientId: null, budgetAmount: null, budgetCurrency: null },
-        { clientId: null, budgetAmount: null, budgetCurrency: null },
+        { color: null, icon: null, clientId: null, budgetAmount: null, budgetCurrency: null },
+        { color: null, icon: null, clientId: null, budgetAmount: null, budgetCurrency: null },
       ]);
       expect(await readTasks()).toEqual(tasksBefore);
       expect(await client.task.count({ where: { workspaceId, archivedAt: { not: null } } })).toBe(
@@ -2258,6 +2269,7 @@ it(
       });
       const project = await ownerDb.project.create({
         data: { name: "Preserved project", workspaceId: workspace.id, creationKey: randomUUID() },
+        omit: projectMarkColumns,
       });
       await connection.connect();
       assertConnectedToTestDatabase(
@@ -2289,7 +2301,9 @@ it(
       );
       await deployMigrations(schema, join(directory, "prisma.config.ts"));
       expect(await appliedMigrations(schema)).toEqual(MIGRATIONS.slice(0, herdrMigration + 1));
-      expect(await ownerDb.project.findUnique({ where: { id: project.id } })).toEqual(project);
+      expect(
+        await ownerDb.project.findUnique({ where: { id: project.id }, omit: projectMarkColumns }),
+      ).toEqual(project);
       expect(await ownerDb.workspace.findUnique({ where: { id: workspace.id } })).toEqual(
         workspace,
       );
@@ -2611,6 +2625,19 @@ it(
         },
       ]);
       const upgradedGrants = (await effectiveExisting()).rows;
+      const markColumns = ["color", "icon"];
+      const markGrant = ({ relname, attname }: ColumnGrant) =>
+        relname === "Project" && markColumns.includes(attname);
+      expect(upgradedGrants.filter(markGrant)).toEqual(
+        markColumns.flatMap((attname) =>
+          ["INSERT", "REFERENCES", "SELECT", "UPDATE"].map((op) => ({
+            relname: "Project",
+            attname,
+            op,
+            allowed: op !== "REFERENCES",
+          })),
+        ),
+      );
       const sessionColumns = ["description", "revision", "taskId"];
       const sessionGrant = ({ relname, attname }: ColumnGrant) =>
         relname === "CompletedTimerSession" && sessionColumns.includes(attname);
@@ -2640,6 +2667,7 @@ it(
       expect(
         upgradedGrants.filter(
           (grant) =>
+            !markGrant(grant) &&
             !sessionGrant(grant) &&
             !activityGrant(grant) &&
             grant.attname !== "webStartedAndStopped" &&
@@ -3371,6 +3399,7 @@ it(
       });
       const { id: projectId } = await client.project.create({
         data: { workspaceId, name: "Upgrade", creationKey: randomUUID() },
+        omit: projectMarkColumns,
       });
       const scope = { workspaceId, projectId };
       const task = await client.task.create({
@@ -3515,6 +3544,7 @@ it(
   },
 );
 
+const projectMarksMigration = "20261228200000_project_marks";
 const sessionMigration = "20261227020000_herdr_agent_sessions";
 
 async function exerciseHerdrUpgrade(
@@ -3795,7 +3825,8 @@ it(
       await deployBaseline(
         schema,
         directory,
-        MIGRATIONS.filter((name) => name < migration),
+        // The current association writer reads project details on both legacy Herdr schemas.
+        MIGRATIONS.filter((name) => name < migration || name === projectMarksMigration),
       );
       const { id: userId } = await insertBaselineUser(ownerDb, "b2@example.com", "Synthetic");
       const { id: workspaceId } = await ownerDb.workspace.create({
@@ -4301,12 +4332,14 @@ it(
         const { workspaceId } = await ensurePersonalWorkspace(user.id, client);
         return client.project.create({
           data: { workspaceId, name: label, creationKey: randomUUID() },
+          omit: projectMarkColumns,
         });
       };
       const first = await project("First");
       const { workspaceId, id: projectId } = first;
       const second = await client.project.create({
         data: { workspaceId, name: "Second", creationKey: randomUUID() },
+        omit: projectMarkColumns,
       });
       const foreign = await project("Foreign");
       const previousStop = async (inputRevision: number) => {
@@ -4428,6 +4461,7 @@ it(
       const { workspaceId } = await ensurePersonalWorkspace(user.id, client);
       const project = await client.project.create({
         data: { workspaceId, name: "Project", creationKey: randomUUID() },
+        omit: projectMarkColumns,
       });
       const create = () =>
         client.invoice.create({
@@ -4512,6 +4546,72 @@ it(
           include: { lines: true },
         }),
       ).toEqual(upgraded.find((row) => row.id === saved.id));
+    } finally {
+      await client.$disconnect();
+      await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+it(
+  "adds project marks without changing existing rows and permits previous project writes",
+  { timeout: 180_000 },
+  async () => {
+    await assertTestDatabase();
+    const schema = `project_marks_${randomBytes(6).toString("hex")}`;
+    const directory = await mkdtemp(join(tmpdir(), "devws-project-marks-"));
+    const client = schemaClient(schema);
+    try {
+      await db.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
+      await deployBaseline(
+        schema,
+        directory,
+        MIGRATIONS.filter((name) => name < projectMarksMigration),
+      );
+      const user = await insertBaselineUser(client, "marks@example.com", "Owner");
+      const { workspaceId } = await ensurePersonalWorkspace(user.id, client);
+      const create = () =>
+        client.project.create({
+          data: { workspaceId, name: "Original", creationKey: randomUUID() },
+          omit: projectMarkColumns,
+        });
+      const before = await create();
+      await deployMigrations(schema);
+      expect(await client.project.findUnique({ where: { id: before.id } })).toEqual({
+        ...before,
+        color: null,
+        icon: null,
+      });
+      expect(
+        await client.$queryRaw`
+        SELECT conname, convalidated FROM pg_constraint
+        WHERE connamespace = ${schema}::regnamespace
+          AND conname IN ('Project_color_check', 'Project_icon_check')
+        ORDER BY conname COLLATE "C"
+      `,
+      ).toEqual([
+        { conname: "Project_color_check", convalidated: true },
+        { conname: "Project_icon_check", convalidated: true },
+      ]);
+
+      const { id } = await create();
+      for (const [revision, change] of [
+        { name: "Renamed" },
+        { archivedAt: new Date() },
+      ].entries()) {
+        const updated = await client.project.updateManyAndReturn({
+          where: { workspaceId, id, revision, archivedAt: null },
+          data: { ...change, revision: { increment: 1 } },
+          select: { id: true, name: true, archivedAt: true, revision: true },
+        });
+        expect(updated).toEqual([
+          { id, name: "Renamed", archivedAt: change.archivedAt ?? null, revision: revision + 1 },
+        ]);
+      }
+      expect(
+        await client.project.findUnique({ where: { id }, select: projectMarkColumns }),
+      ).toEqual({ color: null, icon: null });
     } finally {
       await client.$disconnect();
       await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);

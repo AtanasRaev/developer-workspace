@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { projectColors, projectIcons } from "./project-mark";
 import { ClientId } from "./client-values";
 import {
   projectCurrencyMinorUnitDigits,
@@ -37,6 +38,8 @@ export type ListProjectRatesQuery = z.infer<typeof ListProjectRatesQuery>;
 export const ProjectItem = z.object({
   id: ProjectId,
   name: z.string(),
+  color: z.enum(projectColors).nullable(),
+  icon: z.enum(projectIcons).nullable(),
   archivedAt: z.iso.datetime().nullable(),
   revision: ProjectRevision,
 });
@@ -92,7 +95,17 @@ export const CreateProjectInput = z.strictObject({ name: ProjectName, creationKe
 export type CreateProjectInput = z.infer<typeof CreateProjectInput>;
 
 export const UpdateProjectInput = z.union([
-  z.strictObject({ revision: ProjectRevision, name: ProjectName }),
+  z
+    .strictObject({
+      revision: ProjectRevision,
+      name: ProjectName.optional(),
+      color: ProjectItem.shape.color.optional(),
+      icon: ProjectItem.shape.icon.optional(),
+    })
+    .refine(
+      ({ name, color, icon }) => name !== undefined || color !== undefined || icon !== undefined,
+    )
+    .meta({ minProperties: 2 }),
   z.strictObject({ revision: ProjectRevision, clientId: ClientId.nullable() }),
   z.strictObject({ revision: ProjectRevision, budget: ProjectBudget.nullable() }),
   z.strictObject({

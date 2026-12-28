@@ -78,6 +78,8 @@ beforeEach(() => {
   vi.mocked(createProject).mockResolvedValue({
     id: projectId,
     name: "Synthetic Project",
+    color: null,
+    icon: null,
     archivedAt: null,
     revision: 0,
   });

@@ -139,6 +139,8 @@ it("keeps client records and project assignments private to the actual workspace
     createdAt: project.createdAt.toISOString(),
     id: project.id,
     name: project.name,
+    color: null,
+    icon: null,
     revision: 1,
     archivedAt: null,
   };

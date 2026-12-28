@@ -301,6 +301,8 @@ model Project {
   workspaceId    String           @db.Uuid
   creationKey    String           @db.Uuid
   name           String           @db.VarChar(200)
+  color          String?
+  icon           String?
   budgetAmount   Decimal?         @db.Decimal(17, 2)
   budgetCurrency ProjectCurrency?
   clientId       String?          @db.Uuid

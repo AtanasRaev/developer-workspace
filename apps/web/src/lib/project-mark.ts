@@ -1,3 +1,11 @@
+import {
+  defaultProjectMark as defaultMark,
+  type projectColors as colors,
+} from "@devws/contracts/project-mark";
+export { projectIcons } from "@devws/contracts/project-mark";
+
+type Color = (typeof colors)[number];
+
 // Named pairs keep the Projects palette and its light variants together.
 export const projectColors = {
   Purple: "text-[light-dark(#6739be,#b599ff)]",
@@ -8,27 +16,13 @@ export const projectColors = {
   Gold: "text-[light-dark(#826000,#e3c765)]",
   Sky: "text-[light-dark(#00688a,#7acfee)]",
   Gray: "text-[light-dark(#5c5b70,#b7bacd)]",
-} as const;
-export const projectIcons = [
-  "logo",
-  "layers",
-  "clapperboard",
-  "dumbbell",
-  "folders",
-  "orbit",
-  "activity",
-  "sun",
-  "bug",
-  "grid-2x2",
-] as const;
-const colors = Object.keys(projectColors) as (keyof typeof projectColors)[];
+} as const satisfies Record<Capitalize<Color>, string>;
 
-// Stage 5 must retain the order above and this mapping for projects without a saved choice.
+export function projectColorName(color: Color) {
+  return (color[0]!.toUpperCase() + color.slice(1)) as Capitalize<Color>;
+}
+
 export function defaultProjectMark(projectId: string) {
-  let hash = 0;
-  for (const character of projectId) hash = (Math.imul(hash, 31) + character.charCodeAt(0)) >>> 0;
-  return {
-    color: colors[hash % colors.length]!,
-    icon: projectIcons[Math.floor(hash / colors.length) % projectIcons.length]!,
-  };
+  const { color, icon } = defaultMark(projectId);
+  return { color: projectColorName(color), icon };
 }

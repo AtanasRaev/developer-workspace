@@ -87,7 +87,12 @@ export default async function ProjectListPage({ params, searchParams }: ProjectL
                 href={`${path}/${project.id}`}
                 className="block rounded-lg px-4 py-3 text-sm font-medium wrap-anywhere hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring"
               >
-                <ProjectMark id={project.id} name={project.name} />
+                <ProjectMark
+                  id={project.id}
+                  name={project.name}
+                  color={project.color}
+                  icon={project.icon}
+                />
               </Link>
               {taskStatusCounts ? (
                 <dl className="flex flex-wrap gap-x-4 gap-y-1 px-4 pb-3 text-sm text-muted-foreground">

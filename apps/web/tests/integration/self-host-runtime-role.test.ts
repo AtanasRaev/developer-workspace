@@ -292,10 +292,34 @@ it("uses the restricted login for registration, project work, time tracking and 
   const client = await write(createClient, "/clients", { name: "Synthetic client" }, 201);
   const scope = { projectId };
   const path = `/projects/${projectId}`;
+  expect(project).toMatchObject({ color: null, icon: null });
+  const marked = await write(
+    updateProject,
+    path,
+    { revision: project.revision, color: "orange", icon: "orbit" },
+    200,
+    scope,
+    "PATCH",
+  );
+  expect(marked).toMatchObject({ color: "orange", icon: "orbit", revision: 1 });
+  expect(
+    await db.$queryRaw`
+    SELECT column_name::text, array_agg(privilege_type::text ORDER BY privilege_type) AS rights
+    FROM information_schema.column_privileges
+    WHERE table_schema = 'public' AND table_name = 'Project' AND grantee = current_user
+      AND column_name IN ('color', 'icon')
+    GROUP BY column_name ORDER BY column_name
+  `,
+  ).toEqual(
+    ["color", "icon"].map((column_name) => ({
+      column_name,
+      rights: ["INSERT", "SELECT", "UPDATE"],
+    })),
+  );
   await write(
     updateProject,
     path,
-    { revision: project.revision, clientId: client.id },
+    { revision: marked.revision, clientId: client.id },
     200,
     scope,
     "PATCH",

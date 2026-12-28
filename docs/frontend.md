@@ -211,7 +211,8 @@ The header shows the page title, workspace name, **Beta**, and **Send feedback**
 
 - The Tailwind tokens in `src/app/globals.css` use the system color scheme. The root element can set `data-theme` to `light` or `dark`. The app does not save a choice. Print uses light colors.
 - The controls in `src/components/ui` use native HTML. Give each field a label. Use a link with `aria-current="page"` for the active page tab. Give a dialog an accessible name. Open it with `showModal()` so the browser restores focus when it closes.
-- `src/lib/project-mark.ts` defines the eight colors, ten icons, and the default for a project ID. Keep the order and calculation stable. Show the project name with the mark.
+- `@devws/contracts/project-mark` defines the eight colors, ten icons and the default for a project ID. Keep the order and calculation stable. `src/lib/project-mark.ts` maps each color to its light and dark styles.
+- The project list, project page and project GitHub page show the project name with its icon. `ProjectMark` uses each saved value. For each null field, it uses the default for the project ID. The Owner can change these values through the [project API](api.md#project-colors-and-icons-implemented-p6a).
 - The skip link moves focus to the main content. Escape closes the workspace switch first. Press Escape again to close the narrow menu. The sidebar shortens long names on one line. The overview shows the full names.
 
 ## Logs (Implemented, v0.0.5)

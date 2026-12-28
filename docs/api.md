@@ -169,27 +169,38 @@ The route returns `200` with an empty body after a successful transaction. It al
 
 Each route starts with `/api/v1/workspaces/{id}/projects`. These rules apply to the Personal workspace. Only its owner can use these routes. The owner must have `OWNER` membership. Rate access has a separate check. Project list and detail responses contain no rate data.
 
-| Method  | Path after `projects` | Request                                                          | Result                                                                                                          |
-| ------- | --------------------- | ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `GET`   | None                  | Optional `archived`, `limit`, and `cursor` query parameters      | `200` with one page of projects, newest first. `archived=true` lists archived projects. The default is `false`. |
-| `POST`  | None                  | `name`, `creationKey`                                            | `201` with the new project. The creation key is a client-generated UUID.                                        |
-| `GET`   | `/{projectId}`        | None                                                             | `200` with the project.                                                                                         |
-| `PATCH` | `/{projectId}`        | `revision` and one of `name`, `archive`, `clientId`, or `budget` | `200` with the project.                                                                                         |
-| `GET`   | `/{projectId}/rates`  | Optional `limit` and `cursor` query parameters                   | `200` with rates in descending revision order. The first entry on the first page is the current rate.           |
-| `POST`  | `/{projectId}/rates`  | `revision`, `amount`, `currency`                                 | `200` with the project. Read the rates to get the new history.                                                  |
+| Method  | Path after `projects` | Request                                                           | Result                                                                                                          |
+| ------- | --------------------- | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `GET`   | None                  | Optional `archived`, `limit`, and `cursor` query parameters       | `200` with one page of projects, newest first. `archived=true` lists archived projects. The default is `false`. |
+| `POST`  | None                  | `name`, `creationKey`                                             | `201` with the new project. The creation key is a client-generated UUID.                                        |
+| `GET`   | `/{projectId}`        | None                                                              | `200` with the project.                                                                                         |
+| `PATCH` | `/{projectId}`        | `revision` and a project edit, `archive`, `clientId`, or `budget` | `200` with the project.                                                                                         |
+| `GET`   | `/{projectId}/rates`  | Optional `limit` and `cursor` query parameters                    | `200` with rates in descending revision order. The first entry on the first page is the current rate.           |
+| `POST`  | `/{projectId}/rates`  | `revision`, `amount`, `currency`                                  | `200` with the project. Read the rates to get the new history.                                                  |
 
-- A project has `id`, `name`, `archivedAt`, and `revision`. An active project has `archivedAt: null`. A name has 1 to 200 characters after the server removes leading and trailing spaces. Duplicate names are permitted.
+- A project has `id`, `name`, `color`, `icon`, `archivedAt`, and `revision`. An active project has `archivedAt: null`. A name has 1 to 200 characters after the server removes leading and trailing spaces. Duplicate names are permitted.
 - A rate has `amount`, `currency`, `effectiveAt`, and `revision`. The request amount is a nonnegative decimal string with at most 15 digits before the decimal point and up to four digits after it. The response has four digits after the decimal point. See [the approved slice](projects-slice.md) for the supported currencies.
 - Use a page limit from 1 to 100. The default is 20. Use the cursor from the same project list or rate history. A cursor that is outside the list scope or is no longer valid gives `400 VALIDATION_ERROR`. Reload the first page.
 - A workspace that does not exist, a workspace in which the user is not a member, or a workspace that is outside the Personal owner scope gives `404 WORKSPACE_NOT_FOUND`. A member without the Owner role gets `403 FORBIDDEN`. A project ID outside the authorized workspace gives `404 NOT_FOUND`.
-- A project starts at revision 0. If a change succeeds, it increases the revision by one. A stale revision or an edit to an archived project gives `409 CONFLICT`. Read the current project before another edit. Saving the current name or the current amount and currency at the current revision leaves the revision unchanged.
+- A project starts at revision 0. If a change succeeds, it increases the revision by one. A stale revision or an edit to an archived project gives `409 CONFLICT`. Read the current project before another edit. If all supplied values are the same as the saved values, the revision stays the same.
 - Use an Owner browser session and the current `revision`. Send `archive: true` to archive an active project. Send `archive: false` to restore an archived project. A restore gives `409 CONFLICT` if the project is active or the revision is stale or at its maximum.
 - A restore revokes all active timer and task read tokens for the project in the same transaction. Expired and revoked tokens keep their dates. Issue new tokens after the restore.
 - Reusing a creation key in the same workspace gives `409 CONFLICT` and creates no second project. If the result of a create request is unknown, use the same key on retry. Read the list after a conflict.
 
+### Project colors and icons (Implemented, P6a)
+
+Use an Owner browser session to edit an active project. Send the current `revision` and at least one of `name`, `color` and `icon` in one `PATCH`. Omit a field to keep its value. Send `null` for `color` or `icon` to use the default for that field. Send each client, budget or archive change in a separate request.
+
+| Field   | Accepted strings                                                                                       |
+| ------- | ------------------------------------------------------------------------------------------------------ |
+| `color` | `purple`, `blue`, `orange`, `mint`, `pink`, `gold`, `sky`, `gray`                                      |
+| `icon`  | `logo`, `layers`, `clapperboard`, `dumbbell`, `folders`, `orbit`, `activity`, `sun`, `bug`, `grid-2x2` |
+
+The strings are case-sensitive. Each `ProjectItem` includes both saved values. A new project has `null` in both fields. The server never substitutes a calculated value. To show the project, import `defaultProjectMark` from `@devws/contracts/project-mark`. Call `defaultProjectMark(project.id)` with the ID from the response. For each null field, use the corresponding field from the result. Always show the project name.
+
 ## Team projects (Implemented, v0.4)
 
-Use a browser session. Current Team members can list and read projects. Only the Team Owner can create, rename, archive, or restore projects. Send `archive: false` and the current `revision` to restore an archived Team project. A Member who tries a write gets `403 FORBIDDEN`. Users without membership get `404 WORKSPACE_NOT_FOUND`. A project ID outside the Team gives `404 NOT_FOUND`.
+Use a browser session. Current Team members can list and read projects. Only the Team Owner can create, edit, archive, or restore projects. Send `archive: false` and the current `revision` to restore an archived Team project. A Member who tries a write gets `403 FORBIDDEN`. Users without membership get `404 WORKSPACE_NOT_FOUND`. A project ID outside the Team gives `404 NOT_FOUND`.
 
 ### Team financial data (Implemented, v0.4)
 

@@ -30,7 +30,12 @@ export default async function GitHubPage({
           className="min-w-0 text-sm wrap-anywhere hover:underline"
           aria-label={"Back to project " + project.name}
         >
-          <ProjectMark id={project.id} name={project.name} />
+          <ProjectMark
+            id={project.id}
+            name={project.name}
+            color={project.color}
+            icon={project.icon}
+          />
         </Link>
       </header>
       <Connection
