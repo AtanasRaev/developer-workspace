@@ -133,6 +133,7 @@ import {
 } from "./projects";
 import {
   INVOICE_CREATE_MAX_BODY_BYTES,
+  INVOICE_PATCH_MAX_BODY_BYTES,
   CreateInvoiceInput,
   DiscardInvoiceInput,
   FinalizeInvoiceInput,
@@ -1695,7 +1696,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
         },
         patch: {
           operationId: "finalizeInvoice",
-          summary: "Update the due date of a draft or finalize the invoice.",
+          summary: "Update the due date or line texts of a draft, or finalize the invoice.",
           security: SESSION_SECURITY,
           parameters: [
             workspaceIdParameter,
@@ -1703,11 +1704,13 @@ export function buildOpenApiDocument(sessionCookieName: string) {
             invoiceIdParameter,
             originParameter,
           ],
-          requestBody: writeBody("PatchInvoiceInput"),
+          requestBody: writeBody("PatchInvoiceInput", INVOICE_PATCH_MAX_BODY_BYTES),
           responses: {
             "413": payloadTooLarge,
             "200": successResponse("The updated or finalized invoice.", "InvoiceEnvelope"),
-            "409": errorResponse("The invoice is finalized or the due date is in the past."),
+            "409": errorResponse(
+              "The invoice is finalized, a line is missing or the due date is in the past.",
+            ),
             ...PROJECT_ERRORS,
           },
         },

@@ -10,6 +10,9 @@ import {
 import { Client } from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { PATCH as transferOwnership } from "@/app/api/v1/workspaces/[id]/members/route";
+import { GET as workspaceExport } from "@/app/api/v1/workspaces/[id]/export.zip/route";
+import { getInvoice } from "@/modules/invoices";
+import { exportFiles } from "../setup/export-zip";
 import * as clock from "@/modules/invoices/clock";
 import {
   DELETE,
@@ -339,6 +342,11 @@ describe("Invoice due dates", () => {
       for (const fields of [`${due}, "clientName" = 'Change'`, `${due}, ${finish}`]) {
         await expect(change(fields)).rejects.toMatchObject({ constraint: "Invoice_state_guard" });
       }
+      for (const date of ["0001-01-01 BC", "10000-01-01", "infinity"]) {
+        await expect(change(`"dueDate" = '${date}'`)).rejects.toMatchObject({
+          constraint: "Invoice_dueDate_range_check",
+        });
+      }
       await change(due);
       await sql.query("SET TIME ZONE 'America/Los_Angeles'");
       await expect(change(finish)).rejects.toMatchObject({ constraint: "Invoice_dueDate_check" });
@@ -350,6 +358,337 @@ describe("Invoice due dates", () => {
         constraint: "Invoice_state_guard",
       });
       expect(await saved()).toEqual(before);
+    } finally {
+      await sql.end();
+    }
+  });
+});
+
+function editLines(
+  project: Project,
+  invoiceId: string,
+  lines: { sourceEntryId: string; text: string | null }[],
+  dueDate?: string | null,
+) {
+  return request(project, PATCH, "PATCH", {
+    invoiceId,
+    body: { action: "update", lines, dueDate },
+  });
+}
+
+function taskFor({ workspaceId, projectId }: Project, title: string) {
+  return db.task.create({
+    data: { workspaceId, projectId, title, type: "FEATURE", creationKey: randomUUID() },
+  });
+}
+
+describe("Invoice line text", () => {
+  it("edits and resets several lines without reading a renamed project or a private description", async () => {
+    const { project } = await setup();
+    await rate(project, 1, 0, "36", "EUR");
+    const a = await entry(project, 1, 2);
+    const b = await entry(project, 2, 3);
+    const limit = "🦊".repeat(200);
+    await db.project.update({ where: { id: project.projectId }, data: { name: limit } });
+    const task = await taskFor(project, "Review\nchanges");
+    await db.timeEntry.update({
+      where: { id: a.id },
+      data: { taskId: task.id, description: "Private note" },
+    });
+    await db.task.update({ where: { id: task.id }, data: { archivedAt: new Date() } });
+    const saved = await draft(project, [a.id, b.id]);
+    expect(saved.lines.map((line) => line.text)).toEqual(["Review changes", saved.projectName]);
+    const edit = (first: string | null, second: string | null, date?: string) =>
+      editLines(
+        project,
+        saved.id,
+        [
+          { sourceEntryId: b.id, text: second },
+          { sourceEntryId: a.id, text: first },
+        ],
+        date,
+      );
+    const updated = await data(await edit("<b>Work</b>", "x".repeat(200), "9999-12-31"), 200);
+    expect(updated).toMatchObject({
+      dueDate: "9999-12-31",
+      lines: [{ text: "<b>Work</b>" }, { text: "x".repeat(200) }],
+    });
+    await db.project.update({ where: { id: project.projectId }, data: { name: "Changed" } });
+    await db.task.update({ where: { id: task.id }, data: { title: "Current title" } });
+    await db.timeEntry.delete({ where: { id: b.id } });
+    const detail = () => request(project, GET, "GET", { invoiceId: saved.id });
+    expect(await data(await detail(), 200)).toEqual({ ...updated, payments: null });
+    const reset = await data(await edit(null, null), 200);
+    expect(reset).toMatchObject({
+      dueDate: "9999-12-31",
+      lines: [{ text: "Current title" }, { text: saved.projectName }],
+    });
+    await db.timeEntry.update({ where: { id: a.id }, data: { taskId: null } });
+    await db.task.delete({ where: { id: task.id } });
+    expect(await data(await detail(), 200)).toEqual({ ...reset, payments: null });
+    expect(await data(await edit(null, null), 200)).toMatchObject({
+      lines: [{ text: saved.projectName }, { text: saved.projectName }],
+    });
+  });
+
+  it("rejects invalid text, repeated IDs and missing lines without saving any part of the update", async () => {
+    const { project, owner, member } = await setup();
+    await rate(project, 1, 0, "36", "EUR");
+    const { id: sourceEntryId } = await entry(project, 1, 2);
+    const saved = await draft(project, [sourceEntryId]);
+    const other = await entry(project, 2, 3);
+    const otherDraft = await draft(project, [other.id]);
+    const personal = await db.workspace.findFirstOrThrow({
+      where: { ownerId: owner.userId, type: "PERSONAL" },
+    });
+    const foreign = await setupProject(personal.id, owner.cookie);
+    await rate(foreign, 1, 0, "36", "EUR");
+    const outside = await entry(foreign, 3, 4);
+    await draft(foreign, [outside.id]);
+    const line = { sourceEntryId, text: "Change" };
+    expect((await editLines({ ...project, cookie: member.cookie }, saved.id, [line])).status).toBe(
+      403,
+    );
+    expect((await editLines(foreign, saved.id, [line])).status).toBe(404);
+    for (const id of [other.id, outside.id, randomUUID()]) {
+      const result = await editLines(
+        project,
+        saved.id,
+        [line, { ...line, sourceEntryId: id }],
+        "9999-12-31",
+      );
+      expect(result.status).toBe(409);
+      expect((await result.json()).error.code).toBe("CONFLICT");
+    }
+    const invalid = [
+      "",
+      "  ",
+      " text",
+      "text\u00a0",
+      "a\nb",
+      "a\rb",
+      "a\u2028b",
+      "a\u2029b",
+      "a\u0001b",
+      "a\u0085b",
+      "\ud800",
+      "x".repeat(201),
+      "🦊".repeat(200) + "a",
+    ];
+    for (const lines of [
+      [],
+      [line, { ...line, sourceEntryId: sourceEntryId.toUpperCase() }],
+      Array.from({ length: 101 }, () => ({ ...line, sourceEntryId: randomUUID() })),
+      ...invalid.map((text) => [{ sourceEntryId, text }]),
+    ])
+      expect((await editLines(project, saved.id, lines)).status).toBe(400);
+    for (const invoice of [saved, otherDraft]) {
+      expect(
+        await data(await request(project, GET, "GET", { invoiceId: invoice.id }), 200),
+      ).toEqual({ ...invoice, payments: null });
+    }
+  });
+
+  it("freezes Member and former Member session titles through source changes and Team transfer", async () => {
+    const { project, owner, member, outsider } = await setup();
+    const { workspaceId, projectId } = project;
+    const task = await taskFor(project, "Original title");
+    const replacement = await taskFor(project, "Other task");
+    await db.workspaceMember.create({
+      data: { workspaceId, userId: outsider.userId, role: "MEMBER" },
+    });
+    await rate(project, 1, 0, "36", "EUR");
+    const ids = [];
+    for (const [i, user] of [member, outsider].entries()) {
+      const { id } = await entry(project, i, i + 1);
+      const startRequestKey = randomUUID();
+      await db.projectTimerRequest.create({
+        data: {
+          workspaceId,
+          projectId,
+          action: "start",
+          inputRevision: 0,
+          requestKey: startRequestKey,
+          memberRequestKey: randomUUID(),
+          timerUserId: user.userId,
+        },
+      });
+      const session = await db.completedTimerSession.create({
+        data: {
+          workspaceId,
+          projectId,
+          startRequestKey,
+          stoppedAt: new Date(at(i + 1)),
+          taskId: task.id,
+          description: "Private session note",
+        },
+      });
+      await db.timeEntry.update({
+        where: { id },
+        data: { timerUserId: user.userId, completedSessionId: session.id },
+      });
+      ids.push(id);
+    }
+    await db.workspaceMember.delete({
+      where: { workspaceId_userId: { workspaceId, userId: outsider.userId } },
+    });
+    const publicData = async (res: Response, status = 200) => {
+      const body = await data(res, status);
+      expect(JSON.stringify(body)).not.toMatch(
+        /description|Private session note|timerUserId|userId/i,
+      );
+      return body;
+    };
+    await publicData(await request(project, picker, "GET", { suffix: "/eligible-entries" }));
+    const saved = InvoiceItem.parse(await publicData(await create(project, ids), 201));
+    expect(saved.lines.map((row) => row.text)).toEqual(["Original title", "Original title"]);
+    await publicData(await request(project, list));
+    const reset = await publicData(
+      await editLines(
+        project,
+        saved.id,
+        ids.map((sourceEntryId) => ({ sourceEntryId, text: null })),
+      ),
+    );
+    expect(reset).toEqual(saved);
+    const [final] = await Promise.all([
+      finalize(project, saved.id).then((res) => publicData(res)),
+      db.task.update({ where: { id: task.id }, data: { title: "Concurrent rename" } }),
+    ]);
+    expect(final.lines).toEqual(saved.lines);
+    async function snapshot(user: typeof owner) {
+      const detail = await publicData(
+        await request(project, GET, "GET", { invoiceId: saved.id, cookie: user.cookie }),
+      );
+      const print = await getInvoice(
+        { userId: user.userId, authMethod: "session", sessionId: randomUUID() },
+        { workspaceId, projectId },
+        saved.id,
+      );
+      expect(print).toEqual(final);
+      const archive = await exportFiles(
+        await apiRequest(workspaceExport, `/workspaces/${workspaceId}/export.zip`, {
+          cookie: user.cookie,
+          params: { id: workspaceId },
+        }),
+      );
+      const lines = archive["invoiceLines.json"]!;
+      expect(JSON.parse(lines)).toMatchObject([
+        { text: "Original title" },
+        { text: "Original title" },
+      ]);
+      return JSON.stringify([
+        detail,
+        print,
+        lines,
+        archive["invoices.json"],
+        archive["invoices.csv"],
+      ]);
+    }
+    const before = await snapshot(owner);
+    await db.task.update({
+      where: { id: task.id },
+      data: { title: "Changed", archivedAt: new Date() },
+    });
+    await db.project.update({
+      where: { id: projectId },
+      data: { name: "Other name", archivedAt: new Date() },
+    });
+    await db.completedTimerSession.updateMany({
+      where: { workspaceId, projectId },
+      data: { taskId: replacement.id, description: "Changed note" },
+    });
+    await db.task.delete({ where: { id: task.id } });
+    const target = await db.workspaceMember.findUniqueOrThrow({
+      where: { workspaceId_userId: { workspaceId, userId: member.userId } },
+      select: { userId: true, membershipVersion: true },
+    });
+    expect(
+      (
+        await apiRequest(transferOwnership, `/workspaces/${workspaceId}/members`, {
+          method: "PATCH",
+          cookie: owner.cookie,
+          headers,
+          params: { id: workspaceId },
+          body: JSON.stringify(target),
+        })
+      ).status,
+    ).toBe(200);
+    expect(await snapshot(member)).toBe(before);
+  });
+
+  it("serializes edits with finalization in both lock orders", async () => {
+    const { project } = await setup();
+    await rate(project, 1, 0, "36", "EUR");
+    for (const i of [1, 2]) {
+      const { id: sourceEntryId } = await entry(project, i, i + 1);
+      const saved = await draft(project, [sourceEntryId]);
+      const edit = () => editLines(project, saved.id, [{ sourceEntryId, text: "Changed" }]);
+      const finish = () => finalize(project, saved.id);
+      const [a, b] =
+        i === 1
+          ? await queuedWrites(project, edit, finish)
+          : await queuedWrites(project, finish, edit);
+      expect(a.status).toBe(200);
+      expect(b.status).toBe(i === 1 ? 200 : 409);
+      expect((await data(await finish(), 200)).lines[0].text).toBe(
+        i === 1 ? "Changed" : saved.projectName,
+      );
+    }
+  });
+
+  it("keeps old lines null until edited and rejects mixed SQL changes and stale finalization", async () => {
+    const { project } = await setup();
+    await rate(project, 1, 0, "36", "EUR");
+    const ids = [(await entry(project, 1, 2)).id, (await entry(project, 2, 3)).id];
+    const { id } = await draft(project, ids);
+    await db.invoiceLine.updateMany({ where: { invoiceId: id }, data: { text: null } });
+    expect(
+      (await data(await request(project, GET, "GET", { invoiceId: id }), 200)).lines,
+    ).toMatchObject([{ text: null }, { text: null }]);
+    const sql = new Client(poolConfig(process.env.TEST_DATABASE_URL!));
+    await sql.connect();
+    try {
+      assertConnectedToTestDatabase(
+        (await sql.query("SELECT current_database() AS name")).rows[0].name,
+      );
+      const change = (text: string) =>
+        sql.query('UPDATE "InvoiceLine" SET "text"=$1 WHERE "invoiceId"=$2', [text, id]);
+      for (const text of [
+        "",
+        "  ",
+        " x",
+        "x\u00a0",
+        "a\nb",
+        "a\u0001b",
+        "a\u0085b",
+        "a\u2028b",
+        "a\u2029b",
+        "x".repeat(201),
+        "🦊".repeat(201),
+      ]) {
+        await expect(change(text)).rejects.toMatchObject({ constraint: "InvoiceLine_text_check" });
+      }
+      await expect(
+        sql.query('UPDATE "InvoiceLine" SET "text"=$1, amount=amount+1 WHERE "invoiceId"=$2', [
+          "Changed",
+          id,
+        ]),
+      ).rejects.toMatchObject({ constraint: "InvoiceLine_snapshot_guard" });
+      await sql.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
+      await sql.query('SELECT * FROM "InvoiceLine" WHERE "invoiceId"=$1', [id]);
+      await data(await editLines(project, id, [{ sourceEntryId: ids[1]!, text: "New text" }]), 200);
+      await expect(
+        sql.query('UPDATE "Invoice" SET number=1, "finalizedAt"=now() WHERE id=$1', [id]),
+      ).rejects.toMatchObject({ code: "40001" });
+      await sql.query("ROLLBACK");
+      expect((await data(await finalize(project, id), 200)).lines).toMatchObject([
+        { text: null },
+        { text: "New text" },
+      ]);
+      await expect(change("Later")).rejects.toMatchObject({
+        constraint: "InvoiceLine_snapshot_guard",
+      });
     } finally {
       await sql.end();
     }
@@ -546,12 +885,18 @@ describe("Invoice preparation", () => {
     expect(second.entries).toHaveLength(1);
     expect(second.nextAfter).toBeNull();
     expect(new Set([...first.entries, ...second.entries].map(({ id }) => id)).size).toBe(101);
-    expect(
-      await draft(
-        project,
-        first.entries.map(({ id }) => id),
-      ),
-    ).toMatchObject({ total: "0.00" });
+    const invoice = await draft(
+      project,
+      first.entries.map(({ id }) => id),
+    );
+    expect(invoice).toMatchObject({ total: "0.00" });
+    const lines = invoice.lines.map(({ sourceEntryId }) => ({
+      sourceEntryId,
+      text: "🦊".repeat(200),
+    }));
+    expect((await data(await editLines(project, invoice.id, lines), 200)).lines).toMatchObject(
+      lines,
+    );
   });
 
   it("serializes concurrent claims, discards a draft atomically, and blocks direct duplicate claims", async () => {

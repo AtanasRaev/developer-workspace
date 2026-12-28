@@ -35,11 +35,12 @@ export function projectCurrencyMinorUnitDigits(currency: ProjectCurrency): 0 | 2
   return currency === "JPY" || currency === "KRW" ? 0 : 2;
 }
 
+export const PROJECT_NAME_MAX_LENGTH = 200;
 export const ProjectName = z
   .string()
   .trim()
   .min(1)
-  .max(200)
+  .max(PROJECT_NAME_MAX_LENGTH)
   .regex(/^[^\p{Cc}\p{Cs}]+$/u);
 export const ProjectRateAmount = z.string().regex(/^(?:0|[1-9][0-9]{0,14})(?:\.[0-9]{1,4})?$/);
 export const ProjectId = z.uuid();

@@ -131,12 +131,18 @@ test("the owner prepares billing from saved time and reconciles the report", asy
     const detailPath = new URL(page.url()).pathname;
     const detailApi = detailPath.replace(/^\/app/, "/api/v1");
     await expect(page.getByText("Due date", { exact: true })).toHaveCount(0);
+    const lineText = "<b>Design</b> & " + "x".repeat(180);
     const dated = await page.request.patch(detailApi, {
       headers,
-      data: { action: "update", dueDate: "9999-12-31" },
+      data: {
+        action: "update",
+        dueDate: "9999-12-31",
+        lines: [{ sourceEntryId: sourceId, text: lineText }],
+      },
     });
     expect(dated.status()).toBe(200);
     await page.reload();
+    await expect(page.getByText(lineText, { exact: true })).toBeVisible();
     await expect(page.getByText("Due date", { exact: true })).toBeVisible();
     await page.getByRole("link", { name: "Print view" }).press("Enter");
     await expect(page.getByRole("button", { name: "Print invoice" })).toBeVisible();
@@ -155,6 +161,16 @@ test("the owner prepares billing from saved time and reconciles the report", asy
     await expect(page.locator("#open-menu")).toBeHidden();
     await expect(page.getByRole("button", { name: "Print invoice" })).toBeHidden();
     await expect(page.getByText("Due date", { exact: true })).toBeVisible();
+    const firstCell = page
+      .getByRole("table", { name: "Invoice lines" })
+      .locator("tbody td")
+      .first();
+    await expect(firstCell.locator(":scope > :first-child")).toHaveText(lineText);
+    await expect(firstCell.getByText(lineText, { exact: true })).toHaveCSS(
+      "overflow-wrap",
+      "anywhere",
+    );
+    await expect(firstCell.locator("b")).toHaveCount(0);
     await expect(page.locator('time[datetime="9999-12-31"]')).toHaveText("9999-12-31");
     await expect(page.getByRole("heading", { name: "Draft invoice" })).toBeVisible();
     await expect(page.getByRole("row", { name: "Total 0.02 EUR" })).toBeVisible();

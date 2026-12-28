@@ -36,6 +36,8 @@ The ZIP file contains projects and their budgets, tasks and assignments, time en
 
 In `invoices.json`, `dueDate` is a date in `YYYY-MM-DD` format or `null`. The last column of `invoices.csv` is **Due date**. It contains the same date or an empty field. The other columns keep their positions. The export excludes the calculated `overdue` flag.
 
+In the Owner's `invoiceLines.json`, `text` contains the saved invoice line text or `null` for a line without text. The export does not look up a title or a name for this field. The Admin's ZIP excludes this field. The workspace ZIP has no invoice line CSV file.
+
 ## GitHub attachments (Implemented in the repository)
 
 Only the Personal workspace Owner receives `githubAttachments.json` in the workspace ZIP. The manifest includes the count, also when the file is empty. Each active record includes the attachment, workspace, project and parent IDs, kind, repository ID and saved name, target and creation time. A branch record includes the initial verified tip SHA. Opening a branch through the [API](github-attachments.md) does not update that value. Issue numbers use decimal strings.

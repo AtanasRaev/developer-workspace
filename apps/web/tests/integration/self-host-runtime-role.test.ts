@@ -412,7 +412,11 @@ it("uses the restricted login for registration, project work, time tracking and 
   await write(
     patchInvoice,
     invoicePath,
-    { action: "update", dueDate: "9999-12-31" },
+    {
+      action: "update",
+      dueDate: "9999-12-31",
+      lines: [{ sourceEntryId: entry.id, text: "Approved work" }],
+    },
     200,
     { projectId, invoiceId },
     "PATCH",
@@ -430,6 +434,17 @@ it("uses the restricted login for registration, project work, time tracking and 
   ).rejects.toMatchObject({
     meta: { driverAdapterError: { cause: { code: "23514" } } },
   });
+  await expect(
+    db.$executeRaw`UPDATE "InvoiceLine" SET "text" = 'Changed' WHERE "invoiceId" = ${invoiceId}::uuid`,
+  ).rejects.toMatchObject({
+    meta: { driverAdapterError: { cause: { code: "23514" } } },
+  });
+  expect(
+    await db.$queryRaw`
+    SELECT column_name FROM information_schema.column_privileges
+    WHERE table_schema = 'public' AND table_name = 'InvoiceLine' AND grantee = current_user AND privilege_type = 'UPDATE'
+  `,
+  ).toEqual([{ column_name: "text" }]);
   const updates = await db.$queryRaw`
     SELECT column_name FROM information_schema.column_privileges
     WHERE table_schema = 'public' AND table_name = 'Invoice' AND grantee = current_user AND privilege_type = 'UPDATE'
@@ -465,7 +480,7 @@ it("uses the restricted login for registration, project work, time tracking and 
     { id: invoiceId, total: "12", dueDate: "9999-12-31" },
   ]);
   expect(JSON.parse(archive["invoiceLines.json"]!)).toMatchObject([
-    { invoiceId, durationSeconds: "3600" },
+    { invoiceId, durationSeconds: "3600", text: "Approved work" },
   ]);
   expect(JSON.parse(archive["payments.json"]!)).toMatchObject([{ invoiceId, amount: "1" }]);
   expect(archive["invoices.csv"]).toContain('"Synthetic project","Synthetic client",EUR,12.00');
@@ -1428,6 +1443,35 @@ it("adds only the due date update grant to the existing invoice grants", async (
     expect(rows).toEqual(
       ["dueDate", "finalizedAt", "number"].map((column_name) => ({ column_name })),
     );
+  } finally {
+    await operator.query("ROLLBACK; RESET search_path");
+    await operator.query(`DROP SCHEMA IF EXISTS ${identifier(schema)} CASCADE`);
+  }
+});
+
+it("adds only the line text update grant on upgrade", async () => {
+  const schema = `line_grant_${randomBytes(6).toString("hex")}`;
+  const sql = await readFile(
+    "prisma/migrations/20261228182000_invoice_line_text/migration.sql",
+    "utf8",
+  );
+  try {
+    await operator.query(`
+      CREATE SCHEMA ${identifier(schema)};
+      SET search_path TO ${identifier(schema)};
+      CREATE TYPE "ProjectCurrency" AS ENUM ('EUR');
+      CREATE TABLE "InvoiceLine" ("invoiceId" uuid, amount numeric);
+    `);
+    await operator.query(sql);
+    const { rows } = await operator.query(
+      `
+      SELECT column_name FROM information_schema.column_privileges
+      WHERE table_schema = $1 AND table_name = 'InvoiceLine' AND grantee = 'devws_app_runtime'
+      AND privilege_type = 'UPDATE'
+    `,
+      [schema],
+    );
+    expect(rows).toEqual([{ column_name: "text" }]);
   } finally {
     await operator.query("ROLLBACK; RESET search_path");
     await operator.query(`DROP SCHEMA IF EXISTS ${identifier(schema)} CASCADE`);

@@ -1,5 +1,6 @@
 import {
   DiscardInvoiceInput,
+  INVOICE_PATCH_MAX_BODY_BYTES,
   InvoiceDetailItem,
   PatchInvoiceInput,
   InvoiceIdItem,
@@ -27,6 +28,7 @@ export const PATCH = apiHandler({
   auth: true,
   params: InvoiceIdParams,
   body: PatchInvoiceInput,
+  maxBodyBytes: INVOICE_PATCH_MAX_BODY_BYTES,
   response: InvoiceItem,
   async handle({ principal, body, params: { id: workspaceId, projectId, invoiceId } }) {
     return { data: await patchInvoice(principal, { workspaceId, projectId }, invoiceId, body) };

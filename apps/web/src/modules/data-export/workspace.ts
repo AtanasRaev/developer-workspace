@@ -120,7 +120,7 @@ export async function writeWorkspaceRows(
         ...page,
         where: scope,
         orderBy: { sourceEntryId: "asc" },
-        select: fields.InvoiceLine,
+        select: { ...fields.InvoiceLine, text: owner },
       }),
     ({ rateBreakdown, ...line }) => ({
       ...line,
@@ -129,7 +129,7 @@ export async function writeWorkspaceRows(
     measureRows(
       db,
       Prisma.sql`
-      SELECT octet_length("rateBreakdown"::text) AS bytes
+      SELECT octet_length("rateBreakdown"::text) + ${owner ? Prisma.sql`coalesce(octet_length("text"), 0)` : Prisma.sql`0`} AS bytes
       FROM "InvoiceLine" WHERE "workspaceId" = ${workspaceId}::uuid ORDER BY "sourceEntryId"
     `,
     ),

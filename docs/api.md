@@ -868,7 +868,7 @@ Use a browser session for every request. Only the current workspace owner with t
 | `GET /eligible-entries` | Optional `after` from `data.nextAfter`        | `200` with the project name, the assigned client, and up to 100 eligible source entries. |
 | `POST`                  | `{ clientId, entryIds, dueDate? }`            | `201` with the saved draft and its lines.                                                |
 | `GET /{invoiceId}`      | None                                          | `200` with the saved invoice and its lines.                                              |
-| `PATCH /{invoiceId}`    | `{ action: "update", dueDate }`               | `200` with the updated draft.                                                            |
+| `PATCH /{invoiceId}`    | `{ action: "update", dueDate?, lines? }`      | `200` with the updated draft.                                                            |
 | `PATCH /{invoiceId}`    | `{ action: "finalize" }`                      | `200` with the finalized invoice. A retry returns the same saved invoice.                |
 | `DELETE /{invoiceId}`   | `{ action: "discard" }`                       | `200` with the discarded draft ID.                                                       |
 
@@ -877,6 +877,15 @@ A create request must have 1 to 100 distinct source IDs and use at most 8,192 by
 An entry must belong to the requested project in the authorized workspace. It must be saved and billable. Saved rates must cover the full duration of each entry. An invoice can include entries with different hourly rates in the same currency. An entry can also span a rate change in that currency.
 
 Each saved line includes a `rateBreakdown` array in work time order. Each segment has an `hourlyRate` string with four decimal places, integer `billableSeconds`, and an `amount` string in the invoice currency. The segment amounts add to the line amount. A correction or deletion of the source entry cannot change the saved rate breakdown.
+
+Invoice items and details include `text` on each line. At creation, the server copies the task title from the entry or its completed session. This includes archived tasks. The server replaces runs of line breaks and control characters with a space. It removes spaces at the ends. If there is no usable title, the server uses the saved project name. Older lines have `null`. Finalization keeps the exact draft values, including `null`.
+
+To change a draft, send `dueDate`, `lines` or both. The PATCH body limit is 262,144 bytes. For example, send `{"action":"update","lines":[{"sourceEntryId":"00000000-0000-4000-8000-000000000001","text":"Design review"}]}`.
+
+- Supply 1 to 100 lines. Use each source entry ID only once.
+- Use one line of text with 1 to 200 Unicode code points. Do not use control characters or leading or trailing white space.
+- Send `null` to copy the current task title again. If the task or entry is absent, the server uses the invoice's saved project name.
+- An invalid input gives `400 VALIDATION_ERROR`. A source ID outside this invoice gives `409 CONFLICT`. A failed update saves no changes.
 
 Invoice lists, items and details include `dueDate`. Use a calendar date in `YYYY-MM-DD` format with a year from 0001 to 9999. Omit the field on creation or use `null` for no due date. To remove a due date from a draft, send `{"action":"update","dueDate":null}`. An update to a finalized invoice gives `409 CONFLICT`.
 

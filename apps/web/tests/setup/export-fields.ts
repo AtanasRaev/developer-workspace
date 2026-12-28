@@ -42,7 +42,7 @@ const workspace = {
   invoices:
     "id workspaceId projectId clientId projectName clientName currency total number finalizedAt createdAt dueDate",
   invoiceLines:
-    "workspaceId sourceEntryId invoiceId sourceRevision startsAt endsAt durationSeconds amount rateBreakdown",
+    "workspaceId sourceEntryId invoiceId sourceRevision startsAt endsAt durationSeconds amount rateBreakdown text",
   payments: "id workspaceId invoiceId amount paymentDate recordedAt",
   paymentReversals: "id workspaceId invoiceId paymentId recordedAt",
   members: "workspaceId userId role user",
