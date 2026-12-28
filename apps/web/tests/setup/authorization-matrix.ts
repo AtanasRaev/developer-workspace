@@ -290,6 +290,8 @@ export const apiAuthorizationMatrix: Record<string, AccessRule> = {
   exportPersonalData: session("account"),
   exportWorkspaceData: session("workspaceExport"),
   exportTimesheetCsv: session("owner"),
+  getUninvoicedWork: session("owner"),
+  getProjectBudgets: session("owner"),
   getDevelopmentCostReport: session("owner"),
   receiveReport: machineOnly("report"),
   syncReportStatus: machineOnly("reportStatus"),

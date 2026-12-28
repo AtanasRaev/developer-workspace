@@ -38,6 +38,12 @@ interface ReportRow {
   netPaid: string;
 }
 
+export function budgetUsagePercent(billable: bigint, budgetUnits: bigint) {
+  if (!budgetUnits) return null;
+  const usage = (billable * 10_000n + budgetUnits / 2n) / budgetUnits;
+  return `${usage / 100n}.${(usage % 100n).toString().padStart(2, "0")}`;
+}
+
 export async function getDevelopmentCostReport(
   principal: Principal,
   requestedWorkspaceId: string,
@@ -206,7 +212,7 @@ export async function getDevelopmentCostReport(
       row.budgetCurrency === currency && row.budgetAmount
         ? parseDecimalUnits(row.budgetAmount, digits)
         : 0n;
-    const usage = budgetUnits > 0n ? (billable * 10_000n + budgetUnits / 2n) / budgetUnits : 0n;
+    const usage = budgetUsagePercent(billable, budgetUnits);
     project.currencies.push({
       currency,
       pricedBillableSeconds: Number(row.pricedBillableSeconds),
@@ -215,10 +221,10 @@ export async function getDevelopmentCostReport(
       netPaid: formatMinorUnits(paid, currency),
       outstanding: formatMinorUnits(invoiced - paid, currency),
       budget:
-        budgetUnits > 0n
+        usage !== null
           ? {
               amount: formatMinorUnits(budgetUnits, currency),
-              usagePercent: `${usage / 100n}.${(usage % 100n).toString().padStart(2, "0")}`,
+              usagePercent: usage,
             }
           : null,
     });

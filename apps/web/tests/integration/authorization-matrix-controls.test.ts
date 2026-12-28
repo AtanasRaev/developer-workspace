@@ -180,6 +180,8 @@ const pathDenialCodes: Record<string, Record<string, ErrorCode>> = {
   getTimeSummary: workspaceErrors(),
   exportWorkspaceData: workspaceErrors(),
   exportTimesheetCsv: workspaceErrors(),
+  getUninvoicedWork: workspaceErrors(),
+  getProjectBudgets: workspaceErrors(),
   getDevelopmentCostReport: workspaceErrors(),
   listHerdrProfiles: workspaceErrors(),
   createHerdrProfile: workspaceErrors(),
@@ -1269,6 +1271,8 @@ async function prepare(operation: Operation) {
     exportPersonalData: {},
     exportWorkspaceData: {},
     exportTimesheetCsv: { query: range },
+    getUninvoicedWork: { data: record({ projects: expect.any(Array) }) },
+    getProjectBudgets: { data: record({ projects: expect.any(Array) }) },
     getDevelopmentCostReport: { query: range, data: record({ projects: includes({ projectId }) }) },
     receiveReport: {
       body: reportBody,
@@ -1573,7 +1577,7 @@ it("keeps the single-field and parent-field denial pairs", () => {
   expect(parentPairs.filter((items) => items.length > 0)).toHaveLength(64);
   expect(
     pairs.flat().filter((pair) => pair.foreignFields.length === 1 && !pair.relatedBody),
-  ).toHaveLength(208);
+  ).toHaveLength(210);
   expect(pairs.flat().filter((pair) => pair.relatedBody)).toHaveLength(8);
 });
 

@@ -881,6 +881,7 @@ it("links a paused CLI stop once and reads only the gaps between saved intervals
     linked: true,
     intervals: [0, 3, 7].map((start) => ({
       ...span(start, start + 2),
+      invoice: null,
       billable: false,
       amounts: [],
       hasMissingRate: false,

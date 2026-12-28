@@ -76,6 +76,12 @@ import {
   PlanGrantItem,
   PlanGrantParams,
 } from "./plans";
+import {
+  ProjectBudgets,
+  ProjectBudgetsQuery,
+  UninvoicedWork,
+  UninvoicedWorkQuery,
+} from "./project-finance";
 import { DevelopmentCostReport, DevelopmentCostReportQuery } from "./development-cost-report";
 import { OnboardingPreference } from "./onboarding";
 import { BillingProviderErrorResponse, BillingSession } from "./billing";
@@ -84,6 +90,7 @@ import {
   CompletedSessionAssociationParams,
   CompletedSessionAssociationResult,
   CompletedTimerSessionDetail,
+  WrittenCompletedTimerSession,
   UpdateCompletedTimerSessionInput,
   CompletedTimerSessionItem,
   CompletedTimerSessionParams,
@@ -168,6 +175,7 @@ import {
   CreateTimeEntryInput,
   TimeEntryIdParams,
   TimeEntryItem,
+  WrittenTimeEntry,
   UpdateTimeEntryInput,
 } from "./time-entries";
 import {
@@ -242,7 +250,8 @@ const components = {
   }),
   GitHubAttachmentReceiptEnvelope: dataEnvelope(GitHubAttachmentReceipt),
   RemovedGitHubAttachmentEnvelope: dataEnvelope(RemovedGitHubAttachment),
-  CompletedTimerSessionEnvelope: dataEnvelope(CompletedTimerSessionDetail),
+  CompletedTimerSessionEnvelope: dataEnvelope(WrittenCompletedTimerSession),
+  CompletedTimerSessionReadEnvelope: dataEnvelope(CompletedTimerSessionDetail),
   CompletedTimerSessionListEnvelope: listEnvelope(CompletedTimerSessionItem).extend({
     rights: GitHubItemRights.optional(),
   }),
@@ -319,7 +328,8 @@ const components = {
   ManualLinkListEnvelope: dataEnvelope(ManualLinkItem.array()),
   RemovedManualLinkEnvelope: dataEnvelope(RemovedManualLink),
   TimeEntryItem,
-  TimeEntryEnvelope: dataEnvelope(TimeEntryItem),
+  TimeEntryEnvelope: dataEnvelope(WrittenTimeEntry),
+  TimeEntryReadEnvelope: dataEnvelope(TimeEntryItem),
   TimeEntryListEnvelope: listEnvelope(TimeEntryItem),
   TimerSnapshot,
   TeamTimerEnvelope: dataEnvelope(TeamTimerSnapshot),
@@ -353,6 +363,8 @@ const components = {
   WorkHistory,
   WorkHistoryEnvelope: dataEnvelope(WorkHistory),
   TimeSummaryEnvelope: dataEnvelope(TimeSummary),
+  UninvoicedWorkEnvelope: dataEnvelope(UninvoicedWork),
+  ProjectBudgetsEnvelope: dataEnvelope(ProjectBudgets),
   DevelopmentCostReportEnvelope: dataEnvelope(DevelopmentCostReport),
 } as const;
 
@@ -2308,7 +2320,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter, projectIdParameter, completedSessionIdParameter],
           responses: {
-            "200": successResponse("Completed timer session.", "CompletedTimerSessionEnvelope"),
+            "200": successResponse("Completed timer session.", "CompletedTimerSessionReadEnvelope"),
             ...PROJECT_ERRORS,
           },
         },
@@ -2443,7 +2455,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter, projectIdParameter, entryIdParameter],
           responses: {
-            "200": successResponse("The time entry.", "TimeEntryEnvelope"),
+            "200": successResponse("The time entry.", "TimeEntryReadEnvelope"),
             ...TIME_ENTRY_ERRORS,
           },
         },
@@ -2716,6 +2728,51 @@ export function buildOpenApiDocument(sessionCookieName: string) {
             },
             ...PROJECT_ERRORS,
             "400": errorResponse("The date range is invalid or exceeds an export limit."),
+            "404": errorResponse("The workspace was not found."),
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/uninvoiced-work": {
+        get: {
+          operationId: "getUninvoicedWork",
+          summary:
+            "Read billable work and drafts as the Owner. Supply both local dates or neither. Maximum 366 days.",
+          security: SESSION_SECURITY,
+          parameters: [
+            workspaceIdParameter,
+            ...(["projectId", "clientId", "start", "end"] as const).map((name) => ({
+              name,
+              in: "query",
+              required: false,
+              schema: parameterSchema(UninvoicedWorkQuery.shape[name]),
+            })),
+          ],
+          responses: {
+            "200": successResponse("Project totals.", "UninvoicedWorkEnvelope"),
+            ...PROJECT_ERRORS,
+            "400": errorResponse("Invalid query or too many projects."),
+            "404": errorResponse("The workspace was not found."),
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/project-budgets": {
+        get: {
+          operationId: "getProjectBudgets",
+          summary: "Read lifetime budget use as the Owner.",
+          security: SESSION_SECURITY,
+          parameters: [
+            workspaceIdParameter,
+            ...(["projectId"] as const).map((name) => ({
+              name,
+              in: "query",
+              required: false,
+              schema: parameterSchema(ProjectBudgetsQuery.shape[name]),
+            })),
+          ],
+          responses: {
+            "200": successResponse("Project totals.", "ProjectBudgetsEnvelope"),
+            ...PROJECT_ERRORS,
+            "400": errorResponse("Invalid query or too many projects."),
             "404": errorResponse("The workspace was not found."),
           },
         },

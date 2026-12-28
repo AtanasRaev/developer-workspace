@@ -48,11 +48,15 @@ export const CompletedTimerSessionDetail = z.object({
   intervals: z.array(
     span.extend({
       billable: TimeEntryItem.shape.billable.optional(),
+      invoice: TimeEntryItem.shape.invoice,
       hasMissingRate: z.boolean().optional(),
       amounts: EarningsTotal.shape.amounts.optional(),
     }),
   ),
   pauses: z.array(span),
+});
+export const WrittenCompletedTimerSession = CompletedTimerSessionDetail.extend({
+  intervals: CompletedTimerSessionDetail.shape.intervals.element.omit({ invoice: true }).array(),
 });
 export type CompletedTimerSessionDetail = z.infer<typeof CompletedTimerSessionDetail>;
 

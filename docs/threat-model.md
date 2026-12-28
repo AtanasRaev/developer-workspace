@@ -54,6 +54,12 @@ Only the caller's timer response includes elapsed time fields. Shared status, pr
 
 The completed session detail checks current membership and the start receipt in the same snapshot as the entries. A Team Member cannot read another person's session. Owners can read all sessions in their project. The entry query selects billing and price segments only for Owners. A scoped foreign key prevents a link across projects or workspaces. Entry corrections cannot move the link.
 
+## Uninvoiced work and budgets (Implemented, F4)
+
+A former Owner could try to read financial data after a transfer. A Team member could look for invoice numbers on their own work. The server checks the current Owner in the read transaction. Only that Owner receives the reports and invoice markers. The reports omit worker identities. The authorization matrix covers both GET operations.
+
+A change to an entry, invoice or project during a report could count work twice or omit it. Each report uses one database snapshot. An invoice line claims its source even after a correction. The report uses the saved intervals and prices on a draft. It excludes finalized lines. The lifetime budget uses saved entry prices regardless of invoice state. The server stores no report totals.
+
 ## Workspace invoices (Implemented, F3)
 
 Client names can disclose business data in URLs and logs. The search accepts filters only in a POST body. The application logs the route template and excludes filter values from errors. Each request checks the session and current ownership in the same database snapshot as the rows and totals. A cursor gives no access rights. Unknown and foreign client or project IDs give the same empty result.

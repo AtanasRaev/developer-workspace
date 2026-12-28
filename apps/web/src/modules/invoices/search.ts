@@ -113,7 +113,7 @@ export async function searchWorkspaceInvoices(
       SELECT * FROM balances WHERE true
         ${state ? sql`AND state=${state}` : empty}
         ${overdue ? sql`AND overdue` : empty}
-        ${range ? sql`AND ${effective} >= ${range.start} AND ${effective} < ${range.end}` : empty}
+        ${range ? sql`AND ${effective} >= to_timestamp(${range.start.getTime() / 1000}::double precision) AND ${effective} < to_timestamp(${range.end.getTime() / 1000}::double precision)` : empty}
         ${textFilter(query.text)}
         ${afterKey(due, key)}
       ORDER BY ${due ? sql`"dueDate" ASC NULLS LAST, id ASC` : sql`${effective} DESC,id DESC`}

@@ -525,3 +525,10 @@ it("reads more than 500 projects and includes a draft and a payment only in the 
     { drafts: { count: 500, amount: "500.00" }, outstanding: { count: 2, amount: "130.00" } },
   ]);
 });
+
+it("accepts the first local day in Tokyo when its start precedes year one UTC", async () => {
+  const { owner, search } = await fixture();
+  await zone(owner.userId, "Asia/Tokyo");
+  const dates = { from: "0001-01-01", to: "0001-01-01" };
+  expect(await search(dates)).toMatchObject({ ...dates, items: [], timeZone: "Asia/Tokyo" });
+});

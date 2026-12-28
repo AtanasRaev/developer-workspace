@@ -1,5 +1,6 @@
 import {
   CompletedTimerSessionDetail,
+  WrittenCompletedTimerSession,
   CompletedTimerSessionParams,
   UpdateCompletedTimerSessionInput,
 } from "@devws/contracts";
@@ -35,7 +36,7 @@ export const PATCH = apiHandler({
   auth: true,
   params: CompletedTimerSessionParams,
   body: UpdateCompletedTimerSessionInput,
-  response: CompletedTimerSessionDetail,
+  response: WrittenCompletedTimerSession,
   async handle({ principal, params, body }) {
     return {
       data: await updateCompletedTimerSession(

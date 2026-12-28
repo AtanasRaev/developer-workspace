@@ -191,7 +191,7 @@ describe("manual time entries", () => {
         await entryRequest(getTimeEntry, owner, first.id, { entryId: entry.id }),
         200,
       ),
-    ).toEqual(entry);
+    ).toEqual({ ...entry, invoice: null });
 
     const correction = await expectEntry(await update(owner, first.id, entry.id, 0, separate), 200);
     expect(correction).toMatchObject({ ...separate, revision: 1, durationSeconds: 600 });
@@ -201,7 +201,7 @@ describe("manual time entries", () => {
         await entryRequest(getTimeEntry, owner, first.id, { entryId: entry.id }),
         200,
       ),
-    ).toEqual(correction);
+    ).toEqual({ ...correction, invoice: null });
     expect(await db.timeEntry.count()).toBe(2);
     expect(await db.project.findUniqueOrThrow({ where: { id: first.id } })).toEqual(first);
   });
@@ -232,11 +232,17 @@ describe("manual time entries", () => {
     const page = await entryRequest(listTimeEntries, owner, project.id, { query: "?limit=1" });
     expect(page.status).toBe(200);
     const cursor = encodeCursor(newer.id);
-    expect(await page.json()).toEqual({ data: [newer], pagination: { nextCursor: cursor } });
+    expect(await page.json()).toEqual({
+      data: [{ ...newer, invoice: null }],
+      pagination: { nextCursor: cursor },
+    });
     const next = await entryRequest(listTimeEntries, owner, project.id, {
       query: `?cursor=${cursor}`,
     });
-    expect(await next.json()).toEqual({ data: [older], pagination: { nextCursor: null } });
+    expect(await next.json()).toEqual({
+      data: [{ ...older, invoice: null }],
+      pagination: { nextCursor: null },
+    });
 
     for (const [member, otherProject] of [
       [owner, sibling],
@@ -308,7 +314,7 @@ describe("manual time entries", () => {
         await entryRequest(getTimeEntry, owner, project.id, { entryId: entry.id }),
         200,
       ),
-    ).toEqual(entry);
+    ).toEqual({ ...entry, invoice: null });
     expect((await entryRequest(listTimeEntries, owner, project.id)).status).toBe(200);
     expect(
       (await expectEntry(await update(owner, project.id, entry.id, entry.revision, separate), 200))
@@ -425,7 +431,10 @@ describe("manual time entries", () => {
     const entry = await expectEntry(await create(owner, project.id, overnight), 201);
     expect((await archive(owner, project)).status).toBe(200);
     const page = await entryRequest(listTimeEntries, owner, project.id);
-    expect(await page.json()).toEqual({ data: [entry], pagination: { nextCursor: null } });
+    expect(await page.json()).toEqual({
+      data: [{ ...entry, invoice: null }],
+      pagination: { nextCursor: null },
+    });
     await expectError(await create(owner, project.id, separate), 409, "CONFLICT");
     await expectError(await update(owner, project.id, entry.id, 0, separate), 409, "CONFLICT");
     await expectOverlap(await create(owner, active.id, overlapping));
@@ -543,7 +552,7 @@ describe("time entry write ordering", () => {
             await entryRequest(getTimeEntry, owner, second.id, { entryId: two.id }),
             200,
           ),
-        ).toEqual(two);
+        ).toEqual({ ...two, invoice: null });
       } finally {
         await connection.end();
         await Promise.allSettled([writing, competing]);
@@ -594,7 +603,7 @@ describe("time entry write ordering", () => {
           await entryRequest(getTimeEntry, owner, project.id, { entryId: entry.id }),
           200,
         ),
-      ).toEqual(corrected);
+      ).toEqual({ ...corrected, invoice: null });
       await expectError(await update(owner, project.id, entry.id, 1, overnight), 409, "CONFLICT");
     } finally {
       await connection.end();
