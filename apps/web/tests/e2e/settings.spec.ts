@@ -598,9 +598,13 @@ async function holdRequest(page: Page, path: string, respond: (route: Route) => 
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
-  const started = page.waitForRequest(path);
+  let start!: () => void;
+  const started = new Promise<void>((resolve) => {
+    start = resolve;
+  });
   // Keep interception active while the frame and the check are both in flight.
   await page.route(BASE_URL + path, async (route) => {
+    start();
     await gate;
     await respond(route);
   });
@@ -813,6 +817,42 @@ test("the frame can still redirect to sign-in before a password submission", asy
   expire();
   await expect(page).toHaveURL("/sign-in");
   await expect(page.locator("#currentPassword, #newPassword, #repeat")).toHaveCount(0);
+});
+
+for (const [key, value, message] of [
+  ["Length", "short", "Use 15 to 128 characters for the new password."],
+  ["Mismatch", nextPassword + "x", "The new passwords do not match."],
+] as const) {
+  test("automatic closure keeps the password refusal: " + key, async ({ page }) => {
+    await signUp(page, E2E_USERS[`settings${key}`]);
+    const expire = await holdFrame(page);
+    const label = "Sign out other sessions";
+    await button(page, label).click();
+    await confirm(page, label).click();
+    await expect(result(page, "Other sessions")).toHaveText("Other sessions signed out.");
+    await button(page, change).click();
+    await fillPassword(page);
+    await page.getByLabel("New password", { exact: true }).fill(value);
+    await confirm(page, change).click();
+    await expect(page.getByRole("dialog").getByRole("alert")).toHaveText(message);
+    await page.context().clearCookies();
+    expire();
+    await expectSignIn(page);
+    await expect(result(page)).toHaveText(message);
+  });
+}
+
+test("a password length refusal alone permits sign-in", async ({ page }) => {
+  await signUp(page, E2E_USERS.settingsLengthOnly);
+  const expire = await holdFrame(page);
+  await button(page, change).click();
+  await fillPassword(page);
+  await page.getByLabel("New password", { exact: true }).fill("short");
+  await confirm(page, change).click();
+  await expect(page.getByRole("dialog").getByRole("alert")).toContainText("15 to 128");
+  await page.context().clearCookies();
+  expire();
+  await expect(page).toHaveURL("/sign-in");
 });
 
 // Hold the initial frame request. Let the independent session check finish.
