@@ -111,6 +111,57 @@ it.each([BASE_URL, "https://workspace.example.invalid"])(
   },
 );
 
+it("rolls back the session when the appearance read fails and signs in on retry", async () => {
+  const { email, userId, cookie } = await createSignedInUser(db, "retry@example.test");
+  await patch(cookie, { appearance: "DARK" });
+  const before = await db.session.count();
+  let reads = 0;
+  const client = db.$extends({
+    query: {
+      userPreferences: {
+        async findUnique({ args, query }) {
+          if (args.where.userId === userId && args.select?.appearance) {
+            reads++;
+            if (reads === 1) throw new Error("Appearance unavailable");
+          }
+          return query(args);
+        },
+      },
+    },
+  });
+  const auth = createAuth(getAuthEnv(), client as unknown as typeof db);
+  const signIn = () => authRequest("/sign-in/email", { auth, body: { email, password: PASSWORD } });
+
+  const failed = await signIn();
+  expect(reads).toBe(1);
+  expect(failed.status).toBe(500);
+  expect(failed.headers.getSetCookie()).toEqual([]);
+  expect(await db.session.count()).toBe(before);
+
+  const retry = await signIn();
+  expect(retry.status).toBe(200);
+  expect(sessionCookie(retry)).toBeDefined();
+  expect(retry.headers.getSetCookie()).toContain(dark);
+  expect(reads).toBe(2);
+  expect(await db.session.count()).toBe(before + 1);
+});
+
+it("keeps concurrent sign-ins separate and uses SYSTEM for missing preferences", async () => {
+  const first = await createSignedInUser(db, "saved@example.test");
+  const second = await createSignedInUser(db, "missing@example.test");
+  await patch(first.cookie, { appearance: "LIGHT" });
+  await db.userPreferences.delete({ where: { userId: second.userId } });
+  const signIn = (email: string) =>
+    authRequest("/sign-in/email", { body: { email, password: PASSWORD } });
+  const [saved, missing] = await Promise.all([signIn(first.email), signIn(second.email)]);
+  for (const response of [saved, missing]) {
+    expect(response.status).toBe(200);
+    expect(sessionCookie(response)).toBeDefined();
+  }
+  expect(saved.headers.getSetCookie()).toContain(light);
+  expect(missing.headers.getSetCookie()).toContain(clear);
+});
+
 it("checks appearance in PostgreSQL and exports the saved choice", async () => {
   const { userId, cookie } = await createSignedInUser(db, "export@example.test");
   await expect(

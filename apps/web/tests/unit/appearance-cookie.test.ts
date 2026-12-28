@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { readAppearance } from "@/lib/security/appearance-cookie";
+import { appendSignInAppearanceCookie, readAppearance } from "@/lib/security/appearance-cookie";
 
 it.each(["dark", "light"])("reads the exact %s value with the configured host prefix", (theme) => {
   const local = "http://localhost:3000";
@@ -19,3 +19,15 @@ it.each([null, "", "LIGHT", "system", "%64ark", "dark=", " light", "dark ", "dar
     ).toBeUndefined();
   },
 );
+
+it("omits the cookie on a failed response even with a recorded sign-in choice", () => {
+  const response = new Response(null, { status: 401 });
+  appendSignInAppearanceCookie(response, "http://localhost:3000", "DARK");
+  expect(response.headers.getSetCookie()).toEqual([]);
+});
+
+it("omits the cookie on a successful response without a sign-in", () => {
+  const response = new Response(null, { status: 200 });
+  appendSignInAppearanceCookie(response, "http://localhost:3000", undefined);
+  expect(response.headers.getSetCookie()).toEqual([]);
+});

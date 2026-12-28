@@ -411,6 +411,8 @@ The server uses `devws-appearance` on HTTP. On HTTPS, it uses `__Host-devws-appe
 
 Only a successful PATCH that includes `appearance` or a successful sign-in writes this cookie. The value is `light` or `dark`. For `SYSTEM`, the server clears the cookie with `Max-Age=0`. It contains no account or session data. The server never uses it for authorization.
 
+The server reads the saved appearance in the transaction that creates the session. If the preferences row is missing, the server uses `SYSTEM`. If the read fails, the server rolls back the transaction and returns HTTP 500 without cookies.
+
 A failed sign-in leaves the cookie unchanged. Sign-out keeps the theme visible on the sign-in page. The next successful sign-in applies the saved choice of that user. A session refresh does not change the theme.
 
 ## Page sessions (Implemented, v0.0.5)
