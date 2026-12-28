@@ -141,6 +141,7 @@ export async function transferTeamOwnership(
     await db.workspaceMember.update({
       where: { workspaceId_userId: { workspaceId, userId: principal.userId } },
       data: { role: "MEMBER", membershipVersion: randomUUID() },
+      select: { userId: true },
     });
     await db.$executeRaw`
       UPDATE "Workspace" SET "ownerId" = ${input.userId}::uuid, "updatedAt" = clock_timestamp() WHERE id = ${workspaceId}::uuid

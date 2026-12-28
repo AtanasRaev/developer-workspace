@@ -6,6 +6,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Team last active (Implemented, T2)
 
+- The server saves online presence and the last active hour in one update. An opt-out between two writes can no longer leave the old hour in the Team overview. Ownership transfer reads only the user ID from the updated membership.
 - `GET` and `PATCH /api/v1/workspaces/{id}/last-active` control a separate preference for each membership. The default is off. The Team overview adds `lastActive` as a relative range or `null`.
 - The personal export includes the preference. Both exports omit the saved hour.
 - The shared work status query can join all active projects in one pass.

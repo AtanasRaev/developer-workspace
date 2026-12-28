@@ -76,28 +76,24 @@ export async function recordTeamPresence(
   const current = await getTeamPresencePreference(principal, requestedWorkspaceId);
   if (current.membershipVersion !== membershipVersion) throw new ApiError("CONFLICT");
 
-  // Check membership and each consent again after any concurrent row lock.
-  const membership = Prisma.sql`
-    "workspaceId" = ${current.workspaceId}::uuid AND "userId" = ${current.userId}::uuid
-    AND "membershipVersion" IS NOT DISTINCT FROM ${membershipVersion}::uuid
+  if (!current.shareOnlinePresence && !current.shareLastActive) return;
+
+  // Check both consents again under the same row lock. An opt-out must clear
+  // the whole signal even if the member opts back in immediately.
+  const hour = Prisma.sql`date_trunc('hour', statement_timestamp(), 'UTC')`;
+  const recordHour = Prisma.sql`${current.shareLastActive} AND "shareLastActive"
+    AND ("lastActiveHour" IS NULL OR "lastActiveHour" < ${hour})`;
+  const renewOnline = Prisma.sql`${current.shareOnlinePresence} AND "shareOnlinePresence"
+    AND "onlineUntil" IS DISTINCT FROM signal.expiry`;
+  await db.$executeRaw`
+    UPDATE "WorkspaceMember"
+    SET "lastActiveHour" = CASE WHEN ${recordHour} THEN ${hour} ELSE "lastActiveHour" END,
+        "onlineUntil" = CASE WHEN ${renewOnline} THEN signal.expiry ELSE "onlineUntil" END
+    FROM (SELECT clock_timestamp()::timestamptz(3) + INTERVAL '5 minutes' AS expiry) signal
+    WHERE "workspaceId" = ${current.workspaceId}::uuid AND "userId" = ${current.userId}::uuid
+      AND "membershipVersion" IS NOT DISTINCT FROM ${membershipVersion}::uuid
+      AND ((${recordHour}) OR (${renewOnline}))
   `;
-  if (current.shareOnlinePresence) {
-    await db.$executeRaw`
-      UPDATE "WorkspaceMember"
-      SET "onlineUntil" = clock_timestamp() + INTERVAL '5 minutes'
-      WHERE ${membership} AND "shareOnlinePresence"
-    `;
-  }
-  if (current.shareLastActive) {
-    // A repeat signal can renew online presence without writing the hour again.
-    const hour = Prisma.sql`date_trunc('hour', statement_timestamp(), 'UTC')`;
-    await db.$executeRaw`
-      UPDATE "WorkspaceMember"
-      SET "lastActiveHour" = ${hour}
-      WHERE ${membership} AND "shareLastActive"
-        AND ("lastActiveHour" IS NULL OR "lastActiveHour" < ${hour})
-    `;
-  }
 }
 
 export function listOnlineTeamMembers(principal: Principal, requestedWorkspaceId: string) {

@@ -573,24 +573,38 @@ describe("Team last active", () => {
     }
   });
 
-  it.each([true, false])("gives opt-out priority with signal first = %s", async (signalFirst) => {
+  const orders: ("signal" | "disable" | "enable" | "offline")[][] = [
+    ["signal", "disable"],
+    ["disable", "signal"],
+    ["signal", "disable", "enable"],
+    ["offline", "signal"],
+  ];
+  it.each(orders.map((order) => ({ order })))("checks consent for $order", async ({ order }) => {
     const { team, member, membershipVersion } = await fixture();
     const { cookie, userId } = member;
     const change = (shareLastActive: boolean) =>
       lastActive(team, cookie, { membershipVersion, shareLastActive });
+    const online = (shareOnlinePresence: boolean) =>
+      updatePresence(team, cookie, "PATCH", { membershipVersion, shareOnlinePresence });
     expect((await change(true)).status).toBe(200);
-    const signal = () => updatePresence(team, cookie, "POST", { membershipVersion });
-    const disable = () => change(false);
+    if (order.includes("enable") || order.includes("offline"))
+      expect((await online(true)).status).toBe(200);
+    const writes = {
+      signal: () => updatePresence(team, cookie, "POST", { membershipVersion }),
+      disable: () => change(false),
+      enable: () => change(true),
+      offline: () => online(false),
+    };
     const requests: Promise<Response>[] = [];
-    // Queue both writes on the same row. Both handlers must read the enabled preference.
+    // Queue all writes on the same row while both preferences stay unchanged.
     await db.$transaction(async (tx) => {
       const [holder] = await tx.$queryRaw<{ pid: number }[]>`
         SELECT pg_backend_pid() AS pid FROM "WorkspaceMember"
         WHERE "workspaceId" = ${team}::uuid AND "userId" = ${userId}::uuid FOR UPDATE
       `;
       let blocker = holder!.pid;
-      for (const send of signalFirst ? [signal, disable] : [disable, signal]) {
-        requests.push(send());
+      for (const action of order) {
+        requests.push(writes[action]());
         let waiter: number | undefined;
         await expect
           .poll(
@@ -608,12 +622,30 @@ describe("Team last active", () => {
       }
     });
     expect((await Promise.all(requests)).map((r) => r.status)).toEqual(
-      signalFirst ? [204, 200] : [200, 204],
+      order.map((action) => (action === "signal" ? 204 : 200)),
     );
+    if (order.includes("offline")) {
+      expect(await saved(team, userId)).toMatchObject({
+        shareOnlinePresence: false,
+        onlineUntil: null,
+        lastActiveHour: expect.any(Date),
+      });
+      return;
+    }
+    const enableAgain = order.includes("enable");
     expect(await saved(team, userId)).toMatchObject({
-      shareLastActive: false,
+      shareLastActive: enableAgain,
       lastActiveHour: null,
     });
+    if (enableAgain) {
+      const result = await apiRequest(overview, `/workspaces/${team}/team-overview`, {
+        params: { id: team },
+        cookie,
+      });
+      expect((await result.json()).data).toContainEqual(
+        expect.objectContaining({ userId, online: true, lastActive: null }),
+      );
+    }
   });
 
   it("discards consent on removal and rejects old tabs even after a new opt-in", async () => {
