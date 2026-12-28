@@ -383,6 +383,31 @@ function taskFor({ workspaceId, projectId }: Project, title: string) {
 }
 
 describe("Invoice line text", () => {
+  it("uses the project for format-only titles and preserves visible titles on creation and reset", async () => {
+    const { project } = await setup();
+    await rate(project, 1, 0, "36", "EUR");
+    const a = await entry(project, 1, 2);
+    const b = await entry(project, 2, 3);
+    const hidden = "\u200b \u2060\u00a0\u200d";
+    const visible = hidden + "Review\u200b";
+    const task = await taskFor(project, hidden);
+    const other = await taskFor(project, visible);
+    await db.timeEntry.update({ where: { id: a.id }, data: { taskId: task.id } });
+    await db.timeEntry.update({ where: { id: b.id }, data: { taskId: other.id } });
+    const saved = await draft(project, [a.id, b.id]);
+    expect(saved.lines.map((line) => line.text)).toEqual([saved.projectName, visible]);
+    await db.task.update({ where: { id: task.id }, data: { title: visible } });
+    await db.task.update({ where: { id: other.id }, data: { title: hidden } });
+    const reset = await editLines(
+      project,
+      saved.id,
+      saved.lines.map(({ sourceEntryId }) => ({ sourceEntryId, text: null })),
+    );
+    expect(await data(reset, 200)).toMatchObject({
+      lines: [{ text: visible }, { text: saved.projectName }],
+    });
+  });
+
   it("edits and resets several lines without reading a renamed project or a private description", async () => {
     const { project } = await setup();
     await rate(project, 1, 0, "36", "EUR");

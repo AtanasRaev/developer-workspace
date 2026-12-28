@@ -1,45 +1,14 @@
 import "server-only";
-import { createHash } from "node:crypto";
-import { z } from "zod";
+import { cursorFor, readCursor } from "@/lib/search";
 import type { WorkHistory, SearchWorkHistoryInput } from "@devws/contracts";
 import { ApiError } from "@/lib/api/errors";
 import { calendarRange } from "@/lib/calendar-range";
 import { getDb } from "@/lib/db";
 import { roundEarnings } from "@/modules/finance/summary-totals";
 import { requireWorkspaceMember, type Principal } from "@/modules/workspaces/authorization";
-import { type Boundary, type HistoryResult, workHistorySql } from "./work-history-query";
+import { type HistoryResult, workHistorySql } from "./work-history-query";
 
 const pageSize = 50;
-const cursorKey = z.tuple([z.iso.datetime(), z.uuid(), z.boolean(), z.string()]);
-
-// The digest binds the key to the filters. Every page checks access independently.
-function cursorFor(scope: string, key: Boundary) {
-  const values = [key.endedAt.toISOString(), key.id, key.session];
-  const digest = createHash("sha256")
-    .update(scope)
-    .update(JSON.stringify(values))
-    .digest("base64url");
-  return Buffer.from(JSON.stringify([...values, digest])).toString("base64url");
-}
-
-function readCursor(scope: string, cursor: string): Boundary {
-  const error = new ApiError("VALIDATION_ERROR", {
-    details: [{ path: ["cursor"], code: "invalid_cursor" }],
-  });
-  let decoded: unknown;
-  try {
-    decoded = JSON.parse(Buffer.from(cursor, "base64url").toString());
-  } catch {
-    throw error;
-  }
-  const key = cursorKey.safeParse(decoded);
-  if (!key.success) throw error;
-  const [instant, id, session] = key.data;
-  const boundary = { endedAt: new Date(instant), id, session };
-  if (cursorFor(scope, boundary) !== cursor) throw error;
-  return boundary;
-}
-
 function pricing(prices: HistoryResult["prices"]) {
   const amounts = (prices ?? []).flatMap(({ currency, units }) =>
     currency === null ? [] : [{ currency, amount: roundEarnings(units, currency) }],
@@ -78,7 +47,8 @@ export async function searchWorkHistory(
       const { start, end, ...dates } = calendarRange(context.now, context.zone, query);
       const { cursor, ...filters } = query;
       const scope = JSON.stringify([workspaceId, userId, owner, dates, filters]);
-      const after = cursor ? readCursor(scope, cursor) : undefined;
+      const key = cursor ? readCursor(scope, cursor) : undefined;
+      const after = key && { endedAt: key.instant, id: key.id, session: key.flag };
       const [result] = await db.$queryRaw<[HistoryResult]>(
         workHistorySql(workspaceId, owner ? null : userId, query, { start, end }, after),
       );
@@ -109,7 +79,7 @@ export async function searchWorkHistory(
         items,
         nextCursor:
           last && rows.length > pageSize
-            ? cursorFor(scope, { ...last, endedAt: new Date(last.endedAt) })
+            ? cursorFor(scope, { instant: new Date(last.endedAt), id: last.id, flag: last.session })
             : null,
         ...(after
           ? {}

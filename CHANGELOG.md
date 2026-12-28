@@ -4,7 +4,15 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Workspace invoices (Implemented, F3)
+
+- Owners can search saved invoices and read all-time balances by currency. Each project invoice list now includes payment status and balances.
+
 ### Invoice line text (Implemented, F2b)
+
+- A task title with only spaces and format characters uses the project name on invoice line creation and reset. The OpenAPI schema now requires a field to change in a draft update.
+
+<!-- api-breaking-change-approved: sha256:9f86c52f4b890fc3e9fbb943f06bb9e5d5216026fbf60aac8a85177ff9eb2572 Invoice PATCH adds minProperties to document the existing rule for draft updates. No accepted request changes. -->
 
 - The server saves the task title or project name on each new invoice line. Owners can edit draft lines through the API. Finalization freezes the text. The invoice document and workspace ZIP use the saved text.
 - Apply the migrations before the server update. Earlier lines keep null text. The database also limits due dates to years 0001 through 9999.

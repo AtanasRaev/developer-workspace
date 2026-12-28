@@ -11,7 +11,7 @@ export async function invoiceClock(
   const instant =
     operation === "read" ? Prisma.sql`transaction_timestamp()` : Prisma.sql`clock_timestamp()`;
   const [clock] = await db.$queryRaw<[{ now: Date; timezone: string }]>`
-    SELECT ${instant} AS now, timezone FROM "UserPreferences" WHERE "userId" = ${userId}::uuid
+    SELECT ${instant} AS now, coalesce((SELECT timezone FROM "UserPreferences" WHERE "userId" = ${userId}::uuid), 'UTC') AS timezone
   `;
   return clock;
 }

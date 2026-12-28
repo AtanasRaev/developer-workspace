@@ -9,7 +9,7 @@ import type {
 } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { formatMinorUnits, parseDecimalUnits } from "@/modules/finance/summary-totals";
-import { invoiceClock, isPastDueDate } from "./clock";
+import { paymentBalance, readBalances } from "./balances";
 
 type PayableInvoice = Pick<
   Invoice,
@@ -62,27 +62,15 @@ export async function readInvoicePayments(
     orderBy: [{ recordedAt: "asc" }, { id: "asc" }],
   });
   const history: InvoicePaymentSummary["history"] = [];
-  let netPaid = 0n;
   for (const payment of rows) {
     history.push(paymentItem(payment, invoice));
     if (payment.reversal) {
       history.push(reversalItem(payment.reversal, payment, invoice));
-    } else {
-      netPaid += toUnits(payment.amount, invoice);
     }
   }
   history.sort((a, b) => a.recordedAt.localeCompare(b.recordedAt));
-  const outstanding = toUnits(invoice.total, invoice) - netPaid;
-  return {
-    netPaid: formatMinorUnits(netPaid, invoice.currency),
-    outstanding: formatMinorUnits(outstanding, invoice.currency),
-    status: outstanding === 0n ? "paid" : netPaid === 0n ? "unpaid" : "partially_paid",
-    overdue:
-      outstanding > 0n &&
-      invoice.dueDate !== null &&
-      isPastDueDate(invoice.dueDate, await invoiceClock(db, userId, "read")),
-    history,
-  };
+  const balances = await readBalances(db, invoice.workspaceId, userId, [invoice.id]);
+  return { ...paymentBalance(balances.get(invoice.id)!)!, history };
 }
 
 // The caller checks finalization and holds the workspace and invoice locks through commit.

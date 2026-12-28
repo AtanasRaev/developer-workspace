@@ -142,6 +142,8 @@ import {
   InvoiceIdParams,
   InvoiceItem,
   InvoiceListItem,
+  SearchWorkspaceInvoicesInput,
+  WorkspaceInvoices,
   InvoiceListQuery,
   InvoicePicker,
   InvoiceDetailItem,
@@ -292,6 +294,7 @@ const components = {
   InvoicePaymentEnvelope: dataEnvelope(InvoicePaymentItem),
   InvoicePaymentReversalEnvelope: dataEnvelope(InvoicePaymentReversalItem),
   InvoiceIdEnvelope: dataEnvelope(InvoiceIdItem),
+  WorkspaceInvoicesEnvelope: dataEnvelope(WorkspaceInvoices),
   InvoiceListEnvelope: listEnvelope(InvoiceListItem),
   InvoicePickerEnvelope: dataEnvelope(InvoicePicker),
   TaskListItem,
@@ -354,6 +357,7 @@ const components = {
 } as const;
 
 const writeSchemas = {
+  SearchWorkspaceInvoicesInput,
   SearchWorkHistoryInput,
   CreateHerdrProfile,
   UpdateHerdrProfile,
@@ -2578,6 +2582,26 @@ export function buildOpenApiDocument(sessionCookieName: string) {
               "The request conflicts with the current timer, a prior request, or saved time.",
             ),
             ...PROJECT_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/invoices/search": {
+        post: {
+          operationId: "searchWorkspaceInvoices",
+          summary: "Search the saved invoices of a workspace as its Owner.",
+          description:
+            "Use a browser session and exact Origin. Send filters in JSON only. Set both local dates or neither. The first page includes all-time totals by currency for the selected client, project and currency. Other filters affect only the invoice rows.",
+          security: SESSION_SECURITY,
+          parameters: [originParameter, workspaceIdParameter],
+          requestBody: writeBody("SearchWorkspaceInvoicesInput"),
+          responses: {
+            "200": successResponse(
+              "Up to 50 invoices with payment balances.",
+              "WorkspaceInvoicesEnvelope",
+            ),
+            ...PROJECT_ERRORS,
+            "413": payloadTooLarge,
+            "404": errorResponse("The workspace was not found."),
           },
         },
       },
