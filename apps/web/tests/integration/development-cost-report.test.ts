@@ -496,11 +496,11 @@ it("accepts 366 inclusive UTC dates and rejects longer or reversed ranges", asyn
 it("keeps all currencies at the project limit and rejects an over-limit range within five seconds", async () => {
   const owner = await personalOwner();
   const cap = MAX_DEVELOPMENT_COST_REPORT_PROJECTS;
-  const insert = Prisma.sql`
+  const insert = (first: number, last: number) => Prisma.sql`
     WITH projects AS (
       INSERT INTO "Project" (id, "workspaceId", name, "creationKey", "updatedAt")
       SELECT gen_random_uuid(), ${owner.id}::uuid, 'Project ' || n, gen_random_uuid(), now()
-      FROM generate_series(1, 10001) n
+      FROM generate_series(${first}::integer, ${last}::integer) n
       RETURNING id, name
     ), entries AS (
       SELECT id AS project_id, name = 'Project 1' AS priced,
@@ -524,9 +524,13 @@ it("keeps all currencies at the project limit and rejects an over-limit range wi
   const [seed] = await db.$transaction(
     async (tx) => {
       await tx.$executeRaw`SET LOCAL enable_seqscan = off`;
-      return tx.$queryRaw<{ projectId: string; entryId: string; startsAt: Date; endsAt: Date }[]>(
-        insert,
-      );
+      type Seed = { projectId: string; entryId: string; startsAt: Date; endsAt: Date };
+      const seeds: Seed[] = [];
+      for (let first = 1; first <= 10_001; first += 1_000) {
+        const batch = insert(first, Math.min(first + 999, 10_001));
+        seeds.push(...(await tx.$queryRaw<Seed[]>(batch)));
+      }
+      return seeds;
     },
     { timeout: 60_000, maxWait: 10_000 },
   );
