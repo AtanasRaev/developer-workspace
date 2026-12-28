@@ -95,6 +95,12 @@ describe("GET /api/v1/openapi.json", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.openapi).toBe("3.1.0");
+    expect(body.components.schemas.PatchInvoiceInput.oneOf).toContainEqual(
+      expect.objectContaining({
+        minProperties: 2,
+        properties: expect.objectContaining({ lines: expect.anything() }),
+      }),
+    );
     expect(Object.keys(body.paths)).toContain("/api/v1/workspaces/{id}");
     expect(body.components.securitySchemes.sessionCookie).toMatchObject({
       type: "apiKey",

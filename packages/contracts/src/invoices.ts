@@ -47,7 +47,8 @@ export const PatchInvoiceInput = z.discriminatedUnion("action", [
       dueDate: dueDate.optional(),
       lines: lineUpdates.optional(),
     })
-    .refine((input) => input.dueDate !== undefined || input.lines !== undefined),
+    .refine((input) => input.dueDate !== undefined || input.lines !== undefined)
+    .meta({ minProperties: 2 }),
 ]);
 export type PatchInvoiceInput = z.infer<typeof PatchInvoiceInput>;
 export const DiscardInvoiceInput = z.strictObject({ action: z.literal("discard") });
