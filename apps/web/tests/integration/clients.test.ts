@@ -146,7 +146,14 @@ it("keeps client records and project assignments private to the actual workspace
   };
   expect(await read(await memberApi.detail(project.id))).toEqual(visibleProject);
   expect(await read(await memberApi.projects())).toEqual([
-    { ...visibleProject, taskStatusCounts: { TODO: 0, IN_PROGRESS: 0, DONE: 0 } },
+    {
+      ...visibleProject,
+      repository: null,
+      updatedAt: (
+        await db.project.findUniqueOrThrow({ where: { id: project.id } })
+      ).updatedAt.toISOString(),
+      taskStatusCounts: { TODO: 0, IN_PROGRESS: 0, DONE: 0 },
+    },
   ]);
 });
 

@@ -98,6 +98,17 @@ function activeItem(item?: OpenItem) {
       AND a."workspaceId" = p."workspaceId" AND a."projectId" = p.id AND a."removedAt" IS NULL)`;
 }
 
+// Both project reads use the same saved connection and current connector membership.
+export const savedColumns = Prisma.sql`slot."workspaceId", slot."projectId", slot.revision, slot.binding, slot."repositoryId",
+      slot.name, slot.url, slot."verifiedAt", slot."accessLost", slot."appId", slot."lossReason",
+      slot."connectedBy", slot."listPermissions", slot."permissionsRevision", slot."installationId",
+      slot."accountId", slot."accountType", slot."githubUserId", slot.visibility, slot."connectionId",
+      -- A transfer back to the connector must invalidate even a recent check.
+      greatest(slot."recheckAt", CASE WHEN w.type='TEAM' AND w."updatedAt" <= statement_timestamp() THEN w."updatedAt" END) AS "recheckAt"`;
+export const savedJoins = Prisma.sql`LEFT JOIN "ProjectGitHubRepository" slot ON slot."workspaceId" = p."workspaceId" AND slot."projectId" = p.id
+    LEFT JOIN "WorkspaceMember" connector ON connector."workspaceId"=m."workspaceId"
+      AND connector."userId"=slot."connectedBy" AND connector."userId"=w."ownerId" AND connector.role='OWNER'`;
+
 // Match project read access. Check the caller and connector in the same snapshot
 // as the project, even when the caller can only read the connection.
 export async function readContext(
@@ -141,19 +152,12 @@ export async function readContext(
       ${checkPause} AND EXISTS (SELECT FROM "GitHubPause" r
         WHERE r.key = slot."appId" || '|' || slot."installationId"
           AND r.deadline > statement_timestamp()) AS paused,
-      slot."workspaceId", slot."projectId", slot.revision, slot.binding, slot."repositoryId",
-      slot.name, slot.url, slot."verifiedAt", slot."accessLost", slot."appId", slot."lossReason",
-      slot."connectedBy", slot."listPermissions", slot."permissionsRevision", slot."installationId",
-      slot."accountId", slot."accountType", slot."githubUserId", slot.visibility, slot."connectionId",
-      -- A transfer back to the connector must invalidate even a recent check.
-      greatest(slot."recheckAt", CASE WHEN w.type='TEAM' AND w."updatedAt" <= statement_timestamp() THEN w."updatedAt" END) AS "recheckAt"
+      ${savedColumns}
     FROM "WorkspaceMember" m
     JOIN "Workspace" w ON w.id = m."workspaceId"
     LEFT JOIN "Project" p ON p."workspaceId" = w.id AND p.id = ${project}::uuid
     ${join}
-    LEFT JOIN "ProjectGitHubRepository" slot ON slot."workspaceId" = p."workspaceId" AND slot."projectId" = p.id
-    LEFT JOIN "WorkspaceMember" connector ON connector."workspaceId"=m."workspaceId"
-      AND connector."userId"=slot."connectedBy" AND connector."userId"=w."ownerId" AND connector.role='OWNER'
+    ${savedJoins}
     WHERE m."workspaceId" = ${workspace}::uuid AND m."userId" = ${principal.userId}::uuid`;
   if (!row) throw new ApiError("WORKSPACE_NOT_FOUND");
   if (ownerOnly || !row.team) {

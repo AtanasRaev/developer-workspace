@@ -4,6 +4,11 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Project search (Implemented, P2)
+
+- Personal Owners and current Team members can search project and repository names in one workspace. They can sort by creation time, name or last project change.
+- Project lists include `updatedAt` and the saved repository name and status. The server makes no GitHub request. The GET order and cursors stay the same.
+
 ### Current project names (Implemented, P6b)
 
 <!-- api-breaking-change-approved: sha256:3aa2bce9b9d98960122b1e13f5281f1d06fed56dd06d90f60f281bef9493e356 JSON responses with current project names add the saved color and icon. Existing clients can ignore both fields. -->

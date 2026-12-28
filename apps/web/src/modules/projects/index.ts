@@ -10,6 +10,8 @@ import {
   type ProjectDetailItem,
   type ProjectItem,
   type ProjectListItem,
+  type ProjectSearch,
+  type SearchProjectsInput,
   type ProjectRateItem,
   type SetProjectRateInput,
   type UpdateProjectInput,
@@ -25,6 +27,7 @@ import { lockWorkspaceForTimeWrite, timeWriteTransaction } from "@/modules/time-
 import { type Principal, requireWorkspaceMember } from "@/modules/workspaces/authorization";
 import { getWorkspaceSummary } from "@/modules/workspaces/queries";
 import { requireTeamOwner, requireWorkspaceOwner } from "@/modules/workspaces/team-owner";
+import { directoryPage, listOrder, searchOrder } from "./directory";
 
 type ProjectDb = Pick<Prisma.TransactionClient, "project" | "projectRate">;
 
@@ -108,36 +111,64 @@ async function findProject(db: ProjectDb, key: ProjectKey) {
   return project;
 }
 
-export async function listProjects(
+async function readDirectory(
   principal: Principal,
   requestedWorkspaceId: string,
-  query: ListProjectsQuery,
+  query: ListProjectsQuery | SearchProjectsInput,
 ) {
-  const workspace = await requireProjectWorkspace(principal, requestedWorkspaceId);
-  const db = getDb();
-  const limit = query.limit ?? DEFAULT_PAGE_LIMIT;
-  const scope = {
-    workspaceId: workspace.workspaceId,
-    archivedAt: query.archived ? { not: null } : null,
-    ...teamReadScope(workspace.type, principal.userId),
-  };
-  const after = query.cursor === undefined ? undefined : decodeCursor(query.cursor);
-  if (
-    after !== undefined &&
-    !(await db.project.findFirst({ where: { ...scope, id: after }, select: { id: true } }))
-  ) {
-    throw invalidCursor();
-  }
-  const rows = await db.project.findMany({
-    where: { ...scope, ...(after === undefined ? {} : { id: { lt: after } }) },
-    orderBy: { id: "desc" },
-    take: limit + 1,
-    select: { ...projectFields, createdAt: true },
-  });
-  const { items, pagination } = pageResult(rows, limit, (row): ProjectListItem => ({
-    ...toProjectReadItem(row),
-    taskStatusCounts: { TODO: 0, IN_PROGRESS: 0, DONE: 0 },
-  }));
+  if (principal.authMethod !== "session") throw new ApiError("UNAUTHENTICATED");
+  return getDb().$transaction(
+    async (db) => {
+      await db.$executeRaw`SET TRANSACTION READ ONLY`;
+      const workspace = await requireProjectWorkspace(principal, requestedWorkspaceId, db);
+      const { workspaceId, type } = workspace;
+      const { userId, sessionId } = principal;
+      const [session] = await db.$queryRaw<{ id: string }[]>`
+      SELECT id FROM "Session" WHERE id = ${sessionId}::uuid
+      AND "userId" = ${userId}::uuid AND "expiresAt" > transaction_timestamp()`;
+      if (!session) throw new ApiError("UNAUTHENTICATED");
+      let page: ProjectSearch;
+      if ("sort" in query) {
+        page = await directoryPage(
+          db,
+          workspace,
+          userId,
+          searchOrder(workspaceId, userId, query),
+          query,
+        );
+      } else {
+        const after = query.cursor === undefined ? undefined : decodeCursor(query.cursor);
+        if (
+          after !== undefined &&
+          !(await db.project.findFirst({
+            where: {
+              workspaceId,
+              archivedAt: query.archived ? { not: null } : null,
+              ...teamReadScope(type, userId),
+              id: after,
+            },
+            select: { id: true },
+          }))
+        )
+          throw invalidCursor();
+        page = await directoryPage(db, workspace, userId, listOrder(after), {
+          archived: query.archived ? "only" : "exclude",
+          limit: query.limit ?? DEFAULT_PAGE_LIMIT,
+        });
+      }
+      await addTaskCounts(db, workspace, userId, page.items);
+      return { workspace, page };
+    },
+    { isolationLevel: "RepeatableRead" },
+  );
+}
+
+async function addTaskCounts(
+  db: Prisma.TransactionClient,
+  workspace: Awaited<ReturnType<typeof requireProjectWorkspace>>,
+  userId: string,
+  items: ProjectListItem[],
+) {
   if (items.length) {
     const counts = new Map(items.map((item) => [item.id, item.taskStatusCounts]));
     const groups = await db.task.groupBy({
@@ -146,7 +177,7 @@ export async function listProjects(
         workspaceId: workspace.workspaceId,
         projectId: { in: [...counts.keys()] },
         archivedAt: null,
-        project: teamReadScope(workspace.type, principal.userId),
+        project: teamReadScope(workspace.type, userId),
       },
       _count: { _all: true },
     });
@@ -155,7 +186,23 @@ export async function listProjects(
       if (projectCounts) projectCounts[group.status] = group._count._all;
     }
   }
-  return { items, pagination, workspace };
+}
+
+export async function listProjects(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  query: ListProjectsQuery,
+) {
+  const { workspace, page } = await readDirectory(principal, requestedWorkspaceId, query);
+  return { items: page.items, pagination: { nextCursor: page.nextCursor }, workspace };
+}
+
+export async function searchProjects(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  query: SearchProjectsInput,
+) {
+  return (await readDirectory(principal, requestedWorkspaceId, query)).page;
 }
 
 export async function getProjectDetail(

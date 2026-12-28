@@ -222,6 +222,22 @@ Project lists and project details include `createdAt` in UTC. Write responses om
 
 Each item in **Active projects** and **Archived projects** includes `taskStatusCounts`. The server counts the tasks in that project that are not archived. The keys are `TODO`, `IN_PROGRESS`, and `DONE`. A status with no tasks has a count of zero. Project details and write responses omit these counts.
 
+### Project search and list fields (Implemented, P2)
+
+Use `POST /api/v1/workspaces/{id}/projects/search` with a browser session and the exact Origin. Send a JSON object of up to 4,096 bytes. Send `{}` for the first page with the defaults. The server rejects unknown fields. Keep text and cursors in the request body.
+
+- Set `archived` to `"exclude"` (default), `"only"` or `"include"`.
+- Set `text` to part of a project name or a visible saved repository name. Supply 2 to 100 Unicode characters after trimming. The search ignores case. It treats `%`, `_` and `\` as ordinary characters. It excludes client names and manual links.
+- Set `sort` to `"newest"` (default) or `"oldest"` for creation time. Use `"updated"` for the latest project change first. Use `"name"` or `"-name"` for ascending or descending name order. The server folds case with the fixed `und-x-icu` collation. It treats both forms of lowercase Greek sigma as equal. The project ID breaks ties in the same direction.
+- Set `limit` to an integer from 1 to 50. The default is 50. Send `data.nextCursor` as `cursor` with the same account, workspace, filters, sort and limit. A null cursor indicates the last page. An invalid cursor gives `400 VALIDATION_ERROR`.
+
+The first page includes `data.total` for all matches. Each request reads a new snapshot. A name cursor contains the folded name and ID. This keeps the original position if someone renames, archives or removes the project. A project that moves across the position can appear twice or be absent. The GET list keeps its descending ID order and its existing cursors.
+
+The search returns `data.items`. Each item has the same fields as a GET list item. Both lists now include these fields.
+
+- `updatedAt` is the UTC time of the last save to the project record. Creation, a name, color or icon change, a client assignment change, a budget or rate change, archive and restore set this time. Task, timer and repository changes do not set it.
+- `repository` is null without a connection. Otherwise it has only `name` and `status`. The name is the saved name that the project page can show. An invalid name gives null. A verified connection has status `connected`. All other saved connections have status `needs_attention`. The server makes no GitHub request.
+
 ## Client records and project assignment (Implemented, v0.6 second slice)
 
 Use a browser session. Only the current owner of the Personal or Team workspace can use the client routes or change a project assignment. The owner must have `OWNER` membership. A member without the Owner role gets `403 FORBIDDEN`. A user without membership gets `404 WORKSPACE_NOT_FOUND`. Writes require the permitted Origin.

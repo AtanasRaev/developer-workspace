@@ -165,6 +165,7 @@ import {
   RecordInvoicePaymentInput,
   ReverseInvoicePaymentInput,
 } from "./invoices";
+import { SearchProjectsInput, ProjectSearch } from "./project-search";
 import { SearchTasksInput, TaskSearch } from "./task-search";
 import { TASK_WRITE_MAX_BODY_BYTES } from "./task-values";
 import {
@@ -309,6 +310,7 @@ const components = {
   ProjectRateItem,
   ProjectEnvelope: dataEnvelope(ProjectItem),
   ProjectDetailEnvelope: dataEnvelope(ProjectDetailItem),
+  ProjectSearchEnvelope: dataEnvelope(ProjectSearch),
   ProjectListEnvelope: listEnvelope(ProjectListItem),
   ProjectRateListEnvelope: listEnvelope(ProjectRateItem),
   InvoiceEnvelope: dataEnvelope(InvoiceItem),
@@ -386,6 +388,7 @@ const components = {
 } as const;
 
 const writeSchemas = {
+  SearchProjectsInput,
   SearchWorkspaceInvoicesInput,
   ExportWorkspaceInvoicesInput,
   SearchWorkHistoryInput,
@@ -1690,6 +1693,23 @@ export function buildOpenApiDocument(sessionCookieName: string) {
             ...PROJECT_ERRORS,
             "200": successResponse("The renamed client.", "ClientEnvelope"),
             "404": errorResponse("The workspace or client was not found."),
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/projects/search": {
+        post: {
+          operationId: "searchProjects",
+          summary: "Search projects in one Personal or Team workspace.",
+          description:
+            "Use a browser session and exact Origin. Send filters in JSON only. Search project names and visible repository names with 2 to 100 characters. The first page includes the total number of matches.",
+          security: SESSION_SECURITY,
+          parameters: [originParameter, workspaceIdParameter],
+          requestBody: writeBody("SearchProjectsInput"),
+          responses: {
+            "200": successResponse("Up to 50 projects.", "ProjectSearchEnvelope"),
+            ...PROJECT_ERRORS,
+            "413": payloadTooLarge,
+            "404": errorResponse("The workspace was not found."),
           },
         },
       },

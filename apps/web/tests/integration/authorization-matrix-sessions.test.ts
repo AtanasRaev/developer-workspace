@@ -669,6 +669,7 @@ async function prepare(operation: Operation, principal: Principal, allowed: bool
     searchWorkspaceInvoices: { body: {} },
     exportWorkspaceInvoicesCsv: { body: {} },
     exportDevelopmentCostReportCsv: { query: range },
+    searchProjects: { body: {} },
     searchTasks: { body: {} },
     searchWorkHistory: { body: { from: date, to: date } },
     getDailyWork: { query: `?from=${date}&to=${date}` },
@@ -757,9 +758,9 @@ async function validateSuccess(operation: Operation, response: Response, status:
 }
 
 it("has one case per published operation and session principal", () => {
-  expect(operations).toHaveLength(144);
+  expect(operations).toHaveLength(145);
   expect(principals).toHaveLength(10);
-  expect(cases).toHaveLength(1440);
+  expect(cases).toHaveLength(1450);
   expect(
     new Set(cases.map(({ operationId, principal }) => `${operationId}:${principal}`)).size,
   ).toBe(cases.length);
