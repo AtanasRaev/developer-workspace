@@ -13,6 +13,7 @@ import { POST as recordPayment } from "@/app/api/v1/workspaces/[id]/projects/[pr
 import { POST as reversePayment } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/invoices/[invoiceId]/payments/[paymentId]/reversal/route";
 import { POST as createInvoice } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/invoices/route";
 import { POST as createEntry } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/time-entries/route";
+import { Prisma } from "@/generated/prisma/client";
 import { getDb } from "@/lib/db";
 import { apiRequest } from "../setup/api-request";
 import { BASE_URL } from "../setup/auth-request";
@@ -383,9 +384,7 @@ it("accepts 366 inclusive UTC dates and rejects longer or reversed ranges", asyn
 it("keeps all currencies at the project limit and rejects an over-limit range within five seconds", async () => {
   const owner = await personalOwner();
   const cap = MAX_DEVELOPMENT_COST_REPORT_PROJECTS;
-  const insert = db.$queryRaw<
-    { projectId: string; entryId: string; startsAt: Date; endsAt: Date }[]
-  >`
+  const insert = Prisma.sql`
     WITH projects AS (
       INSERT INTO "Project" (id, "workspaceId", name, "creationKey", "updatedAt")
       SELECT gen_random_uuid(), ${owner.id}::uuid, 'Project ' || n, gen_random_uuid(), now()
@@ -410,10 +409,15 @@ it("keeps all currencies at the project limit and rejects an over-limit range wi
   `;
   // After a reset, PostgreSQL can plan a table scan for each of the 10,001
   // constraint checks. Prefer index lookups only while loading the fixture.
-  const [, [seed]] = await db.$transaction([
-    db.$executeRaw`SET LOCAL enable_seqscan = off`,
-    insert,
-  ]);
+  const [seed] = await db.$transaction(
+    async (tx) => {
+      await tx.$executeRaw`SET LOCAL enable_seqscan = off`;
+      return tx.$queryRaw<{ projectId: string; entryId: string; startsAt: Date; endsAt: Date }[]>(
+        insert,
+      );
+    },
+    { timeout: 60_000, maxWait: 10_000 },
+  );
   const { entryId, projectId, startsAt, endsAt } = seed!;
   const middle = new Date(startsAt.getTime() + 1_000);
   await db.timeEntry.update({
