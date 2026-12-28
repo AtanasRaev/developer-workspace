@@ -52,6 +52,15 @@ Response fields:
 - Times are ISO 8601 strings in UTC.
 - The handler validates each `data` value against its schema in `@devws/contracts`. It removes keys that are not in the schema. A value that does not agree with the schema gives `500 INTERNAL_ERROR`.
 
+## Time zone and currency (Implemented, F1)
+
+Send `PATCH /api/v1/me/preferences` with a web session and the exact Origin. Use a JSON object such as `{"timezone":"Europe/Sofia","currency":"EUR"}`. Supply one or both fields. The server rejects other fields. It uses the same account setup check as `GET /api/v1/me`. It does not accept tokens.
+
+- Use `UTC` or an IANA name with a slash and the correct case. The limit is 64 characters. The server calendar and PostgreSQL must both recognize the name. An offset, an abbreviation other than `UTC`, or an unknown name gives `400 VALIDATION_ERROR`.
+- Use a currency from `SUPPORTED_PROJECT_CURRENCIES`. An older saved currency stays readable. The currency is only a suggestion for new rates, budgets and invoices in forms. It changes no saved amount and no server default of an existing route. The server does no currency conversion.
+- The response gives both saved fields in `data`. An omitted field stays unchanged. If two tabs change the same field, the last write sets its value.
+- Time summary, the monthly dashboard, work history and Herdr history use the new time zone on the next request. Finished agent days that the server already saved keep their original start and end instants.
+
 ## Team workspace creation (Implemented, v0.4)
 
 Send `POST /api/v1/workspaces` with a signed-in browser session, the same origin, and JSON with `name` and `creationKey`. The server trims the name and requires 1 to 200 characters. The creation key is a client-generated UUID. The server creates a Team and its Owner membership in one write and returns `201` with the workspace detail in `data`.
@@ -890,7 +899,14 @@ Use a new UUID for the `requestId` of a new payment on the invoice. The database
 Send `GET /api/v1/workspaces/{id}/development-cost-report?start=2025-01-01&end=2025-01-31`.
 Use a browser session as the current Personal or Team workspace owner with the `OWNER` role. Requests without a session give `401 UNAUTHENTICATED`. A member without the Owner role gets `403 FORBIDDEN`. A user without membership gets `404 WORKSPACE_NOT_FOUND`. The response uses `Cache-Control: no-store`.
 
-Use the same UTC dates and saved-entry rule as the [timesheet export](#timesheet-csv-export-implemented-v06-first-slice). Both dates are included. Invalid dates, reversed dates, and ranges longer than 366 days give `400 VALIDATION_ERROR`. If more than 500 projects match, the response gives `400 DEVELOPMENT_COST_REPORT_LIMIT`. Select a shorter date range.
+By default, the report uses the same UTC dates and saved-entry rule as the [timesheet export](#timesheet-csv-export-implemented-v06-first-slice). Both dates are included. Invalid dates, reversed dates, and ranges longer than 366 days give `400 VALIDATION_ERROR`. If more than 500 projects match, the response gives `400 DEVELOPMENT_COST_REPORT_LIMIT`. Select a shorter date range.
+
+Add `&dates=local` to use the current Owner's time zone. The response then includes `timeZone` and `timeZoneFallback` in `data`. An unknown saved zone gives `UTC` and `true`. Without this option, the response omits both fields. The timesheet CSV keeps its UTC rule.
+
+- The range includes the first instant of `start`. It excludes the first instant of the day after `end`. The limit counts calendar dates, including short and long days.
+- Each entry and each saved price segment contribute only the seconds inside the range. Adjacent ranges count each second once. The server rounds each displayed total once per currency.
+- The local date of `finalizedAt` selects an invoice. Payments count through the plain date `end`, without time zone conversion. A reversal removes a payment only if `recordedAt` precedes the exclusive end instant.
+- The limit of 500 projects counts projects with work or finalized invoices in the selected range.
 
 The response gives the dates and a `projects` array in `data`. An empty result gives an empty array. Each project has the current name, a unique `projectLabel`, a stable ID, an archive flag, a duplicate name flag, total tracked seconds, and unrated billable seconds. When project names match after normalization, the label includes a short ID suffix. Each currency row gives priced billable seconds, the billable amount, the finalized invoice total, net paid, and outstanding. Money and budget percentages are decimal strings. The `budget` field has the current amount and the period usage percentage for a matching currency. It is null for all other currencies. Refer to the [report rules](v0.6-closeout.md#report-rules-implemented).
 

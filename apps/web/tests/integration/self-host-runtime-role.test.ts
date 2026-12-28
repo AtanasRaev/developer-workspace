@@ -4,6 +4,7 @@ import { EXPECTED_FEEDBACK_UPDATED_AT_HEADER } from "@devws/contracts/feedback-v
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Client } from "pg";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { PATCH as changePreferences } from "@/app/api/v1/me/preferences/route";
 import { PATCH as setOnboardingPreference } from "@/app/api/v1/account/onboarding/route";
 import {
   GET as getFeedback,
@@ -779,7 +780,7 @@ it("denies schema changes and access to tables outside the app grants", async ()
       'SELECT * FROM public."GitHubWebhookDelivery"',
       'UPDATE public."Verification" SET value = value WHERE false',
       'TRUNCATE public."Verification"',
-      "UPDATE public.\"UserPreferences\" SET timezone = 'UTC' WHERE false",
+      'UPDATE public."UserPreferences" SET "userId" = "userId" WHERE false',
       'UPDATE public."Account" SET "providerId" = "providerId" WHERE false',
       'DELETE FROM public."Account" WHERE false',
       `INSERT INTO public."User" ("platformRole") SELECT 'ADMIN'::"PlatformRole" WHERE false`,
@@ -847,9 +848,21 @@ it("saves only the signed-in user's checklist preference under runtime grants", 
   expect(await shown.json()).toMatchObject({ data: { hidden: false } });
   expect(await preferences(first.userId)).toMatchObject({ onboardingHidden: false });
   await expect(
-    db.$executeRaw`UPDATE "UserPreferences" SET currency = 'USD' WHERE false`,
+    db.$executeRaw`UPDATE "UserPreferences" SET "createdAt" = now() WHERE false`,
   ).rejects.toThrow();
   await expect(db.$executeRaw`DELETE FROM "UserPreferences" WHERE false`).rejects.toThrow();
+});
+
+it("updates the time zone and currency with the restricted runtime login", async () => {
+  const { cookie } = await createSignedInUser(runtimeDb!, "preferences@example.test");
+  const body = { timezone: "Asia/Tokyo", currency: "JPY" };
+  const response = await apiRequest(changePreferences, "/me/preferences", {
+    method: "PATCH",
+    cookie,
+    headers: { origin: BASE_URL, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  expect(await response.json()).toEqual({ data: body });
 });
 
 it("enforces the production grants for existing runtime and backup roles", async () => {
@@ -961,6 +974,9 @@ it("enforces the production grants for existing runtime and backup roles", async
       await app.query('UPDATE public."HerdrAlert" SET "readAt"=now() WHERE false');
       await app.query(
         'UPDATE public."UserPreferences" SET "notifyAttention"=false,"notifyFinished"=true,"notifyErrors"=false WHERE false',
+      );
+      await app.query(
+        'UPDATE public."UserPreferences" SET timezone=timezone,currency=currency WHERE false',
       );
       await reader.query('SELECT automatic FROM public."HerdrAssociation" LIMIT 0');
       await reader.query('SELECT * FROM public."GitHubAttachment" LIMIT 0');

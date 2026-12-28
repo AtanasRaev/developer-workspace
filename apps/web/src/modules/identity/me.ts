@@ -1,7 +1,9 @@
 import "server-only";
 import { cache } from "react";
-import type { MeResponse } from "@devws/contracts";
+import type { ChangePreferences, MeResponse } from "@devws/contracts";
 import type { PrismaClient } from "@/generated/prisma/client";
+import { ApiError } from "@/lib/api/errors";
+import { localCalendar } from "@/lib/calendar-range";
 import { getDb } from "@/lib/db";
 import type { Principal } from "@/modules/workspaces/authorization";
 
@@ -34,6 +36,26 @@ export async function getMe(principal: Principal, db: PrismaClient = getDb()): P
     },
     preferences: { timezone: user.preferences.timezone, currency: user.preferences.currency },
   };
+}
+
+export async function changePreferences(principal: Principal, input: ChangePreferences) {
+  const db = getDb();
+  const { timezone } = input;
+  if (timezone !== undefined) {
+    const { local, timeZoneFallback } = localCalendar(new Date(), timezone);
+    if (timeZoneFallback || local.timeZoneId !== timezone) throw new ApiError("VALIDATION_ERROR");
+
+    // Parse one named zone with the database time zone files, without scanning pg_timezone_names.
+    const [zone] = await db.$queryRaw<[{ valid: boolean }]>`
+      SELECT pg_input_is_valid('2000-01-01 12:00:00 ' || ${timezone}::text, 'timestamptz') AS valid
+    `;
+    if (!zone.valid) throw new ApiError("VALIDATION_ERROR");
+  }
+  return db.userPreferences.update({
+    where: { userId: principal.userId },
+    data: input,
+    select: { timezone: true, currency: true },
+  });
 }
 
 /** Server components share the profile read within one render. */

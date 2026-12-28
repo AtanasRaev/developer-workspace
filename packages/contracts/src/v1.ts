@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ProjectCurrency } from "./project-values";
 import { TeamWorkspaceName, WorkspaceId } from "./workspace-values";
 
 /** Success envelope: `{ data }`. */
@@ -143,6 +144,20 @@ export const IncomingTeamInvitation = TeamInvitationResult.extend({
   workspaceName: z.string(),
   expiresAt: z.iso.datetime(),
 });
+
+export const ChangePreferences = z
+  .strictObject({
+    timezone: z
+      .string()
+      .min(1)
+      .max(64)
+      .regex(/^(?:UTC|[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+)+)$/)
+      .optional(),
+    currency: ProjectCurrency.optional(),
+  })
+  .refine(({ timezone, currency }) => timezone !== undefined || currency !== undefined)
+  .meta({ minProperties: 1 });
+export type ChangePreferences = z.infer<typeof ChangePreferences>;
 
 export const MeResponse = z.object({
   user: z.object({

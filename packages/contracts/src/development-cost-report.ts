@@ -7,7 +7,19 @@ export const MAX_DEVELOPMENT_COST_REPORT_PROJECTS = 500;
 const decimal = z.string().regex(/^-?\d+(?:\.\d{1,2})?$/);
 const seconds = z.int().nonnegative();
 
-export const DevelopmentCostReport = SavedEntryDateRange.extend({
+const reportDate = SavedEntryDateRange.shape.start.meta({
+  description: "Calendar date from 0001-01-01 through 9999-12-31 in UTC or the Owner's local time.",
+});
+const reportRange = z.strictObject({ start: reportDate, end: reportDate });
+
+export const DevelopmentCostReportQuery = reportRange.extend({
+  dates: z.literal("local").optional(),
+});
+export type DevelopmentCostReportQuery = z.infer<typeof DevelopmentCostReportQuery>;
+
+export const DevelopmentCostReport = reportRange.extend({
+  timeZone: z.string().optional(),
+  timeZoneFallback: z.boolean().optional(),
   projects: z.array(
     z.object({
       projectId: z.uuid(),

@@ -4,6 +4,11 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Account preferences and local cost reports (Implemented, F1)
+
+- A signed-in user can change the time zone and suggested currency with `PATCH /api/v1/me/preferences`. Apply the column grant migration before the server update.
+- Workspace Owners can add `dates=local` to the development cost report. The report counts work inside the selected local dates. The default report and timesheet CSV keep their UTC rules.
+
 ### Work history (Implemented, S3)
 
 - Browser sessions can search completed work by local date, project, task and text. The read-only POST request keeps search text out of URLs. Team members can read their own work. Owners can read all work in the workspace and filter by billing status or missing rates.

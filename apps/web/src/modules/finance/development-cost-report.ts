@@ -2,7 +2,7 @@ import "server-only";
 import {
   MAX_DEVELOPMENT_COST_REPORT_PROJECTS,
   type DevelopmentCostReport,
-  type SavedEntryDateRange,
+  type DevelopmentCostReportQuery,
 } from "@devws/contracts";
 import {
   type ProjectCurrency,
@@ -10,6 +10,7 @@ import {
 } from "@devws/contracts/project-values";
 import { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
+import { calendarRange } from "@/lib/calendar-range";
 import { getDb } from "@/lib/db";
 import { labelByName } from "@/lib/name-labels";
 import {
@@ -18,7 +19,6 @@ import {
 } from "@/modules/time-tracking/saved-entry-range";
 import type { Principal } from "@/modules/workspaces/authorization";
 import { requireWorkspaceOwner } from "@/modules/workspaces/team-owner";
-import { pricedContributionsCte } from "./summary-query";
 import { formatMinorUnits, parseDecimalUnits, roundEarningsMinorUnits } from "./summary-totals";
 
 type ProjectReport = DevelopmentCostReport["projects"][number];
@@ -41,23 +41,51 @@ interface ReportRow {
 export async function getDevelopmentCostReport(
   principal: Principal,
   requestedWorkspaceId: string,
-  query: SavedEntryDateRange,
+  query: DevelopmentCostReportQuery,
 ): Promise<DevelopmentCostReport> {
-  const rows = await getDb().$transaction(
+  const { rows, zone } = await getDb().$transaction(
     async (db) => {
-      const { workspaceId } = await requireWorkspaceOwner(db, principal, requestedWorkspaceId);
-      const { start, end, days } = savedEntryUtcInterval(query);
+      const { workspaceId, userId } = await requireWorkspaceOwner(
+        db,
+        principal,
+        requestedWorkspaceId,
+      );
+      const utc = savedEntryUtcInterval(query);
+      const { days } = utc;
       if (days <= 0 || days > MAX_SAVED_ENTRY_RANGE_DAYS) {
         throw new ApiError("VALIDATION_ERROR", {
           details: [{ path: ["end"], code: days <= 0 ? "reversed_range" : "range_too_long" }],
         });
       }
 
+      const local = query.dates === "local";
+      let { start, end } = utc;
+      let zone: { timeZone: string; timeZoneFallback: boolean } | undefined;
+      if (local) {
+        const { timezone } = await db.userPreferences.findUniqueOrThrow({
+          where: { userId },
+          select: { timezone: true },
+        });
+        const range = calendarRange(new Date(), timezone, { from: query.start, to: query.end });
+        zone = { timeZone: range.timeZone, timeZoneFallback: range.timeZoneFallback };
+        // A change across the date line can skip an entire date.
+        if (range.start.getTime() === range.end.getTime()) return { rows: [], zone };
+        start = Prisma.sql`to_timestamp(${range.start.getTime() / 1000}::double precision)`;
+        end = Prisma.sql`to_timestamp(${range.end.getTime() / 1000}::double precision)`;
+      }
+      // Keep both indexed columns bare. An entry can start arbitrarily far in the past.
+      const entryFilter = local
+        ? Prisma.sql`"endsAt" > ${start} AND "startsAt" < ${end}`
+        : Prisma.sql`"startsAt" >= ${start} AND "startsAt" < ${end}`;
+      const first = local ? Prisma.sql`GREATEST("startsAt", ${start})` : Prisma.sql`"startsAt"`;
+      const afterLast = local ? Prisma.sql`LEAST("endsAt", ${end})` : Prisma.sql`"endsAt"`;
+
       // Count distinct projects before reading price segments and payments.
       const matchingProjects = await db.$queryRaw<{ projectId: string }[]>`
         SELECT "projectId" FROM "TimeEntry"
         WHERE "workspaceId" = ${workspaceId}::uuid
-          AND "startsAt" >= ${start} AND "startsAt" < ${end}
+          AND ${entryFilter}
+        GROUP BY "projectId"
         UNION
         SELECT "projectId" FROM "Invoice"
         WHERE "workspaceId" = ${workspaceId}::uuid
@@ -67,19 +95,28 @@ export async function getDevelopmentCostReport(
       if (matchingProjects.length > MAX_DEVELOPMENT_COST_REPORT_PROJECTS) {
         throw new ApiError("DEVELOPMENT_COST_REPORT_LIMIT");
       }
-      if (matchingProjects.length === 0) return [];
+      if (matchingProjects.length === 0) return { rows: [], zone };
 
-      // Each time entry supplies its full duration once. Currency totals use only priced segments.
-      return db.$queryRaw<ReportRow[]>`
-        WITH contributions AS (
-          SELECT id, "projectId", billable, 0 AS day,
-                 "startsAt" AS first_instant, "endsAt" AS after_last_instant,
-                 EXTRACT(EPOCH FROM "endsAt" - "startsAt") AS seconds
+      // Each entry contributes once. Join all intersecting prices as a set so that
+      // large reports do not need two index searches per billable entry.
+      const rows = await db.$queryRaw<ReportRow[]>`
+        WITH contributions AS NOT MATERIALIZED (
+          SELECT id, "projectId", billable,
+                 ${first} AS first_instant, ${afterLast} AS after_last_instant,
+                 EXTRACT(EPOCH FROM ${afterLast} - ${first}) AS seconds
           FROM "TimeEntry"
-          WHERE "workspaceId" = ${workspaceId}::uuid
-            AND "startsAt" >= ${start} AND "startsAt" < ${end}
+          WHERE "workspaceId" = ${workspaceId}::uuid AND ${entryFilter}
         ),
-        ${pricedContributionsCte(workspaceId)},
+        priced_contributions AS (
+          SELECT e."projectId", p.currency, p."rateAmount" * 10000 AS rate_units,
+                 EXTRACT(EPOCH FROM LEAST(p."endsAt", e.after_last_instant)
+                                  - GREATEST(p."startsAt", e.first_instant))::bigint AS seconds
+          FROM contributions e
+          JOIN "TimeEntryPriceSegment" p
+            ON p."workspaceId" = ${workspaceId}::uuid AND p."entryId" = e.id
+           AND p."startsAt" < e.after_last_instant AND p."endsAt" > e.first_instant
+          WHERE e.billable IS TRUE
+        ),
         time_totals AS (
           SELECT "projectId", SUM(seconds)::bigint AS tracked,
                  COALESCE(SUM(seconds) FILTER (WHERE billable IS TRUE), 0)::bigint AS billable
@@ -140,6 +177,7 @@ export async function getDevelopmentCostReport(
           AND p.id IN (${Prisma.join(matchingProjects.map(({ projectId }) => Prisma.sql`${projectId}::uuid`))})
         ORDER BY p.name, p.id, c.currency
       `;
+      return { rows, zone };
     },
     { isolationLevel: "RepeatableRead" },
   );
@@ -193,7 +231,9 @@ export async function getDevelopmentCostReport(
     })),
   );
   return {
-    ...query,
+    start: query.start,
+    end: query.end,
+    ...zone,
     projects: labeledProjects.map(({ project, label }) => ({
       ...project,
       projectLabel: label,

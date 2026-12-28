@@ -751,6 +751,12 @@ async function prepare(operation: Operation) {
         },
       ],
     },
+    changePreferences: {
+      body: { currency: "USD" },
+      data: { timezone: "UTC", currency: "USD" },
+      changes: ["UserPreferences"],
+      effects: [{ table: "UserPreferences", fields: { userId: owner.userId, currency: "USD" } }],
+    },
     setOnboardingPreference: {
       body: { hidden: true },
       data: { hidden: true },

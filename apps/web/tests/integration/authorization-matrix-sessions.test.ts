@@ -588,6 +588,7 @@ async function prepare(operation: Operation, principal: Principal, allowed: bool
       body: { through: op === "readHerdrAlerts" && allowed ? await alertFixture(extended) : "1" },
     },
     changeHerdrAlertPreferences: { body: { finished: true } },
+    changePreferences: { body: { currency: "USD" } },
     setOnboardingPreference: { body: { hidden: true } },
     verifyAccountEmail: { body: { action: "request" } },
     createBillingCheckoutSession: {},
@@ -746,9 +747,9 @@ async function validateSuccess(operation: Operation, response: Response, status:
 }
 
 it("has one case per published operation and session principal", () => {
-  expect(operations).toHaveLength(131);
+  expect(operations).toHaveLength(132);
   expect(principals).toHaveLength(10);
-  expect(cases).toHaveLength(1310);
+  expect(cases).toHaveLength(1320);
   expect(
     new Set(cases.map(({ operationId, principal }) => `${operationId}:${principal}`)).size,
   ).toBe(cases.length);
