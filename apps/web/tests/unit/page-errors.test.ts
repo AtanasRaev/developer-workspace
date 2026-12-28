@@ -41,6 +41,15 @@ it("redirects to sign-in without logging when the project read loses its session
   expect(logs.lines()).toHaveLength(0);
 });
 
+it("returns the 404 signal without logging when the project read is forbidden", async () => {
+  await expect(
+    loadProjectPage(async () => {
+      throw new ApiError("FORBIDDEN");
+    }),
+  ).rejects.toMatchObject({ digest: "NEXT_HTTP_ERROR_FALLBACK;404" });
+  expect(logs.lines()).toHaveLength(0);
+});
+
 describe("withPageErrors", () => {
   it("returns the result of the load function", async () => {
     await expect(withPageErrors(async () => 42)).resolves.toBe(42);
