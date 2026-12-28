@@ -4,6 +4,7 @@ export * from "./projects";
 export * from "./invoices";
 export * from "./clients";
 export * from "./tasks";
+export * from "./task-search";
 export * from "./manual-links";
 export * from "./github-repositories";
 export * from "./github-flow";
