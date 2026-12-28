@@ -41,6 +41,8 @@ const WorkHistoryRow = z.object({
   pausedSeconds: seconds,
   inRangeSeconds: seconds,
   intervalCount: z.int().positive(),
+  // A session needs one invoice for all intervals. For partial or separate claims,
+  // the value is null. Check each interval in the session detail.
   invoice: EntryInvoice.optional(),
   billable: z.boolean().nullable().optional(),
   ...pricing,

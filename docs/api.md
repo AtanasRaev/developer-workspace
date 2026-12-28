@@ -578,7 +578,7 @@ Use `GET /api/v1/workspaces/{id}/projects/{projectId}/completed-timer-sessions` 
 
 - Linked list rows and the detail include `startedAt`, `workedSeconds` and `pausedSeconds`. These values come from the current linked entries. The first entry gives the start time. Only gaps between entries count as pauses. A stop during a pause adds no final gap.
 - The detail includes `id`, `project` with `id` and `name`, the original `stoppedAt`, `linked`, `intervals` and `pauses`. Both arrays use `startsAt`, `endsAt` and `durationSeconds` in time order. With no linked entries, `linked` is false, both arrays are empty and the three calculated fields are null. The list omits these fields for unlinked rows.
-- Only Owner intervals include `billable`, `hasMissingRate` and `amounts`. Each amount has a currency and a decimal string. The server sums saved price segments by currency before rounding. Non-billable work has an empty amount list. The response omits person, rate and invoice data.
+- Only Owner intervals include `billable`, `hasMissingRate` and `amounts`. Each amount has a currency and a decimal string. The server sums saved price segments by currency before rounding. Non-billable work has an empty amount list. The response omits person and rate data. Each Owner interval includes `invoice` (see [Invoice markers](#invoice-markers)).
 - A time correction can change the intervals and gaps. A billing change can change the amounts. Neither operation changes the link or the original stop time. Entry requests cannot supply a session ID.
 
 ## Work session details (Implemented, S2)
@@ -598,7 +598,7 @@ Use a browser session. Send the exact Origin on writes. Project-only work remain
 
 Use `POST /api/v1/workspaces/{id}/work-history/search` with a browser session and the exact Origin. Send all filters and the cursor in an `application/json` object of up to 4,096 bytes. Use `{}` for the defaults. The server rejects unknown fields. The search only reads data and returns `200` on success. It needs no idempotency key. Keep search text out of request URLs and page addresses.
 
-The Owner can read all work in the workspace. Other current Team members can read only their own work. The response has no recorder name or ID, invoice data, GitHub links or agent links.
+The Owner can read all work in the workspace. Other current Team members can read only their own work. The response has no recorder name or ID, GitHub links or agent links. An Owner session row shows an `invoice` only if one invoice claims every interval. A null value can also indicate a partial claim or several invoices. Read the session intervals to check each claim.
 
 - Set `from` and `to` to local calendar dates in ISO format. Both dates count toward the limit of 366 days. The default for `to` is today. The default for `from` is 29 days before `to`. The server uses the time zone of the signed-in user. The range is one continuous span from the first instant of `from` up to but excluding the first instant of the day after `to`. Each page returns `data.from`, `to`, `timeZone` and `timeZoneFallback`. An unknown zone gives UTC and a true fallback flag.
 - Combine `projectId`, `taskId` and `q` as necessary. A foreign or unknown ID gives an empty list. Set `q` to a literal part of the current task title or description. It ignores case. Supply 2 to 100 Unicode characters after trimming. The characters `%`, `_` and `\` have no special function.

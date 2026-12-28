@@ -13,7 +13,6 @@ const route = "/api/v1/workspaces/[id]/projects/[projectId]/time-entries/[entryI
 export const GET = apiHandler({
   route,
   auth: true,
-  readOnlySession: true,
   params: TimeEntryIdParams,
   response: TimeEntryItem,
   async handle({ principal, params }) {
