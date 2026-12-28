@@ -49,7 +49,7 @@ export function listTeamOverview(
           ORDER BY account.name, member."userId"
           LIMIT ${limit + (after === undefined ? 1 : 2)}
         ) member
-        LEFT JOIN ${sharedWork}
+        LEFT JOIN LATERAL (${sharedWork} LIMIT 1) AS work ON true
         ORDER BY member.name, member."userId"
       `;
       if (after !== undefined && rows.shift()?.userId !== after) {

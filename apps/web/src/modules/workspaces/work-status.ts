@@ -66,7 +66,7 @@ export function listSharedWorkStatuses(principal: Principal, requestedWorkspaceI
         SELECT member."userId", account.name, work.state, work.project
         FROM "WorkspaceMember" member
         JOIN "User" account ON account.id = member."userId"
-        JOIN ${sharedWork}
+        JOIN LATERAL (${sharedWork}) AS work ON true
         WHERE member."workspaceId" = ${workspaceId}::uuid
         ORDER BY account.name, member."userId"
       `;
