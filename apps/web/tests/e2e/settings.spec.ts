@@ -14,11 +14,13 @@ import {
 import { scanAccessibility } from "./support/scan-accessibility";
 import {
   prepareSettingsMember,
+  setSettingsTokenLimit,
   seedWorkspacePageTeams,
   setE2ePlatformRole,
 } from "./support/test-db";
 
 const root = "/app/settings";
+const integrations = root + "?tab=integrations";
 const security = root + "?tab=security";
 const preferences = root + "?tab=preferences";
 const me = "/api/v1/me";
@@ -76,8 +78,9 @@ test("all tabs support reading without scripts, both themes, and a narrow screen
     ["Account", "Member since"],
     ["Preferences", "Existing amounts keep their original currency."],
     ["Security", "Sign out other sessions"],
+    ["Integrations", "No CLI tokens."],
     ["Billing", "Free plan"],
-    ["Data", "Workspace export"],
+    ["Data and privacy", "Workspace export"],
   ] as const;
   try {
     await off.goto(root);
@@ -95,7 +98,7 @@ test("all tabs support reading without scripts, both themes, and a narrow screen
   for (const colorScheme of ["dark", "light"] as const) {
     await page.emulateMedia({ colorScheme });
     for (const [name] of tabs) {
-      const url = name === "Account" ? root : root + "?tab=" + name.toLowerCase();
+      const url = name === "Account" ? root : root + "?tab=" + name.toLowerCase().split(" ")[0];
       await page.setViewportSize({ width: 1440, height: 940 });
       await expectPageCsp(page, await page.goto(url));
       await expect(page).toHaveTitle("Account settings · DevAxis");
@@ -122,7 +125,7 @@ test("all tabs support reading without scripts, both themes, and a narrow screen
   await expect(page).toHaveURL(/tab=data&cursor=.+/);
   const cursor = new URL(page.url()).searchParams.get("cursor");
   await page.goto(root + "?cursor=" + cursor);
-  await expect(page.locator("main a[aria-current=page]")).toHaveText("Data");
+  await expect(page.locator("main a[aria-current=page]")).toHaveText("Data and privacy");
   await expect(page.getByRole("list", { name: "Workspaces for export" })).toContainText(
     "Export Team 1",
   );
@@ -143,9 +146,15 @@ test("a Team Member without a workspace sees account settings and only authorize
     await signUp(page, E2E_USERS.settingsMember);
     await page.goto("/beta");
     await prepareSettingsMember();
+    await page.goto(integrations);
+    await expect(
+      page.getByText("You need a Personal workspace to use CLI tokens and Herdr devices."),
+    ).toBeVisible();
+    await expect(button(page, "Create token")).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Open devices" })).toHaveCount(0);
     await page.goto(preferences);
     await expect(page.getByRole("switch")).toHaveCount(4);
-    await page.getByRole("link", { name: "Data", exact: true }).click();
+    await page.getByRole("link", { name: "Data and privacy", exact: true }).click();
     await expect(page.getByRole("link", { name: "Download personal export" })).toBeVisible();
     await expect(page.getByRole("list", { name: "Workspaces for export" })).not.toContainText(
       "Studio",
@@ -153,6 +162,17 @@ test("a Team Member without a workspace sees account settings and only authorize
     await expect(
       page.getByRole("link", { name: "View your submissions and their status" }),
     ).toHaveAttribute("href", root + "/feedback");
+    await expect(page.getByText("The Owner can export this workspace.")).toBeVisible();
+    for (const [text, path] of [
+      ["Online presence", "presence"],
+      ["Work status", "work-status"],
+    ] as const) {
+      const link = page.getByRole("main").getByRole("link", { name: text });
+      await expect(link).toHaveAttribute("href", new RegExp("/" + path + "$"));
+      await link.click();
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(text);
+      await page.goBack();
+    }
     await page.getByRole("link", { name: "Billing", exact: true }).click();
     await expect(page.getByRole("link", { name: "Platform administration" })).toHaveCount(0);
     await setE2ePlatformRole("ADMIN", E2E_USERS.settingsMember.email);
@@ -598,9 +618,13 @@ async function holdRequest(page: Page, path: string, respond: (route: Route) => 
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
-  const started = page.waitForRequest(path);
+  let start!: () => void;
+  const started = new Promise<void>((resolve) => {
+    start = resolve;
+  });
   // Keep interception active while the frame and the check are both in flight.
   await page.route(BASE_URL + path, async (route) => {
+    start();
     await gate;
     await respond(route);
   });
@@ -815,6 +839,42 @@ test("the frame can still redirect to sign-in before a password submission", asy
   await expect(page.locator("#currentPassword, #newPassword, #repeat")).toHaveCount(0);
 });
 
+for (const [key, value, message] of [
+  ["Length", "short", "Use 15 to 128 characters for the new password."],
+  ["Mismatch", nextPassword + "x", "The new passwords do not match."],
+] as const) {
+  test("automatic closure keeps the password refusal: " + key, async ({ page }) => {
+    await signUp(page, E2E_USERS[`settings${key}`]);
+    const expire = await holdFrame(page);
+    const label = "Sign out other sessions";
+    await button(page, label).click();
+    await confirm(page, label).click();
+    await expect(result(page, "Other sessions")).toHaveText("Other sessions signed out.");
+    await button(page, change).click();
+    await fillPassword(page);
+    await page.getByLabel("New password", { exact: true }).fill(value);
+    await confirm(page, change).click();
+    await expect(page.getByRole("dialog").getByRole("alert")).toHaveText(message);
+    await page.context().clearCookies();
+    expire();
+    await expectSignIn(page);
+    await expect(result(page)).toHaveText(message);
+  });
+}
+
+test("a password length refusal alone permits sign-in", async ({ page }) => {
+  await signUp(page, E2E_USERS.settingsLengthOnly);
+  const expire = await holdFrame(page);
+  await button(page, change).click();
+  await fillPassword(page);
+  await page.getByLabel("New password", { exact: true }).fill("short");
+  await confirm(page, change).click();
+  await expect(page.getByRole("dialog").getByRole("alert")).toContainText("15 to 128");
+  await page.context().clearCookies();
+  expire();
+  await expect(page).toHaveURL("/sign-in");
+});
+
 // Hold the initial frame request. Let the independent session check finish.
 async function changeBeforeExpiry(page: Page) {
   const expire = await holdFrame(page);
@@ -968,4 +1028,446 @@ test("an unknown reset result keeps the session notice after the dialog closes",
   expire();
   await expectSignIn(page);
   await expect(result(page, "Password reset")).toHaveText(unknown);
+});
+
+async function createPersonalProject(page: Page) {
+  await page.getByRole("main").getByRole("link", { name: "Projects", exact: true }).click();
+  await page.getByLabel("Project name").fill("Studio website");
+  await page.getByRole("button", { name: "Create project" }).click();
+  await expect(page.getByRole("heading", { name: "Studio website" })).toBeVisible();
+  return new URL(page.url()).pathname;
+}
+
+test("CLI tokens distinguish duplicate project names and save to the second project", async ({
+  page,
+}) => {
+  await signUp(page, E2E_USERS.settingsDuplicates);
+  const first = await createPersonalProject(page);
+  await page.goto("/app");
+  const second = await createPersonalProject(page);
+  const ids = [first, second].map((path) => path.split("/").at(-1)!).sort();
+  await page.goto(integrations);
+  await button(page, "Create token").press("Enter");
+  const dialog = page.getByRole("dialog");
+  const project = dialog.getByLabel("Project");
+  const options = project.getByRole("option");
+  const labels = await options.allTextContents();
+  expect(labels).toHaveLength(2);
+  expect(labels[0]).not.toBe(labels[1]);
+  for (const [index, id] of ids.entries()) {
+    const label = labels[index]!;
+    expect(label).toMatch(/^Studio website · [a-f0-9-]{8,}$/);
+    expect(id.startsWith(label.split(" · ")[1]!)).toBe(true);
+    await expect(options.nth(index)).toHaveAccessibleName(label);
+  }
+  await project.selectOption({ label: labels[1]! });
+  await confirm(page, "Create token").press("Enter");
+  await expect(dialog).toHaveAccessibleDescription(new RegExp(labels[1]! + " · Timer start"));
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("heading", { name: labels[1]!, exact: true })).toBeVisible();
+  const projects = first.slice(0, first.lastIndexOf("/")).replace("/app", "/api/v1");
+  async function savedTokens(id: string) {
+    const response = await page.request.get(projects + "/" + id + "/terminal-tokens");
+    expect(response.ok()).toBe(true);
+    return (await response.json()).data;
+  }
+  expect(await savedTokens(ids[0]!)).toHaveLength(0);
+  expect(await savedTokens(ids[1]!)).toHaveLength(1);
+  await button(page, "Revoke").press("Enter");
+  await expect(dialog).toHaveAccessibleDescription(new RegExp(labels[1]! + " · Timer start"));
+  await confirm(page, "Revoke token").press("Enter");
+  await expect(page.getByText("Token revoked.")).toBeVisible();
+});
+
+const archiveNotice = "Archived project. Restoring it revokes this token.";
+
+async function editTokenProject(page: Page, path: string, data: Record<string, unknown>) {
+  const response = await page.request.patch(path.replace("/app", "/api/v1"), {
+    headers: { origin: BASE_URL },
+    data,
+  });
+  expect(response.status()).toBe(200);
+}
+
+test("CLI tokens distinguish an archived namesake in both revoke confirmations", async ({
+  page,
+}) => {
+  await signUp(page, E2E_USERS.settingsArchivedTokens);
+  const current = await createPersonalProject(page);
+  await page.goto("/app");
+  const archived = await createPersonalProject(page);
+  const paths = [current, archived];
+  for (const path of paths) {
+    await editTokenProject(page, path, { revision: 0, icon: "layers", color: "mint" });
+  }
+  await page.goto(integrations);
+  const dialog = page.getByRole("dialog");
+  const create = button(page, "Create token");
+  const project = dialog.getByLabel("Project");
+  const labels = new Map<string, string>();
+  for (const path of paths) {
+    await create.click();
+    const id = path.split("/").at(-1)!;
+    await project.selectOption(id);
+    const label = await project.locator("option:checked").innerText();
+    expect(label).toMatch(/^Studio website · [a-f0-9-]{8,}$/);
+    expect(id.startsWith(label.split(" · ")[1]!)).toBe(true);
+    labels.set(path, label);
+    await confirm(page, "Create token").click();
+    await confirm(page, "Close").click();
+    await expect(create).toBeEnabled();
+  }
+  await editTokenProject(page, archived, { revision: 1, archive: true });
+  await page.reload();
+  await create.click();
+  await expect(project.getByRole("option")).toHaveText([labels.get(current)!]);
+  await page.keyboard.press("Escape");
+
+  for (const path of [archived, current]) {
+    const label = labels.get(path)!;
+    const heading = page.getByRole("heading", { name: label, exact: true });
+    const row = heading.locator("../..");
+    await expect(row.getByText("Active", { exact: true })).toBeVisible();
+    await expect(row.getByText(archiveNotice, { exact: true })).toHaveCount(
+      path === archived ? 1 : 0,
+    );
+    await row.getByRole("button", { name: "Revoke" }).click();
+    await expect(dialog).toHaveAccessibleDescription(new RegExp(label + " · Timer start"));
+    if (path === archived) {
+      await expect(dialog).toContainText(archiveNotice);
+      await expect(dialog).not.toContainText("The CLI will lose access immediately.");
+      await confirm(page, "Cancel").click();
+    } else {
+      await expect(dialog).not.toContainText(archiveNotice);
+      await expect(dialog).toContainText("The CLI will lose access immediately.");
+      await confirm(page, "Revoke token").click();
+      await expect(row.getByText("Revoked", { exact: true })).toBeVisible();
+    }
+  }
+  for (const path of paths) {
+    const response = await page.request.get(path.replace("/app", "/api/v1") + "/terminal-tokens");
+    expect(response.ok()).toBe(true);
+    expect((await response.json()).data).toMatchObject([
+      { revokedAt: path === current ? expect.any(String) : null },
+    ]);
+  }
+});
+
+test("CLI tokens keep the chosen name while a held refresh changes the project", async ({
+  page,
+}) => {
+  await signUp(page, E2E_USERS.settingsTokenLabel);
+  const path = await createPersonalProject(page);
+  await page.goto(integrations);
+  const dialog = page.getByRole("dialog");
+  const refresh = await holdRequest(page, integrations + "*", (route) => route.continue());
+  try {
+    await button(page, "Create token").click();
+    await confirm(page, "Create token").click();
+    await expect(dialog).toHaveAccessibleDescription(/Studio website · Timer start/);
+    await refresh.started;
+    await editTokenProject(page, path, { revision: 0, name: "Earlier website" });
+    await editTokenProject(page, path, { revision: 1, archive: true });
+  } finally {
+    refresh.release();
+  }
+  await expect(
+    page.getByRole("heading", { name: "Earlier website", includeHidden: true }),
+  ).toBeAttached();
+  await expect(dialog).toHaveAccessibleDescription(/Studio website · Timer start/);
+  await confirm(page, "Close").click();
+  await button(page, "Revoke").click();
+  await expect(dialog).toHaveAccessibleDescription(/Earlier website · Timer start/);
+  await expect(dialog).toContainText(archiveNotice);
+});
+
+test("CLI tokens restore focus after a delayed refresh unless the user moves it", async ({
+  page,
+}) => {
+  await signUp(page, E2E_USERS.settingsFocus);
+  const project = await createPersonalProject(page);
+  await page.goto(integrations);
+  const create = button(page, "Create token");
+  const revoke = button(page, "Revoke");
+  const result = page.getByRole("main").getByRole("status");
+  const holdRefresh = () => holdRequest(page, integrations + "*", (route) => route.continue());
+  const refresh = await holdRefresh();
+  try {
+    await create.press("Enter");
+    await confirm(page, "Create token").press("Enter");
+    await expect(page.getByLabel("New CLI token")).toBeFocused();
+    await refresh.started;
+    await page.keyboard.press("Escape");
+    await expect(create).toBeDisabled();
+    await expect(result).toHaveText("Token created.");
+    await expect(result).toBeFocused();
+  } finally {
+    refresh.release();
+  }
+  await expect(create).toBeFocused();
+  const setup = page.getByRole("link", { name: "CLI setup instructions" });
+  for (const move of [false, true]) {
+    const held = await holdRefresh();
+    await refuse(page, project.replace("/app", "/api/v1") + "/terminal-tokens/*");
+    try {
+      await revoke.press("Enter");
+      await confirm(page, "Revoke token").press("Enter");
+      await held.started;
+      await expect(revoke).toBeDisabled();
+      await expect(result).toHaveText("The server refused the request.");
+      await expect(result).toBeFocused();
+      if (move) {
+        await page.keyboard.press("Tab");
+        await expect(setup).toBeFocused();
+      }
+    } finally {
+      held.release();
+    }
+    await expect(revoke).toBeEnabled();
+    await expect(move ? setup : revoke).toBeFocused();
+  }
+});
+
+test("CLI tokens support keyboard creation, one-time copy, close and revocation", async ({
+  page,
+}, info) => {
+  await signUp(page, E2E_USERS.settingsTokens);
+  const project = await createPersonalProject(page);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        async writeText(value: string) {
+          if (
+            !value.startsWith("dwsq_") ||
+            value !==
+              document.querySelector<HTMLInputElement>('input[aria-label="New CLI token"]')?.value
+          )
+            throw new Error();
+        },
+      },
+    });
+  });
+  await expectPageCsp(page, await page.goto(integrations));
+  const main = page.getByRole("main");
+  await expect(main.getByRole("link", { name: "Open projects" })).toHaveAttribute(
+    "href",
+    project.slice(0, project.lastIndexOf("/")),
+  );
+  await expect(main.getByRole("link", { name: "Open devices" })).toHaveAttribute(
+    "href",
+    project.split("/projects/")[0] + "/herdr-devices",
+  );
+  const create = button(page, "Create token");
+  const dialog = page.getByRole("dialog");
+  const secret = dialog.getByLabel("New CLI token");
+  async function checkDialog(name: string) {
+    for (const colorScheme of ["dark", "light"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await page.setViewportSize({ width: 1280, height: 850 });
+      await page.screenshot({
+        path: info.outputPath(name + "-" + colorScheme + ".png"),
+        mask: [secret],
+        animations: "disabled",
+      });
+      await page.setViewportSize({ width: 360, height: 800 });
+      await expectNoHorizontalScroll(page);
+      expect(await scanAccessibility(page)).toEqual([]);
+    }
+  }
+  await create.press("Enter");
+  await expect(dialog.getByLabel("Project")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByLabel("Permission")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(dialog).toContainText("pause, resume and stop");
+  await page.keyboard.press("ArrowDown");
+  await expect(dialog).toContainText("List and read tasks");
+  await checkDialog("create");
+  await confirm(page, "Create token").press("Enter");
+  await expect(secret).toBeFocused();
+  await checkDialog("one-time");
+  await confirm(page, "Copy token").press("Enter");
+  await expect(dialog.getByRole("status")).toHaveText("Copied.");
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async () => {
+      throw new Error();
+    };
+  });
+  await confirm(page, "Copy token").press("Enter");
+  await expect(dialog.getByRole("status")).toHaveText(
+    "Press Ctrl+C or ⌘C to copy the selected token.",
+  );
+  await page.keyboard.press("Escape");
+  await expect(secret).toHaveCount(0);
+  expect(
+    await page.evaluate(
+      () =>
+        document.documentElement.outerHTML.includes("dwsq_") ||
+        Array.from(document.querySelectorAll("input")).some((el) => el.value.includes("dwsq_")),
+    ),
+  ).toBe(false);
+  await expect(main.getByText("Token created.")).toBeVisible();
+  await expect(create).toBeFocused();
+  await expect(main.getByText("Active", { exact: true })).toBeVisible();
+  for (const colorScheme of ["dark", "light"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await page.setViewportSize({ width: 1440, height: 940 });
+    await page.screenshot({
+      path: info.outputPath("integrations-" + colorScheme + ".png"),
+      fullPage: true,
+      animations: "disabled",
+    });
+  }
+  await page.setViewportSize({ width: 360, height: 800 });
+  await expectNoHorizontalScroll(page);
+  const revoke = button(page, "Revoke");
+  await revoke.press("Enter");
+  await expect(dialog).toContainText("Studio website · Task read");
+  await page.keyboard.press("Escape");
+  await expect(revoke).toBeFocused();
+  await revoke.press("Enter");
+  await confirm(page, "Revoke token").press("Enter");
+  await expect(main.getByText("Token revoked.")).toBeFocused();
+  await expect(main.getByText("Revoked", { exact: true })).toBeVisible();
+  await expect(main.getByText("Token created.")).toHaveCount(0);
+  await expect(revoke).toHaveCount(0);
+});
+
+test("CLI tokens report the active limit and a project archived after opening", async ({
+  page,
+}) => {
+  await signUp(page, E2E_USERS.settingsLimits);
+  const project = await createPersonalProject(page);
+  await page.goto(integrations);
+  await button(page, "Create token").click();
+  await setSettingsTokenLimit(project.split("/").at(-1)!);
+  await confirm(page, "Create token").click();
+  const result = page.getByRole("main").getByRole("status");
+  await expect(result).toHaveText(/active token limit/);
+  await expect(button(page, "Revoke")).toHaveCount(20);
+  await expect(
+    page.getByText("Only the first 100 tokens appear here.", { exact: false }),
+  ).toBeVisible();
+  await expect(page.getByText("Revoked", { exact: true })).toHaveCount(80);
+  await button(page, "Create token").click();
+  const other = await page.context().newPage();
+  await other.goto(project);
+  await other.getByRole("button", { name: "Archive project", exact: true }).click();
+  await expect(other.getByRole("button", { name: "Restore project" })).toBeVisible();
+  await other.close();
+  await confirm(page, "Create token").click();
+  await expect(result).toHaveText("This project is archived. You cannot create a token for it.");
+  await expect(button(page, "Create token")).toHaveCount(0);
+});
+
+test("CLI tokens read the list after lost create and revoke replies and redirect on 401", async ({
+  page,
+}) => {
+  await signUp(page, E2E_USERS.settingsUnknown);
+  const project = await createPersonalProject(page);
+  const path = project.replace("/app", "/api/v1") + "/terminal-tokens";
+  await page.goto(integrations);
+  const result = page.getByRole("main").getByRole("status");
+  for (const action of ["Create", "Revoke"] as const) {
+    const held = await holdRequest(
+      page,
+      path + (action === "Create" ? "" : "/*"),
+      async (route) => {
+        const response = await route.fetch();
+        expect(response.ok()).toBe(true);
+        await route.abort();
+      },
+    );
+    await button(page, action === "Create" ? "Create token" : "Revoke").click();
+    await confirm(page, action + " token").click();
+    await held.started;
+    await expect(confirm(page, "Working…")).toBeDisabled();
+    await expect(page.locator('main p[role="status"][tabindex="-1"]')).toBeEmpty();
+    held.release();
+    await expect(result).toHaveText(
+      "We could not confirm the change. Check the list before you try again.",
+    );
+    await expect(
+      page.getByText(action === "Create" ? "Active" : "Revoked", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByLabel("New CLI token")).toHaveCount(0);
+  }
+  await page.unroute(BASE_URL + path);
+  await page.route(BASE_URL + path, (route) => route.fulfill({ status: 403, json: {} }), {
+    times: 1,
+  });
+  await button(page, "Create token").click();
+  await confirm(page, "Create token").click();
+  await expect(result).toHaveText("The server refused the request.");
+  await page.context().clearCookies();
+  await button(page, "Create token").click();
+  await confirm(page, "Create token").click();
+  await expect(page).toHaveURL("/sign-in");
+});
+
+test("a frame expiry clears the one-time CLI token before navigation", async ({ page }) => {
+  await signUp(page, E2E_USERS.settingsExpiry);
+  await createPersonalProject(page);
+  await page.goto("/beta");
+  const frame = await holdRequest(page, me, (route) => route.fulfill({ status: 401, json: {} }));
+  await page.goto(integrations);
+  await frame.started;
+  await button(page, "Create token").click();
+  await confirm(page, "Create token").click();
+  const secret = page.getByLabel("New CLI token");
+  await expect(secret).toBeVisible();
+  const field = await secret.elementHandle();
+  await page.context().clearCookies();
+  const signIn = await holdRequest(page, "/sign-in*", (route) => route.continue());
+  frame.release();
+  await signIn.started;
+  expect(await field!.evaluate((el) => (el as HTMLInputElement).value === "")).toBe(true);
+  signIn.release();
+  await expect(page).toHaveURL("/sign-in");
+});
+
+test("Data and privacy downloads both ZIP files directly and reports size errors", async ({
+  page,
+}, info) => {
+  await signUp(page, E2E_USERS.settingsDownloads);
+  await seedWorkspacePageTeams("settingsDownloads", "Studio", 1);
+  await page.goto(root + "?tab=data");
+  const main = page.getByRole("main");
+  const personal = main.getByRole("link", { name: "Download personal export" });
+  const team = main
+    .getByRole("listitem")
+    .filter({ hasText: "Studio 1" })
+    .getByRole("link", { name: "Download workspace export" });
+  await expect(team).toBeVisible();
+  for (const colorScheme of ["dark", "light"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await page.setViewportSize({ width: 1440, height: 940 });
+    await page.screenshot({
+      path: info.outputPath("data-" + colorScheme + ".png"),
+      fullPage: true,
+      animations: "disabled",
+    });
+  }
+  for (const [link, scope] of [
+    [personal, "personal"],
+    [team, "workspace"],
+  ] as const) {
+    const download = page.waitForEvent("download");
+    await link.press("Enter");
+    expect((await download).suggestedFilename()).toBe("devws-" + scope + "-export.zip");
+    await expect(page).toHaveURL(root + "?tab=data");
+  }
+  const held = await holdRequest(page, "/api/v1/account/export.zip", (route) =>
+    route.fulfill({ status: 400, json: { error: { code: "DATA_EXPORT_LIMIT" } } }),
+  );
+  await personal.click();
+  await held.started;
+  await expect(personal).toBeDisabled();
+  held.release();
+  await expect(main.getByText("The export exceeds 4 MB or 20,000 records.")).toBeVisible();
+  await expect(personal).toBeEnabled();
+  await page.route(BASE_URL + "/api/v1/account/export.zip", (route) => route.abort(), { times: 1 });
+  await personal.click();
+  await expect(main.getByText("Could not download the export. Try again.")).toBeVisible();
+  await expect(main.getByText("The export exceeds 4 MB or 20,000 records.")).toHaveCount(0);
 });

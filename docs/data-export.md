@@ -4,7 +4,8 @@
 
 1. Sign in with an account that has a verified email address.
 2. Select **Account settings**.
-3. In **Export**, select **Download personal export**.
+3. Open **Data and privacy**.
+4. Select **Download personal export**.
 
 For your current Personal workspace, `herdrHistoryDays.json` contains saved dates, time zones, device names, time limits and completion flags. `herdrHistorySessions.json` contains saved agent time by state, agent type, session identifiers, observation and event counts and the first and last times. Project and profile names come from the links and assignments at export time. Time after profile release has no profile name. The same page and size limits apply as for the other JSON files. The export excludes raw readings and unsaved dates.
 
@@ -31,8 +32,12 @@ Open `feedback.json` for the submissions from your account. The file contains th
 ## Workspace export (Implemented, v0.8)
 
 1. Sign in as an Owner or Admin with a verified email address.
-2. Select **Workspace settings** for the workspace on the overview page. In **Account settings**, you can also select the workspace under **Workspace export**. Select **Next workspace page** to see more workspaces.
-3. In **Export**, select **Download workspace export**.
+2. Open **Account settings**.
+3. Select **Data and privacy**.
+4. Find your workspace under **Workspace export**. Select **Next workspace page** to see more workspaces.
+5. Select **Download workspace export**.
+
+You can also download the file from **Workspace settings** on the overview page.
 
 The ZIP file contains projects and their budgets, tasks and assignments, time entries and saved rates, clients, invoices and invoice lines, payments and reversals, member names and roles, repository and pull request links, and your Herdr links in the workspace. Each Herdr link includes its saved agent type. For durable sessions the optional `durable` field is true. The field `streamId` identifies the first stream and `origin` gives `automatic` or `manual`. Durable links use the stored session type. Legacy links use the current reading when the server creates the link. Only a legacy link gets a null type if there is no current reading. Invoice lines use `invoiceId` to identify their invoice. The archive includes time entry and invoice CSV files.
 

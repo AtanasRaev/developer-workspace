@@ -652,3 +652,17 @@ export function prepareSettingsMember() {
     if (removed.rowCount !== 1) throw new Error("Missing synthetic Personal workspace.");
   });
 }
+
+export function setSettingsTokenLimit(projectId: string) {
+  return withTestDatabase(async (client) => {
+    const { rowCount } = await client.query(
+      `INSERT INTO "ProjectTerminalToken" (id, "workspaceId", "projectId", "userId", digest, "createdAt","expiresAt","revokedAt")
+       SELECT gen_random_uuid(), w.id, p.id, u.id, decode(repeat('00',32),'hex'), now(), now()+interval '30 days', CASE WHEN n > 20 THEN now() END
+       FROM "Project" p JOIN "Workspace" w ON w.id=p."workspaceId" JOIN "User" u ON u.id=w."ownerId"
+       CROSS JOIN generate_series(1,101) AS n
+       WHERE p.id=$1 AND u.email=$2 AND w.type='PERSONAL'`,
+      [projectId, E2E_USERS.settingsLimits.email],
+    );
+    if (rowCount !== 101) throw new Error("Missing synthetic project.");
+  });
+}

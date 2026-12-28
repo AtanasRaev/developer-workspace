@@ -9,7 +9,10 @@ All notable changes to this project are in this file. The format is based on [Ke
 - Use **Account** to change your display name and verify your email.
 - Use **Preferences** to set your theme, time zone, currency, setup checklist and agent notifications. The saved theme applies immediately.
 - Use **Security** to change your password, request a reset link or sign out of this session or other sessions.
-- **Billing** contains the plan and the administration link for platform administrators. **Data** contains exports and the feedback link. Existing checkout and export page links still work.
+- The password row keeps validation errors after automatic dialog closure.
+- Use **Integrations** to open projects and Herdr devices. You can create and revoke CLI tokens for your Personal projects.
+- **Billing** shows the plan, source and saved subscription details. The page identifies test billing and shows when production billing is off.
+- **Data and privacy** has direct downloads for personal and workspace exports, Team sharing links and **My feedback**. Existing checkout and export page links still work.
 
 ### Account security (Implemented, P5)
 

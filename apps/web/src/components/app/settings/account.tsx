@@ -1,5 +1,5 @@
 "use client";
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -9,11 +9,6 @@ import { useApiMutation } from "../resource-mutation";
 import { useHydrated } from "../use-hydrated";
 import { VerifyAccountEmail } from "../verify-account-email";
 import { Panel, Row } from "./panels";
-
-// Keep the download action unavailable during loading. All descriptions and lists are server HTML.
-export function DownloadLink({ children }: { children: ReactNode }) {
-  return useHydrated() ? children : null;
-}
 
 function savedName(data: unknown) {
   if (!data || typeof data !== "object" || !("name" in data) || typeof data.name !== "string")

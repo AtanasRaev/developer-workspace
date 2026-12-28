@@ -135,7 +135,10 @@ export function Security({ email }: { email: string }) {
     event.preventDefault();
     if (!action || pending) return;
     detail.current?.abort();
-    record(action);
+    function rejectPassword(message: string) {
+      record("password", { kind: "refused", message });
+      setIssue(message);
+    }
     const form = event.currentTarget;
     let body: object | undefined;
     if (action === "password") {
@@ -143,8 +146,9 @@ export function Security({ email }: { email: string }) {
       const currentPassword = String(data.get("currentPassword"));
       const newPassword = String(data.get("newPassword"));
       if (newPassword.length < 15 || newPassword.length > 128)
-        return setIssue("Use 15 to 128 characters for the new password.");
-      if (newPassword !== data.get("repeat")) return setIssue("The new passwords do not match.");
+        return rejectPassword("Use 15 to 128 characters for the new password.");
+      if (newPassword !== data.get("repeat"))
+        return rejectPassword("The new passwords do not match.");
       body = { currentPassword, newPassword, revokeDevices: data.has("revokeDevices") };
     } else if (action === "reset") body = { email };
     else if (action === "here") body = {};

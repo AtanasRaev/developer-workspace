@@ -28,6 +28,14 @@ function render(billing: AccountBilling, checkoutReturn?: string | string[]) {
   return renderToStaticMarkup(createElement(BillingSection, { billing, checkoutReturn }));
 }
 
+it("identifies test billing and disabled billing without a renewal estimate", () => {
+  expect(render(stripe)).toContain("Test mode");
+  expect(render(stripe)).not.toContain("Renewal");
+  const disabled = render({ ...free, enabled: false });
+  expect(disabled).toContain("Production billing is off.");
+  expect(disabled).not.toContain("Test mode");
+});
+
 it("keeps billing controls disabled until the browser hydrates", () => {
   const html = render({ ...free, hasCustomer: true });
   expect(html.match(/<button[^>]*disabled=""/g)).toHaveLength(2);

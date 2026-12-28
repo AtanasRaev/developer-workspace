@@ -1,6 +1,9 @@
 import { SUPPORTED_PROJECT_CURRENCIES } from "@devws/contracts/project-values";
 import type { Metadata } from "next";
-import { Account, DownloadLink } from "@/components/app/settings/account";
+import { Integrations } from "@/components/app/settings/integrations";
+import { DataPrivacy } from "@/components/app/settings/data-privacy";
+import { listPersonalTerminalTokens } from "@/modules/terminal-tokens/settings";
+import { Account } from "@/components/app/settings/account";
 import { Preferences } from "@/components/app/settings/preferences";
 import { Security } from "@/components/app/settings/security";
 import { Tabs } from "@/components/ui/surfaces";
@@ -9,8 +12,7 @@ import { readAccountEmailStatus } from "@/modules/identity/email-verification";
 import { getPageMe } from "@/modules/identity/me";
 import { readOnboardingPreference } from "@/modules/onboarding";
 import { BillingSection } from "@/components/app/billing-section";
-import { readWorkspacePageCursor, WorkspacePageLinks } from "@/components/app/workspace-page-links";
-import { buttonVariants } from "@/components/ui/button";
+import { readWorkspacePageCursor } from "@/components/app/workspace-page-links";
 import { withPageErrors } from "@/lib/page-errors";
 import { requirePageSession } from "@/lib/page-session";
 import { getAccountBilling } from "@/modules/billing/account";
@@ -23,8 +25,9 @@ const tabs = [
   ["account", "Account"],
   ["preferences", "Preferences"],
   ["security", "Security"],
+  ["integrations", "Integrations"],
   ["billing", "Billing"],
-  ["data", "Data"],
+  ["data", "Data and privacy"],
 ] as const;
 type Query = { tab?: string | string[]; cursor?: string | string[]; billing?: string | string[] };
 
@@ -60,6 +63,13 @@ export default async function AccountSettingsPage({
 }
 
 async function Settings({ tab, query }: { tab: (typeof tabs)[number][0]; query: Query }) {
+  if (tab === "integrations") {
+    const principal = await requirePageSession({ readOnly: true });
+    const data = await withPageErrors(() =>
+      listPersonalTerminalTokens(principal, { includeArchiveStatus: true }),
+    );
+    return <Integrations data={data} />;
+  }
   const principal = await requirePageSession();
   if (tab === "billing") {
     const [billing, isAdmin] = await withPageErrors(() =>
@@ -73,7 +83,6 @@ async function Settings({ tab, query }: { tab: (typeof tabs)[number][0]; query: 
             Platform administration
           </a>
         )}
-        <p className="text-sm text-muted-foreground">Production billing is off.</p>
       </>
     );
   }
@@ -84,61 +93,9 @@ async function Settings({ tab, query }: { tab: (typeof tabs)[number][0]; query: 
         limit: 20,
         order: "desc",
         after,
-        roles: ["OWNER", "ADMIN"],
       }),
     );
-    return (
-      <>
-        <section
-          aria-labelledby="account-export-heading"
-          className="grid justify-items-start gap-3"
-        >
-          <h2 id="account-export-heading" className="text-lg font-semibold">
-            Export
-          </h2>
-          <p>
-            The ZIP file contains your profile, preferences, sessions, memberships, time entries,
-            timers, assigned tasks, CLI token details, Herdr device details, and feedback.
-          </p>
-          <p>The download limit is 4 MB or 20,000 records. The file contains private data.</p>
-          <DownloadLink>
-            <a href="/api/v1/account/export.zip" className={buttonVariants({ variant: "outline" })}>
-              Download personal export
-            </a>
-          </DownloadLink>
-        </section>
-        <section aria-labelledby="my-feedback-heading" className="grid gap-2">
-          <h2 id="my-feedback-heading" className="text-lg font-semibold">
-            My feedback
-          </h2>
-          <a href="/app/settings/feedback" className="w-fit underline underline-offset-4">
-            View your submissions and their status
-          </a>
-        </section>
-        <section aria-labelledby="workspace-export-heading" className="grid gap-3">
-          <h2 id="workspace-export-heading" className="text-lg font-semibold">
-            Workspace export
-          </h2>
-          <ul aria-label="Workspaces for export" className="grid gap-2">
-            {items.map(({ id, name }) => (
-              <li key={id}>
-                <a
-                  href={`/app/workspaces/${id}/settings`}
-                  className="wrap-anywhere underline underline-offset-4"
-                >
-                  {name}
-                </a>
-              </li>
-            ))}
-          </ul>
-          <WorkspacePageLinks
-            path="/app/settings?tab=data"
-            after={after}
-            nextCursor={pagination.nextCursor}
-          />
-        </section>
-      </>
-    );
+    return <DataPrivacy items={items} after={after} nextCursor={pagination.nextCursor} />;
   }
   const { user, preferences } = await withPageErrors(() => getPageMe(principal));
   if (tab === "security") return <Security email={user.email} />;

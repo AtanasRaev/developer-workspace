@@ -47,6 +47,8 @@ workspace() { node "$DEVWS_CHECKOUT/apps/cli/src/workspace.ts" "$@"; }
 
 For saved sign-in, unlock your Linux keyring. Make sure that `/usr/bin/secret-tool` is available. Use a configured HTTPS origin for CLI access. For self-hosted HTTPS, see the [reverse proxy guide](https://github.com/AtanasRaev/developer-workspace/blob/main/docs/self-hosting.md#reverse-proxy-implemented-v08).
 
+You can also create a timer token in **Account settings**. Open **Integrations**. Select **Create token**. Select your Personal project and **Timer start**. Select **Create token** again. Copy the token before you close the dialog. Continue at step 2.
+
 1. Open your active Personal project. In **Terminal tokens**, select **Create terminal token**.
 2. In the Git worktree for that project, run the commands below. Replace each placeholder with the matching value. The workspace and project IDs are in the project page URL.
 3. Enter the token at each hidden prompt. Keep it available until setup and sign-in finish.
