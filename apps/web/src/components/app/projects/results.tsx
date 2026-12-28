@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { ProjectMark } from "@/components/ui/project-mark";
 import { Icon } from "@/components/ui/icon";
 import { formatDuration } from "../time-entries/duration";
@@ -95,12 +96,12 @@ function rows({ items, path, period, team, open }: Props) {
     return {
       id,
       name: (
-        <a
+        <Link
           href={path + "/" + id}
           className="block rounded-md text-base font-semibold hover:underline [&_svg]:size-8"
         >
           <ProjectMark {...project} />
-        </a>
+        </Link>
       ),
       repo: (
         <p className="text-xs text-muted-foreground">

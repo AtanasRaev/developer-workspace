@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { ReactNode } from "react";
 import { isGitHubRepositoryName } from "@devws/contracts/github-repository-values";
 import type { Action, Project } from "./directory";
@@ -69,7 +70,7 @@ export function Actions({
         </span>
       }
     >
-      <a href={path + "/" + project.id}>Open project</a>
+      <Link href={path + "/" + project.id}>Open project</Link>
       {repo?.status === "connected" && repo.name && isGitHubRepositoryName(repo.name) && (
         <a href={"https://github.com/" + repo.name} target="_blank" rel="noreferrer">
           Open on GitHub
