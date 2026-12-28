@@ -8,7 +8,7 @@ import { GET } from "@/app/api/v1/workspaces/[id]/herdr-history/route";
 import { POST as assign } from "@/app/api/v1/workspaces/[id]/herdr-profiles/assignments/route";
 import { getDb, poolConfig } from "@/lib/db";
 import { dayBounds } from "@/modules/herdr/history-day";
-import { saveFinishedDays } from "@/modules/herdr/history-store";
+import * as historyStore from "@/modules/herdr/history-store";
 import { herdrBaseline } from "../fixtures/herdr-monitoring";
 import { installHerdrReceiptClock } from "../fixtures/herdr-receipt-clock";
 import { apiRequest } from "../setup/api-request";
@@ -415,7 +415,7 @@ it("keeps a durable session across midnight and clips the revoked device at its 
 it("combines adjacent saved ranges with one local date after a zone change", async () => {
   await start(at(0), [randomUUID()], false);
   await start(at(86400), [randomUUID()], false);
-  expect(await saveFinishedDays(deviceId, workspaceId, 1)).toBe(1);
+  expect(await historyStore.saveFinishedDays(deviceId, workspaceId, 1)).toBe(1);
   await zone("America/New_York");
   const result = await read(detail);
   expect(result).toMatchObject({
@@ -489,7 +489,7 @@ it("does not queue a second save ahead of an assignment and reads pending eviden
   let first: Promise<number> | undefined;
   await db.$transaction(async (blocker) => {
     await blocker.$executeRaw`LOCK TABLE "HerdrHistorySession" IN SHARE MODE`;
-    first = saveFinishedDays(deviceId, workspaceId);
+    first = historyStore.saveFinishedDays(deviceId, workspaceId);
     await vi.waitFor(async () => {
       const [row] = await blocker.$queryRaw<[{ waiting: boolean }]>`
         SELECT EXISTS (
@@ -500,7 +500,7 @@ it("does not queue a second save ahead of an assignment and reads pending eviden
     });
     // This lock permits assignments but blocks the device lock of a save.
     await blocker.$queryRaw`SELECT id FROM "HerdrDevice" WHERE id=${deviceId}::uuid FOR SHARE`;
-    expect(await saveFinishedDays(deviceId, workspaceId)).toBe(0);
+    expect(await historyStore.saveFinishedDays(deviceId, workspaceId)).toBe(0);
     const response = await apiRequest(
       assign,
       "/workspaces/" + workspaceId + "/herdr-profiles/assignments",
@@ -525,6 +525,27 @@ it("does not queue a second save ahead of an assignment and reads pending eviden
   });
   expect(await first).toBe(1);
   expect((await read(day)).totals.workingMs).toBe(90000);
+});
+
+it("includes a device enrolled with its first baseline during the first save", async () => {
+  const originalSave = historyStore.saveFinishedDays;
+  const save = vi
+    .spyOn(historyStore, "saveFinishedDays")
+    .mockImplementationOnce(async (...args) => {
+      deviceId = (await device("Laptop")).id;
+      const base = herdrBaseline([randomUUID()], at(0).toISOString());
+      await insert(base, 0, at(0), base.observations);
+      return originalSave(...args);
+    });
+  try {
+    expect(await read(day)).toMatchObject({
+      complete: true,
+      days: [{ observed: true }],
+      totals: { sessions: 1 },
+    });
+  } finally {
+    save.mockRestore();
+  }
 });
 
 it("limits device work, includes a filtered device beyond the limit and counts legacy streams separately", async () => {
@@ -674,7 +695,7 @@ it(
             (await read("?date=" + today.subtract({ days: 1 }).toString())).incomplete,
           ).toMatchObject([{ reason: "tooLarge" }]);
         });
-        expect(await saveFinishedDays(deviceId, workspaceId)).toBe(1);
+        expect(await historyStore.saveFinishedDays(deviceId, workspaceId)).toBe(1);
       }
     }
     await db.$executeRaw`ANALYZE "HerdrSubmission"`;

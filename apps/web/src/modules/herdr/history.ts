@@ -448,26 +448,25 @@ export async function readHistory(principal: Principal, id: string, query: Query
   const { workspaceId, userId } = await requirePersonalWorkspaceOwner(principal, id);
   if (query.date) await calendar(db, userId, query);
   const scope = { workspaceId, userId, id: query.deviceId };
-  const devices = await db.herdrDevice.findMany({
+  const deviceQuery = {
     where: scope,
     orderBy: [{ revokedAt: { sort: "desc", nulls: "first" } }, { id: "asc" }],
     take: 21,
-    select: { id: true },
-  });
-  const ids = devices.slice(0, 20).map((device) => device.id);
-  for (const deviceId of ids) await saveFinishedDays(deviceId, workspaceId);
+  } satisfies Prisma.HerdrDeviceFindManyArgs;
+  const pending = await db.herdrDevice.findMany({ ...deviceQuery, select: { id: true } });
+  for (const device of pending.slice(0, 20)) await saveFinishedDays(device.id, workspaceId);
   // A concurrent save may have won the lock. Read the watermark, totals,
   // links and raw evidence from one snapshot regardless of the save count.
   return db.$transaction(
     async (tx) => {
       const access = await requirePersonalWorkspaceOwner(principal, workspaceId, tx);
       const range = await calendar(tx, userId, query);
-      const output = report(query, range, devices.length > 20);
-      const current = await tx.herdrDevice.findMany({
-        where: { workspaceId, userId, id: { in: ids } },
-        orderBy: { id: "asc" },
+      const devices = await tx.herdrDevice.findMany({
+        ...deviceQuery,
         select: { id: true, name: true, revokedAt: true },
       });
+      const output = report(query, range, devices.length > 20);
+      const current = devices.slice(0, 20).sort((a, b) => a.id.localeCompare(b.id));
       for (const device of current) {
         await readDevice(tx, access, device, range, query.detail === "true", output);
         output.finishDevice();
