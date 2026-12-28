@@ -670,6 +670,8 @@ async function prepare(operation: Operation, principal: Principal, allowed: bool
     getTimeSummary: { query: `?date=${date}` },
     exportTimesheetCsv: { query: range },
     getUninvoicedWork: {},
+    getFinanceHistory: { query: `?from=${date}&to=${date}&interval=day` },
+    getClientTotals: {},
     getProjectBudgets: {},
     getDevelopmentCostReport: { query: range },
     receiveReport: {
@@ -750,9 +752,9 @@ async function validateSuccess(operation: Operation, response: Response, status:
 }
 
 it("has one case per published operation and session principal", () => {
-  expect(operations).toHaveLength(135);
+  expect(operations).toHaveLength(137);
   expect(principals).toHaveLength(10);
-  expect(cases).toHaveLength(1350);
+  expect(cases).toHaveLength(1370);
   expect(
     new Set(cases.map(({ operationId, principal }) => `${operationId}:${principal}`)).size,
   ).toBe(cases.length);

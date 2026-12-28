@@ -4,6 +4,7 @@ import { projectCurrencyMinorUnitDigits } from "@devws/contracts/project-values"
 import { Prisma } from "@/generated/prisma/client";
 import type { Principal } from "@/modules/workspaces/authorization";
 import { budgetUsagePercent } from "./development-cost-report";
+import { savedPrices } from "./saved-prices";
 import { ownerRead } from "./owner-read";
 import { groupByProject, reportProjects } from "./report-projects";
 import { formatMinorUnits, parseDecimalUnits, roundEarningsMinorUnits } from "./summary-totals";
@@ -28,10 +29,9 @@ export function getProjectBudgets(
        WHERE "workspaceId"=${workspaceId}::uuid AND billable IS TRUE
          ${projectId ? Prisma.sql`AND "projectId"=${projectId}::uuid` : Prisma.sql`AND "projectId" IN (SELECT id FROM "Project" WHERE "workspaceId"=${workspaceId}::uuid AND "budgetAmount" IS NOT NULL)`}
      ), prices AS (
-       SELECT e."projectId",s.currency,s."rateAmount",
-         extract(epoch FROM least(e."endsAt",s."endsAt")-greatest(e."startsAt",s."startsAt"))::bigint AS seconds
-       FROM work e JOIN "TimeEntryPriceSegment" s ON s."workspaceId"=${workspaceId}::uuid AND s."entryId"=e.id
-         AND s."startsAt"<e."endsAt" AND s."endsAt">e."startsAt" AND s.currency IS NOT NULL
+       SELECT "projectId",currency,"rateAmount",
+         extract(epoch FROM "endsAt"-"startsAt")::bigint AS seconds
+       FROM (${savedPrices(workspaceId)}) spans
      )
      SELECT "projectId",null AS currency,extract(epoch FROM sum("endsAt"-"startsAt"))::bigint AS seconds,'0' AS units
      FROM work GROUP BY "projectId"

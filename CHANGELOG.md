@@ -4,6 +4,13 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Financial history and client totals (Implemented, F5a)
+
+- Owners can read daily, weekly and monthly financial history and all-time client totals by currency.
+- Time entry reads refresh active sessions again. Period reports use a simpler calculation for complete draft lines.
+
+<!-- api-breaking-change-approved: sha256:ed302aea3b6c791b7ff26878cc10716d5d9a11e9f901b2afede58fdbcb7e59c2 Add CLIENT_TOTALS_LIMIT for the new client totals operation. Existing operations keep their error codes. -->
+
 ### Uninvoiced work and lifetime budgets (Implemented, F4)
 
 - Owners can read ready, draft and blocked work by project. They can compare lifetime costs with current project budgets.

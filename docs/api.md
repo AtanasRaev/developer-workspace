@@ -690,6 +690,7 @@ Error:
 | ------------------------ | ----------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | `VALIDATION_ERROR`       | 400         | Path parameter, query, or request body is not valid                                                                                |
 | `TIMESHEET_EXPORT_LIMIT` | 400         | The export range exceeds 366 UTC calendar days, or the result exceeds 10,000 rows                                                  |
+| `CLIENT_TOTALS_LIMIT`    | 400         | The workspace has more than 500 clients. See [Client totals](#client-totals).                                                      |
 | `DATA_EXPORT_LIMIT`      | 400         | The export exceeds a size or record limit. See [Data export](#data-export-implemented-v08).                                        |
 | `UNAUTHENTICATED`        | 401         | No session, a changed (tampered) session, an expired session, or signed out                                                        |
 | `FORBIDDEN`              | 403         | Member without an allowed role, or project write without a trusted origin                                                          |
@@ -857,6 +858,32 @@ Send UTF-8 JSON with `Content-Type: application/json`. The body limit is 4,096 b
 | `requireAuth()` without arguments            | `requireAuth(headers)`. Route handlers pass `request.headers`. Tests can call it without a Next.js request scope.                                                                                                                                               |
 | Unknown exceptions are logged with the stack | No error message and no stack are logged for any error. The log line has the error class name and the safe code only. This keeps the v0.0.3 rule (see docs/security.md).                                                                                        |
 | No catch-all route and no `405` envelope     | Approved by the user as a narrow change: an unknown path gets `404 NOT_FOUND` and a wrong method gets `405 METHOD_NOT_ALLOWED`, both in the error envelope with `x-request-id`. `METHOD_NOT_ALLOWED` is a new error code. Refer to "Methods and unknown paths". |
+
+## Financial history and client totals (Implemented, F5a)
+
+Use a browser session as the current Personal or Team Owner. Both GET operations include archived projects. Both return `timeZone`, `timeZoneFallback` and `clientBasis`. An unknown time zone gives UTC and a true fallback flag. The server sends `Cache-Control: no-store`.
+
+The `clientBasis` field identifies the client for each amount. For `estimated`, `currentProject` means the current client of the project. For invoice amounts, payments, reversals and balances, `savedInvoice` means the client ID on the invoice. A project change can separate the estimate from the invoice. Each amount is a decimal string in one currency. The server rounds each amount once.
+
+### Financial history
+
+Use `GET /api/v1/workspaces/{id}/finance-history?from=2025-01-01&to=2025-03-31&interval=month`. Supply both local dates and an `interval` of `day`, `week` or `month`. Both dates count toward the limit of 92 days for `day` and 366 days for the other intervals. A reversed or long range gives `400 VALIDATION_ERROR` with `reversed_range` or `range_too_long` for `to`. You can combine `projectId`, `clientId` and `currency`. A foreign or unknown ID gives no amounts and zero seconds.
+
+The response repeats `from`, `to` and `interval`. The `periods` array gives the actual first and last dates of each period in order. Weeks start on Monday. The range can cut the first and last periods. Each period includes `noRateSeconds` for billable work without a price. A currency filter keeps these seconds.
+
+The `series` array contains one item per currency with activity, in currency code order. Each item contains `currency`, `periods` and `totals`. The amount at each index uses the dates at the same index in the main `periods` array. Empty periods have zero amounts. Range totals use the original values. The sum of rounded periods can differ.
+
+- `estimated` uses saved billable prices. Each second counts on its local day.
+- `invoiced` uses the full invoice total on the local date of `finalizedAt`. Drafts do not count.
+- `received` adds payments on their saved calendar date. It subtracts reversals on the local date of `recordedAt`. It can be negative. A payment on an older invoice counts in the payment period. The cost report calculates `netPaid` through the end date only for invoices finalized in its range.
+
+### Client totals
+
+Use `GET /api/v1/workspaces/{id}/client-totals` for all time. You can filter by `currency`. More than 500 clients gives `400 CLIENT_TOTALS_LIMIT`, also with a filter.
+
+The server sorts `rows` by current client name, client ID and currency code. Renames keep the saved invoice name intact. Projects without a client form the last group with `client: null`. Each row includes the current `projectCount` for that group and the finalized `invoiceCount` for that currency. Each currency row repeats the project count. A group without figures has null for `currency` and `amounts`.
+
+The `amounts` object gives `estimated`, `invoiced`, `received`, `outstanding` and `overdue`. All-time receipts exclude reversed payments. The outstanding and overdue amounts use the [workspace invoice rules](#workspace-invoices-implemented-f3).
 
 ## Uninvoiced work and lifetime budgets (Implemented, F4)
 

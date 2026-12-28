@@ -77,6 +77,10 @@ import {
   PlanGrantParams,
 } from "./plans";
 import {
+  FinanceHistory,
+  FinanceHistoryQuery,
+  ClientTotals,
+  ClientTotalsQuery,
   ProjectBudgets,
   ProjectBudgetsQuery,
   UninvoicedWork,
@@ -364,6 +368,8 @@ const components = {
   WorkHistoryEnvelope: dataEnvelope(WorkHistory),
   TimeSummaryEnvelope: dataEnvelope(TimeSummary),
   UninvoicedWorkEnvelope: dataEnvelope(UninvoicedWork),
+  FinanceHistoryEnvelope: dataEnvelope(FinanceHistory),
+  ClientTotalsEnvelope: dataEnvelope(ClientTotals),
   ProjectBudgetsEnvelope: dataEnvelope(ProjectBudgets),
   DevelopmentCostReportEnvelope: dataEnvelope(DevelopmentCostReport),
 } as const;
@@ -2751,6 +2757,59 @@ export function buildOpenApiDocument(sessionCookieName: string) {
             "200": successResponse("Project totals.", "UninvoicedWorkEnvelope"),
             ...PROJECT_ERRORS,
             "400": errorResponse("Invalid query or too many projects."),
+            "404": errorResponse("The workspace was not found."),
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/finance-history": {
+        get: {
+          operationId: "getFinanceHistory",
+          summary:
+            "Read financial history as the Owner. Up to 92 days for day or 366 days for week and month.",
+          security: SESSION_SECURITY,
+          parameters: [
+            workspaceIdParameter,
+            ...(["from", "to", "interval", "projectId", "clientId", "currency"] as const).map(
+              (name) => ({
+                name,
+                in: "query",
+                required: ["from", "to", "interval"].includes(name),
+                schema: parameterSchema(FinanceHistoryQuery.shape[name]),
+              }),
+            ),
+          ],
+          responses: {
+            "200": successResponse(
+              "Read financial history as the Owner. Up to 92 days for day or 366 days for week and month.",
+              "FinanceHistoryEnvelope",
+            ),
+            ...PROJECT_ERRORS,
+            "400": errorResponse("Invalid query or report limit exceeded."),
+            "404": errorResponse("The workspace was not found."),
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/client-totals": {
+        get: {
+          operationId: "getClientTotals",
+          summary: "Read all-time totals for up to 500 clients as the Owner.",
+          security: SESSION_SECURITY,
+          parameters: [
+            workspaceIdParameter,
+            ...(["currency"] as const).map((name) => ({
+              name,
+              in: "query",
+              required: false,
+              schema: parameterSchema(ClientTotalsQuery.shape[name]),
+            })),
+          ],
+          responses: {
+            "200": successResponse(
+              "Read all-time totals for up to 500 clients as the Owner.",
+              "ClientTotalsEnvelope",
+            ),
+            ...PROJECT_ERRORS,
+            "400": errorResponse("Invalid query or report limit exceeded."),
             "404": errorResponse("The workspace was not found."),
           },
         },
