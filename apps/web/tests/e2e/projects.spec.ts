@@ -238,6 +238,11 @@ test("asks for reload after a stale edit and keeps the other edit", async ({ pag
   await createProject(page, "Original project");
 
   const projectApi = new URL(page.url()).pathname.replace(/^\/app/, "/api/v1");
+  const tokens = page.getByRole("region", { name: "Terminal tokens" });
+  const secret = tokens.getByRole("textbox", { name: "New terminal token" });
+  await tokens.getByRole("button", { name: "Create terminal token", exact: true }).press("Enter");
+  await expect(secret).toBeVisible();
+
   const mark = defaultProjectMark(projectApi.split("/").at(-1)!);
   const color = mark.color === "blue" ? "orange" : "blue";
   const icon = mark.icon === "logo" ? "layers" : "logo";
@@ -247,6 +252,14 @@ test("asks for reload after a stale edit and keeps the other edit", async ({ pag
   });
   expect(response.status()).toBe(200);
 
+  for (const archive of [true, false]) {
+    const result = await page.request.patch(projectApi, {
+      headers: { origin: BASE_URL },
+      data: { revision: archive ? 1 : 2, archive },
+    });
+    expect(result.status()).toBe(200);
+  }
+  await expect(secret).toBeVisible();
   await page.getByLabel("Project name").fill("Stale edit");
   await page.getByRole("button", { name: "Save name" }).press("Enter");
   const reload = page.getByRole("button", { name: "Reload project" });
@@ -254,6 +267,10 @@ test("asks for reload after a stale edit and keeps the other edit", async ({ pag
   await reload.press("Enter");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Other tab edit");
   await expect(page.getByLabel("Project name")).toHaveValue("Other tab edit");
+
+  await expect(tokens.getByText("Revoked", { exact: true })).toBeVisible();
+  await expect(secret).toHaveCount(0);
+  await expect(tokens.getByText(/Copy it into the terminal prompt/)).toHaveCount(0);
 
   async function expectMark(container: Locator) {
     await expect(container).toHaveText("Other tab edit");
