@@ -180,17 +180,28 @@ The Herdr pages display times in UTC with the full ISO time in the `datetime` at
 
 ## Account settings (Implemented)
 
-Open **Account settings** from the sidebar. Each tab has a link. The server sends the selected tab as HTML. You can read the settings without JavaScript. Enable JavaScript to change settings or download your personal export.
+Open **Account settings** from the sidebar. Each tab has a link. The server sends the selected tab as HTML. You can read the settings without JavaScript. Enable JavaScript to change settings or download an export.
 
 - **Account** (`/app/settings`) shows your display name, sign-in email, verification status and membership date. You can change your display name. To verify your email, request a code and enter it on this tab.
 - **Preferences** (`?tab=preferences`) saves each change separately. The controls show the values that the server returns. You can select a theme, time zone and default currency. Existing amounts keep their original currency. You can show or hide the setup checklist. Agent notifications for requests, verified errors and finished turns appear only in DevAxis.
 - **Security** (`?tab=security`) lets you change your password, request a reset link or end sessions. You can sign out here or end all other sessions.
+- **Integrations** (`?tab=integrations`) links to projects and Herdr devices. Each project has its own read-only GitHub connection. You can create and revoke CLI tokens for your Personal projects.
 - **Billing** (`?tab=billing`) shows your plan and billing controls. Platform administrators also see the administration link. Checkout return links with `?billing=` open this tab.
-- **Data** (`?tab=data`) has the personal export, the feedback link and the list of workspaces you can export. Links with `?cursor=` still open the specified page of this list.
+- **Data and privacy** (`?tab=data`) has your personal export and **My feedback**. Owners and Admins can download a workspace ZIP file directly. Each export has a limit of 4 MB or 20,000 records. The page shows up to 20 workspaces. Links with `?cursor=` still open the specified page. Each Team has links to **Online presence** and **Work status**. Sharing is off until you enable it for that Team.
+
+The **Integrations** tab shows up to 100 of your CLI tokens. Active tokens come first. The list includes archived projects. To see the tokens for one project, open **Terminal tokens** on its project page.
+
+1. Select **Create token**.
+2. Select a Personal project that is not archived.
+3. Select **Timer start**, **Timer control** or **Task read**.
+4. Select **Create token**.
+5. Select **Copy token** before you close the dialog.
+
+The token expires after 30 days. The dialog clears the token when you close it, leave the page or lose your session. To stop access, select **Revoke** and confirm with **Revoke token**. If the browser cannot confirm a change, it requests the list again. Check the list before you try again. Revoke a new token if you did not receive its value.
 
 A password change ends all other sessions and cancels open reset links. Select the checkbox to disconnect CLI tokens and agent devices as well. The password row shows “Password changed. Use your new password the next time you sign in.” Then the page checks the session with `GET /api/v1/me`. This check stops after ten seconds. Only a `401` response affects the page.
 
-Each Security row shows the result of the last attempt for that action. A missing response or a `5xx` status leaves the result unknown. For a password change, the row shows “We could not confirm the change. When you sign in, try the new password first, then the previous one.”
+Each Security row shows the result of the last attempt for that action. The password row keeps a length or confirmation error if the dialog closes when the session ends. A missing response or a `5xx` status leaves the result unknown. For a password change, the row shows “We could not confirm the change. When you sign in, try the new password first, then the previous one.”
 
 When the session ends, the page clears the fields and closes the Security dialog immediately. The page stays open if any row has a pending, successful or unknown result. It shows “Your session ended. Sign in again to continue.” and a **Sign in** link. A pending row shows “Working…” until the response arrives. A refusal status is sufficient to decide whether to go to sign-in. If no other result keeps the page open, the browser goes to sign-in without waiting for the error details.
 
@@ -200,7 +211,7 @@ A reset link request keeps all sessions active. When you complete the reset, Dev
 
 In **Account settings**, open **Billing** to read the effective plan and its source. If the account has a Stripe subscription, the Billing section shows the saved status and current period end in UTC. When the test-mode billing configuration is complete, **Upgrade to Pro** is available for Free accounts. **Manage billing** is available for accounts that have a saved Stripe customer. The buttons open the corresponding Stripe session. A pending request disables both buttons.
 
-After Checkout, the account settings page shows a success or cancel notice. The plan comes from the saved plan grants. The webhook updates the Stripe grant when Stripe confirms the subscription. When billing is disabled, the buttons and return notices are hidden.
+After Checkout, the account settings page shows a success or cancel notice. The plan comes from the saved plan grants. The webhook updates the Stripe grant when Stripe confirms the subscription. With test billing, the page shows **Test mode**. When billing is disabled, the page shows **Production billing is off.** The buttons and return notices are hidden.
 
 The platform admin user page shows the source of each grant and labels the reserved Stripe service actor as **Stripe**. An active admin grant has a revoke control regardless of which grant gives the effective plan.
 

@@ -10,13 +10,15 @@ By default, the pages use the browser color scheme. The tests scan both schemes 
 
 ## Account settings (Implemented)
 
-The **Settings** navigation contains links to five tabs. The selected link has `aria-current="page"`. Each tab retains the **Account settings** heading and one skip target. Use Tab to move between links. Press Enter to open a tab.
+The **Settings** navigation contains links to six tabs. The selected link has `aria-current="page"`. Each tab retains the **Account settings** heading and one skip target. Use Tab to move between links. Press Enter to open a tab.
 
 The theme buttons use `aria-pressed`. The checklist and notification switches use `aria-checked`. Press Space to change a switch. Status messages announce saves. Alerts identify errors near the controls.
 
 Security actions open a dialog. Escape cancels the action before submission. Focus returns to the button that opened the dialog. Each row uses `role="status"` to announce the latest result for its action. If the session ends and the page has a pending, successful or unknown result, the dialog closes. Focus moves to the session notice. Press Tab to go to the **Sign in** link. Results that arrive later stay in their rows.
 
-Browser tests check keyboard operation, narrow screens at 360 CSS pixels, both color schemes and the password dialog. They also check that the server sends readable content for each tab with JavaScript off.
+On **Integrations**, use Tab to move between **Project** and **Permission**. Use the arrow keys to select a value. The dialog selects the new CLI token. Use **Copy token** or the keyboard shortcut for Copy. Escape closes the dialog, clears the token and returns focus to **Create token**. After a revocation, the result receives focus. On **Data and privacy**, each download link has a status message.
+
+Browser tests check keyboard operation, narrow screens at 360 CSS pixels, both color schemes and the password and token dialogs. They also check that the server sends readable content for each tab with JavaScript off.
 
 ## Herdr pages (Implemented, v0.9 slice 3)
 

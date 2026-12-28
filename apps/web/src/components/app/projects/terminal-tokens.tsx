@@ -3,6 +3,7 @@
 import type { TerminalTokenSummary } from "@devws/contracts";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { changeToken, type TokenChange } from "./token-change";
 import { Button } from "@/components/ui/button";
 
 const utcTime = new Intl.DateTimeFormat("en", {
@@ -10,24 +11,6 @@ const utcTime = new Intl.DateTimeFormat("en", {
   timeStyle: "short",
   timeZone: "UTC",
 });
-
-function readIssuedSecret(payload: unknown) {
-  // The server validates the response schema. Do not initialize Zod object schemas in the browser,
-  // because their runtime compilation probe violates the application's CSP.
-  if (typeof payload !== "object" || payload === null || !("data" in payload)) return null;
-  const { data } = payload;
-  if (
-    typeof data !== "object" ||
-    data === null ||
-    !("id" in data) ||
-    typeof data.id !== "string" ||
-    !("token" in data) ||
-    typeof data.token !== "string"
-  ) {
-    return null;
-  }
-  return { id: data.id, token: data.token };
-}
 
 export function TerminalTokens({
   apiPath,
@@ -67,7 +50,7 @@ export function TerminalTokens({
     if (secret) secretInput.current?.focus();
   }, [secret]);
 
-  async function change(input: { id: string } | { control: boolean } | { purpose: "TASK_READ" }) {
+  async function change(input: TokenChange) {
     if (operation.current) return;
     const revoke = "id" in input;
     const controller = new AbortController();
@@ -75,36 +58,16 @@ export function TerminalTokens({
     setError("");
     setPending(true);
     if (!revoke) setSecret(null);
-    try {
-      const result = await fetch(revoke ? `${apiPath}/${input.id}` : apiPath, {
-        method: revoke ? "DELETE" : "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
-        cache: "no-store",
-        redirect: "error",
-        signal: controller.signal,
-        body: revoke ? "{}" : JSON.stringify(input),
-      });
-      if (!result.ok) throw new Error();
-      if (!revoke) {
-        const issued = readIssuedSecret(await result.json());
-        if (!issued) throw new Error();
-        if (!controller.signal.aborted) setSecret(issued);
-      } else {
-        await result.body?.cancel();
-        setSecret((shown) => (shown?.id === input.id ? null : shown));
-      }
-    } catch {
-      if (!controller.signal.aborted) {
-        setError(
-          "The server did not confirm the change. Check the token list before you try again.",
-        );
-      }
-    } finally {
-      operation.current = null;
-      if (!controller.signal.aborted) router.refresh();
-      setPending(false);
-    }
+    const result = await changeToken(apiPath, input, controller.signal);
+    operation.current = null;
+    setPending(false);
+    if (controller.signal.aborted) return;
+    if (result.kind === "issued") setSecret(result);
+    else if (result.kind === "revoked" && revoke)
+      setSecret((shown) => (shown?.id === input.id ? null : shown));
+    else
+      setError("The server did not confirm the change. Check the token list before you try again.");
+    router.refresh();
   }
 
   return (

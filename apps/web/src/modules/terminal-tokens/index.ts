@@ -25,7 +25,7 @@ import {
 
 const TOKEN_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_ACTIVE_TOKENS = 20;
-const MAX_LISTED_TOKENS = 100;
+export const MAX_LISTED_TOKENS = 100;
 const tokenFields = {
   id: true,
   createdAt: true,
@@ -34,9 +34,9 @@ const tokenFields = {
   purpose: true,
   control: true,
 } as const;
-type TokenSummary = Prisma.ProjectTerminalTokenGetPayload<{ select: typeof tokenFields }>;
+export type TokenSummary = Prisma.ProjectTerminalTokenGetPayload<{ select: typeof tokenFields }>;
 
-function summary(token: TokenSummary): TerminalTokenSummary {
+export function summary(token: TokenSummary): TerminalTokenSummary {
   return {
     id: token.id,
     purpose: token.purpose,

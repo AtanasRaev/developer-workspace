@@ -10,13 +10,14 @@ import {
 import { GET as getTimer, PATCH as patchTimer } from "@/app/api/v1/workspaces/[id]/timer/route";
 import { getDb } from "@/lib/db";
 import { authenticateTerminalToken } from "@/modules/terminal-tokens";
+import { listPersonalTerminalTokens } from "@/modules/terminal-tokens/settings";
 import { getTerminalProjectTimer } from "@/modules/time-tracking/timer";
 import { readOnboardingSteps } from "@/modules/onboarding";
 import { apiRequest } from "../setup/api-request";
 import { BASE_URL } from "../setup/auth-request";
 import { captureLogs } from "../setup/logs";
 import { resetTestDatabase } from "../setup/reset-db";
-import { createSignedInUser } from "../setup/users";
+import { createSignedInUser, createTeamWorkspace } from "../setup/users";
 
 const db = getDb();
 const sameOrigin = { origin: BASE_URL, "content-type": "application/json" };
@@ -240,6 +241,82 @@ it("rejects a terminal start that passed authentication while restore waits for 
   expect((await restore).status).toBe(200);
   expect((await request).status).toBe(401);
   expect(await db.projectTimer.count()).toBe(0);
+});
+
+it("lists only the session owner's Personal tokens and eligible projects without credentials", async () => {
+  const owner = await fixture();
+  const foreign = await fixture("other-settings@example.com");
+  const session = { authMethod: "session", userId: owner.userId, sessionId: randomUUID() } as const;
+  const { token, ...metadata } = await newToken(owner);
+  const machine = await authenticateTerminalToken("Bearer " + token);
+  await expect(listPersonalTerminalTokens(machine)).rejects.toMatchObject({ code: "FORBIDDEN" });
+  const teamId = await createTeamWorkspace(db, owner.userId);
+  const team = await db.project.create({
+    data: { workspaceId: teamId, name: "Team project", creationKey: randomUUID() },
+  });
+  const stored = await db.projectTerminalToken.findUniqueOrThrow({ where: { id: metadata.id } });
+  await db.projectTerminalToken.createMany({
+    data: [
+      { ...stored, id: randomUUID(), userId: foreign.userId },
+      { ...stored, id: randomUUID(), workspaceId: teamId, projectId: team.id },
+    ],
+  });
+  await db.project.update({ where: { id: owner.projectId }, data: { archivedAt: new Date() } });
+  const result = await listPersonalTerminalTokens(session);
+  expect(result).toEqual({
+    workspaceId: owner.workspaceId,
+    hasMore: false,
+    projects: [{ id: owner.otherProjectId, name: "Other project" }],
+    tokens: [
+      {
+        ...metadata,
+        state: "Active",
+        project: { id: owner.projectId, name: "Terminal project", color: null, icon: null },
+      },
+    ],
+  });
+  await db.workspaceMember.deleteMany({
+    where: { workspaceId: owner.workspaceId, userId: owner.userId },
+  });
+  expect(await listPersonalTerminalTokens(session)).toBeNull();
+});
+
+it("bounds the Personal token list after sorting active tokens before newer history", async () => {
+  const owner = await fixture();
+  const session = { authMethod: "session", userId: owner.userId, sessionId: randomUUID() } as const;
+  const active = await newToken(owner);
+  const expired = await newToken({ ...owner, projectId: owner.otherProjectId });
+  await db.projectTerminalToken.update({
+    where: { id: expired.id },
+    data: {
+      createdAt: new Date(Date.now() - 31 * dayMs),
+      expiresAt: new Date(Date.now() - dayMs),
+    },
+  });
+  expect((await listPersonalTerminalTokens(session))?.tokens.map((t) => t.state)).toEqual([
+    "Active",
+    "Expired",
+  ]);
+  const stored = await db.projectTerminalToken.findUniqueOrThrow({ where: { id: active.id } });
+  const createdAt = new Date();
+  await db.projectTerminalToken.createMany({
+    data: Array.from({ length: 100 }, () => ({
+      ...stored,
+      projectId: owner.otherProjectId,
+      id: randomUUID(),
+      createdAt,
+      expiresAt: new Date(+createdAt + 30 * dayMs),
+      revokedAt: createdAt,
+    })),
+  });
+  const result = await listPersonalTerminalTokens(session);
+  expect(result?.hasMore).toBe(true);
+  expect(result?.tokens).toHaveLength(100);
+  expect(result?.tokens[0]).toMatchObject({ id: active.id, state: "Active" });
+  expect(result?.tokens[1]).toMatchObject({
+    state: "Revoked",
+    project: { id: owner.otherProjectId },
+  });
 });
 
 describe("project terminal tokens", () => {

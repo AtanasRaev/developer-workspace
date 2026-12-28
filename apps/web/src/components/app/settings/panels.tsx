@@ -28,16 +28,16 @@ export function Row({
   children,
   feedback,
 }: {
-  title: string;
-  hint: string;
-  children: ReactNode;
+  title: ReactNode;
+  hint: ReactNode;
+  children?: ReactNode;
   feedback?: ReactNode;
 }) {
   return (
     <div className="grid gap-2 px-5 py-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0 grow basis-36">
-          <h3 className="font-medium">{title}</h3>
+          <h3 className="font-medium wrap-anywhere">{title}</h3>
           <p className="mt-1 text-muted-foreground">{hint}</p>
         </div>
         {children}
