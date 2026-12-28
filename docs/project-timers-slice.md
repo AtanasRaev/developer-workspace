@@ -44,7 +44,7 @@ The Team timer reads the caller's closed intervals, running start and database t
 
 ## Work history (Implemented, S3)
 
-The [work history API](api.md#work-history-implemented-s3) groups linked entries by completed session. Separate entries keep their own IDs. The server uses the saved intervals after corrections. The last interval end sets the position in the list. Only work inside the selected local dates contributes to the time and amount totals. Use the session detail route to read pauses and intervals.
+The [work history API](api.md#work-history-implemented-s3) groups linked entries by completed session. Send the search filters in the JSON body of a read-only POST request. Separate entries keep their own IDs. The server uses the saved intervals after corrections. The last interval end sets the position in the list. Only work inside the selected local dates contributes to the time and amount totals. Use the session detail route to read pauses and intervals.
 
 ## Acceptance criteria (Implemented, v0.1 fourth slice)
 

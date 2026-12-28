@@ -240,9 +240,9 @@ Only the Team Owner can set details on Team time entries. For each Team where th
 
 ## Work history access (Implemented, S3)
 
-Work history requires a browser session. One database snapshot supplies membership, workspace ownership, the caller's time zone, rows and totals. Only the actual Owner with the Owner role can read billing fields or use billing filters. A Team member must own the timer entry and the start receipt for a linked session. An older entry must identify the caller in `timerUserId`. A member cannot read or search Owner notes on a separate entry.
+Work history search requires a read-only browser session check and the exact Origin. The server accepts a JSON body of up to 4,096 bytes. One database snapshot supplies membership, workspace ownership, the caller's time zone, rows and totals. Only the actual Owner with the Owner role can read billing fields or use billing filters. A Team member must own the timer entry and the start receipt for a linked session. An older entry must identify the caller in `timerUserId`. A member cannot read or search Owner notes on a separate entry.
 
-The application logs the fixed route path. It excludes the query string. Validation errors exclude the search text. The cursor contains a digest of the filters, caller, role scope and dates. The server checks access on each page.
+Send the search text in the POST body. This keeps it out of URL logs and traces. The application logs only the fixed route path for the address. Logs and validation errors exclude the search text. The cursor contains a digest of the filters, caller, role scope and dates. The server checks access on each page.
 
 ## Logging (Implemented, v0.0.3; pino from v0.0.4)
 

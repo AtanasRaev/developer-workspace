@@ -1,5 +1,5 @@
 import "server-only";
-import type { ProjectCurrency, WorkHistoryQuery } from "@devws/contracts";
+import type { ProjectCurrency, SearchWorkHistoryInput } from "@devws/contracts";
 import { Prisma } from "@/generated/prisma/client";
 
 export type Boundary = { endedAt: Date; id: string; session: boolean };
@@ -30,21 +30,26 @@ export type HistoryResult = {
 
 const { sql, empty } = Prisma;
 
+// Final sigma and medial sigma must match even when a search ends inside a word.
+function foldCase(value: Prisma.Sql) {
+  return sql`translate(lower(${value}::text COLLATE "und-x-icu"), 'ς', 'σ')`;
+}
+
 // Search the record that owns the text. A linked entry has neither field.
-function details(alias: Prisma.Sql, query: WorkHistoryQuery, ws: Prisma.Sql) {
+function details(alias: Prisma.Sql, query: SearchWorkHistoryInput, ws: Prisma.Sql) {
   const task = sql`${alias}."taskId"`;
+  const needle = query.q && foldCase(sql`${query.q}`);
   const title =
-    query.q &&
+    needle &&
     sql`${task} IN (
     SELECT id FROM "Task" t WHERE t."workspaceId" = ${ws}
-      AND strpos(lower(t.title COLLATE "und-x-icu"), lower(${query.q}::text COLLATE "und-x-icu")) > 0
+      AND strpos(${foldCase(sql`t.title`)}, ${needle}) > 0
   )`;
   return sql`
     ${query.taskId ? sql`AND ${task} = ${query.taskId}::uuid` : empty}
     ${
       title
-        ? sql`AND (${title} OR strpos(lower(${alias}.description COLLATE "und-x-icu"),
-        lower(${query.q}::text COLLATE "und-x-icu")) > 0)`
+        ? sql`AND (${title} OR strpos(${foldCase(sql`${alias}.description`)}, ${needle}) > 0)`
         : empty
     }`;
 }
@@ -63,13 +68,13 @@ function prices(entries: Prisma.Sql, seconds: Prisma.Sql, condition: Prisma.Sql)
 export function workHistorySql(
   workspaceId: string,
   member: string | null,
-  query: WorkHistoryQuery,
+  query: SearchWorkHistoryInput,
   range: { start: Date; end: Date },
   after?: Boundary,
 ) {
   const ws = sql`${workspaceId}::uuid`;
-  const start = sql`${range.start}::timestamptz`;
-  const end = sql`${range.end}::timestamptz`;
+  const start = sql`to_timestamp(${range.start.getTime() / 1000}::double precision)`;
+  const end = sql`to_timestamp(${range.end.getTime() / 1000}::double precision)`;
   const scope = sql`e."workspaceId" = ${ws}
     ${query.projectId ? sql`AND e."projectId" = ${query.projectId}::uuid` : empty}
     ${member ? sql`AND e."timerUserId" = ${member}::uuid` : empty}`;
@@ -98,7 +103,7 @@ export function workHistorySql(
   const missing = sql`e.billable IS TRUE AND e.id IN (
     SELECT "entryId" FROM "TimeEntryPriceSegment" WHERE "workspaceId" = ${ws} AND currency IS NULL
   )`;
-  const billable = query.billable === "true";
+  const { billable } = query;
   const order = sql`"endedAt" DESC, id DESC, session DESC`;
   const rowPrices = prices(
     sql`(
@@ -111,7 +116,7 @@ export function workHistorySql(
     empty,
   );
   // An unfiltered total needs no session join. Each overlapping entry belongs to one row.
-  const filtered = query.q || query.taskId || query.missingRate || query.billable;
+  const filtered = query.q || query.taskId || query.missingRate || billable !== undefined;
   const totalPrices = prices(
     sql`"TimeEntry" e`,
     sql`extract(epoch FROM
@@ -144,7 +149,7 @@ export function workHistorySql(
       WHERE ${scope} AND e."completedSessionId" IS NOT NULL ${sessions}
       GROUP BY e."completedSessionId", e."projectId"
       HAVING bool_or(${overlaps})
-        ${query.billable ? sql`AND bool_and(e.billable IS NOT DISTINCT FROM ${billable})` : empty}
+        ${billable !== undefined ? sql`AND bool_and(e.billable IS NOT DISTINCT FROM ${billable})` : empty}
         ${query.missingRate ? sql`AND bool_or(${missing})` : empty}
       UNION ALL
       SELECT false, e.id, e."projectId", e."startsAt", e."endsAt",
@@ -152,7 +157,7 @@ export function workHistorySql(
         ${member ? empty : sql`, e.billable`}
       FROM "TimeEntry" e
       WHERE ${scope} AND e."completedSessionId" IS NULL AND ${overlaps} ${entryDetails}
-        ${query.billable ? sql`AND e.billable = ${billable}` : empty}
+        ${billable !== undefined ? sql`AND e.billable = ${billable}` : empty}
         ${query.missingRate ? sql`AND ${missing}` : empty}
     ), page AS (
       SELECT * FROM matched

@@ -1,7 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import type { WorkHistory, WorkHistoryQuery } from "@devws/contracts";
+import type { WorkHistory, SearchWorkHistoryInput } from "@devws/contracts";
 import { ApiError } from "@/lib/api/errors";
 import { calendarRange } from "@/lib/calendar-range";
 import { getDb } from "@/lib/db";
@@ -47,10 +47,10 @@ function pricing(prices: HistoryResult["prices"]) {
   return { amounts, hasMissingRate: prices?.some((p) => p.currency === null) ?? false };
 }
 
-export async function getWorkHistory(
+export async function searchWorkHistory(
   principal: Principal,
   requestedId: string,
-  query: WorkHistoryQuery,
+  query: SearchWorkHistoryInput,
 ): Promise<WorkHistory> {
   if (principal.authMethod !== "session") throw new ApiError("UNAUTHENTICATED");
   return getDb().$transaction(
@@ -73,7 +73,8 @@ export async function getWorkHistory(
       const owner = context.owned && role === "OWNER";
       if (!context.team && !owner)
         throw new ApiError(role === "OWNER" ? "WORKSPACE_NOT_FOUND" : "FORBIDDEN");
-      if (!owner && (query.billable || query.missingRate)) throw new ApiError("FORBIDDEN");
+      if (!owner && (query.billable !== undefined || query.missingRate))
+        throw new ApiError("FORBIDDEN");
       const { start, end, ...dates } = calendarRange(context.now, context.zone, query);
       const { cursor, ...filters } = query;
       const scope = JSON.stringify([workspaceId, userId, owner, dates, filters]);

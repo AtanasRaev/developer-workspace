@@ -175,7 +175,7 @@ const pathDenialCodes: Record<string, Record<string, ErrorCode>> = {
   revokeProjectTerminalToken: workspaceErrors("projectId", "tokenId"),
   getProjectTimer: workspaceErrors(),
   updateProjectTimer: workspaceErrors(),
-  getWorkHistory: workspaceErrors(),
+  searchWorkHistory: workspaceErrors(),
   getTimeSummary: workspaceErrors(),
   exportWorkspaceData: workspaceErrors(),
   exportTimesheetCsv: workspaceErrors(),
@@ -1243,8 +1243,10 @@ async function prepare(operation: Operation) {
         },
       ],
     },
-    getWorkHistory: {
-      query: `?from=${date}&to=${date}`,
+    searchWorkHistory: {
+      body: { from: date, to: date },
+      changes: [],
+      effects: [],
       data: record({ items: includes({ id: entryId }), totals: record({ inRangeSeconds: 3600 }) }),
     },
     getTimeSummary: {

@@ -664,7 +664,7 @@ async function prepare(operation: Operation, principal: Principal, allowed: bool
     updateProjectTimer: {
       body: { action: "start", projectId, revision: timerRevision, requestKey: uuidv7() },
     },
-    getWorkHistory: { query: `?from=${date}&to=${date}` },
+    searchWorkHistory: { body: { from: date, to: date } },
     getTimeSummary: { query: `?date=${date}` },
     exportTimesheetCsv: { query: range },
     getDevelopmentCostReport: { query: range },

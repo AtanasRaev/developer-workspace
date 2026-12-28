@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
 import type { ProjectCurrency, WorkHistory } from "@devws/contracts";
 import { afterAll, beforeEach, expect, it } from "vitest";
-import { GET } from "@/app/api/v1/workspaces/[id]/work-history/route";
+import { GET, POST } from "@/app/api/v1/workspaces/[id]/work-history/search/route";
 import { DELETE as remove, PATCH as transfer } from "@/app/api/v1/workspaces/[id]/members/route";
 import { POST as issue } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/terminal-tokens/route";
 import { PATCH as correct } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/time-entries/[entryId]/route";
 import { PATCH as timer } from "@/app/api/v1/workspaces/[id]/timer/route";
 import { getDb } from "@/lib/db";
-import { apiRequest } from "../setup/api-request";
+import { API_BASE_URL, apiRequest } from "../setup/api-request";
 import { BASE_URL } from "../setup/auth-request";
 import { captureLogs } from "../setup/logs";
 import { resetTestDatabase } from "../setup/reset-db";
@@ -22,7 +22,7 @@ const at = (seconds: number) => new Date(Date.parse(day.from) + seconds * 1000);
 const instant = (seconds: number) => at(seconds).toISOString().replace(".000Z", "Z");
 const emptyTotals = { rows: 0, inRangeSeconds: 0, amounts: [], hasMissingRate: false };
 type Scope = { workspaceId: string; projectId: string };
-type Query = Record<string, string>;
+type Query = Record<string, string | boolean>;
 type Detail = {
   taskId?: string;
   description?: string;
@@ -48,16 +48,26 @@ async function fixture(team = false) {
     ? await createTeamWorkspace(db, owner.userId)
     : (await db.workspace.findFirstOrThrow({ where: { ownerId: owner.userId } })).id;
   const { scope, task } = await project(id);
+  const path = `/workspaces/${id}/work-history/search`;
   const read = (
     query: Query = day,
     cookie: string | undefined = owner.cookie,
     authorization?: string,
   ) =>
-    apiRequest(GET, `/workspaces/${id}/work-history?${new URLSearchParams(query)}`, {
-      params: { id },
-      cookie: authorization ? undefined : cookie,
-      headers: authorization ? { authorization } : {},
-    });
+    apiRequest(
+      (request, context) => {
+        expect(request.url).toBe(API_BASE_URL + path);
+        return POST(request, context);
+      },
+      path,
+      {
+        method: "POST",
+        params: { id },
+        cookie: authorization ? undefined : cookie,
+        headers: authorization ? { ...headers, authorization } : headers,
+        body: JSON.stringify(query),
+      },
+    );
   const history = async (query: Query = day, cookie?: string): Promise<WorkHistory> => {
     const response = await read(query, cookie);
     const body = await response.json();
@@ -65,7 +75,7 @@ async function fixture(team = false) {
     expect(response.headers.get("cache-control")).toBe("no-store");
     return body.data;
   };
-  return { owner, id, scope, task, history, read };
+  return { owner, id, scope, task, history, read, path };
 }
 async function session(scope: Scope, { timerUserId, description, taskId }: Detail = {}) {
   const requestKey = randomUUID();
@@ -153,9 +163,9 @@ it("clips work and saved prices at both limits but returns the whole mixed sessi
       ],
     },
   ]);
-  for (const billable of ["true", "false"])
+  for (const billable of [true, false])
     expect((await history({ ...day, billable })).totals).toEqual(emptyTotals);
-  const prior = await history({ from: "2025-01-01", to: "2025-01-01", missingRate: "true" });
+  const prior = await history({ from: "2025-01-01", to: "2025-01-01", missingRate: true });
   expect(prior.items[0]).toEqual({ ...whole.items[0], inRangeSeconds: 60 });
   expect(prior.totals).toEqual({
     rows: 1,
@@ -186,8 +196,8 @@ it("checks combined filters against independent sums and rounds once across rows
     projectId: scope.projectId,
     taskId: task.id,
     q: "MATCH",
-    billable: "true",
-    missingRate: "true",
+    billable: true,
+    missingRate: true,
   };
   const result = await history(filters);
   expect(result.items.map((item) => item.id)).toEqual([manual.id, linked.id]);
@@ -211,7 +221,7 @@ it("checks combined filters against independent sums and rounds once across rows
     hasMissingRate: true,
     amounts: [],
   });
-  expect((await history({ ...day, billable: "false" })).totals).toEqual({
+  expect((await history({ ...day, billable: false })).totals).toEqual({
     ...emptyTotals,
     rows: 1,
     inRangeSeconds: 10,
@@ -290,6 +300,24 @@ it("searches literal substrings in current titles and descriptions, including ar
   expect(await find("🦊".repeat(100))).toEqual([]);
   for (const q of [" ", " 🦊 ", "🦊".repeat(101), "a\0b"])
     expect((await read({ q })).status).toBe(400);
+});
+
+it("keeps search text in the POST body and out of URLs, logs and errors", async () => {
+  const { id, owner, read, path } = await fixture();
+  const options = { params: { id }, cookie: owner.cookie };
+  const get = await apiRequest(GET, path, options);
+  expect(get.status).toBe(405);
+  expect(get.headers.get("allow")).toBe("POST, OPTIONS");
+  const post = (body: string, requestHeaders: Record<string, string> = headers) =>
+    apiRequest(POST, path, { ...options, method: "POST", headers: requestHeaders, body });
+  expect((await post("{}", { "content-type": "application/json" })).status).toBe(403);
+  expect((await post("{}", { ...headers, origin: "https://example.net" })).status).toBe(403);
+  expect((await post("{}", { ...headers, "content-type": "text/plain" })).status).toBe(400);
+  expect((await post("{}".padEnd(4096))).status).toBe(200);
+  expect((await post("{}".padEnd(4097))).status).toBe(413);
+  const where = { userId: owner.userId };
+  const expiresAt = new Date(Date.now() + 60_000);
+  await db.session.updateMany({ where, data: { expiresAt } });
   const logs = captureLogs();
   try {
     const text = "PrivateSearchValue";
@@ -299,12 +327,40 @@ it("searches literal substrings in current titles and descriptions, including ar
     ] as const) {
       const response = await read({ q });
       expect(response.status).toBe(status);
+      expect(response.headers.has("set-cookie")).toBe(false);
       expect(await response.text()).not.toContain(text);
     }
-    expect(logs.lines().filter((line) => line.event === "api.request")).toHaveLength(2);
+    const requests = logs.lines().filter((line) => line.event === "api.request");
+    expect(requests).toHaveLength(2);
+    expect(await db.session.count({ where: { ...where, expiresAt } })).toBe(1);
+    for (const request of requests)
+      expect(request).toMatchObject({
+        method: "POST",
+        route: "/api/v1/workspaces/[id]/work-history/search",
+      });
     expect(logs.text()).not.toMatch(/PrivateSearchValue|\?q=/);
   } finally {
     logs.restore();
+  }
+});
+
+it("matches both forms of Greek sigma in titles, descriptions and totals", async () => {
+  const { scope, task, history } = await fixture();
+  await db.task.update({ where: { id: task.id }, data: { title: "ΚΟΣΜΟΣ" } });
+  const linked = await session(scope, { taskId: task.id });
+  await entry(scope, 0, 10, { completedSessionId: linked.id });
+  const manual = await entry(scope, 10, 30, { description: "ΚΟΣΜΟΣ" });
+  const other = await entry(scope, 30, 40, { description: "φως" });
+  for (const q of ["ΚΟΣ", "κος", "κοσ", "ΚοΣ", "κοσμοσ", "κοσμος"]) {
+    const { items, totals } = await history({ ...day, q });
+    expect(
+      items.map((item) => item.id),
+      q,
+    ).toEqual([manual.id, linked.id]);
+    expect(totals).toEqual({ ...emptyTotals, rows: 2, inRangeSeconds: 30 });
+  }
+  for (const q of ["ΦΩΣ", "φωσ"]) {
+    expect((await history({ ...day, q })).items.map((item) => item.id)).toEqual([other.id]);
   }
 });
 
@@ -338,8 +394,8 @@ it("pages equal end times, distinguishes equal IDs across kinds and binds every 
     { projectId: scope.projectId },
     { taskId: task.id },
     { q: "hi" },
-    { billable: "false" },
-    { missingRate: "true" },
+    { billable: false },
+    { missingRate: true },
     { cursor: cursor.slice(1) },
   ];
   for (const changes of changedFilters) {
@@ -399,6 +455,20 @@ it("uses the caller's time zone, clips both clock changes and validates local da
       items: [{ workedSeconds: 72 * 3600, inRangeSeconds: hours * 3600 }],
     });
   }
+  for (const [timezone, date] of [
+    ["America/New_York", "0000-12-31"],
+    ["Asia/Kathmandu", "0000-12-31"],
+    ["Asia/Kathmandu", "0001-01-01"],
+  ] as const) {
+    await zone(timezone);
+    expect(await history({ from: date, to: date })).toMatchObject({
+      timeZone: timezone,
+      from: date,
+      to: date,
+      totals: emptyTotals,
+      items: [],
+    });
+  }
   await zone("Pacific/Apia");
   const skip = Date.parse("2011-12-30T10:00:00Z");
   await db.timeEntry.create({
@@ -416,8 +486,11 @@ it("uses the caller's time zone, clips both clock changes and validates local da
     { to: "2025-02-29" },
     { ...day, to: "2025-01-01" },
     { ...day, to: "2026-01-03" },
-    { missingRate: "false" },
-    { billable: "yes" },
+    { missingRate: false },
+    { missingRate: "true" },
+    { billable: "true" },
+    { billable: "false" },
+    { unexpected: "text" },
   ];
   for (const query of invalidQueries) {
     expect((await read(query)).status).toBe(400);
@@ -473,11 +546,7 @@ it("restricts Team work to its recorder, checks removal and transfer, and hides 
   expect(JSON.stringify(own)).not.toMatch(
     /billable|amount|currency|rate|invoice|price|userId|"Second"|manual|Owner note/i,
   );
-  const ownerFilters: Query[] = [
-    { billable: "false" },
-    { billable: "true" },
-    { missingRate: "true" },
-  ];
+  const ownerFilters: Query[] = [{ billable: false }, { billable: true }, { missingRate: true }];
   for (const filter of ownerFilters)
     expect((await read({ ...day, ...filter }, a.cookie)).status).toBe(403);
   expect((await read(day, other.cookie)).status).toBe(404);
@@ -517,11 +586,11 @@ it("restricts Team work to its recorder, checks removal and transfer, and hides 
   await change("PATCH", b.userId);
   expect(await history(day, b.cookie)).toEqual(all);
   expect((await history()).totals).toEqual({ rows: 0, inRangeSeconds: 0 });
-  expect((await read({ ...day, billable: "true" })).status).toBe(403);
+  expect((await read({ ...day, billable: true })).status).toBe(403);
 });
 
 it("excludes unfinished work and rejects a terminal token or mixed credentials", async () => {
-  const { id, owner, scope, history, read } = await fixture();
+  const { id, owner, scope, history, read, path } = await fixture();
   const { projectId } = scope;
   const response = await apiRequest(
     issue,
@@ -539,10 +608,12 @@ it("excludes unfinished work and rejects a terminal token or mixed credentials",
   expect((await read({}, undefined, authorization)).status).toBe(401);
   expect(
     (
-      await apiRequest(GET, `/workspaces/${id}/work-history`, {
+      await apiRequest(POST, path, {
+        method: "POST",
         params: { id },
         cookie: owner.cookie,
-        headers: { authorization },
+        headers: { ...headers, authorization },
+        body: "{}",
       })
     ).status,
   ).toBe(400);

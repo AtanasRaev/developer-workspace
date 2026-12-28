@@ -283,7 +283,7 @@ export const apiAuthorizationMatrix: Record<string, AccessRule> = {
   revokeProjectTerminalToken: session("personalOwner"),
   getProjectTimer: { ...session("member"), machine: "timer" },
   updateProjectTimer: { ...session("member"), machine: "timerControl" },
-  getWorkHistory: session("member"),
+  searchWorkHistory: session("member"),
   getTimeSummary: session("owner"),
   exportPersonalData: session("account"),
   exportWorkspaceData: session("workspaceExport"),

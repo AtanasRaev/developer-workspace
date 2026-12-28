@@ -35,13 +35,13 @@ const seconds = {
   "manual-links.test.ts": 17,
   "platform-plans.test.ts": 17,
   "feedback.test.ts": 17,
+  "work-history.test.ts": 16, // Local run with 10 cases.
   "team-invitations.test.ts": 15,
   "completed-timer-sessions.test.ts": 14,
   "data-export.test.ts": 14,
   "github-attachment-api.test.ts": 14,
   "time-entries.test.ts": 14,
   "project-timers.test.ts": 13,
-  "work-history.test.ts": 13, // Local run with 8 cases.
   "work-status.test.ts": 12,
   "workspace-switch-edges.spec.ts": 348,
   "workspace-switch.spec.ts": 168,

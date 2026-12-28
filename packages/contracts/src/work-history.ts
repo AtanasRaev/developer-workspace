@@ -4,7 +4,7 @@ import { TaskId } from "./task-values";
 import { EarningsTotal, TimeSummaryDate, TimeSummaryQueryDate } from "./time-summary";
 import { WorkDescription, WorkTask } from "./work-details";
 
-export const WorkHistoryQuery = z.strictObject({
+export const SearchWorkHistoryInput = z.strictObject({
   from: TimeSummaryQueryDate.optional(),
   to: TimeSummaryQueryDate.optional(),
   projectId: ProjectId.optional(),
@@ -17,11 +17,11 @@ export const WorkHistoryQuery = z.strictObject({
       return length >= 2 && length <= 100 && !value.includes("\0");
     })
     .optional(),
-  billable: z.enum(["true", "false"]).optional(),
-  missingRate: z.literal("true").optional(),
+  billable: z.boolean().optional(),
+  missingRate: z.literal(true).optional(),
   cursor: z.base64url().min(1).max(192).optional(),
 });
-export type WorkHistoryQuery = z.infer<typeof WorkHistoryQuery>;
+export type SearchWorkHistoryInput = z.infer<typeof SearchWorkHistoryInput>;
 
 const seconds = z.int().nonnegative();
 const pricing = {

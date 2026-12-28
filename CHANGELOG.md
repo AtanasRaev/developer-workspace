@@ -6,7 +6,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Work history (Implemented, S3)
 
-- Browser sessions can search completed work by local date, project, task and text. Team members can read their own work. Owners can read all work in the workspace and filter by billing status or missing rates.
+- Browser sessions can search completed work by local date, project, task and text. The read-only POST request keeps search text out of URLs. Team members can read their own work. Owners can read all work in the workspace and filter by billing status or missing rates.
 - The first page includes totals for the selected range. Only Owners receive amounts from saved price segments.
 
 ### Work session details (Implemented, S2)
