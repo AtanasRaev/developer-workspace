@@ -968,6 +968,8 @@ model WorkspaceMember {
   shareWorkProject    Boolean       @default(dbgenerated("false"))
   shareOnlinePresence Boolean       @default(dbgenerated("false"))
   onlineUntil         DateTime?     @db.Timestamptz(3)
+  shareLastActive     Boolean       @default(dbgenerated("false"))
+  lastActiveHour      DateTime?     @db.Timestamptz(3)
   membershipVersion   String?       @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   createdAt           DateTime      @default(now()) @db.Timestamptz(3)
   updatedAt           DateTime      @updatedAt @db.Timestamptz(3)

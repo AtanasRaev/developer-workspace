@@ -88,6 +88,7 @@ export async function writePersonalRows(
           shareWorkStatus: true,
           shareWorkProject: true,
           shareOnlinePresence: true,
+          shareLastActive: true,
           workspace: { select: { name: true, type: true } },
         },
       }),

@@ -15,6 +15,8 @@ const excluded = {
   WorkspaceMember: [
     "membershipVersion",
     "onlineUntil",
+    "lastActiveHour",
+    "shareLastActive",
     "shareOnlinePresence",
     "shareWorkStatus",
     "shareWorkProject",

@@ -418,7 +418,12 @@ it("selects only the caller's account records and only the selected workspace's 
   const personalProject = await project(own.id, "=Personal project");
   await db.workspaceMember.update({
     where: { workspaceId_userId: { workspaceId: team, userId: member.userId } },
-    data: { shareWorkStatus: true, shareWorkProject: true },
+    data: {
+      shareWorkStatus: true,
+      shareWorkProject: true,
+      shareLastActive: true,
+      lastActiveHour: new Date("2024-06-07T08:00:00Z"),
+    },
   });
   const sharedProject = await project(team, "Shared project");
   await db.projectGitHubRepository.create({
@@ -507,10 +512,20 @@ it("selects only the caller's account records and only the selected workspace's 
   expect(Object.values(files).join("")).not.toContain(teamEntry.id);
   const memberFiles = await exportFiles(await accountExport(member.cookie));
   expect(JSON.parse(memberFiles["memberships.json"]!)).toContainEqual(
-    expect.objectContaining({ workspaceId: team, shareWorkStatus: true, shareWorkProject: true }),
+    expect.objectContaining({
+      workspaceId: team,
+      shareWorkStatus: true,
+      shareWorkProject: true,
+      shareLastActive: true,
+    }),
   );
   expect(JSON.parse(files["memberships.json"]!)).toContainEqual(
-    expect.objectContaining({ workspaceId: team, shareWorkStatus: false, shareWorkProject: false }),
+    expect.objectContaining({
+      workspaceId: team,
+      shareWorkStatus: false,
+      shareWorkProject: false,
+      shareLastActive: false,
+    }),
   );
   expect(JSON.parse(memberFiles["assignedTasks.json"]!)).toMatchObject([{ id: task.id }]);
   expect(JSON.parse(memberFiles["timeEntries.json"]!)).toMatchObject([{ id: teamEntry.id }]);
@@ -524,6 +539,10 @@ it("selects only the caller's account records and only the selected workspace's 
   ]);
   expect(Object.values(teamFiles).join("")).not.toContain("a".repeat(64));
   expect(teamFiles["sessions.json"]).toBeUndefined();
+  for (const archive of [files, memberFiles, teamFiles]) {
+    expect(Object.values(archive).join("")).not.toMatch(/lastActiveHour|2024-06-07T08/);
+  }
+  expect(Object.values(teamFiles).join("")).not.toContain("shareLastActive");
 });
 
 it("limits export attempts and logs each prepared archive without its contents", async () => {

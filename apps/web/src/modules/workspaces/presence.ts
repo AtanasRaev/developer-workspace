@@ -1,6 +1,11 @@
 import "server-only";
-import type { LeaveTeamInput, OnlineTeamMembers, PresencePreference } from "@devws/contracts";
-import type { Prisma } from "@/generated/prisma/client";
+import type {
+  LastActivePreference,
+  LeaveTeamInput,
+  OnlineTeamMembers,
+  PresencePreference,
+} from "@devws/contracts";
+import { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 import { requireWorkspaceMember, type Principal } from "./authorization";
@@ -18,6 +23,7 @@ export async function getTeamPresencePreference(
     select: {
       membershipVersion: true,
       shareOnlinePresence: true,
+      shareLastActive: true,
       workspace: { select: { name: true } },
     },
   });
@@ -44,6 +50,23 @@ export async function setTeamPresencePreference(
   return { shareOnlinePresence };
 }
 
+export async function setTeamLastActivePreference(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  { shareLastActive, membershipVersion }: LastActivePreference,
+) {
+  const { workspaceId, userId } = await getTeamPresencePreference(principal, requestedWorkspaceId);
+  const count = await getDb().$executeRaw`
+    UPDATE "WorkspaceMember"
+    SET "shareLastActive" = ${shareLastActive}
+        ${shareLastActive ? Prisma.empty : Prisma.sql`, "lastActiveHour" = NULL`}
+    WHERE "workspaceId" = ${workspaceId}::uuid AND "userId" = ${userId}::uuid
+      AND "membershipVersion" IS NOT DISTINCT FROM ${membershipVersion}::uuid
+  `;
+  if (!count) throw new ApiError("CONFLICT");
+  return { shareLastActive };
+}
+
 export async function recordTeamPresence(
   principal: Principal,
   requestedWorkspaceId: string,
@@ -52,16 +75,29 @@ export async function recordTeamPresence(
   const db = getDb();
   const current = await getTeamPresencePreference(principal, requestedWorkspaceId);
   if (current.membershipVersion !== membershipVersion) throw new ApiError("CONFLICT");
-  if (!current.shareOnlinePresence) return;
 
-  // Check again in the update. A concurrent opt-out or departure must win.
-  await db.$executeRaw`
-    UPDATE "WorkspaceMember"
-    SET "onlineUntil" = clock_timestamp() + INTERVAL '5 minutes'
-    WHERE "workspaceId" = ${current.workspaceId}::uuid AND "userId" = ${current.userId}::uuid
-      AND "membershipVersion" IS NOT DISTINCT FROM ${membershipVersion}::uuid
-      AND "shareOnlinePresence"
+  // Check membership and each consent again after any concurrent row lock.
+  const membership = Prisma.sql`
+    "workspaceId" = ${current.workspaceId}::uuid AND "userId" = ${current.userId}::uuid
+    AND "membershipVersion" IS NOT DISTINCT FROM ${membershipVersion}::uuid
   `;
+  if (current.shareOnlinePresence) {
+    await db.$executeRaw`
+      UPDATE "WorkspaceMember"
+      SET "onlineUntil" = clock_timestamp() + INTERVAL '5 minutes'
+      WHERE ${membership} AND "shareOnlinePresence"
+    `;
+  }
+  if (current.shareLastActive) {
+    // A repeat signal can renew online presence without writing the hour again.
+    const hour = Prisma.sql`date_trunc('hour', statement_timestamp(), 'UTC')`;
+    await db.$executeRaw`
+      UPDATE "WorkspaceMember"
+      SET "lastActiveHour" = ${hour}
+      WHERE ${membership} AND "shareLastActive"
+        AND ("lastActiveHour" IS NULL OR "lastActiveHour" < ${hour})
+    `;
+  }
 }
 
 export function listOnlineTeamMembers(principal: Principal, requestedWorkspaceId: string) {

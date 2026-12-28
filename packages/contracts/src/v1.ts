@@ -110,6 +110,9 @@ export const PresenceSharing = z.strictObject({
 export const PresenceActivity = LeaveTeamInput;
 export const PresencePreference = PresenceSharing.extend(PresenceActivity.shape);
 export type PresencePreference = z.infer<typeof PresencePreference>;
+export const LastActiveSharing = z.strictObject({ shareLastActive: z.boolean() });
+export const LastActivePreference = LastActiveSharing.extend(PresenceActivity.shape);
+export type LastActivePreference = z.infer<typeof LastActivePreference>;
 export const OnlineTeamMembers = z.array(
   z.strictObject({
     userId: z.uuid(),
@@ -122,6 +125,7 @@ export const TeamOverviewItem = z.strictObject({
   ...TeamMemberItem.pick({ userId: true, name: true, role: true }).shape,
   isYou: z.boolean(),
   online: z.literal(true).nullable(),
+  lastActive: z.enum(["last_hour", "last_24_hours", "last_7_days", "older"]).nullable(),
   workStatus: SharedWorkStatuses.element.shape.state.nullable(),
   project: SharedWorkStatuses.element.shape.project,
 });

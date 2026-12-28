@@ -356,6 +356,16 @@ The trigger function `clear_previous_timer_details()` runs before an update of `
 
 `WorkspaceMember` stores the sharing setting and one nullable expiry value. The database clock sets the expiry. The online list excludes expired values. An activity request replaces the value for that membership. Turning sharing off clears the value. Deleting a membership removes both values. The app saves no activity history.
 
+### Team last active (Implemented, T2)
+
+Migration `20261228190000_team_last_active` adds `WorkspaceMember.shareLastActive` with a constant default of false and nullable `lastActiveHour` of type `timestamptz(3)`. Existing rows have no saved hour. The migration copies no presence data. One check requires a null hour without consent. The other permits only finite UTC hour boundaries. Migration `20261228191000_validate_team_last_active` validates both checks after the first transaction releases its exclusive lock. Each migration limits the lock wait to two seconds.
+
+The runtime role keeps its previous access to the existing columns. The migration and role setup replace table grants for SELECT, INSERT and UPDATE with column grants. Only SELECT and UPDATE apply to the two new columns. New memberships use the defaults. The DELETE grant stays in effect.
+
+The activity update uses the database statement time. It checks the membership version and consent again. It writes the UTC hour only if the saved hour is absent or earlier. Disabling sharing clears the hour in the same update. A departure or removal deletes the row. A transfer keeps the row and its settings.
+
+Apply both migrations before the new server. For rollback, keep the migration service and grants. The previous server can still write online presence. It does not record last active signals.
+
 ## Conventions
 
 | Data                                        | Representation                                                                                                                            | Status                         |
