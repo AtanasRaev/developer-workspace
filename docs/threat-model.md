@@ -54,6 +54,12 @@ Only the caller's timer response includes elapsed time fields. Shared status, pr
 
 The completed session detail checks current membership and the start receipt in the same snapshot as the entries. A Team Member cannot read another person's session. Owners can read all sessions in their project. The entry query selects billing and price segments only for Owners. A scoped foreign key prevents a link across projects or workspaces. Entry corrections cannot move the link.
 
+## Work history (Implemented, S3)
+
+A filter or count could disclose another person's work or a billing decision. The query restricts entries and sessions to the caller's access before it calculates totals. It excludes Owner notes from Member searches. A foreign project or task ID gives the same empty result as an absent record. Only the Owner query reads prices. Other Team members receive `403` for billing filters.
+
+The cursor sets a position and gives no access rights. A change of Owner changes access on the next request. The application excludes search text from logs and error responses. Operators must also exclude query strings from proxy logs.
+
 ## Team task writes (Implemented in the repository)
 
 A Member can create an unassigned task, claim an unassigned task or release their own assignment. The server rejects another user ID before it checks that user's membership. This prevents a Member from using the assignment route to identify Team members. Only the Owner can replace another assignee, list assignable members or use the general task update route.

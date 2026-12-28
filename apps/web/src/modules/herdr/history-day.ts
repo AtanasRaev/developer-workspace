@@ -15,13 +15,7 @@ export type HistoryRow = Omit<ActivityRow, "evidence" | "countsOnly" | "startedA
 
 type Bounds = { start: Date; end: Date; timeZone: string };
 
-export function dayBounds(date: string, timeZone: string): Bounds {
-  const local = Temporal.PlainDate.from(date);
-  // Without a time, Temporal selects the first instant even if midnight is missing.
-  const startOf = (day: Temporal.PlainDate) =>
-    new Date(day.toZonedDateTime(timeZone).epochMilliseconds);
-  return { start: startOf(local), end: startOf(local.add({ days: 1 })), timeZone };
-}
+export { dayBounds } from "@/lib/calendar-range";
 
 // Allow 60 s from observation to send and 60 s from send to receipt, plus
 // 5 s of clock skew. This also covers the 90 s heartbeat deadline. A later

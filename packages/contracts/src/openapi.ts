@@ -177,6 +177,7 @@ import {
   TerminalTokenSummary,
   TerminalTokenWriteInput,
 } from "./terminal";
+import { WorkHistory, WorkHistoryQuery } from "./work-history";
 import { TimeSummary, TimeSummaryQuery } from "./time-summary";
 import { SavedEntryDateRange, TimesheetCsvQuery } from "./timesheet-csv";
 import { SetTimerDetailsInput, TeamTimerSnapshot, TimerSnapshot, UpdateTimerInput } from "./timers";
@@ -342,6 +343,8 @@ const components = {
   TerminalTokenListEnvelope: dataEnvelope(TerminalTokenList),
   IssuedTerminalTokenEnvelope: dataEnvelope(IssuedTerminalToken),
   TimeSummary,
+  WorkHistory,
+  WorkHistoryEnvelope: dataEnvelope(WorkHistory),
   TimeSummaryEnvelope: dataEnvelope(TimeSummary),
   DevelopmentCostReportEnvelope: dataEnvelope(DevelopmentCostReport),
 } as const;
@@ -2549,6 +2552,32 @@ export function buildOpenApiDocument(sessionCookieName: string) {
               "The request conflicts with the current timer, a prior request, or saved time.",
             ),
             ...PROJECT_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/work-history": {
+        get: {
+          operationId: "getWorkHistory",
+          summary: "Read up to 50 completed sessions and separate entries.",
+          description:
+            "Use up to 366 local dates inclusive. The default is the last 30 days. Search task titles and descriptions with 2 to 100 characters after trimming. Only Owners can use billing filters and read billing fields. Other Team members see only their own work. The first page includes totals.",
+          security: SESSION_SECURITY,
+          parameters: [
+            workspaceIdParameter,
+            ...Object.entries(WorkHistoryQuery.shape).map(([name, schema]) => ({
+              name,
+              in: "query",
+              required: false,
+              schema: parameterSchema(schema),
+            })),
+          ],
+          responses: {
+            "200": successResponse(
+              "Work history in descending end time order.",
+              "WorkHistoryEnvelope",
+            ),
+            ...PROJECT_ERRORS,
+            "404": errorResponse("The workspace was not found."),
           },
         },
       },

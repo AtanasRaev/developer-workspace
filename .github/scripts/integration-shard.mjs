@@ -41,6 +41,7 @@ const seconds = {
   "github-attachment-api.test.ts": 14,
   "time-entries.test.ts": 14,
   "project-timers.test.ts": 13,
+  "work-history.test.ts": 13, // Local run with 8 cases.
   "work-status.test.ts": 12,
   "workspace-switch-edges.spec.ts": 348,
   "workspace-switch.spec.ts": 168,

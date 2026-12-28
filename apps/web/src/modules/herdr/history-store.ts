@@ -1,5 +1,5 @@
 import "server-only";
-import { Temporal } from "@js-temporal/polyfill";
+import { localCalendar } from "@/lib/calendar-range";
 import type { Prisma } from "@/generated/prisma/client";
 import { getDb } from "@/lib/db";
 import { getLogger } from "@/lib/logger";
@@ -20,14 +20,7 @@ type Device = { workspaceId: string; deviceId: string };
 type Session = ReturnType<typeof summarizeHerdrDay> extends Map<string, infer S> ? S : never;
 
 export function localDay(receivedAt: Date, zone: string | null) {
-  const instant = Temporal.Instant.fromEpochMilliseconds(receivedAt.getTime());
-  let local;
-  try {
-    local = instant.toZonedDateTimeISO(zone ?? "UTC");
-  } catch (error) {
-    if (!(error instanceof RangeError)) throw error;
-    local = instant.toZonedDateTimeISO("UTC");
-  }
+  const { local } = localCalendar(receivedAt, zone);
   const date = local.toPlainDate().toString();
   return { ...dayBounds(date, local.timeZoneId), date: new Date(date) };
 }

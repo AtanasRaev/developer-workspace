@@ -42,6 +42,10 @@ The [session API](api.md#completed-timer-sessions-implemented-s1) calculates wor
 
 The Team timer reads the caller's closed intervals, running start and database time in one snapshot. The Team page keeps its current state display. Older pages read only the fields they use. Terminal clients use a separate response.
 
+## Work history (Implemented, S3)
+
+The [work history API](api.md#work-history-implemented-s3) groups linked entries by completed session. Separate entries keep their own IDs. The server uses the saved intervals after corrections. The last interval end sets the position in the list. Only work inside the selected local dates contributes to the time and amount totals. Use the session detail route to read pauses and intervals.
+
 ## Acceptance criteria (Implemented, v0.1 fourth slice)
 
 1. Check legal and illegal transitions, elapsed seconds, separate completed intervals, pause gaps, adjacent intervals, and zero-duration stop.

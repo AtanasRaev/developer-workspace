@@ -4,6 +4,11 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Work history (Implemented, S3)
+
+- Browser sessions can search completed work by local date, project, task and text. Team members can read their own work. Owners can read all work in the workspace and filter by billing status or missing rates.
+- The first page includes totals for the selected range. Only Owners receive amounts from saved price segments.
+
 ### Work session details (Implemented, S2)
 
 - A browser session can set an optional task and a one-line description on a timer or manual entry. The recorder can correct a completed session. The Team Owner can read the details after the timer stops.

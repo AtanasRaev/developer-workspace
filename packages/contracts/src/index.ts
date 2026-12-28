@@ -30,6 +30,7 @@ export * from "./time-entries";
 export * from "./timers";
 export * from "./terminal";
 export * from "./time-summary";
+export * from "./work-history";
 export { buildOpenApiDocument } from "./openapi";
 export * from "./timesheet-csv";
 export * from "./development-cost-report";
