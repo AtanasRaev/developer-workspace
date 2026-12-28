@@ -326,6 +326,7 @@ const errorGroups: [number[], string[]][] = [
       "listTimeEntries",
       "getTimeEntry",
       "listProjectTerminalTokens",
+      "getDailyWork",
       "getTimeSummary",
       "exportTimesheetCsv",
       "getUninvoicedWork",

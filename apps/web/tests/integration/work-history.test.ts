@@ -1,6 +1,15 @@
 import { randomUUID } from "node:crypto";
-import type { ProjectCurrency, WorkHistory } from "@devws/contracts";
+import type {
+  DailyWork,
+  DevelopmentCostReport,
+  ProjectCurrency,
+  TimeSummary,
+  WorkHistory,
+} from "@devws/contracts";
 import { afterAll, beforeEach, expect, it } from "vitest";
+import { GET as dailyWork } from "@/app/api/v1/workspaces/[id]/daily-work/route";
+import { GET as timeSummary } from "@/app/api/v1/workspaces/[id]/time-summary/route";
+import { GET as costReport } from "@/app/api/v1/workspaces/[id]/development-cost-report/route";
 import { GET, POST } from "@/app/api/v1/workspaces/[id]/work-history/search/route";
 import { DELETE as remove, PATCH as transfer } from "@/app/api/v1/workspaces/[id]/members/route";
 import { POST as issue } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/terminal-tokens/route";
@@ -75,7 +84,22 @@ async function fixture(team = false) {
     expect(response.headers.get("cache-control")).toBe("no-store");
     return body.data;
   };
-  return { owner, id, scope, task, history, read, path };
+  const readDaily = (query: Record<string, string>, cookie?: string, authorization?: string) =>
+    apiRequest(dailyWork, `/workspaces/${id}/daily-work?${new URLSearchParams(query)}`, {
+      params: { id },
+      cookie,
+      headers: authorization ? { authorization } : {},
+    });
+  const daily = async (
+    query: Record<string, string> = day,
+    cookie = owner.cookie,
+  ): Promise<DailyWork> => {
+    const response = await readDaily(query, cookie);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    return (await response.json()).data;
+  };
+  return { owner, id, scope, task, history, read, path, readDaily, daily };
 }
 async function session(scope: Scope, { timerUserId, description, taskId }: Detail = {}) {
   const requestKey = randomUUID();
@@ -501,7 +525,7 @@ it("uses the caller's time zone, clips both clock changes and validates local da
   expect(defaults.to).toBe(new Date().toISOString().slice(0, 10));
 });
 it("restricts Team work to its recorder, checks removal and transfer, and hides Owner fields", async () => {
-  const { scope, id, owner, history, read, task } = await fixture(true);
+  const { scope, id, owner, history, read, task, daily, readDaily } = await fixture(true);
   const a = await createSignedInUser(db, "first@example.com");
   const b = await createSignedInUser(db, "second@example.com");
   const other = await createSignedInUser(db, "other@example.com");
@@ -565,7 +589,29 @@ it("restricts Team work to its recorder, checks removal and transfer, and hides 
       expect(await history({ ...day, [key]: value }, user.cookie)).toEqual(absent);
     }
   }
-  const change = async (method: "DELETE" | "PATCH", userId: string) => {
+  const dailyAll = await daily();
+  expect(dailyAll.totals).toEqual([workDay(day.from, 20, 20, 0)]);
+  const mineOnly = await daily(day, a.cookie);
+  const ownDays = [{ date: day.from, seconds: 20 }];
+  expect(mineOnly).toEqual({
+    ...day,
+    timeZone: "UTC",
+    timeZoneFallback: false,
+    projects: [{ id: scope.projectId, name: "Work", archived: false, days: ownDays }],
+    otherProjects: [],
+    totals: ownDays,
+  });
+  expect((await daily(day, b.cookie)).totals).toEqual([{ date: day.from, seconds: 10 }]);
+  expect((await readDaily(day, other.cookie)).status).toBe(404);
+  for (const user of [a, owner]) {
+    const absent = await daily({ ...day, projectId: randomUUID() }, user.cookie);
+    expect(absent.projects).toEqual([]);
+    expect(absent.totals[0]!.seconds).toBe(0);
+    expect(await daily({ ...day, projectId: foreign.scope.projectId }, user.cookie)).toEqual(
+      absent,
+    );
+  }
+  const change = async (method: "DELETE" | "PATCH", userId: string, cookie = owner.cookie) => {
     const { membershipVersion } = await db.workspaceMember.findUniqueOrThrow({
       where: { workspaceId_userId: { workspaceId: id, userId } },
     });
@@ -576,7 +622,7 @@ it("restricts Team work to its recorder, checks removal and transfer, and hides 
         params: { id },
         method,
         headers,
-        cookie: owner.cookie,
+        cookie,
         body: JSON.stringify({ userId, membershipVersion }),
       },
     );
@@ -584,14 +630,26 @@ it("restricts Team work to its recorder, checks removal and transfer, and hides 
   };
   await change("DELETE", a.userId);
   expect((await read(day, a.cookie)).status).toBe(404);
+  expect((await readDaily(day, a.cookie)).status).toBe(404);
+  expect(await daily()).toEqual(dailyAll);
   await change("PATCH", b.userId);
+  expect(await daily(day, b.cookie)).toEqual(dailyAll);
+  expect(await daily()).toEqual({
+    ...mineOnly,
+    projects: [],
+    totals: [{ date: day.from, seconds: 0 }],
+  });
+
   expect(await history(day, b.cookie)).toEqual(all);
   expect((await history()).totals).toEqual({ rows: 0, inRangeSeconds: 0 });
   expect((await read({ ...day, billable: true })).status).toBe(403);
+  await change("PATCH", owner.userId, b.cookie);
+  expect(await daily()).toEqual(dailyAll);
+  expect((await daily(day, b.cookie)).totals).toEqual([{ date: day.from, seconds: 10 }]);
 });
 
 it("excludes unfinished work and rejects a terminal token or mixed credentials", async () => {
-  const { id, owner, scope, history, read, path } = await fixture();
+  const { id, owner, scope, history, read, path, daily, readDaily } = await fixture();
   const { projectId } = scope;
   const response = await apiRequest(
     issue,
@@ -606,6 +664,8 @@ it("excludes unfinished work and rejects a terminal token or mixed credentials",
   );
   expect(response.status).toBe(201);
   const authorization = "Bearer " + (await response.json()).data.token;
+  expect((await readDaily(day, undefined, authorization)).status).toBe(401);
+  expect((await readDaily(day, owner.cookie, authorization)).status).toBe(400);
   expect((await read({}, undefined, authorization)).status).toBe(401);
   expect(
     (
@@ -632,5 +692,233 @@ it("excludes unfinished work and rejects a terminal token or mixed credentials",
     }),
   });
   expect(start.status).toBe(200);
+  const today = new Date().toISOString().slice(0, 10);
+  expect((await daily({ from: today, to: today })).totals).toEqual([workDay(today, 0, 0, 0)]);
   expect(await history({})).toMatchObject({ items: [], totals: emptyTotals });
+});
+
+function workDay(
+  date: string,
+  billableSeconds: number,
+  nonBillableSeconds: number,
+  undecidedSeconds: number,
+) {
+  return {
+    date,
+    seconds: billableSeconds + nonBillableSeconds + undecidedSeconds,
+    billableSeconds,
+    nonBillableSeconds,
+    undecidedSeconds,
+  };
+}
+
+it("splits daily work at local midnight and both limits, with current names, archives and zero days", async () => {
+  const { owner, scope, id, daily } = await fixture();
+  const second = await project(id);
+  await db.userPreferences.update({
+    where: { userId: owner.userId },
+    data: { timezone: "Asia/Kathmandu" },
+  });
+  const start = -20700;
+  const midnight = start + 86400;
+  const end = start + 4 * 86400;
+  await entry(scope, start - 30, start + 1);
+  await entry(scope, midnight - 2, midnight + 3, {}, [[midnight + 3]]);
+  await entry(second.scope, end - 4, end + 5, { billable: null });
+  await entry(scope, end, end + 1);
+  await db.project.update({
+    where: { id: scope.projectId },
+    data: { archivedAt: new Date(), name: "Past" },
+  });
+  const query = { from: day.from, to: "2025-01-05" };
+  const totals = [
+    workDay(day.from, 2, 1, 0),
+    workDay("2025-01-03", 3, 0, 0),
+    workDay("2025-01-04", 0, 0, 0),
+    workDay(query.to, 0, 0, 4),
+  ];
+  const past = { id: scope.projectId, name: "Past", archived: true, days: totals.slice(0, 2) };
+  expect(await daily(query)).toEqual({
+    ...query,
+    timeZone: "Asia/Kathmandu",
+    timeZoneFallback: false,
+    totals,
+    projects: [
+      past,
+      { id: second.scope.projectId, name: "Work", archived: false, days: totals.slice(3) },
+    ],
+    otherProjects: [],
+  });
+  expect(await daily({ ...query, projectId: scope.projectId })).toMatchObject({
+    projects: [past],
+    totals: [...totals.slice(0, 3), workDay(query.to, 0, 0, 0)],
+    otherProjects: [],
+  });
+});
+
+it("counts 23 and 25 hours, a missing midnight, a skipped day and the correct seconds east and west", async () => {
+  const { owner, scope, daily } = await fixture();
+  for (const [timezone, date, start, hours] of [
+    ["America/New_York", "2025-03-09", "2025-03-09T05:00Z", 23],
+    ["Europe/Sofia", "2025-10-26", "2025-10-25T21:00Z", 25],
+    ["America/Sao_Paulo", "2018-11-04", "2018-11-04T03:00Z", 23],
+    ["Pacific/Kiritimati", "2025-02-01", "2025-01-31T10:00Z", 24],
+    ["Pacific/Pago_Pago", "2025-04-01", "2025-04-01T11:00Z", 24],
+    ["Pacific/Apia", "2011-12-30", "2011-12-30T10:00Z", 0],
+  ] as const) {
+    await db.userPreferences.update({ where: { userId: owner.userId }, data: { timezone } });
+    const first = (Date.parse(start) - at(0).getTime()) / 1000;
+    await entry(scope, first, first + hours * 3600 + 1);
+    const total = workDay(date, 0, hours * 3600, 0);
+    const result = await daily({ from: date, to: date });
+    expect(result).toMatchObject({ timeZone: timezone, timeZoneFallback: false, totals: [total] });
+    expect(result.projects.flatMap((p) => p.days)).toEqual(hours ? [total] : []);
+  }
+  expect(
+    (await daily({ from: "2011-12-29", to: "2011-12-31" })).totals.map((d) => d.seconds),
+  ).toEqual([0, 0, 1]);
+});
+
+it("requires both daily dates, accepts 92 days, rejects 93 and reports UTC fallback", async () => {
+  const { owner, daily, readDaily } = await fixture();
+  await db.userPreferences.update({
+    where: { userId: owner.userId },
+    data: { timezone: "Not/AZone" },
+  });
+  const from = "2025-01-01";
+  const result = await daily({ from, to: "2025-04-02" });
+  expect(result).toMatchObject({
+    timeZone: "UTC",
+    timeZoneFallback: true,
+    projects: [],
+    otherProjects: [],
+  });
+  expect(result.totals).toHaveLength(92);
+  expect(result.totals.at(-1)).toEqual(workDay("2025-04-02", 0, 0, 0));
+  const invalid: Record<string, string>[] = [
+    { from },
+    { to: from },
+    { from, to: "2025-04-03" },
+    { from, to: "2024-12-31" },
+    { from, to: "2025-02-29" },
+    { ...day, projectId: "bad" },
+    { ...day, billable: "true" },
+  ];
+  for (const query of invalid) {
+    expect((await readDaily(query, owner.cookie)).status).toBe(400);
+  }
+});
+
+it("orders 101 projects by seconds, name and ID and includes the last project in daily totals", async () => {
+  const { id, daily, scope } = await fixture(true);
+  const member = await createSignedInUser(db, "worker@example.com");
+  const timerUserId = member.userId;
+  await db.workspaceMember.create({
+    data: { workspaceId: id, userId: timerUserId, role: "MEMBER" },
+  });
+  const ids = Array.from({ length: 100 }, () => randomUUID()).sort();
+  await db.project.createMany({
+    data: ids.map((projectId, i) => ({
+      id: projectId,
+      workspaceId: id,
+      creationKey: randomUUID(),
+      name: i === 99 ? "Alpha" : "Work",
+    })),
+  });
+  await db.timeEntry.createMany({
+    data: ids.map((projectId) => ({
+      workspaceId: id,
+      projectId,
+      timerUserId,
+      creationKey: randomUUID(),
+      startsAt: at(0),
+      endsAt: at(2),
+      billable: false,
+    })),
+  });
+  await entry(scope, 2, 5, { timerUserId, billable: null });
+  const result = await daily();
+  expect(result.projects.map((p) => p.id)).toEqual([scope.projectId, ids[99], ...ids.slice(0, 98)]);
+  expect(result.otherProjects).toEqual([workDay(day.from, 0, 2, 0)]);
+  expect(result.totals).toEqual([workDay(day.from, 0, 200, 3)]);
+  const filtered = await daily({ ...day, projectId: ids[98]! });
+  expect(filtered.totals).toEqual(result.otherProjects);
+  expect(filtered.otherProjects).toEqual([]);
+  const own = await daily(day, member.cookie);
+  expect(own.otherProjects).toEqual([{ date: day.from, seconds: 2 }]);
+  expect(own.totals).toEqual([{ date: day.from, seconds: 203 }]);
+  expect(JSON.stringify(own)).not.toMatch(
+    /billable|undecided|amount|price|rate|currency|invoice|userId/i,
+  );
+});
+
+it("checks both recorder IDs and uses the member's local date for daily work", async () => {
+  const { id, scope, daily, owner } = await fixture(true);
+  const member = await createSignedInUser(db, "worker@example.com");
+  const timerUserId = member.userId;
+  await db.workspaceMember.create({
+    data: { workspaceId: id, userId: timerUserId, role: "MEMBER" },
+  });
+  await db.userPreferences.update({
+    where: { userId: timerUserId },
+    data: { timezone: "Asia/Tokyo" },
+  });
+  const mine = await session(scope, { timerUserId });
+  const other = await session(scope, { timerUserId: owner.userId });
+  await entry(scope, -30, -20, { timerUserId, completedSessionId: mine.id });
+  await entry(scope, -20, -10, { timerUserId: owner.userId, completedSessionId: mine.id });
+  await entry(scope, -10, 0, { timerUserId, completedSessionId: other.id });
+  expect(await daily(day, member.cookie)).toMatchObject({
+    timeZone: "Asia/Tokyo",
+    totals: [{ date: day.from, seconds: 10 }],
+  });
+});
+
+it("agrees with Time summary for the selected day, all seven days and the week", async () => {
+  const { owner, scope, id, daily } = await fixture();
+  const second = await project(id);
+  await entry(scope, -10, 15);
+  await entry(second.scope, 86390, 86430, { billable: null });
+  const result = await daily({ from: "2024-12-30", to: "2025-01-05" });
+  const response = await apiRequest(
+    timeSummary,
+    `/workspaces/${id}/time-summary?date=${day.from}`,
+    {
+      params: { id },
+      cookie: owner.cookie,
+    },
+  );
+  expect(response.status).toBe(200);
+  const { week, selectedDay }: TimeSummary = (await response.json()).data;
+  expect(result.totals.map(({ date, seconds }) => ({ date, durationSeconds: seconds }))).toEqual(
+    week.days,
+  );
+  expect(result.totals.find((d) => d.date === day.from)!.seconds).toBe(selectedDay.durationSeconds);
+  expect(result.totals.reduce((sum, d) => sum + d.seconds, 0)).toBe(week.durationSeconds);
+});
+
+it("agrees with the Owner cost report trackedSeconds for local dates across projects", async () => {
+  const { owner, scope, id, daily } = await fixture(true);
+  await db.userPreferences.update({
+    where: { userId: owner.userId },
+    data: { timezone: "America/New_York" },
+  });
+  const second = await project(id);
+  await entry(scope, 17990, 18010, {}, [[18010]]);
+  await entry(second.scope, 18000 + 86380, 18000 + 86430, { billable: null });
+  const result = await daily();
+  const response = await apiRequest(
+    costReport,
+    `/workspaces/${id}/development-cost-report?start=${day.from}&end=${day.to}&dates=local`,
+    {
+      params: { id },
+      cookie: owner.cookie,
+    },
+  );
+  expect(response.status).toBe(200);
+  const report: DevelopmentCostReport = (await response.json()).data;
+  expect(result.totals[0]!.seconds).toBe(30);
+  expect(result.totals[0]!.seconds).toBe(
+    report.projects.reduce((sum, p) => sum + p.trackedSeconds, 0),
+  );
 });
