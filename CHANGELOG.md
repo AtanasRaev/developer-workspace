@@ -11,6 +11,11 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 <!-- api-breaking-change-approved: sha256:672665b562d3cf0cb8c280577078911a5790c0e7487803139d094b4c39985e11 Timer GET and PATCH add optional task and description fields to browser responses. Browser start accepts optional taskId and description. Existing clients need no migration. -->
 
+### Herdr agent history (Implemented, E2a)
+
+- Personal owners can read agent time by day, week or month through the API. Day detail includes intervals and event marks while readings remain available. The Personal export includes saved dates and session totals.
+- The server checks for a concurrent save before it locks a device. A day with more than 20,000 receipts now counts as incomplete.
+
 ### Work sessions (Implemented, S1)
 
 - Read the work intervals and pauses of a completed session. The session list shows the start time and totals when entries have a session link. Only Owners can read saved amounts.

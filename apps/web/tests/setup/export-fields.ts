@@ -20,6 +20,9 @@ const personal = {
     "id workspaceId projectId title description type priority status archivedAt createdAt updatedAt",
   cliTokens: "id workspaceId projectId purpose control createdAt expiresAt revokedAt",
   feedback: "id userId category message pagePath appVersion status createdAt updatedAt",
+  herdrHistoryDays: "workspaceId deviceId deviceName date timeZone startAt endAt complete savedAt",
+  herdrHistorySessions:
+    "workspaceId deviceId deviceName date timeZone startAt endAt agentSessionId streamId agentType part firstAt lastAt workingMs waitingMs idleMs doneMs noDataMs observations finishedTurns attentionEvents profileName projects",
   herdrAlerts:
     "id workspaceId deviceId agentSessionId legacyStreamId agentType provider kind receiptId position observedAt receivedAt resolvedAt readAt",
   herdrDevices: "id name workspaceId userId createdAt revokedAt freshAt",
@@ -55,6 +58,7 @@ const workspace = {
 };
 
 const nested = {
+  herdrHistorySessions: { projects: "id name archived" },
   memberships: { workspace: "name type" },
   tasks: { completedAssignees: "userId name" },
   invoiceLines: { rateBreakdown: "hourlyRate billableSeconds amount" },

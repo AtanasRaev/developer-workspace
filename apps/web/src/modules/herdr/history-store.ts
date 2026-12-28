@@ -12,14 +12,14 @@ import {
   summarizeHerdrDay,
 } from "./history-day";
 
-const maxReceipts = 40_000;
+const maxReceipts = 20_000;
 const maxPrefix = 20_000;
 const graceMs = 10 * 60_000;
 
 type Device = { workspaceId: string; deviceId: string };
 type Session = ReturnType<typeof summarizeHerdrDay> extends Map<string, infer S> ? S : never;
 
-function localDay(receivedAt: Date, zone: string | null) {
+export function localDay(receivedAt: Date, zone: string | null) {
   const instant = Temporal.Instant.fromEpochMilliseconds(receivedAt.getTime());
   let local;
   try {
@@ -194,13 +194,16 @@ async function readEvidence(
   `;
 }
 
-async function saveNext(tx: Prisma.TransactionClient, device: Device, checkedAt: Date) {
-  const { workspaceId, deviceId } = device;
-  // A second writer must not occupy a pool connection while the first saves.
+async function tryWriter(tx: Prisma.TransactionClient, deviceId: string) {
   const [writer] = await tx.$queryRaw<[{ locked: boolean }]>`
     SELECT pg_try_advisory_xact_lock(hashtextextended('herdr-history:' || (${deviceId}::uuid)::text, 0)) AS locked
   `;
-  if (!writer.locked) return false;
+  return writer.locked;
+}
+
+async function saveNext(tx: Prisma.TransactionClient, device: Device, checkedAt: Date) {
+  const { workspaceId, deviceId } = device;
+  if (!(await tryWriter(tx, deviceId))) return false;
   const previous = await tx.herdrHistoryDay.findFirst({
     where: device,
     orderBy: { startAt: "desc" },
@@ -223,8 +226,31 @@ async function saveNext(tx: Prisma.TransactionClient, device: Device, checkedAt:
   const startAt = previous && previous.endAt > start ? previous.endAt : start;
   const day = { ...device, startAt, endAt: end };
 
+  const result = await calculateDay(tx, { ...day, timeZone }, checkedAt, owner.revokedAt);
+  if (!result) {
+    await tx.herdrHistoryDay.create({ data: { ...day, date, timeZone, complete: false } });
+    return "incomplete";
+  }
+  const { data } = result;
+  await tx.herdrHistoryDay.create({ data: { ...day, date, timeZone } });
+  if (data.length) await tx.herdrHistorySession.createMany({ data });
+  return "complete";
+}
+
+export async function calculateDay(
+  tx: Prisma.TransactionClient,
+  bounds: Device & { startAt: Date; endAt: Date; timeZone: string },
+  checkedAt: Date,
+  revokedAt: Date | null,
+) {
+  const { timeZone, workspaceId, deviceId, startAt, endAt: end } = bounds;
+  const device = { workspaceId, deviceId };
+  const day = { ...device, startAt, endAt: end };
   // Check the day before transferring any payload. A continuous stream can
   // have a longer prefix even when every individual day fits.
+  // On a device with only a few days, PostgreSQL can prefer a table scan
+  // even for the midnight prefix. Keep index access for these range reads.
+  await tx.$executeRaw`SET LOCAL enable_seqscan = off`;
   const overflow = await tx.herdrSubmission.findFirst({
     where: { ...device, receivedAt: { gte: startAt, lt: end } },
     orderBy: { receivedAt: "asc" },
@@ -232,29 +258,20 @@ async function saveNext(tx: Prisma.TransactionClient, device: Device, checkedAt:
     select: { receivedAt: true },
   });
   const rows = overflow ? [] : await readEvidence(tx, device, startAt, end);
-  if (!rows.length) {
-    await tx.herdrHistoryDay.create({ data: { ...day, date, timeZone, complete: false } });
-    return "incomplete";
-  }
+  await tx.$executeRaw`SET LOCAL enable_seqscan = DEFAULT`;
+  if (!rows.length) return null;
   const releases = await tx.herdrAgentSession.findMany({
     where: { ...device, releasedAt: { gte: startAt, lt: end } },
     select: { agentSessionId: true, releasedAt: true },
   });
   const cuts = new Map(releases.map((r) => [r.agentSessionId, r.releasedAt!.getTime()]));
-  const sessions = summarizeHerdrDay(
-    rows,
-    { start: startAt, end, timeZone },
-    checkedAt,
-    owner.revokedAt,
-  );
+  const sessions = summarizeHerdrDay(rows, { start: startAt, end, timeZone }, checkedAt, revokedAt);
   const data = Array.from(sessions.values()).flatMap((session) =>
     sessionParts(session, session.durable ? cuts.get(session.agentSessionId) : undefined).map(
       (part) => ({ ...day, ...part }),
     ),
   );
-  await tx.herdrHistoryDay.create({ data: { ...day, date, timeZone } });
-  if (data.length) await tx.herdrHistorySession.createMany({ data });
-  return "complete";
+  return { data, sessions };
 }
 
 // Call with the authorized workspace and device before reading history.
@@ -263,10 +280,14 @@ export async function saveFinishedDays(deviceId: string, workspaceId: string, li
   // Wait for pending intake and profile releases. The device lock ends here.
   // Intake assigns database time under this lock and rejects decreases per
   // device. Unless the clock steps back, new receipts are beyond end + 125 s.
-  const [clock] = await db.$queryRaw<{ checkedAt: Date }[]>`
+  const clock = await db.$transaction(async (tx) => {
+    if (!(await tryWriter(tx, deviceId))) return null;
+    const [row] = await tx.$queryRaw<{ checkedAt: Date }[]>`
     SELECT statement_timestamp() AS "checkedAt" FROM "HerdrDevice"
     WHERE "workspaceId" = ${workspaceId}::uuid AND id = ${deviceId}::uuid FOR NO KEY UPDATE
   `;
+    return row;
+  });
   if (!clock) return 0;
   let saved = 0;
   while (saved < limit) {

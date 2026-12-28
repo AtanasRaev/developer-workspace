@@ -677,10 +677,23 @@ it.each(["source", "target"])("keeps history when a move races the %s exit", asy
     b = (await start(other, [0]))[0]!;
   const p = await create();
   await change(assign(a, p.id));
-  const [move] = await Promise.all([
-    call("changeHerdrAssignments", assign(b, p.id, identity(a))),
-    side === "source" ? start(d, [], { end: [a] }) : start(other, [], { end: [b] }),
-  ]);
+  // Race the two real requests. If intake wins the device lock, let it
+  // commit before the retry. The separate lock test covers retry exhaustion.
+  const moving = call("changeHerdrAssignments", assign(b, p.id, identity(a)));
+  const exit = side === "source" ? start(d, [], { end: [a] }) : start(other, [], { end: [b] });
+  const pause = vi.spyOn(timers, "setTimeout").mockImplementationOnce(async () => {
+    await exit;
+  });
+  let move: Response;
+  try {
+    [move] = await Promise.all([moving, exit]);
+    if (pause.mock.calls.length) {
+      expect(pause).toHaveBeenCalledTimes(1);
+      expect(move.ok).toBe(false);
+    }
+  } finally {
+    pause.mockRestore();
+  }
   if (!move.ok) {
     expect(move.status).toBe(409);
     expect((await move.json()).error.details[0].code).toBe("stale_move");

@@ -745,9 +745,9 @@ async function validateSuccess(operation: Operation, response: Response, status:
 }
 
 it("has one case per published operation and session principal", () => {
-  expect(operations).toHaveLength(129);
+  expect(operations).toHaveLength(130);
   expect(principals).toHaveLength(10);
-  expect(cases).toHaveLength(1290);
+  expect(cases).toHaveLength(1300);
   expect(
     new Set(cases.map(({ operationId, principal }) => `${operationId}:${principal}`)).size,
   ).toBe(cases.length);

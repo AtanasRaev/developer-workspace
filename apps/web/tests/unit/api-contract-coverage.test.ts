@@ -330,6 +330,7 @@ const errorGroups: [number[], string[]][] = [
       "listHerdrProfileSessions",
       "listHerdrDevices",
       "listHerdrAlerts",
+      "getHerdrHistory",
       "getHerdrAlertSummary",
       "getHerdrAlertPreferences",
       "getHerdrMonitoring",

@@ -15,6 +15,7 @@
     "./herdr-consent": "./src/herdr-consent.ts",
     "./herdr-values": "./src/herdr-values.ts",
     "./herdr-alerts": "./src/herdr-alerts.ts",
+    "./herdr-history": "./src/herdr-history.ts",
     "./herdr-monitoring": "./src/herdr-monitoring.ts",
     "./herdr-profiles": "./src/herdr-profiles.ts",
     "./herdr-target-values": "./src/herdr-target-values.ts",
