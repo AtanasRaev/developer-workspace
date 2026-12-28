@@ -675,7 +675,7 @@ async function prepare(operation: Operation) {
       data: includes({
         ...member,
         state: "Working",
-        project: { ...project, name: fixture.projectName },
+        project: { ...project, name: fixture.projectName, color: null, icon: null },
       }),
     },
     getTeamLastActivePreference: { data: { shareLastActive: true, membershipVersion } },
