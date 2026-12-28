@@ -1,11 +1,11 @@
 "use client";
-import { type FormEvent, useLayoutEffect, useRef, useState } from "react";
+import { type FormEvent, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { readAuthError } from "@/modules/identity/auth-errors";
-import { SESSION_EXPIRED } from "../session-keep-alive";
+import { SESSION_EXPIRED, shouldRedirectOnExpiry } from "../session-keep-alive";
 import { useHydrated } from "../use-hydrated";
 import { Panel, Row } from "./panels";
 
@@ -59,6 +59,23 @@ async function refusal(response: Response, action: Action) {
   return "The server did not confirm the change. Try again.";
 }
 
+type PasswordState = {
+  phase: "idle" | "pending" | "pending-expired" | "ended";
+  confirmed: boolean;
+};
+type PasswordOutcome =
+  | { kind: "confirmed" }
+  | { kind: "refused"; message: string }
+  | { kind: "ended" }
+  | { kind: "unknown" };
+
+async function passwordOutcome(response: Response | null): Promise<PasswordOutcome> {
+  if (!response || response.status >= 500) return { kind: "unknown" };
+  if (response.status === 200) return { kind: "confirmed" };
+  if (response.status === 401) return { kind: "ended" };
+  return { kind: "refused", message: await refusal(response, "password") };
+}
+
 export function Security({ email }: { email: string }) {
   const ready = useHydrated();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -67,9 +84,11 @@ export function Security({ email }: { email: string }) {
   const [pending, setPending] = useState(false);
   const [issue, setIssue] = useState("");
   const [result, setResult] = useState<Partial<Record<Action, string>>>({});
-  const [expired, setExpired] = useState(false);
-  const changing = useRef(false);
-  const changed = !!result.password;
+  const [notice, setNotice] = useState("");
+  const alert = useRef<HTMLParagraphElement>(null);
+  // Frame requests can finish between a response and the next render.
+  // Keep the session history independent of the visible row messages.
+  const password = useRef<PasswordState>({ phase: "idle", confirmed: false });
 
   useLayoutEffect(() => {
     if (action) dialog.current?.showModal();
@@ -78,27 +97,110 @@ export function Security({ email }: { email: string }) {
     if (issue && !pending) error.current?.focus();
   }, [issue, pending]);
   useLayoutEffect(() => {
-    // A request from the frame can finish after the password response.
-    function onExpired(event: Event) {
-      if (!changed && !changing.current) return;
-      event.preventDefault();
-      setExpired(true);
-    }
-    window.addEventListener(SESSION_EXPIRED, onExpired);
-    return () => window.removeEventListener(SESSION_EXPIRED, onExpired);
-  }, [changed]);
+    if (notice) alert.current?.focus();
+  }, [notice]);
 
   function close() {
+    dialog.current?.querySelector("form")?.reset();
     dialog.current?.close();
     setAction(undefined);
     setIssue("");
   }
+
+  function endSession(message?: string) {
+    const state = password.current;
+    if (state.phase === "ended") {
+      // The workspace switch can open again. Let the sidebar close first.
+      queueMicrotask(() => alert.current?.focus());
+      return;
+    }
+    state.phase = "ended";
+    close();
+    setNotice(
+      message ??
+        (state.confirmed
+          ? "Password changed. Sign in with your new password."
+          : "Your session ended."),
+    );
+  }
+
+  const onExpired = useEffectEvent((event: Event) => {
+    const state = password.current;
+    if (state.phase === "idle" && !state.confirmed) return;
+    event.preventDefault();
+    if (state.phase === "pending" || state.phase === "pending-expired") {
+      state.phase = "pending-expired";
+      dialog.current?.querySelector("form")?.reset();
+      return;
+    }
+    endSession();
+  });
+  useLayoutEffect(() => {
+    window.addEventListener(SESSION_EXPIRED, onExpired);
+    return () => window.removeEventListener(SESSION_EXPIRED, onExpired);
+  }, []);
+
+  async function checkSession(attempt: PasswordState) {
+    const session = await fetch("/api/v1/me", {
+      cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
+    }).catch(() => null);
+    if (session?.status === 401) {
+      shouldRedirectOnExpiry();
+    } else if (!session?.ok && password.current === attempt && attempt.phase === "idle") {
+      setResult((previous) => ({
+        ...previous,
+        password:
+          "Password changed. We could not check this session. Use your new password to sign in again.",
+      }));
+    }
+  }
+
+  function finishPassword(outcome: PasswordOutcome) {
+    const state = password.current;
+    const expired = state.phase === "pending-expired";
+    state.phase = "idle";
+    switch (outcome.kind) {
+      case "confirmed":
+        state.confirmed = true;
+        if (expired) endSession();
+        else {
+          close();
+          setResult((previous) => ({ ...previous, password: "Password changed." }));
+        }
+        void checkSession(state);
+        break;
+      case "ended":
+        endSession();
+        break;
+      case "refused":
+        if (expired) {
+          close();
+          state.phase = "ended";
+          window.location.replace("/sign-in");
+        } else setIssue(outcome.message);
+        break;
+      case "unknown":
+        if (expired)
+          endSession(
+            "We could not confirm the change. Try your new password first, then your old password.",
+          );
+        else
+          setIssue(
+            "We could not confirm the change. If you need to sign in again, try your new password.",
+          );
+        break;
+    }
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!action || pending) return;
+    setResult((previous) => ({ ...previous, [action]: undefined }));
     const form = event.currentTarget;
     let body: object | undefined;
     if (action === "password") {
+      password.current = { phase: "idle", confirmed: password.current.confirmed };
       const data = new FormData(form);
       const currentPassword = String(data.get("currentPassword"));
       const newPassword = String(data.get("newPassword"));
@@ -106,63 +208,39 @@ export function Security({ email }: { email: string }) {
         return setIssue("Use 15 to 128 characters for the new password.");
       if (newPassword !== data.get("repeat")) return setIssue("The new passwords do not match.");
       body = { currentPassword, newPassword, revokeDevices: data.has("revokeDevices") };
-      changing.current = true;
+      password.current.phase = "pending";
     } else if (action === "reset") body = { email };
     else if (action === "here") body = {};
     setPending(true);
     setIssue("");
-    try {
-      const response = await fetch(actions[action].path, {
-        method: "POST",
-        ...(body && {
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(body),
-        }),
-      });
-      if (response.status === 401) {
-        setExpired(true);
-        close();
-        return;
-      }
-      if (!response.ok) {
-        setIssue(await refusal(response, action));
-        return;
-      }
-      if (action === "here") {
-        window.location.replace("/sign-in");
-        return;
-      }
-      if (action === "password") {
-        form.reset();
-        // A failed session check cannot undo a confirmed password change.
-        const session = await fetch("/api/v1/me", { cache: "no-store" }).catch(() => null);
-        if (session?.status === 401) setExpired(true);
-        setResult({
-          password:
-            session?.ok || session?.status === 401
-              ? "Password changed."
-              : "Password changed. We could not check this session. Use your new password to sign in again.",
-        });
-      } else {
-        setResult((previous) => ({
-          ...previous,
-          [action]:
-            action === "reset"
-              ? "Reset link requested. Check your inbox."
-              : "Other sessions signed out.",
-        }));
-      }
+    const response = await fetch(actions[action].path, {
+      method: "POST",
+      ...(body && {
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    }).catch(() => null);
+    if (action === "password") {
+      finishPassword(await passwordOutcome(response));
+    } else if (!response) {
+      setIssue("We could not confirm the request. Check your connection and try again.");
+    } else if (response.status === 401) {
+      endSession();
+    } else if (!response.ok) {
+      setIssue(await refusal(response, action));
+    } else if (action === "here") {
+      window.location.replace("/sign-in");
+    } else {
+      setResult((previous) => ({
+        ...previous,
+        [action]:
+          action === "reset"
+            ? "Reset link requested. Check your inbox."
+            : "Other sessions signed out.",
+      }));
       close();
-    } catch {
-      setIssue(
-        action === "password"
-          ? "We could not confirm the change. If you need to sign in again, try your new password."
-          : "We could not confirm the request. Check your connection and try again.",
-      );
-    } finally {
-      changing.current = false;
-      setPending(false);
     }
+    setPending(false);
   }
   function row(key: Action) {
     const { title, hint, label } = actions[key];
@@ -172,11 +250,11 @@ export function Security({ email }: { email: string }) {
         hint={hint}
         feedback={
           <p role="status" className="text-accent-foreground empty:hidden">
-            {!expired && result[key]}
+            {!notice && result[key]}
           </p>
         }
       >
-        <Button variant="outline" disabled={!ready || expired} onClick={() => setAction(key)}>
+        <Button variant="outline" disabled={!ready || !!notice} onClick={() => setAction(key)}>
           {label}
         </Button>
       </Row>
@@ -185,9 +263,9 @@ export function Security({ email }: { email: string }) {
 
   return (
     <>
-      {expired && (
-        <p role="alert" tabIndex={-1} ref={(node) => node?.focus()}>
-          {changed ? "Password changed. Sign in with your new password." : "Your session ended."}{" "}
+      {notice && (
+        <p role="alert" tabIndex={-1} ref={alert}>
+          {notice}{" "}
           <a className="underline" href="/sign-in">
             Sign in
           </a>

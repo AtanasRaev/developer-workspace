@@ -70,7 +70,7 @@ export function WorkspaceSwitch({
       if (controller.signal.aborted) return;
       if (response.status === 401) {
         if (shouldRedirectOnExpiry()) window.location.replace("/sign-in");
-        else setStatus("error");
+        else setStatus("idle");
         return;
       }
       if (!response.ok) throw new Error();

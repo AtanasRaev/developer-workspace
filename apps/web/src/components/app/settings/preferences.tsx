@@ -107,7 +107,7 @@ export function Preferences({
           className="group flex h-6 w-11 shrink-0 items-center rounded-full bg-muted-foreground p-1 disabled:opacity-70 aria-checked:bg-primary"
           onClick={(event) => save(key, !values[key], event.currentTarget)}
         >
-          <span className="size-4 rounded-full bg-white group-aria-checked:translate-x-5" />
+          <span className="size-4 rounded-full bg-primary-foreground group-aria-checked:translate-x-5" />
         </button>
       </Row>
     );

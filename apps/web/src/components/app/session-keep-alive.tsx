@@ -26,12 +26,12 @@ export function SessionKeepAlive() {
       signal: controller.signal,
     })
       .then(async (response) => {
-        // Read the small body to its end, so that the request finishes and frees its connection.
-        // A request with an unread body stays open until the page closes.
-        await response.arrayBuffer();
         if (response.status === 401 && shouldRedirectOnExpiry()) {
           router.replace("/sign-in");
         }
+        // Read the small body to its end, so that the request finishes and frees its connection.
+        // A request with an unread body stays open until the page closes.
+        await response.arrayBuffer();
       })
       .catch(() => {
         // A network error or an abort changes nothing. The next page load tries again.
