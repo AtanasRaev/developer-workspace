@@ -2,7 +2,7 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
-import { Dialog } from "@/components/ui/dialog";
+import { Dialog, DialogWorking } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { ProjectMark } from "@/components/ui/project-mark";
 import { Select } from "@/components/ui/select";
@@ -36,7 +36,7 @@ type Action =
   | { kind: "create" }
   | { kind: "issued"; name: string }
   | { kind: "revoke"; name: string; token: Token };
-const archiveNotice = "Archived project. Restoring it revokes this token.";
+const archiveNotice = "Restoring this archived project revokes its active tokens.";
 
 function permission(token: Token) {
   return permissions[token.purpose === "TASK_READ" ? 2 : token.control ? 1 : 0];
@@ -353,9 +353,11 @@ export function TokenList({ workspaceId, projects, tokens, hasMore }: PersonalTo
                 <Button disabled={copyStatus === "Copying…"} onClick={copy}>
                   Copy token
                 </Button>
+              ) : pending ? (
+                <DialogWorking />
               ) : (
                 <Button disabled={disabled} onClick={submit}>
-                  {pending ? "Working…" : revoke ? "Revoke token" : "Create token"}
+                  {revoke ? "Revoke token" : "Create token"}
                 </Button>
               )}
             </div>

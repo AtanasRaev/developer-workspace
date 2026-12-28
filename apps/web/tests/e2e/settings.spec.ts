@@ -685,6 +685,9 @@ for (const outcome of ["Refused", "Offline", "Unavailable", "Confirmed"] as cons
     });
     await submitChange(page, outcome === "Refused" ? "incorrect" : E2E_PASSWORD);
     expect(await answered).toBe(outcome === "Refused" ? 400 : 200);
+    await expect(
+      page.getByRole("dialog").getByRole("status").filter({ hasText: "Working…" }),
+    ).toBeFocused();
     await page.context().clearCookies();
     expire();
     await expectSignIn(page);
@@ -1079,7 +1082,7 @@ test("CLI tokens distinguish duplicate project names and save to the second proj
   await expect(page.getByText("Token revoked.")).toBeVisible();
 });
 
-const archiveNotice = "Archived project. Restoring it revokes this token.";
+const archiveNotice = "Restoring this archived project revokes its active tokens.";
 
 async function editTokenProject(page: Page, path: string, data: Record<string, unknown>) {
   const response = await page.request.patch(path.replace("/app", "/api/v1"), {
@@ -1382,6 +1385,9 @@ test("CLI tokens read the list after lost create and revoke replies and redirect
     await confirm(page, action + " token").click();
     await held.started;
     await expect(confirm(page, "Working…")).toBeDisabled();
+    await expect(
+      page.getByRole("dialog").getByRole("status").filter({ hasText: "Working…" }),
+    ).toBeFocused();
     await expect(page.locator('main p[role="status"][tabindex="-1"]')).toBeEmpty();
     held.release();
     await expect(result).toHaveText(
