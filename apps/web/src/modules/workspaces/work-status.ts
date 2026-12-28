@@ -4,6 +4,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 import { requireWorkspaceMember, type Principal } from "./authorization";
+import { sharedWork } from "./shared-activity";
 
 async function requireTeamMembership(
   db: Prisma.TransactionClient,
@@ -62,20 +63,13 @@ export function listSharedWorkStatuses(principal: Principal, requestedWorkspaceI
     async (db) => {
       const { workspaceId } = await requireTeamMembership(db, principal, requestedWorkspaceId);
       return db.$queryRaw<SharedWorkStatuses>`
-      SELECT member."userId", account.name,
-        CASE WHEN timer."runningSince" IS NULL THEN 'Paused' ELSE 'Working' END AS state,
-        CASE WHEN member."shareWorkProject"
-          THEN json_build_object('id', project.id, 'name', project.name)
-        END AS project
-      FROM "WorkspaceMember" member
-      JOIN "User" account ON account.id = member."userId"
-      JOIN "TeamProjectTimer" timer ON timer."workspaceId" = member."workspaceId"
-        AND timer."userId" = member."userId"
-      JOIN "Project" project ON project."workspaceId" = timer."workspaceId"
-        AND project.id = timer."projectId" AND project."archivedAt" IS NULL
-      WHERE member."workspaceId" = ${workspaceId}::uuid AND member."shareWorkStatus"
-      ORDER BY account.name, member."userId"
-    `;
+        SELECT member."userId", account.name, work.state, work.project
+        FROM "WorkspaceMember" member
+        JOIN "User" account ON account.id = member."userId"
+        JOIN ${sharedWork}
+        WHERE member."workspaceId" = ${workspaceId}::uuid
+        ORDER BY account.name, member."userId"
+      `;
     },
     { isolationLevel: "RepeatableRead" },
   );

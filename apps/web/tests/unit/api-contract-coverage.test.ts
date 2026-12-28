@@ -145,6 +145,7 @@ const paginated = new Set([
   "listHerdrProfiles",
   "listHerdrProfileSessions",
   "listWorkspaces",
+  "listTeamOverview",
   "listTeamMembers",
   "listProjects",
   "listTasks",
@@ -301,6 +302,7 @@ const errorGroups: [number[], string[]][] = [
       "listSharedWorkStatuses",
       "getTeamPresencePreference",
       "listOnlineTeamMembers",
+      "listTeamOverview",
     ],
   ],
   [

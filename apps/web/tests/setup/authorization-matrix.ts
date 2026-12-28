@@ -189,6 +189,7 @@ export const apiAuthorizationMatrix: Record<string, AccessRule> = {
   listWorkspaces: session("account"),
   createTeamWorkspace: session("account"),
   getWorkspace: session("member"),
+  listTeamOverview: session("teamMember"),
   listTeamMembers: session("teamOwner"),
   removeTeamMember: session("teamOwner"),
   transferTeamOwnership: session("teamOwner"),

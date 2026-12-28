@@ -67,6 +67,24 @@ Send `POST /api/v1/workspaces` with a signed-in browser session, the same origin
 
 If the result is unknown, send the same request again. Reusing the creation key for the same owner gives `409 CONFLICT`. Read the workspace list to see the result. Membership governs access to the Team workspace detail. Team creation does not grant access to Personal projects, rates, or time data.
 
+## Team member overview (Implemented, T1)
+
+`GET /api/v1/workspaces/{id}/team-overview` requires a browser session. All current Team members can use this route. A Personal workspace or a Team without current membership gives `404 WORKSPACE_NOT_FOUND`. A bearer token alone gives `401 UNAUTHENTICATED`.
+
+The response contains `data` and `pagination.nextCursor`. Each item has these fields.
+
+| Field                    | Value                                                                   |
+| ------------------------ | ----------------------------------------------------------------------- |
+| `userId`, `name`, `role` | The current member's user ID, name and role.                            |
+| `isYou`                  | `true` for the caller. Otherwise, `false`.                              |
+| `online`                 | `true` if the member appears in `presence/online`. Otherwise, `null`.   |
+| `workStatus`             | The state from `work-status/shared` (`Working` or `Paused`), or `null`. |
+| `project`                | The shared project (`{ id, name }`) from that state, or `null`.         |
+
+The server sorts by name and then by user ID. Use the same cursor format and limit as the Team member roster (1 to 100, default 20). Use the cursor from the previous overview page. A malformed cursor or a cursor for a user outside the Team gives `400 VALIDATION_ERROR`. Each page uses a new database snapshot. A name change between requests can move a member across the page boundary.
+
+The response has `Cache-Control: no-store`. The read does not extend the session or renew presence. The server skips the routine request log.
+
 ## Team member roster (Implemented, v0.4)
 
 `GET /api/v1/workspaces/{id}/members` requires a browser session. The caller must own the Team and have the `OWNER` role. A member with a different role gets `403 FORBIDDEN`. A caller without membership gets `404 WORKSPACE_NOT_FOUND`. A caller with the `OWNER` role also gets `404` if the workspace is Personal or belongs to a different owner.

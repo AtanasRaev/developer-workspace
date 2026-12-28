@@ -4,6 +4,10 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Team member overview (Implemented, T1)
+
+- All current Team members can read a page of names and roles with `GET /api/v1/workspaces/{id}/team-overview`. The response shows online presence, work status and project only when the member shares them.
+
 ### Finance CSV files (Implemented, F6)
 
 - Personal and Team Owners can download the cost report and invoice search results as CSV files. The limits are 500 projects and 10,000 invoices.
