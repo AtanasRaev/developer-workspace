@@ -234,7 +234,9 @@ The matrix lists all published operations and app pages. The session tests execu
 
 Only the caller's browser timer and personal export expose the caller's running task selection and description. Project sharing gives no access to these details. Terminal credentials cannot set or read them. Timer receipts exclude both fields.
 
-A current Team member can read and correct their own completed sessions. The current Team Owner can also read all completed sessions and manage manual entries. Ownership transfer changes this read access. It does not transfer authorship. Removal closes unfinished work and ends workspace access. The personal export retains the recorder's history and hides the billing flag without billing rights. See [export scope](data-export.md#work-session-details-implemented-s2).
+A current Team member can read and correct their own completed sessions. The Team Owner can read all completed sessions but cannot change another person's task selection or description. Removal closes unfinished work and ends access to the Team's session routes. The recorder retains their own session description, task ID and project ID in the personal export. The export excludes the former Team's task titles and project names, even after a task rename or ownership transfer.
+
+Only the Team Owner can set details on Team time entries. For each Team where the caller has no billing rights, the personal export omits `taskId`, `description` and `billable` from all time entries. This protects Owner notes on entries that predate session links. The same rule applies to current and former members. See [export scope](data-export.md#work-session-details-implemented-s2).
 
 ## Logging (Implemented, v0.0.3; pino from v0.0.4)
 

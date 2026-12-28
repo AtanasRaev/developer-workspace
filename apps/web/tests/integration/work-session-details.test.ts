@@ -2,6 +2,10 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeEach, expect, it } from "vitest";
 import { GET as personal } from "@/app/api/v1/account/export.zip/route";
 import { GET as workspace } from "@/app/api/v1/workspaces/[id]/export.zip/route";
+import {
+  DELETE as removeMember,
+  PATCH as transferOwnership,
+} from "@/app/api/v1/workspaces/[id]/members/route";
 import { PATCH as timer } from "@/app/api/v1/workspaces/[id]/timer/route";
 import { PUT as details } from "@/app/api/v1/workspaces/[id]/timer/details/route";
 import { PATCH as archive } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/tasks/[taskId]/route";
@@ -307,7 +311,11 @@ it("restricts Team edits to the recorder, serializes two tabs and filters saved 
     { taskId: task.id, description: "Unfinished" },
   ]);
   expect(JSON.parse(mine["completedTimerSessions.json"]!)).toMatchObject([selected]);
-  expect(JSON.parse(mine["timeEntries.json"]!)[0]).not.toHaveProperty("billable");
+  const linked = JSON.parse(mine["timeEntries.json"]!)[0];
+  expect(linked.id).toBe(entry.id);
+  for (const field of ["billable", "taskId", "description"]) {
+    expect(linked).not.toHaveProperty(field);
+  }
   expect(mine["timeEntries.csv"]).toMatch(/,\d+,\r\n$/);
   const theirs = await account(owner.cookie);
   expect(JSON.stringify(theirs)).not.toMatch(/Unfinished|Recorded work/);
@@ -353,4 +361,57 @@ it("restricts Team edits to the recorder, serializes two tabs and filters saved 
   expect(
     (await change(user.cookie, { revision: 2147483647, description: "Overflow" })).status,
   ).toBe(409);
+});
+
+it("exports only the recorder's own session details after removal, a rename and a transfer", async () => {
+  const { id, user, owner, task, transition, call, path } = await fixture(true);
+  const project = await db.project.findUniqueOrThrow({ where: { id: task.projectId } });
+  const selected = { taskId: task.id, description: "My session note" };
+  await data(await transition("start", 0, selected));
+  await db.$executeRaw`UPDATE "TeamProjectTimer" SET "runningSince"="runningSince"-interval '5 seconds',
+    "lastTransitionAt"="lastTransitionAt"-interval '5 seconds' WHERE "workspaceId"=${id}::uuid`;
+  await data(await transition("stop", 1));
+  const session = await db.completedTimerSession.findFirstOrThrow({ where: { workspaceId: id } });
+  const changeMember = async (method: "PATCH" | "DELETE", userId: string) => {
+    const { membershipVersion } = await db.workspaceMember.findUniqueOrThrow({
+      where: { workspaceId_userId: { workspaceId: id, userId } },
+    });
+    const handler = method === "DELETE" ? removeMember : transferOwnership;
+    await data(
+      await apiRequest(handler, `/workspaces/${id}/members`, {
+        method,
+        params: { id },
+        cookie: owner.cookie,
+        headers: { origin: BASE_URL, "content-type": "application/json" },
+        body: JSON.stringify({ userId, membershipVersion }),
+      }),
+    );
+  };
+  await changeMember("DELETE", user.userId);
+  const renamed = "Renamed after departure";
+  const checkExport = async () => {
+    expect((await call(sessions, path + "/completed-timer-sessions")).status).toBe(404);
+    const files = await account(user.cookie);
+    expect(JSON.parse(files["completedTimerSessions.json"]!)).toEqual([
+      {
+        ...selected,
+        id: session.id,
+        workspaceId: id,
+        projectId: project.id,
+        stoppedAt: session.stoppedAt.toISOString(),
+      },
+    ]);
+    const contents = Object.values(files).join("");
+    for (const hidden of [task.title, renamed, project.name])
+      expect(contents).not.toContain(hidden);
+    expect(files["timeEntries.csv"]).toContain(project.id);
+  };
+  await checkExport();
+  await db.task.update({ where: { id: task.id }, data: { title: renamed } });
+  const successor = await createSignedInUser(db, "successor@example.com");
+  await db.workspaceMember.create({
+    data: { workspaceId: id, userId: successor.userId, role: "MEMBER" },
+  });
+  await changeMember("PATCH", successor.userId);
+  await checkExport();
 });

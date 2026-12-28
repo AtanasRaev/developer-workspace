@@ -135,8 +135,8 @@ export async function writePersonalRows(
         orderBy: { id: "asc" },
         select: { ...fields.TimeEntry, project: { select: { workspace } } },
       }),
-    ({ project, billable, ...entry }) =>
-      canBill(project.workspace) ? { ...entry, billable } : entry,
+    ({ project, billable, taskId, description, ...entry }) =>
+      canBill(project.workspace) ? { ...entry, billable, taskId, description } : entry,
   );
   await rows.json("personalTimers", (page) =>
     db.projectTimer.findMany({
