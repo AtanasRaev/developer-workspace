@@ -1,6 +1,11 @@
 import "server-only";
-import { projectObject } from "@/modules/projects/display";
-import { CompletedTaskAssignees, type SearchTasksInput, type TaskSearch } from "@devws/contracts";
+import { projectColumns } from "@/modules/projects/display";
+import {
+  CompletedTaskAssignees,
+  type FlatProjectDisplay,
+  type SearchTasksInput,
+  type TaskSearch,
+} from "@devws/contracts";
 import { PullRequestLinkUrl } from "@devws/contracts/manual-link-values";
 import { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
@@ -11,20 +16,23 @@ import { getWorkspaceSummary } from "@/modules/workspaces/queries";
 
 const { sql, empty } = Prisma;
 type Item = TaskSearch["items"][number];
-type Row = Pick<Item, "id" | "title" | "type" | "status" | "priority" | "revision"> & {
-  createdAt: Date;
-  updatedAt: Date;
-  archivedAt: Date | null;
-  completedAssignees: Prisma.JsonValue;
-  userId: string | null;
-  userName: string | null;
-  workspaceId: string;
-  workspaceName: string;
-  workspaceType: Item["workspace"]["type"];
-  project: Item["project"];
-  urls: string[];
-  rank: number;
-};
+type Row = FlatProjectDisplay &
+  Pick<Item, "id" | "title" | "type" | "status" | "priority" | "revision"> & {
+    createdAt: Date;
+    updatedAt: Date;
+    archivedAt: Date | null;
+    completedAssignees: Prisma.JsonValue;
+    userId: string | null;
+    userName: string | null;
+    workspaceId: string;
+    workspaceName: string;
+    workspaceType: Item["workspace"]["type"];
+    projectId: string;
+    projectName: string;
+    projectArchived: boolean;
+    urls: string[];
+    rank: number;
+  };
 
 function pullRequest(url: string) {
   const parsed = PullRequestLinkUrl.safeParse(url);
@@ -46,7 +54,13 @@ function item(row: Row): Item {
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     archivedAt: row.archivedAt?.toISOString() ?? null,
-    project: row.project,
+    project: {
+      id: row.projectId,
+      name: row.projectName,
+      color: row.projectColor,
+      icon: row.projectIcon,
+      archived: row.projectArchived,
+    },
     workspace: { id: row.workspaceId, name: row.workspaceName, type: row.workspaceType },
     assignee:
       row.userId && row.userName !== null ? { userId: row.userId, name: row.userName } : null,
@@ -139,7 +153,8 @@ export async function searchTasks(
       SELECT t.id, t.title, t.type, t.priority, t.status, t.revision, t."createdAt", t."updatedAt",
         t."archivedAt", t."completedAssignees", t."workspaceId", a."userId",
         (SELECT name FROM "User" WHERE id=a."userId") AS "userName",
-        w.name AS "workspaceName", w.type AS "workspaceType", ${projectObject(sql`p`, true)} AS project, ${rank} AS rank,
+        w.name AS "workspaceName", w.type AS "workspaceType", ${rank} AS rank,
+        t."projectId", p."archivedAt" IS NOT NULL AS "projectArchived", ${projectColumns(sql`p`)},
         ARRAY(SELECT l.url FROM "TaskPullRequestLink" l
           WHERE l."workspaceId"=t."workspaceId" AND l."projectId"=t."projectId"
             AND l."taskId"=t.id AND l."removedAt" IS NULL
