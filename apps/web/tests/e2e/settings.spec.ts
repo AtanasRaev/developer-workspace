@@ -686,9 +686,12 @@ for (const outcome of ["Refused", "Offline", "Unavailable", "Confirmed"] as cons
     });
     await submitChange(page, outcome === "Refused" ? "incorrect" : E2E_PASSWORD);
     expect(await answered).toBe(outcome === "Refused" ? 400 : 200);
-    await expect(
-      page.getByRole("dialog").getByRole("status").filter({ hasText: "Working…" }),
-    ).toBeFocused();
+    const working = page.getByRole("dialog").getByRole("status").filter({ hasText: "Working…" });
+    await expect(working).toBeFocused();
+    for (const key of ["Escape", "Tab", "Shift+Tab"]) {
+      await page.keyboard.press(key);
+      await expect(working).toBeFocused();
+    }
     await page.context().clearCookies();
     expire();
     await expectSignIn(page);
@@ -1387,9 +1390,12 @@ test("CLI tokens read the list after lost create and revoke replies and redirect
     await confirm(page, action + " token").click();
     await held.started;
     await expect(confirm(page, "Working…")).toBeDisabled();
-    await expect(
-      page.getByRole("dialog").getByRole("status").filter({ hasText: "Working…" }),
-    ).toBeFocused();
+    const working = page.getByRole("dialog").getByRole("status").filter({ hasText: "Working…" });
+    await expect(working).toBeFocused();
+    for (const key of ["Escape", "Tab", "Shift+Tab"]) {
+      await page.keyboard.press(key);
+      await expect(working).toBeFocused();
+    }
     await expect(page.locator('main p[role="status"][tabindex="-1"]')).toBeEmpty();
     held.release();
     await expect(result).toHaveText(

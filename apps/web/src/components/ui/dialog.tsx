@@ -12,6 +12,9 @@ export function DialogWorking() {
     <span
       role="status"
       tabIndex={0}
+      onKeyDown={(event) => {
+        if (event.key === "Tab") event.preventDefault();
+      }}
       ref={(node) => {
         node?.focus();
       }}
