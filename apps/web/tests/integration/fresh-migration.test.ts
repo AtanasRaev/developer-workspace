@@ -2624,10 +2624,24 @@ it(
           })),
         ),
       );
+      const activityColumns = ["lastActiveHour", "shareLastActive"];
+      const activityGrant = ({ relname, attname }: ColumnGrant) =>
+        relname === "WorkspaceMember" && activityColumns.includes(attname);
+      expect(upgradedGrants.filter(activityGrant)).toEqual(
+        activityColumns.flatMap((attname) =>
+          ["INSERT", "REFERENCES", "SELECT", "UPDATE"].map((op) => ({
+            relname: "WorkspaceMember",
+            attname,
+            op,
+            allowed: op === "SELECT" || op === "UPDATE",
+          })),
+        ),
+      );
       expect(
         upgradedGrants.filter(
           (grant) =>
             !sessionGrant(grant) &&
+            !activityGrant(grant) &&
             grant.attname !== "webStartedAndStopped" &&
             grant.attname !== "shareWorkProject",
         ),
