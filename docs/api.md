@@ -227,16 +227,20 @@ Send `limit` to read one page of clients. The limit range is 1 to 100. Use the r
 
 ## Task routes (Implemented, v0.1 second slice)
 
-Each route starts with `/api/v1/workspaces/{id}/projects/{projectId}/tasks`. In a Personal workspace, access requires the owner to have `OWNER` membership. The owner can read tasks in an active or archived project.
+Each route starts with `/api/v1/workspaces/{id}/projects/{projectId}/tasks`. In a Personal workspace, access requires the owner to have `OWNER` membership. The owner can read tasks in an active or archived project. Only the Personal Owner can change a task. Use a browser session for each change.
 
-| Method  | Path after `tasks` | Request                                                                                  | Result                                      |
-| ------- | ------------------ | ---------------------------------------------------------------------------------------- | ------------------------------------------- |
-| `GET`   | None               | Optional `limit` and `cursor` query parameters                                           | `200` with one page of tasks, newest first. |
-| `POST`  | None               | `creationKey`, `title`, and `type`. Optional `description`, `priority`, and `status`.    | `201` with the new task.                    |
-| `GET`   | `/{taskId}`        | None                                                                                     | `200` with the task.                        |
-| `PATCH` | `/{taskId}`        | `revision` and at least one of `title`, `type`, `description`, `priority`, and `status`. | `200` with the task.                        |
+| Method  | Path after `tasks` | Request                                                                               | Result                                      |
+| ------- | ------------------ | ------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `GET`   | None               | Optional `limit` and `cursor` query parameters                                        | `200` with one page of tasks, newest first. |
+| `POST`  | None               | `creationKey`, `title`, and `type`. Optional `description`, `priority`, and `status`. | `201` with the new task.                    |
+| `GET`   | `/{taskId}`        | None                                                                                  | `200` with the task.                        |
+| `PATCH` | `/{taskId}`        | `revision` and one or more task fields, or only `revision` and `archive`.             | `200` with the task.                        |
 
-- Each list item has `id`, `title`, `type`, `priority`, and `status`. The detail also has `description`, `revision`, `createdAt`, and `updatedAt`.
+- Each list item has `id`, `title`, `type`, `priority`, `status`, and `archivedAt`. The detail also has `description`, `revision`, `createdAt`, and `updatedAt`. Creation and update responses contain the same fields as the detail.
+- To edit a task, send the current `revision` and one or more of `title`, `type`, `description`, `priority`, and `status`.
+- To archive a task, send only the current `revision` and `archive: true`. To restore it, send only the current `revision` and `archive: false`. Each operation increases the revision by one. Additional fields give `400 VALIDATION_ERROR`.
+- An active task has `archivedAt: null`. An archived task stays in the list with its archive time. A second archive or restore in the same state gives `409 CONFLICT`. An edit to an archived task also gives `409 CONFLICT`.
+- An archived task keeps its sessions, invoice lines and links. You cannot select an archived task for new work or a new Herdr link. Restore the project before you restore a task in it.
 - Use `FEATURE` or `BUG` for `type`, `LOW`, `NORMAL`, or `HIGH` for `priority`, and `TODO`, `IN_PROGRESS`, or `DONE` for `status`. The default priority is `NORMAL`. The default status is `TODO`.
 - A title has at most 200 UTF-16 code units and must contain text. A description has at most 4,000 Unicode code points and can contain line breaks. The length checks occur before trimming. The server rejects null characters and unpaired surrogates. For an edit, omit `description` to keep it. Send null or blank text to clear it.
 - The default page limit is 20. The maximum is 100. A cursor that is outside the project or workspace gives `400 VALIDATION_ERROR`.
@@ -272,7 +276,7 @@ The response is `200` with the task. An archived project, an archived task, or a
 
 ### Terminal task reads (Implemented, v0.2)
 
-- The list and detail GET routes accept a project-scoped task read token in the Bearer authorization header. Do not send session cookies with it.
+- The list and detail GET routes accept a project-scoped task read token in the Bearer authorization header. Both responses include `archivedAt` for each task. Do not send session cookies with it.
 - A signed-in owner can issue a task read token through the project token route with `{"purpose":"TASK_READ"}`. The token works only for its project, including after archive. New tokens require an active project.
 - Timer tokens keep their existing permissions. Task read tokens have no timer access or task write access.
 

@@ -25,6 +25,7 @@ import {
 } from "@/app/api/v1/workspaces/[id]/members/route";
 import { GET as getTimeSummary } from "@/app/api/v1/workspaces/[id]/time-summary/route";
 import { GET as getTimer } from "@/app/api/v1/workspaces/[id]/timer/route";
+import { readOnboardingSteps } from "@/modules/onboarding";
 import { listTeamTaskAssignees } from "@/modules/tasks";
 import { encodeCursor } from "@/lib/api/cursor";
 import { getDb, poolConfig } from "@/lib/db";
@@ -256,6 +257,83 @@ describe("project tasks", () => {
     ).toEqual([{ title: "First" }]);
   });
 
+  it("archives and restores a Personal task only at the current revision in an active project", async () => {
+    const owner = await personalOwner();
+    const project = await makeProject(owner);
+    const task = await expectTask(await create(owner, project.id), 201);
+    const principal = {
+      authMethod: "session",
+      userId: owner.userId,
+      sessionId: randomUUID(),
+    } as const;
+    const taskStep = async () =>
+      (await readOnboardingSteps(principal, owner.workspaceId)).find((step) => step.id === "task")
+        ?.done;
+    const change = (revision: number, archive: boolean) =>
+      update(owner, project.id, task.id, revision, { archive });
+    expect(task.archivedAt).toBeNull();
+    expect(await taskStep()).toBe(true);
+    await expectError(await change(0, false), 409, "CONFLICT");
+    await expectError(
+      await update(owner, project.id, task.id, 0, { archive: true, title: "Mixed" }),
+      400,
+      "VALIDATION_ERROR",
+    );
+    const edited = await expectTask(
+      await update(owner, project.id, task.id, 0, { title: "Saved" }),
+      200,
+    );
+    expect(edited.archivedAt).toBeNull();
+    await expectError(await change(0, true), 409, "CONFLICT");
+    const archived = await expectTask(await change(1, true), 200);
+    const saved = await db.task.findUniqueOrThrow({ where: { id: task.id } });
+    expect(archived).toEqual({
+      ...edited,
+      revision: 2,
+      archivedAt: saved.archivedAt!.toISOString(),
+      updatedAt: saved.updatedAt.toISOString(),
+    });
+    expect(await taskStep()).toBe(false);
+    expect(
+      await expectTask(await taskRequest(getTask, owner, project.id, { taskId: task.id }), 200),
+    ).toEqual(archived);
+    expect((await (await taskRequest(listTasks, owner, project.id)).json()).data).toEqual([
+      {
+        id: task.id,
+        title: edited.title,
+        type: task.type,
+        priority: task.priority,
+        status: task.status,
+        archivedAt: archived.archivedAt,
+      },
+    ]);
+    await expectError(await change(2, true), 409, "CONFLICT");
+    await expectError(await change(1, false), 409, "CONFLICT");
+    await expectError(
+      await update(owner, project.id, task.id, 2, { status: "DONE" }),
+      409,
+      "CONFLICT",
+    );
+    await expectError(
+      await update(owner, project.id, task.id, 2, { archive: false, description: null }),
+      400,
+      "VALIDATION_ERROR",
+    );
+    const restored = await expectTask(await change(2, false), 200);
+    expect(restored).toEqual({ ...edited, revision: 3, updatedAt: expect.any(String) });
+    expect(await taskStep()).toBe(true);
+    await expectError(await change(3, false), 409, "CONFLICT");
+    const active = await expectTask(await create(owner, project.id), 201);
+    await expectTask(await change(3, true), 200);
+    expect((await archive(owner, project)).status).toBe(200);
+    await expectError(await change(4, false), 409, "CONFLICT");
+    await expectError(
+      await update(owner, project.id, active.id, 0, { archive: true }),
+      409,
+      "CONFLICT",
+    );
+  });
+
   it("uses task revisions for no-op, stale, and competing edits", async () => {
     const owner = await personalOwner();
     const project = await makeProject(owner);
@@ -313,7 +391,14 @@ describe("project tasks", () => {
     expect(list.status).toBe(200);
     const { data, pagination } = await list.json();
     expect(data).toEqual([
-      { id: newest.id, title: newest.title, type: "BUG", priority: "NORMAL", status: "TODO" },
+      {
+        id: newest.id,
+        title: newest.title,
+        type: "BUG",
+        priority: "NORMAL",
+        status: "TODO",
+        archivedAt: null,
+      },
     ]);
     expect(pagination.nextCursor).toEqual(expect.any(String));
     const query = `?cursor=${encodeURIComponent(pagination.nextCursor)}`;
@@ -351,6 +436,16 @@ describe("project tasks", () => {
       await update(wrongWorkspace, project.id, task.id, 0, { title: "Denied" }),
       404,
       "WORKSPACE_NOT_FOUND",
+    );
+    await expectError(
+      await update(wrongWorkspace, project.id, task.id, 0, { archive: true }),
+      404,
+      "WORKSPACE_NOT_FOUND",
+    );
+    await expectError(
+      await update(another, project.id, task.id, 0, { archive: true }),
+      404,
+      "NOT_FOUND",
     );
     await expectError(await create(another, project.id), 404, "NOT_FOUND");
     await expectError(
@@ -1033,11 +1128,16 @@ describe("Team task management", () => {
 
     const personalProject = await makeProject(personal);
     const personalTask = await expectTask(await create(personal, personalProject.id), 201);
-    await expectError(
+    const personalArchive = await expectTask(
       await update(personal, personalProject.id, personalTask.id, 0, { archive: true }),
-      400,
-      "VALIDATION_ERROR",
+      200,
     );
+    expect(personalArchive).toEqual({
+      ...personalTask,
+      archivedAt: expect.any(String),
+      revision: 1,
+      updatedAt: expect.any(String),
+    });
   });
 });
 

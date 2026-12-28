@@ -180,7 +180,7 @@ export default async function TaskPage({ params }: TaskPageProps) {
           />
         </section>
       ) : null}
-      {workspace.type === "TEAM" && workspace.isOwner && !project.archivedAt ? (
+      {workspace.isOwner && !project.archivedAt ? (
         <ArchiveForm
           key={task.revision}
           resource="task"
