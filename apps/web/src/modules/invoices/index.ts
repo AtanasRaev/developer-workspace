@@ -6,6 +6,7 @@ import {
   ProjectIdParams,
   type CreateInvoiceInput,
   type InvoiceItem,
+  type PatchInvoiceInput,
   type RecordInvoicePaymentInput,
 } from "@devws/contracts";
 import {
@@ -28,6 +29,7 @@ import {
 } from "@/modules/time-tracking/locks";
 import type { Principal } from "@/modules/workspaces/authorization";
 import { requireWorkspaceOwner } from "@/modules/workspaces/team-owner";
+import { invoiceClock, isPastDueDate } from "./clock";
 import { readInvoicePayments, saveInvoicePayment, saveInvoicePaymentReversal } from "./payments";
 
 type Scope = { workspaceId: string; projectId: string };
@@ -89,6 +91,7 @@ function toListItem(row: Omit<Invoice, "lines">) {
     number: row.number?.toString() ?? null,
     createdAt: row.createdAt.toISOString(),
     finalizedAt: row.finalizedAt?.toISOString() ?? null,
+    dueDate: row.dueDate?.toISOString().slice(0, 10) ?? null,
     total: row.total.toFixed(projectCurrencyMinorUnitDigits(row.currency)),
   };
 }
@@ -225,7 +228,10 @@ export function getInvoiceDetail(principal: Principal, requested: Scope, id: str
   return getDb().$transaction(async (db) => {
     const scope = await authorize(db, principal, requested);
     const invoice = await findInvoice(db, scope, id);
-    return { ...toItem(invoice), payments: await readInvoicePayments(db, invoice) };
+    return {
+      ...toItem(invoice),
+      payments: await readInvoicePayments(db, invoice, principal.userId),
+    };
   }, readTransaction);
 }
 
@@ -320,6 +326,7 @@ export async function createInvoice(
         data: {
           ...scope,
           clientId: project.client.id,
+          dueDate: input.dueDate ? new Date(input.dueDate) : null,
           projectName: project.name,
           clientName: project.client.name,
           currency,
@@ -336,22 +343,38 @@ export async function createInvoice(
   }
 }
 
-export function finalizeInvoice(principal: Principal, requested: Scope, id: string) {
+export function patchInvoice(
+  principal: Principal,
+  requested: Scope,
+  id: string,
+  input: PatchInvoiceInput,
+) {
   return getDb().$transaction(async (db) => {
     const scope = await authorize(db, principal, requested, true);
     const invoice = await findInvoice(db, scope, id);
+    if (input.action === "update") {
+      if (invoice.number !== null) throw new ApiError("CONFLICT");
+      const dueDate = input.dueDate ? new Date(input.dueDate) : null;
+      await db.invoice.update({ where: { ...scope, id }, data: { dueDate }, select: { id: true } });
+      return toItem({ ...invoice, dueDate });
+    }
     if (invoice.number !== null) return toItem(invoice);
 
+    const clock = await invoiceClock(db, principal.userId, "finalize");
+    if (invoice.dueDate && isPastDueDate(invoice.dueDate, clock)) {
+      throw new ApiError("CONFLICT", { details: [{ path: ["dueDate"], code: "due_date_past" }] });
+    }
+
     // Every finalization holds the workspace row lock before reading this unique index.
-    const [allocation] = await db.$queryRaw<{ number: bigint; finalizedAt: Date }[]>`
-      SELECT coalesce(max("number"), 0) + 1 AS "number", clock_timestamp() AS "finalizedAt"
+    const [allocation] = await db.$queryRaw<{ number: bigint }[]>`
+      SELECT coalesce(max("number"), 0) + 1 AS "number"
       FROM "Invoice" WHERE "workspaceId" = ${scope.workspaceId}::uuid
     `;
     if (!allocation) throw new Error("Missing invoice number allocation.");
     return toItem(
       await db.invoice.update({
         where: { ...scope, id },
-        data: allocation,
+        data: { number: allocation.number, finalizedAt: clock.now },
         include: withLines,
       }),
     );

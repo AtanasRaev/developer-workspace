@@ -136,6 +136,7 @@ import {
   CreateInvoiceInput,
   DiscardInvoiceInput,
   FinalizeInvoiceInput,
+  PatchInvoiceInput,
   InvoiceIdItem,
   InvoiceIdParams,
   InvoiceItem,
@@ -372,6 +373,7 @@ const writeSchemas = {
   RecordInvoicePaymentInput,
   ReverseInvoicePaymentInput,
   FinalizeInvoiceInput,
+  PatchInvoiceInput,
   RemoveTeamMemberInput,
   LeaveTeamInput,
   TransferTeamOwnershipInput,
@@ -1693,7 +1695,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
         },
         patch: {
           operationId: "finalizeInvoice",
-          summary: "Assign a number to a draft or return the already finalized invoice.",
+          summary: "Update the due date of a draft or finalize the invoice.",
           security: SESSION_SECURITY,
           parameters: [
             workspaceIdParameter,
@@ -1701,10 +1703,11 @@ export function buildOpenApiDocument(sessionCookieName: string) {
             invoiceIdParameter,
             originParameter,
           ],
-          requestBody: writeBody("FinalizeInvoiceInput"),
+          requestBody: writeBody("PatchInvoiceInput"),
           responses: {
             "413": payloadTooLarge,
-            "200": successResponse("The finalized invoice.", "InvoiceEnvelope"),
+            "200": successResponse("The updated or finalized invoice.", "InvoiceEnvelope"),
+            "409": errorResponse("The invoice is finalized or the due date is in the past."),
             ...PROJECT_ERRORS,
           },
         },

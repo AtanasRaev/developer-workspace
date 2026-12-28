@@ -13,7 +13,7 @@ export function exportJson(value: unknown): string {
 
 export const TIME_CSV_HEADER = "Project,Work date (UTC),Duration (seconds),Billable\r\n";
 export const INVOICE_CSV_HEADER =
-  "Invoice ID,Number,Project,Client,Currency,Total,Created at (UTC),Finalized at (UTC)\r\n";
+  "Invoice ID,Number,Project,Client,Currency,Total,Created at (UTC),Finalized at (UTC),Due date\r\n";
 
 interface TimeCsvRow {
   startsAt: Date;
@@ -36,6 +36,7 @@ interface InvoiceCsvRow {
   total: { toFixed: (places: number) => string };
   createdAt: Date;
   finalizedAt: Date | null;
+  dueDate: Date | null;
 }
 
 export function invoiceCsvRow(invoice: InvoiceCsvRow) {
@@ -49,6 +50,7 @@ export function invoiceCsvRow(invoice: InvoiceCsvRow) {
       invoice.total.toFixed(projectCurrencyMinorUnitDigits(invoice.currency)),
       invoice.createdAt.toISOString(),
       invoice.finalizedAt?.toISOString() ?? "",
+      invoice.dueDate?.toISOString().slice(0, 10) ?? "",
     ].join(",") + "\r\n"
   );
 }

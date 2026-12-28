@@ -220,6 +220,7 @@ export const exportSelect = {
     total: true,
     number: true,
     finalizedAt: true,
+    dueDate: true,
     createdAt: true,
   },
   InvoiceLine: {

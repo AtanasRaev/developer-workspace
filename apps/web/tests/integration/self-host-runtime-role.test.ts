@@ -24,7 +24,7 @@ import {
 import { POST as enrollDevice } from "@/app/api/v1/workspaces/[id]/herdr-devices/route";
 import { PATCH as renameDevice } from "@/app/api/v1/workspaces/[id]/herdr-devices/[deviceId]/route";
 import { POST as createClient } from "@/app/api/v1/workspaces/[id]/clients/route";
-import { PATCH as finalizeInvoice } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/invoices/[invoiceId]/route";
+import { PATCH as patchInvoice } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/invoices/[invoiceId]/route";
 import { POST as recordPayment } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/invoices/[invoiceId]/payments/route";
 import { POST as createInvoice } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/invoices/route";
 import { PATCH as updateProject } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/route";
@@ -410,12 +410,32 @@ it("uses the restricted login for registration, project work, time tracking and 
   const invoiceId = invoice.id as string;
   const invoicePath = `${path}/invoices/${invoiceId}`;
   await write(
-    finalizeInvoice,
+    patchInvoice,
+    invoicePath,
+    { action: "update", dueDate: "9999-12-31" },
+    200,
+    { projectId, invoiceId },
+    "PATCH",
+  );
+  await write(
+    patchInvoice,
     invoicePath,
     { action: "finalize" },
     200,
     { projectId, invoiceId },
     "PATCH",
+  );
+  await expect(
+    db.$executeRaw`UPDATE "Invoice" SET "dueDate" = NULL WHERE id = ${invoiceId}::uuid`,
+  ).rejects.toMatchObject({
+    meta: { driverAdapterError: { cause: { code: "23514" } } },
+  });
+  const updates = await db.$queryRaw`
+    SELECT column_name FROM information_schema.column_privileges
+    WHERE table_schema = 'public' AND table_name = 'Invoice' AND grantee = current_user AND privilege_type = 'UPDATE'
+    ORDER BY column_name`;
+  expect(updates).toEqual(
+    ["dueDate", "finalizedAt", "number"].map((column_name) => ({ column_name })),
   );
   await write(
     recordPayment,
@@ -441,7 +461,9 @@ it("uses the restricted login for registration, project work, time tracking and 
       params: { id },
     }),
   );
-  expect(JSON.parse(archive["invoices.json"]!)).toMatchObject([{ id: invoiceId, total: "12" }]);
+  expect(JSON.parse(archive["invoices.json"]!)).toMatchObject([
+    { id: invoiceId, total: "12", dueDate: "9999-12-31" },
+  ]);
   expect(JSON.parse(archive["invoiceLines.json"]!)).toMatchObject([
     { invoiceId, durationSeconds: "3600" },
   ]);
@@ -1378,5 +1400,36 @@ it("extends the permission range for present rows, the previous version and the 
   } finally {
     await client.end();
     await operator.query(`ROLLBACK; RESET search_path; DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+  }
+});
+
+it("adds only the due date update grant to the existing invoice grants", async () => {
+  const schema = `invoice_grant_${randomBytes(6).toString("hex")}`;
+  const sql = await readFile(
+    "prisma/migrations/20261228170000_invoice_due_date/migration.sql",
+    "utf8",
+  );
+  try {
+    await operator.query(`
+      CREATE SCHEMA ${identifier(schema)};
+      SET search_path TO ${identifier(schema)};
+      CREATE TABLE "Invoice" (id uuid, "number" bigint, "finalizedAt" timestamptz, total numeric);
+      GRANT UPDATE ("number", "finalizedAt") ON "Invoice" TO devws_app_runtime;
+    `);
+    await operator.query(sql);
+    const { rows } = await operator.query(
+      `
+      SELECT column_name FROM information_schema.column_privileges
+      WHERE table_schema = $1 AND table_name = 'Invoice' AND grantee = 'devws_app_runtime'
+      AND privilege_type = 'UPDATE' ORDER BY column_name
+    `,
+      [schema],
+    );
+    expect(rows).toEqual(
+      ["dueDate", "finalizedAt", "number"].map((column_name) => ({ column_name })),
+    );
+  } finally {
+    await operator.query("ROLLBACK; RESET search_path");
+    await operator.query(`DROP SCHEMA IF EXISTS ${identifier(schema)} CASCADE`);
   }
 });

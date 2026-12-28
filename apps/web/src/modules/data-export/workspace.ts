@@ -102,13 +102,16 @@ export async function writeWorkspaceRows(
       select: fields.TimeEntryPriceSegment,
     }),
   );
-  await rows.json("invoices", (page) =>
-    db.invoice.findMany({
-      ...page,
-      where: scope,
-      orderBy: { id: "asc" },
-      select: fields.Invoice,
-    }),
+  await rows.json(
+    "invoices",
+    (page) =>
+      db.invoice.findMany({
+        ...page,
+        where: scope,
+        orderBy: { id: "asc" },
+        select: fields.Invoice,
+      }),
+    (invoice) => ({ ...invoice, dueDate: invoice.dueDate?.toISOString().slice(0, 10) ?? null }),
   );
   await rows.json(
     "invoiceLines",

@@ -605,8 +605,14 @@ it("exports exactly the approved files and fields in both scopes", async () => {
     data: { userId: owner.userId, category: "IDEA", message: "Export fixture" },
   });
   expectExportFields("personal", [await exportFiles(await accountExport(owner.cookie))]);
+  const team = await exportFiles(await workspaceExport(workspaceId, owner.cookie));
+  expect(JSON.parse(team["invoices.json"]!)).toMatchObject([{ dueDate: "2025-02-01" }]);
+  expect(team["invoices.csv"]!.split("\r\n")[1]?.split(",").slice(-2)).toEqual([
+    "2025-01-02T01:00:00.000Z",
+    "2025-02-01",
+  ]);
   expectExportFields("workspace", [
-    await exportFiles(await workspaceExport(workspaceId, owner.cookie)),
+    team,
     await exportFiles(await workspaceExport(personalId, owner.cookie)),
   ]);
 });

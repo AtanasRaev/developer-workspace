@@ -4393,3 +4393,98 @@ it(
     }
   },
 );
+
+it(
+  "preserves every existing invoice field and permits previous invoice writes",
+  { timeout: 180_000 },
+  async () => {
+    await assertTestDatabase();
+    const schema = `due_date_${randomBytes(6).toString("hex")}`;
+    const directory = await mkdtemp(join(tmpdir(), "devws-invoice-upgrade-"));
+    const client = schemaClient(schema);
+    try {
+      await db.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
+      await deployBaseline(
+        schema,
+        directory,
+        MIGRATIONS.filter((name) => name < "20261228170000_invoice_due_date"),
+      );
+      const user = await insertBaselineUser(client, "invoice@example.com", "Invoice owner");
+      const { workspaceId } = await ensurePersonalWorkspace(user.id, client);
+      const project = await client.project.create({
+        data: { workspaceId, name: "Project", creationKey: randomUUID() },
+      });
+      const create = () =>
+        client.invoice.create({
+          data: {
+            workspaceId,
+            projectId: project.id,
+            projectName: project.name,
+            clientId: randomUUID(),
+            clientName: "Client",
+            currency: "EUR",
+            total: "1",
+            lines: {
+              create: {
+                sourceEntryId: randomUUID(),
+                sourceRevision: 0,
+                amount: "1",
+                durationSeconds: 3600n,
+                startsAt: new Date("2025-01-01T00:00Z"),
+                endsAt: new Date("2025-01-01T01:00Z"),
+                rateBreakdown: [{ hourlyRate: "1.0000", billableSeconds: 3600, amount: "1.00" }],
+              },
+            },
+          },
+          select: { id: true },
+        });
+      const finalize = (id: string, number: bigint) =>
+        client.invoice.update({
+          where: { id },
+          data: { number, finalizedAt: new Date("2025-02-01T01:00Z") },
+          select: { id: true },
+        });
+      const draft = await create();
+      const saved = await create();
+      await finalize(saved.id, 1n);
+      const before = await client.invoice.findMany({
+        omit: { dueDate: true },
+        include: { lines: true },
+        orderBy: { id: "asc" },
+      });
+      await deployMigrations(schema);
+      expect(
+        await client.invoice.findMany({ include: { lines: true }, orderBy: { id: "asc" } }),
+      ).toEqual(before.map((row) => ({ ...row, dueDate: null })));
+      await client.invoice.delete({ where: { id: draft.id }, select: { id: true } });
+      const next = await create();
+      await finalize(next.id, 2n);
+      await client.invoicePayment.create({
+        data: {
+          workspaceId,
+          invoiceId: next.id,
+          amount: "1",
+          requestId: randomUUID(),
+          paymentDate: new Date("2025-02-02"),
+        },
+      });
+      expect(await client.invoice.findUniqueOrThrow({ where: { id: next.id } })).toMatchObject({
+        number: 2n,
+        dueDate: null,
+      });
+      expect(
+        await client.invoice.findUniqueOrThrow({
+          where: { id: saved.id },
+          include: { lines: true },
+        }),
+      ).toEqual({
+        ...before.find((row) => row.id === saved.id),
+        dueDate: null,
+      });
+    } finally {
+      await client.$disconnect();
+      await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);

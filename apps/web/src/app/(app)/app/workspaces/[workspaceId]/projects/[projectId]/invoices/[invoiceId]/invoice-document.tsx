@@ -32,6 +32,14 @@ export function InvoiceDocument({ invoice }: { invoice: InvoiceItem }) {
             </dd>
           </div>
         ) : null}
+        {invoice.dueDate ? (
+          <div>
+            <dt className="font-medium">Due date</dt>
+            <dd>
+              <time dateTime={invoice.dueDate}>{invoice.dueDate}</time>
+            </dd>
+          </div>
+        ) : null}
       </dl>
       <div
         role="region"

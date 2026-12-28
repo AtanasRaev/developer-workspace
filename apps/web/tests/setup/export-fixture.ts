@@ -66,6 +66,7 @@ export async function populateExport(db: PrismaClient, userId: string) {
       projectName: teamProject.name,
       currency: "EUR",
       total: "12",
+      dueDate: new Date("2025-02-01"),
       lines: {
         create: {
           sourceEntryId: entry.id,

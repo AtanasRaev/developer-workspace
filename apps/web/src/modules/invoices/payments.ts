@@ -9,8 +9,12 @@ import type {
 } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { formatMinorUnits, parseDecimalUnits } from "@/modules/finance/summary-totals";
+import { invoiceClock, isPastDueDate } from "./clock";
 
-type PayableInvoice = Pick<Invoice, "id" | "workspaceId" | "currency" | "total" | "finalizedAt">;
+type PayableInvoice = Pick<
+  Invoice,
+  "id" | "workspaceId" | "currency" | "total" | "finalizedAt" | "dueDate"
+>;
 
 const paymentAmountError = { path: ["amount"], code: "invalid_payment_amount" };
 
@@ -49,6 +53,7 @@ function reversalItem(
 export async function readInvoicePayments(
   db: Prisma.TransactionClient,
   invoice: PayableInvoice,
+  userId: string,
 ): Promise<InvoicePaymentSummary | null> {
   if (!invoice.finalizedAt) return null;
   const rows = await db.invoicePayment.findMany({
@@ -72,6 +77,10 @@ export async function readInvoicePayments(
     netPaid: formatMinorUnits(netPaid, invoice.currency),
     outstanding: formatMinorUnits(outstanding, invoice.currency),
     status: outstanding === 0n ? "paid" : netPaid === 0n ? "unpaid" : "partially_paid",
+    overdue:
+      outstanding > 0n &&
+      invoice.dueDate !== null &&
+      isPastDueDate(invoice.dueDate, await invoiceClock(db, userId, "read")),
     history,
   };
 }

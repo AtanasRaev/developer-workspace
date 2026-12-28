@@ -40,7 +40,7 @@ const workspace = {
     "id workspaceId projectId startsAt endsAt billable timerUserId createdAt updatedAt taskId description",
   timeEntryPriceSegments: "workspaceId entryId startsAt endsAt rateAmount currency rateRevision",
   invoices:
-    "id workspaceId projectId clientId projectName clientName currency total number finalizedAt createdAt",
+    "id workspaceId projectId clientId projectName clientName currency total number finalizedAt createdAt dueDate",
   invoiceLines:
     "workspaceId sourceEntryId invoiceId sourceRevision startsAt endsAt durationSeconds amount rateBreakdown",
   payments: "id workspaceId invoiceId amount paymentDate recordedAt",
@@ -68,7 +68,7 @@ const nested = {
 const csv = {
   "timeEntries.csv": "Project,Work date (UTC),Duration (seconds),Billable",
   "invoices.csv":
-    "Invoice ID,Number,Project,Client,Currency,Total,Created at (UTC),Finalized at (UTC)",
+    "Invoice ID,Number,Project,Client,Currency,Total,Created at (UTC),Finalized at (UTC),Due date",
 };
 
 export function expectExportFields(

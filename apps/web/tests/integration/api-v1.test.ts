@@ -558,6 +558,16 @@ describe("PATCH /api/v1/me/preferences", () => {
     expect((await me.json()).data.preferences).toEqual({ timezone: "UTC", currency: "EUR" });
   });
 
+  it("rejects SystemV zones in any case and leaves the preference row unchanged", async () => {
+    const { cookie, userId } = await createSignedInUser(db, "systemv@example.com");
+    const read = () => db.userPreferences.findUniqueOrThrow({ where: { userId } });
+    const before = await read();
+    for (const timezone of ["Systemv/Est5edt", "SystemV/EST5EDT", "systemv/pst8"]) {
+      expect((await patch(cookie, { timezone, currency: "JPY" })).status).toBe(400);
+      expect(await read()).toEqual(before);
+    }
+  });
+
   it("refuses a zone when the server knows its spelling but the database does not", async () => {
     const { cookie } = await createSignedInUser(db, "zone@example.com");
     const missing = "Area/Missing";
