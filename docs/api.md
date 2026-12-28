@@ -169,6 +169,10 @@ A request can start before the password change and return a response after it. T
 
 After a `200` response to the password change, the client must check the session with `GET /api/v1/me`. If this check gives `401`, the client must tell the user that the password changed and ask the user to sign in with the new password.
 
+Only a response that sets or clears the same session cookie can cause this loss. A refresh can set the old value. Even a read-only API request can clear a stale cookie. Server components cannot set cookies.
+
+The replacement session stays valid on the server until it expires or the server revokes it. A new sign-in creates another session. A late response can arrive after a successful `GET /api/v1/me`. If the next request gives `401`, keep the password change confirmation visible. Ask the user to sign in with the new password.
+
 ## Team invitation routes (Implemented, v0.4)
 
 - Only the actual Team Owner can use `GET`, `POST`, and `DELETE /api/v1/workspaces/{id}/invitations`. GET lists pending invitations. POST takes `{ email }` and issues an invitation for an existing account with a verified address. DELETE takes `{ invitationId }` and revokes only a pending invitation on that Team.

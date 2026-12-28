@@ -117,6 +117,10 @@ The server checks the current password and hashes the new password before it sta
 
 The transaction replaces the current session token and keeps the expiry. It deletes other sessions and open reset links. It can also revoke terminal tokens and Herdr devices. A failed write rolls back all these changes. The server sends the new cookie only after commit. It needs no further database read. If the response is lost, sign in again with the new password. A late response from another tab or a concurrent request, including an automatic session refresh, can replace the new cookie with the old one or clear it after the password change. The separate session revocation request checks the same locks and keeps the current token.
 
+Only a response that sets or clears the same session cookie can cause this loss. A refresh can set the old value. Even a read-only API request can clear a stale cookie. Server components cannot set cookies.
+
+The replacement session stays valid on the server until it expires or the server revokes it. A new sign-in creates another session. A late response can arrive after a successful `GET /api/v1/me`. If the next request gives `401`, keep the password change confirmation visible. Ask the user to sign in with the new password.
+
 Each route uses separate database counters for the account and the trusted client address. The server uses an HMAC for each identifier. IPv4 addresses and IPv6 /64 networks have separate counters. The password route allows five requests per account and five per address in 60 seconds. The session route allows 30 per account and 30 per address in 60 seconds. In private mode, each route uses a shared limit of 30 in place of the address limit. The account limits still apply. The server counts attempts before password verification. Sign-in and recovery have independent counters.
 
 Both routes omit request logs. Errors and validation details exclude credential values. The existing runtime database grants cover both operations.
