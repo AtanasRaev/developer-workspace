@@ -52,6 +52,15 @@ Response fields:
 - Times are ISO 8601 strings in UTC.
 - The handler validates each `data` value against its schema in `@devws/contracts`. It removes keys that are not in the schema. A value that does not agree with the schema gives `500 INTERNAL_ERROR`.
 
+## Display names and Team names (Implemented, P4a and P7)
+
+Use a web session and the exact application Origin. Send only `{"name":"New name"}`. The server trims the name. The result must have 1 to 200 UTF-16 code units. The server rejects control characters and unpaired surrogates in the result. Registration and activation use the same rule. An existing account with an empty name stays readable.
+
+- `PATCH /api/v1/me` changes the display name of the signed-in user. The response has the user object from `GET /api/v1/me` directly in `data`. The email address and picture stay the same.
+- `PATCH /api/v1/workspaces/{id}` changes the Team name. Only the current Team Owner can change it. The response has the same fields as the workspace detail in `data`. The ID, slug and links stay the same. A Member, Admin or Viewer gets `403 FORBIDDEN`. A Personal workspace or a workspace without current membership gives `404 WORKSPACE_NOT_FOUND`.
+
+Both requests return `200` on success. The last write sets the name. The same name leaves the record unchanged. Current views and exports show the new names on the next read. Saved task attribution in `completedAssignees` and saved invoices stay unchanged.
+
 ## Time zone and currency (Implemented, F1)
 
 Send `PATCH /api/v1/me/preferences` with a web session and the exact Origin. Use a JSON object such as `{"timezone":"Europe/Sofia","currency":"EUR"}`. Supply one or both fields. The server rejects other fields. It uses the same account setup check as `GET /api/v1/me`. It does not accept tokens.

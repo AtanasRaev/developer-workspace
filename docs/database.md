@@ -313,7 +313,7 @@ The hosted and self-hosted runtime roles have `SELECT`, `INSERT` and `UPDATE` on
 
 - Leave, removal, and transfer use the Team row lock. Transfer changes the Team owner and both roles in one transaction. It gives both memberships new versions.
 - The migration `20261213130000_team_membership` adds `Task.completedAssignees`. Before the app deletes a membership, it saves the user ID and name for its Done tasks. The membership foreign key clears the active assignments.
-- The migration grants `UPDATE ("ownerId")` on `Workspace` to an existing `devws_app_runtime` role. New role setup includes the same grant.
+- The membership migration grants `UPDATE ("ownerId")` on `Workspace` to an existing `devws_app_runtime` role. The GitHub Team migration adds `updatedAt`. Migration `20261228210000_team_name` adds only `UPDATE ("name")`. Fresh role setup gives the same three update permissions. The runtime cannot change `slug` or `type`.
 - To roll back, restore the previous app build. Keep the migration and saved Team ownership. The previous build cannot show the saved task attribution or save new attribution during removal.
 
 ### Work status sharing preference (Implemented, v0.4)

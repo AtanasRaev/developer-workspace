@@ -46,13 +46,13 @@ describe("rejected methods and paths do no session work", () => {
   it.each([
     ["POST", "/me", meRoute.POST],
     ["DELETE", "/workspaces", workspacesRoute.DELETE],
-    ["PATCH", "/workspaces/01890000-0000-7000-8000-0000000000d1", workspaceRoute.PATCH],
+    ["PUT", "/workspaces/01890000-0000-7000-8000-0000000000d1", workspaceRoute.PUT],
   ] as const)("%s %s gives 405 and does not refresh the session", async (method, path, handler) => {
     const { user, sessionId, expiresAt } = await sessionThatNeedsRefresh();
     const res = await apiRequest(handler as Handler, path, { method, cookie: user.cookie });
     expect(res.status).toBe(405);
     expect(res.headers.get("allow")).toBe(
-      path === "/workspaces" ? "GET, HEAD, OPTIONS, POST" : "GET, HEAD, OPTIONS",
+      path === "/workspaces" ? "GET, HEAD, OPTIONS, POST" : "GET, HEAD, OPTIONS, PATCH",
     );
     expect(res.headers.get("set-cookie")).toBeNull();
     expect((await res.json()).error.code).toBe("METHOD_NOT_ALLOWED");

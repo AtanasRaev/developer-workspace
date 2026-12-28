@@ -203,6 +203,7 @@ const endsAt = "2026-01-01T11:00:00Z";
 const repository = "https://github.com/example/project";
 const pullRequest = `${repository}/pull/1`;
 const requestExamples: Record<string, Record<string, unknown>> = {
+  ChangeNameInput: { name: "New name" },
   CreateTeamWorkspaceInput: { name: "Team", creationKey },
   RemoveTeamMemberInput: { userId: id, membershipVersion },
   TransferTeamOwnershipInput: { userId: id, membershipVersion },
@@ -419,7 +420,7 @@ const errorGroups: [number[], string[]][] = [
   ],
   [
     [400, 401, 403, 413, 500],
-    ["setOnboardingPreference", "changePreferences"],
+    ["setOnboardingPreference", "changePreferences", "changeDisplayName"],
   ],
   [[400, 401, 403, 409, 413, 500, 503], ["verifyAccountEmail"]],
   [[400, 401, 403, 409, 413, 429, 500, 502, 503], ["createBillingCheckoutSession"]],
@@ -428,6 +429,7 @@ const errorGroups: [number[], string[]][] = [
     [400, 401, 403, 404, 413, 500],
     [
       "revokeTeamInvitation",
+      "renameTeamWorkspace",
       "createClient",
       "renameClient",
       "revokeProjectTerminalToken",

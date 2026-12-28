@@ -1,11 +1,14 @@
-import { WorkspaceDetail, WorkspaceIdParams } from "@devws/contracts";
+import { ChangeNameInput, WorkspaceDetail, WorkspaceIdParams } from "@devws/contracts";
+import { getRouteFallbackHandlers } from "@/lib/api/fallback";
 import { apiHandler } from "@/lib/api/handler";
 import { requireWorkspaceMember } from "@/modules/workspaces/authorization";
+import { renameTeamWorkspace } from "@/modules/workspaces/rename-team";
 import { getWorkspaceDetail } from "@/modules/workspaces/queries";
-import { getOnlyRouteHandlers } from "@/lib/api/fallback";
+
+const route = "/api/v1/workspaces/[id]";
 
 export const GET = apiHandler({
-  route: "/api/v1/workspaces/[id]",
+  route,
   auth: true,
   params: WorkspaceIdParams,
   response: WorkspaceDetail,
@@ -16,7 +19,15 @@ export const GET = apiHandler({
   },
 });
 
-// OPTIONS gets 204 and other methods get 405 METHOD_NOT_ALLOWED, with `Allow: GET, HEAD,
-// OPTIONS`, before any session check or database use.
-export const { OPTIONS, POST, PUT, PATCH, DELETE } =
-  getOnlyRouteHandlers("/api/v1/workspaces/[id]");
+export const PATCH = apiHandler({
+  route,
+  auth: true,
+  params: WorkspaceIdParams,
+  body: ChangeNameInput,
+  response: WorkspaceDetail,
+  async handle({ principal, params, body }) {
+    return { data: await renameTeamWorkspace(principal, params.id, body.name) };
+  },
+});
+
+export const { OPTIONS, POST, PUT, DELETE } = getRouteFallbackHandlers(route, "PATCH");

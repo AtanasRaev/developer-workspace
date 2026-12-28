@@ -2675,7 +2675,9 @@ it(
         ),
       ).toEqual(
         preservedGrants.map((grant) =>
-          grant.relname === "Workspace" && grant.attname === "updatedAt" && grant.op === "UPDATE"
+          grant.relname === "Workspace" &&
+          ["name", "updatedAt"].includes(grant.attname) &&
+          grant.op === "UPDATE"
             ? { ...grant, allowed: true }
             : grant,
         ),

@@ -83,6 +83,9 @@ const ROUTES = [
   ["@/app/api/v1/openapi.json/route", "/openapi.json", "/api/v1/openapi.json"],
 ] as const;
 
+const supportsNameChange = (route: string) =>
+  route === "/api/v1/me" || route === "/api/v1/workspaces/[id]";
+
 const WRONG_METHODS = ["POST", "PUT", "PATCH", "DELETE"] as const;
 
 describe("wrong methods on /api/v1 routes", () => {
@@ -91,6 +94,7 @@ describe("wrong methods on /api/v1 routes", () => {
       WRONG_METHODS.filter(
         (method) =>
           !(path === "/workspaces" && method === "POST") &&
+          !(supportsNameChange(route) && method === "PATCH") &&
           !(
             route === "/api/v1/workspaces/[id]/members" &&
             (method === "DELETE" || method === "PATCH")
@@ -110,7 +114,9 @@ describe("wrong methods on /api/v1 routes", () => {
         ? "GET, HEAD, OPTIONS, POST"
         : route === "/api/v1/workspaces/[id]/members"
           ? "GET, HEAD, OPTIONS, PATCH, DELETE"
-          : "GET, HEAD, OPTIONS",
+          : supportsNameChange(route)
+            ? "GET, HEAD, OPTIONS, PATCH"
+            : "GET, HEAD, OPTIONS",
     );
     await expectEnvelope(res, 405, "METHOD_NOT_ALLOWED");
     await expectNoWork();
@@ -140,7 +146,9 @@ describe("OPTIONS on /api/v1 routes", () => {
           ? "GET, HEAD, OPTIONS, POST"
           : route === "/api/v1/workspaces/[id]/members"
             ? "GET, HEAD, OPTIONS, PATCH, DELETE"
-            : "GET, HEAD, OPTIONS",
+            : supportsNameChange(route)
+              ? "GET, HEAD, OPTIONS, PATCH"
+              : "GET, HEAD, OPTIONS",
       );
       expect(res.headers.get("x-request-id")).toMatch(UUID_V7);
       expect(res.headers.get("cache-control")).toBe("no-store");

@@ -1,10 +1,12 @@
-import { MeResponse } from "@devws/contracts";
+import { ChangeNameInput, MeResponse } from "@devws/contracts";
+import { getRouteFallbackHandlers } from "@/lib/api/fallback";
 import { apiHandler } from "@/lib/api/handler";
-import { getMe } from "@/modules/identity/me";
-import { getOnlyRouteHandlers } from "@/lib/api/fallback";
+import { changeDisplayName, getMe } from "@/modules/identity/me";
+
+const route = "/api/v1/me";
 
 export const GET = apiHandler({
-  route: "/api/v1/me",
+  route,
   auth: true,
   response: MeResponse,
   async handle({ principal }) {
@@ -12,6 +14,14 @@ export const GET = apiHandler({
   },
 });
 
-// OPTIONS gets 204 and other methods get 405 METHOD_NOT_ALLOWED, with `Allow: GET, HEAD,
-// OPTIONS`, before any session check or database use.
-export const { OPTIONS, POST, PUT, PATCH, DELETE } = getOnlyRouteHandlers("/api/v1/me");
+export const PATCH = apiHandler({
+  route,
+  auth: true,
+  body: ChangeNameInput,
+  response: MeResponse.shape.user,
+  async handle({ principal, body }) {
+    return { data: await changeDisplayName(principal, body.name) };
+  },
+});
+
+export const { OPTIONS, POST, PUT, DELETE } = getRouteFallbackHandlers(route, "PATCH");

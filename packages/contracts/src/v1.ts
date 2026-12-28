@@ -19,6 +19,8 @@ export type WorkspaceType = z.infer<typeof WorkspaceType>;
 export const WorkspaceRole = z.enum(["OWNER", "ADMIN", "MEMBER", "VIEWER"]);
 export type WorkspaceRole = z.infer<typeof WorkspaceRole>;
 
+export const ChangeNameInput = z.strictObject({ name: TeamWorkspaceName });
+
 export const CreateTeamWorkspaceInput = z.strictObject({
   name: TeamWorkspaceName,
   creationKey: z.uuid(),

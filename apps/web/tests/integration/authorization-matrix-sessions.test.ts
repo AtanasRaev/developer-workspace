@@ -573,6 +573,8 @@ async function prepare(operation: Operation, principal: Principal, allowed: bool
   const interval = { startsAt: `${entryDate}T13:00:00Z`, endsAt: `${entryDate}T14:00:00Z` };
   const selection = { number: 31, connectionRevision: 1, creationKey: uuidv7() };
   const inputs: Record<string, Input> = {
+    changeDisplayName: { body: { name } },
+    renameTeamWorkspace: { body: { name } },
     createTeamWorkspace: { body: { name, creationKey: uuidv7() }, status: 201 },
     removeTeamMember: { body: memberBody },
     transferTeamOwnership: { body: memberBody },
@@ -759,9 +761,9 @@ async function validateSuccess(operation: Operation, response: Response, status:
 }
 
 it("has one case per published operation and session principal", () => {
-  expect(operations).toHaveLength(146);
+  expect(operations).toHaveLength(148);
   expect(principals).toHaveLength(10);
-  expect(cases).toHaveLength(1460);
+  expect(cases).toHaveLength(1480);
   expect(
     new Set(cases.map(({ operationId, principal }) => `${operationId}:${principal}`)).size,
   ).toBe(cases.length);
