@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHmac } from "node:crypto";
 import { isIP } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
-import { ERROR_STATUS } from "@devws/contracts";
+import { ERROR_STATUS, passwordLength } from "@devws/contracts";
 import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { APIError, createAuthMiddleware } from "better-auth/api";
@@ -17,7 +17,7 @@ import { getDb } from "@/lib/db";
 import { type AuthEnv, getAuthEnv, type TrustedProxy } from "@/lib/env/server";
 import { getLogger, isRecord, reduceLogArg, safeErrorCode } from "@/lib/logger";
 import { findAddressAccounts, lockAccount } from "@/modules/identity/account-lock";
-import { authEmailPlugin, passwordLength } from "@/modules/identity/auth-email";
+import { authEmailPlugin } from "@/modules/identity/auth-email";
 import { bootstrapInAuthHook, ensurePersonalWorkspace } from "@/modules/identity/bootstrap";
 import {
   isSignupAllowed,
@@ -242,8 +242,27 @@ export function withTrustedClientIp(
   trustedProxy: TrustedProxy,
   trustedProxyHops: number,
 ): Request | null {
+  const address = trustedClientAddress(request.headers, trustedProxy, trustedProxyHops);
+  if (address === null) return null;
   const headers = new Headers(request.headers);
   headers.delete(CLIENT_IP_HEADER);
+  if (address) headers.set(CLIENT_IP_HEADER, address);
+  // Build the copy from its parts. `new Request(request, init)` fails in `next start`: the route
+  // gets a wrapped request, and undici cannot read its internal state.
+  const init: RequestInit & { duplex?: "half" } = { method: request.method, headers };
+  if (request.body !== null) {
+    init.body = request.body;
+    init.duplex = "half";
+  }
+  return new Request(request.url, init);
+}
+
+// A missing address is valid only in private mode. A null result rejects the request.
+export function trustedClientAddress(
+  headers: Headers,
+  trustedProxy: TrustedProxy,
+  trustedProxyHops: number,
+): string | null | undefined {
   const hops = trustedProxy === "vercel" ? 1 : trustedProxyHops;
   if (hops > 0) {
     const addresses = headers
@@ -258,16 +277,9 @@ export function withTrustedClientIp(
     ) {
       return null;
     }
-    headers.set(CLIENT_IP_HEADER, addresses[addresses.length - hops]!);
+    return addresses[addresses.length - hops]!;
   }
-  // Build the copy from its parts. `new Request(request, init)` fails in `next start`: the route
-  // gets a wrapped request, and undici cannot read its internal state.
-  const init: RequestInit & { duplex?: "half" } = { method: request.method, headers };
-  if (request.body !== null) {
-    init.body = request.body;
-    init.duplex = "half";
-  }
-  return new Request(request.url, init);
+  return undefined;
 }
 
 const CREDENTIAL_LIMITS = new Map([
@@ -282,14 +294,14 @@ const ACTIVATION_ADDRESS_LIMIT = 3;
 const MAIL_RESPONSE_FLOOR_MS = 500;
 const PRIVATE_CREDENTIAL_CAP = 1_000;
 
-async function countAddressRequest(
+export async function countAddressRequest(
   db: PrismaClient,
   secret: string,
   scope: string,
-  email: string,
+  identifier: string,
   max: number,
 ) {
-  const digest = createHmac("sha256", secret).update(email.trim().toLowerCase()).digest("hex");
+  const digest = createHmac("sha256", secret).update(identifier.trim().toLowerCase()).digest("hex");
   const key = `private-credential|${scope}|${digest}`;
   const [counter] = await db.$queryRaw<{ count: number; retryAfter: number }[]>`
     INSERT INTO "RateLimit" (id, key, count, "lastRequest")

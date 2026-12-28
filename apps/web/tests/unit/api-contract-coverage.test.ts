@@ -3,6 +3,8 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   buildOpenApiDocument,
+  ChangeNameInput,
+  CreateTeamWorkspaceInput,
   ProjectName,
   ProjectResponseName,
   InvoiceItem,
@@ -203,6 +205,11 @@ const endsAt = "2026-01-01T11:00:00Z";
 const repository = "https://github.com/example/project";
 const pullRequest = `${repository}/pull/1`;
 const requestExamples: Record<string, Record<string, unknown>> = {
+  ChangePasswordInput: {
+    currentPassword: "a".repeat(15),
+    newPassword: "b".repeat(15),
+    revokeDevices: false,
+  },
   ChangeNameInput: { name: "New name" },
   CreateTeamWorkspaceInput: { name: "Team", creationKey },
   RemoveTeamMemberInput: { userId: id, membershipVersion },
@@ -422,6 +429,10 @@ const errorGroups: [number[], string[]][] = [
     [400, 401, 403, 413, 500],
     ["setOnboardingPreference", "changePreferences", "changeDisplayName"],
   ],
+  [
+    [400, 401, 403, 413, 429, 500],
+    ["changePassword", "revokeOtherSessions"],
+  ],
   [[400, 401, 403, 409, 413, 500, 503], ["verifyAccountEmail"]],
   [[400, 401, 403, 409, 413, 429, 500, 502, 503], ["createBillingCheckoutSession"]],
   [[400, 401, 403, 404, 413, 429, 500, 502, 503], ["createBillingPortalSession"]],
@@ -617,7 +628,9 @@ describe("published API route coverage", () => {
         expect(response.content?.["application/json"]?.schema).toEqual({
           $ref: billingProviderError
             ? "#/components/schemas/BillingProviderErrorResponse"
-            : "#/components/schemas/ErrorResponse",
+            : op!.operationId === "changePassword" && status === "400"
+              ? "#/components/schemas/PasswordChangeErrorResponse"
+              : "#/components/schemas/ErrorResponse",
         });
       }
     }
@@ -675,7 +688,18 @@ describe("published API route coverage", () => {
 describe("published field boundaries", () => {
   const ajv = new Ajv2020({ strict: false, validateFormats: false });
 
+  const names = [
+    [" ", false],
+    [" " + "x".repeat(200), true],
+    ["\t" + "🧭".repeat(200) + "\n", true],
+    ["🧭".repeat(200) + "x ", false],
+    ["x".repeat(201), false],
+    ["a\nb", false],
+  ] as const;
+
   it.each([
+    ["changed name", "ChangeNameInput", ChangeNameInput, "name", names],
+    ["Team name", "CreateTeamWorkspaceInput", CreateTeamWorkspaceInput, "name", names],
     [
       "report title",
       "ReportInput",

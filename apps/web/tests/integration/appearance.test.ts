@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, expect, it } from "vitest";
+import { afterAll, beforeEach, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { GET as personalExport } from "@/app/api/v1/account/export.zip/route";
 import { PATCH } from "@/app/api/v1/me/preferences/route";
@@ -129,21 +129,28 @@ it("rolls back the session when the appearance read fails and signs in on retry"
       },
     },
   });
-  const auth = createAuth(getAuthEnv(), client as unknown as typeof db);
-  const signIn = () => authRequest("/sign-in/email", { auth, body: { email, password: PASSWORD } });
+  const outerRead = vi.spyOn(client.userPreferences, "findUnique");
+  try {
+    const auth = createAuth(getAuthEnv(), client as unknown as typeof db);
+    const signIn = () =>
+      authRequest("/sign-in/email", { auth, body: { email, password: PASSWORD } });
 
-  const failed = await signIn();
-  expect(reads).toBe(1);
-  expect(failed.status).toBe(500);
-  expect(failed.headers.getSetCookie()).toEqual([]);
-  expect(await db.session.count()).toBe(before);
+    const failed = await signIn();
+    expect(reads).toBe(1);
+    expect(failed.status).toBe(500);
+    expect(failed.headers.getSetCookie()).toEqual([]);
+    expect(await db.session.count()).toBe(before);
 
-  const retry = await signIn();
-  expect(retry.status).toBe(200);
-  expect(sessionCookie(retry)).toBeDefined();
-  expect(retry.headers.getSetCookie()).toContain(dark);
-  expect(reads).toBe(2);
-  expect(await db.session.count()).toBe(before + 1);
+    const retry = await signIn();
+    expect(retry.status).toBe(200);
+    expect(sessionCookie(retry)).toBeDefined();
+    expect(retry.headers.getSetCookie()).toContain(dark);
+    expect(reads).toBe(2);
+    expect(await db.session.count()).toBe(before + 1);
+    expect(outerRead).not.toHaveBeenCalled();
+  } finally {
+    outerRead.mockRestore();
+  }
 });
 
 it("keeps concurrent sign-ins separate and uses SYSTEM for missing preferences", async () => {

@@ -38,7 +38,8 @@ import {
 import { configureBillingTest, fakeCustomerId } from "../setup/billing";
 import { exportFiles } from "../setup/export-zip";
 import { resetTestDatabase } from "../setup/reset-db";
-import { createSignedInUser, createTeamWorkspace, type TestUser } from "../setup/users";
+import { sessionCookie } from "../setup/auth-request";
+import { PASSWORD, createSignedInUser, createTeamWorkspace, type TestUser } from "../setup/users";
 
 const db = getDb();
 const operations = publishedOperations();
@@ -453,6 +454,9 @@ async function prepare(operation: Operation, principal: Principal, allowed: bool
     const teamId = await createTeamWorkspace(db, issuer.userId);
     invitationId = await invitation(teamId, issuer, recipient);
   }
+  if (op === "changePassword" || op === "revokeOtherSessions") {
+    headers["x-forwarded-for"] = `192.0.2.${1 + principals.indexOf(principal)}`;
+  }
   if (op === "verifyAccountEmail" && person) {
     await db.accountEmailVerification.deleteMany({ where: { userId: person.userId } });
   }
@@ -593,6 +597,10 @@ async function prepare(operation: Operation, principal: Principal, allowed: bool
     changeHerdrAlertPreferences: { body: { finished: true } },
     changePreferences: { body: { currency: "USD" } },
     setOnboardingPreference: { body: { hidden: true } },
+    changePassword: {
+      body: { currentPassword: PASSWORD, newPassword: PASSWORD + "new", revokeDevices: false },
+    },
+    revokeOtherSessions: {},
     verifyAccountEmail: { body: { action: "request" } },
     createBillingCheckoutSession: {},
     createBillingPortalSession: {},
@@ -761,9 +769,9 @@ async function validateSuccess(operation: Operation, response: Response, status:
 }
 
 it("has one case per published operation and session principal", () => {
-  expect(operations).toHaveLength(148);
+  expect(operations).toHaveLength(150);
   expect(principals).toHaveLength(10);
-  expect(cases).toHaveLength(1480);
+  expect(cases).toHaveLength(1500);
   expect(
     new Set(cases.map(({ operationId, principal }) => `${operationId}:${principal}`)).size,
   ).toBe(cases.length);
@@ -832,5 +840,8 @@ it.each(cases)("$operationId: $principal", async ({ operation, principal }) => {
     await expectDenied(response, code);
   } else {
     await validateSuccess(operation, response, status);
+    if (operation.operationId === "changePassword" && principal !== "anonymous") {
+      people[principal].cookie = sessionCookie(response)!;
+    }
   }
 });
