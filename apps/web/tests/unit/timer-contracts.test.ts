@@ -83,6 +83,8 @@ describe("timer contracts", () => {
       state: "running",
       projectId,
       projectName: "Project",
+      projectColor: null,
+      projectIcon: null,
       recordedSeconds: 3,
       serverNow: "2025-01-01T12:00:01.123Z",
       runningSince: "2025-01-01T12:00:00Z",

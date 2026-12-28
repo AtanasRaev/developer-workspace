@@ -48,7 +48,7 @@ export async function searchWorkHistory(
       return {
         kind: row.session ? "session" : "entry",
         id: row.id,
-        project: { id: row.projectId, name: row.name, archived: row.archived },
+        project: row.project,
         task: row.taskId ? { id: row.taskId, title: row.title, archived: row.taskArchived } : null,
         description: row.description,
         startedAt: started.toISOString(),

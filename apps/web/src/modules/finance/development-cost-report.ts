@@ -1,4 +1,6 @@
 import "server-only";
+import type { FlatProjectDisplay } from "@devws/contracts";
+import { projectColumns } from "@/modules/projects/display";
 import {
   MAX_DEVELOPMENT_COST_REPORT_PROJECTS,
   type DevelopmentCostReport,
@@ -23,7 +25,7 @@ import { formatMinorUnits, parseDecimalUnits, roundEarningsMinorUnits } from "./
 
 type ProjectReport = DevelopmentCostReport["projects"][number];
 
-interface ReportRow {
+interface ReportRow extends FlatProjectDisplay {
   projectId: string;
   projectName: string;
   archived: boolean;
@@ -168,7 +170,7 @@ export async function getDevelopmentCostReport(
           FROM priced_totals priced
           FULL JOIN invoice_totals invoice USING ("projectId", currency)
         )
-        SELECT p.id AS "projectId", p.name AS "projectName",
+        SELECT p.id AS "projectId", ${projectColumns(Prisma.sql`p`)},
                p."archivedAt" IS NOT NULL AS archived, p."budgetCurrency", trim_scale(p."budgetAmount")::text AS "budgetAmount",
                COALESCE(t.tracked, 0) AS "trackedSeconds",
                COALESCE(t.billable - pt.seconds, t.billable, 0) AS "unratedBillableSeconds",
@@ -195,6 +197,8 @@ export async function getDevelopmentCostReport(
       project = {
         projectId: row.projectId,
         projectName: row.projectName,
+        projectColor: row.projectColor,
+        projectIcon: row.projectIcon,
         archived: row.archived,
         trackedSeconds: Number(row.trackedSeconds),
         unratedBillableSeconds: Number(row.unratedBillableSeconds),

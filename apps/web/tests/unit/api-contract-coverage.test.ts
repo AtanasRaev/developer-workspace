@@ -3,6 +3,9 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   buildOpenApiDocument,
+  ProjectName,
+  ProjectResponseName,
+  InvoiceItem,
   GitHubItemRights,
   ERROR_STATUS,
   ErrorResponse,
@@ -14,7 +17,8 @@ import {
   ReportStatusInput,
 } from "@devws/contracts";
 import { HerdrSubmissionInput, HERDR_MAX_BODY_BYTES } from "@devws/contracts/herdr-values";
-import { HerdrMonitoringQuery } from "@devws/contracts/herdr-monitoring";
+import { HerdrHistory } from "@devws/contracts/herdr-history";
+import { HerdrMonitoringQuery, HerdrTargetOptions } from "@devws/contracts/herdr-monitoring";
 import { TASK_WRITE_MAX_BODY_BYTES } from "@devws/contracts/task-values";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -81,17 +85,19 @@ const document = buildOpenApiDocument("better-auth.session_token");
 const paths = document.paths as Record<string, Record<string, Operation>>;
 const methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
 
-function expand(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(expand);
+function expand(value: unknown, schemas = document.components.schemas): unknown {
+  if (Array.isArray(value)) return value.map((child) => expand(child, schemas));
   if (value && typeof value === "object") {
     const schema = value as Schema;
     if (typeof schema.$ref === "string") {
       const name = schema.$ref.replace("#/components/schemas/", "");
-      const target = document.components.schemas[name];
+      const target = schemas[name];
       expect(target, name).toBeDefined();
-      return expand(target);
+      return expand(target, schemas);
     }
-    return Object.fromEntries(Object.entries(schema).map(([key, child]) => [key, expand(child)]));
+    return Object.fromEntries(
+      Object.entries(schema).map(([key, child]) => [key, expand(child, schemas)]),
+    );
   }
   return value;
 }
@@ -777,5 +783,82 @@ describe("published field boundaries", () => {
         expect(validate(value)).toBe(valid);
       }
     }
+  });
+});
+
+// Only saved invoice documents and their lists use the name at the time of the invoice.
+const savedInvoices = new Set([
+  "listInvoices",
+  "getInvoice",
+  "createInvoice",
+  "finalizeInvoice",
+  "searchWorkspaceInvoices",
+]);
+
+function checkProjectNames(schema: Schema, operation: string, path = operation) {
+  const fields = (schema.properties ?? {}) as Record<string, Schema>;
+  const nested = fields.name?.["x-project-name"];
+  const label = fields.label?.["x-project-name"];
+  const saved = savedInvoices.has(operation) && fields.projectName?.["x-project-name"] === "saved";
+  if (nested || label || (fields.projectName && !saved)) {
+    const expected = nested ? ["color", "icon"] : ["projectColor", "projectIcon"];
+    expect(Object.keys(fields), path).toEqual(expect.arrayContaining(expected));
+    // Only project groups have these values in Herdr history.
+    if (label !== "group") expect(schema.required, path).toEqual(expect.arrayContaining(expected));
+  }
+  for (const [name, child] of Object.entries(fields))
+    checkProjectNames(child, operation, path + "." + name);
+  if (schema.items) checkProjectNames(schema.items as Schema, operation, path + "[]");
+  for (const union of ["oneOf", "anyOf", "allOf"]) {
+    for (const choice of (schema[union] ?? []) as Schema[])
+      checkProjectNames(choice, operation, path);
+  }
+}
+
+describe("project names in OpenAPI responses", () => {
+  // Mark the shared schemas only while generating the test document.
+  const names = [
+    ProjectName,
+    ProjectResponseName,
+    HerdrTargetOptions.shape.items.element.shape.label,
+  ];
+  const group = HerdrHistory.shape.groups.element.shape.label;
+  const saved = InvoiceItem.shape.projectName;
+  function marked<T>(generate: () => T) {
+    for (const name of names) z.globalRegistry.add(name, { "x-project-name": true });
+    z.globalRegistry.add(saved, { "x-project-name": "saved" });
+    z.globalRegistry.add(group, { "x-project-name": "group" });
+    try {
+      return generate();
+    } finally {
+      for (const name of [...names, group, saved]) z.globalRegistry.remove(name);
+    }
+  }
+
+  it("includes the saved color and icon with every current project name", () => {
+    const schemas = marked(
+      () => buildOpenApiDocument("better-auth.session_token").components.schemas,
+    );
+    for (const operations of Object.values(paths)) {
+      for (const operation of Object.values(operations)) {
+        for (const [status, response] of Object.entries(operation.responses)) {
+          // CSV and ZIP downloads have their own file formats.
+          const schema = response.content?.["application/json"]?.schema;
+          if (status.startsWith("2") && schema)
+            checkProjectNames(expand(schema, schemas) as Schema, operation.operationId);
+        }
+      }
+    }
+  });
+
+  it("rejects a project without marks under a different key in an array and union", () => {
+    const row = z.object({ selectedProject: z.object({ id: z.uuid(), name: ProjectName }) });
+    const schema = marked(() => runtimeSchema(z.union([row.array(), z.null()]), "output"));
+    expect(() => checkProjectNames(schema, "selection")).toThrow(/selectedProject/);
+  });
+
+  it("rejects an invoice-shaped row outside the saved invoice operations", () => {
+    const schema = marked(() => runtimeSchema(InvoiceItem, "output"));
+    expect(() => checkProjectNames(schema, "otherReport")).toThrow(/otherReport/);
   });
 });

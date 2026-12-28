@@ -102,6 +102,10 @@ it("combines each pair of filters across Personal and two Teams and counts witho
   const { owner, member, a, b } = await fixture();
   const mine = await personal(member.userId);
   const closed = await project(a.workspaceId, true);
+  await db.project.update({
+    where: { id: closed.projectId },
+    data: { color: "mint", icon: "orbit" },
+  });
   const common = {
     title: "Überprüfung",
     status: "IN_PROGRESS",
@@ -173,11 +177,11 @@ it("combines each pair of filters across Personal and two Teams and counts witho
       all[6],
     ]);
     expect((await read({ projectId: closed.projectId, archived: "only" })).items[0]).toMatchObject({
-      project: { archived: true },
+      project: { archived: true, color: "mint", icon: "orbit" },
       archivedAt: null,
     });
     expect((await read({ projectId: mine.projectId, archived: "only" })).items[0]).toMatchObject({
-      project: { archived: false },
+      project: { archived: false, color: null, icon: null },
       archivedAt: time(2).toISOString(),
     });
     expect(
@@ -404,7 +408,7 @@ it("returns only the task detail fields and three newest saved PR links for each
     expect(fields.assignee).toEqual({ userId: member.userId, name: "Member" });
     expect(result.items[0]).toEqual({
       ...fields,
-      project: { id: projectId, name: "Project", archived: false },
+      project: { id: projectId, name: "Project", color: null, icon: null, archived: false },
       workspace: { id, name: "Team", type: "TEAM" },
       pullRequests: { count: 4, items: [pr(4), pr(3), pr(2)] },
     });

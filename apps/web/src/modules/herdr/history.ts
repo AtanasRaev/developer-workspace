@@ -109,7 +109,7 @@ function labels(
   row: Row,
   { profile, projects }: Links,
 ): Label[] {
-  const named = (value: HistoryLane["projects"][number]) => ({
+  const named = (value: Pick<HistoryLane["projects"][number], "id" | "name" | "archived">) => ({
     key: value.id,
     label: value.name,
     archived: value.archived,
@@ -119,7 +119,13 @@ function labels(
     case "profile":
       return profile ? [named(profile)] : none;
     case "project":
-      return projects.length ? projects.map(named) : none;
+      return projects.length
+        ? projects.map((project) => ({
+            ...named(project),
+            projectColor: project.color,
+            projectIcon: project.icon,
+          }))
+        : none;
     case "role":
       return profile ? [{ key: profile.role, label: profile.role }] : none;
     case "device":
@@ -154,7 +160,7 @@ async function currentLinks(
         'role',p.role,'archived',p."archivedAt" IS NOT NULL) END AS profile
     FROM jsonb_to_recordset(${JSON.stringify(input)}::jsonb) h(key text,"streamId" uuid,"agentSessionId" uuid)
     JOIN "HerdrDevice" d ON d.id=${deviceId}::uuid AND d."workspaceId"=${workspaceId}::uuid AND d."userId"=${userId}::uuid
-    ${historyLinks}
+    ${historyLinks()}
   `;
   return new Map(
     links.map(({ key, projects, profile, releasedAt }) => [

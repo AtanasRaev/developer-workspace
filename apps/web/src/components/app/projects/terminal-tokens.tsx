@@ -151,7 +151,7 @@ export function TerminalTokens({
           {error}
         </p>
       )}
-      {secret && (
+      {secret && !tokens.some((token) => token.id === secret.id && token.revokedAt) && (
         <div className="grid min-w-0 gap-2 rounded-lg border border-border p-3">
           <label htmlFor="new-terminal-token" className="text-sm font-medium">
             New terminal token

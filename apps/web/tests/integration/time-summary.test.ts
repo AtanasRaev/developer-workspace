@@ -146,7 +146,10 @@ describe("Personal workspace Time summary", () => {
     const newer = await saveEntry(owner, second.id, "2024-12-30T00:00:02Z", "2024-12-30T00:00:05Z");
     await saveEntry(owner, first.id, "2024-12-31T02:00:00Z", "2024-12-31T02:00:07Z");
     await saveEntry(outsider, unrelated.id, "2024-12-30T00:00:02Z", "2024-12-30T00:00:05Z");
-    await db.project.update({ where: { id: first.id }, data: { archivedAt: new Date() } });
+    await db.project.update({
+      where: { id: first.id },
+      data: { archivedAt: new Date(), color: "mint", icon: "orbit" },
+    });
 
     const query = { date: "2024-12-30", limit: "1" };
     const page = await summary(owner, query);
@@ -164,7 +167,7 @@ describe("Personal workspace Time summary", () => {
     ]);
     expect(page.selectedDay.durationSeconds).toBe(5);
     expect(page.selectedDay.entries.items).toMatchObject([
-      { id: newer.id, contributionSeconds: 3 },
+      { id: newer.id, contributionSeconds: 3, projectColor: null, projectIcon: null },
     ]);
     const entryPage = await summary(owner, { ...query, entryCursor });
     expect(entryPage.week).toEqual(page.week);
@@ -173,7 +176,14 @@ describe("Personal workspace Time summary", () => {
       durationSeconds: 5,
       entries: {
         items: [
-          { id: older.id, projectArchived: true, durationSeconds: 4, contributionSeconds: 2 },
+          {
+            id: older.id,
+            projectArchived: true,
+            projectColor: "mint",
+            projectIcon: "orbit",
+            durationSeconds: 4,
+            contributionSeconds: 2,
+          },
         ],
         nextCursor: null,
       },
@@ -186,6 +196,8 @@ describe("Personal workspace Time summary", () => {
         expect.objectContaining({
           projectId: first.id,
           projectName: first.name,
+          projectColor: "mint",
+          projectIcon: "orbit",
           projectArchived: true,
           weekSeconds: 9,
           daySeconds: 2,
@@ -193,6 +205,8 @@ describe("Personal workspace Time summary", () => {
         expect.objectContaining({
           projectId: second.id,
           projectName: second.name,
+          projectColor: null,
+          projectIcon: null,
           projectArchived: false,
           weekSeconds: 3,
           daySeconds: 3,

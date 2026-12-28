@@ -1,5 +1,6 @@
 import "server-only";
-import type { ProjectCurrency, SearchWorkHistoryInput } from "@devws/contracts";
+import { projectObject } from "@/modules/projects/display";
+import type { WorkHistory, ProjectCurrency, SearchWorkHistoryInput } from "@devws/contracts";
 import { Prisma } from "@/generated/prisma/client";
 import { visibleSessionIds, workEntryScope } from "./work-read";
 import { foldCase } from "@/lib/search";
@@ -17,8 +18,7 @@ export type HistoryResult = {
         billable: boolean | null;
         prices: Prices;
         projectId: string;
-        name: string;
-        archived: boolean;
+        project: WorkHistory["items"][number]["project"];
         taskId: string | null;
         title: string;
         taskArchived: boolean;
@@ -150,7 +150,7 @@ export function workHistorySql(
       ${after ? sql`WHERE ("endedAt", id, session) < (${after.endedAt}::timestamptz, ${after.id}::uuid, ${after.session})` : empty}
       ORDER BY ${order} LIMIT 51
     ), items AS (
-      SELECT h.*, pr.name, pr."archivedAt" IS NOT NULL AS archived,
+      SELECT h.*, ${projectObject(sql`pr`, true)} AS project,
         coalesce(s.description,e.description) AS description, t.id AS "taskId",
         t.title, t."archivedAt" IS NOT NULL AS "taskArchived"
         ${member ? empty : sql`, ${rowPrices} AS prices`}

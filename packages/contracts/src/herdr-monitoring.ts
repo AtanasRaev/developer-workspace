@@ -1,7 +1,13 @@
-import { HerdrTarget, targetSchema, HerdrLinkOrigin } from "./herdr-links.ts";
+import { FlatProjectDisplay } from "./project-display.ts";
+import {
+  HerdrTargetLabel as TargetLabel,
+  HerdrTarget,
+  targetSchema,
+  HerdrLinkOrigin,
+} from "./herdr-links.ts";
 import { HerdrProfileSession } from "./herdr-profiles.ts";
 import { z } from "zod";
-import { herdrTargetLabelMaxLength, herdrTargetSearchMaxLength } from "./herdr-target-values.ts";
+import { herdrTargetSearchMaxLength } from "./herdr-target-values.ts";
 import {
   HERDR_MAX_BATCH,
   HerdrId,
@@ -41,9 +47,10 @@ export const HerdrTargetQuery = z.strictObject({
 });
 export type HerdrTargetQuery = z.infer<typeof HerdrTargetQuery>;
 
-const TargetLabel = z.string().max(herdrTargetLabelMaxLength);
 export const HerdrTargetOptions = z.object({
-  items: z.array(z.object({ target: HerdrTarget, label: TargetLabel })),
+  items: z.array(
+    z.object({ target: HerdrTarget, label: TargetLabel, ...FlatProjectDisplay.shape }),
+  ),
   hasMore: z.boolean(),
 });
 export type HerdrTargetOptions = z.infer<typeof HerdrTargetOptions>;
@@ -103,9 +110,10 @@ const milliseconds = z.record(
 );
 
 // The server rejects extra fields. Clients discard them before they build MCP results.
-function monitoringSchemas<T extends z.ZodType<number | undefined>>(
+function monitoringSchemas<T extends z.ZodType<number | undefined>, D extends z.ZodRawShape>(
   strict: boolean,
   finishedTurns: T,
+  display: D,
 ) {
   const object = strict ? z.strictObject : z.object;
   const reading = strict
@@ -125,6 +133,7 @@ function monitoringSchemas<T extends z.ZodType<number | undefined>>(
     agent: strict ? HerdrAgentIdentity : HerdrAgentIdentity.strip(),
     target: strict ? HerdrTarget : targetSchema(z.object),
     label: TargetLabel,
+    ...display,
     archived: z.boolean(),
   });
 
@@ -166,6 +175,7 @@ function monitoringSchemas<T extends z.ZodType<number | undefined>>(
   const ProjectActivity = object({
     projectId: z.uuid(),
     label: TargetLabel,
+    ...display,
     byAgentType: boundedArray(observedActivity, herdrAgentTypes.length),
   });
   const Device = DeviceSummary.extend({
@@ -224,6 +234,7 @@ const finishedTurns = z.int().nonnegative();
 export const { HerdrMonitoring, HerdrMonitoringSummary, HerdrMonitoringDetail } = monitoringSchemas(
   true,
   finishedTurns,
+  FlatProjectDisplay.shape,
 );
 export type HerdrMonitoring = z.infer<typeof HerdrMonitoring>;
 export type HerdrMonitoringSummary = z.infer<typeof HerdrMonitoringSummary>;
@@ -231,7 +242,11 @@ export type HerdrMonitoringSummary = z.infer<typeof HerdrMonitoringSummary>;
 export const HerdrMonitoringSummaryResponse = z.strictObject({ data: HerdrMonitoringSummary });
 export const HerdrMonitoringDetailResponse = z.strictObject({ data: HerdrMonitoringDetail });
 
-const client = monitoringSchemas(false, finishedTurns.optional());
+const client = monitoringSchemas(
+  false,
+  finishedTurns.optional(),
+  FlatProjectDisplay.partial().shape,
+);
 // An error envelope cannot also be a successful result.
 export const HerdrMonitoringSummaryReader = z.object({
   data: client.HerdrMonitoringSummary,

@@ -1,11 +1,13 @@
 "use client";
 
 import type { TeamTimerSnapshot, TimerSnapshot, UpdateTimerInput } from "@devws/contracts";
+import { projectColors, projectIcons } from "@devws/contracts/project-mark";
 import { ProjectId } from "@devws/contracts/project-values";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { ProjectMark } from "@/components/ui/project-mark";
 import { MutationFeedback, readIssueCode, SAVE_NO_SCRIPT } from "../resource-mutation";
 import { BillableCheckbox } from "./billable-checkbox";
 import { formatDuration, timerElapsedSeconds } from "./duration";
@@ -26,7 +28,10 @@ interface TimerIssue {
 }
 
 // This page also accepts Team responses from the previous server.
-type TeamState = Pick<TeamTimerSnapshot, "revision" | "state" | "projectId" | "projectName">;
+type TeamState = Pick<
+  TeamTimerSnapshot,
+  "revision" | "state" | "projectId" | "projectName" | "projectColor" | "projectIcon"
+>;
 
 function readSnapshot(body: unknown, team: boolean): TimerSnapshot | TeamState {
   // Validate the response without loading an object schema that probes for eval.
@@ -35,14 +40,27 @@ function readSnapshot(body: unknown, team: boolean): TimerSnapshot | TeamState {
   }
   const data = body.data;
   if (typeof data !== "object" || data === null) throw new Error("Missing timer data.");
-  const { revision, state, projectId, projectName, runningSince, recordedSeconds, serverNow } =
-    data as Partial<Record<keyof TimerSnapshot, unknown>>;
+  const {
+    revision,
+    state,
+    projectId,
+    projectName,
+    projectColor,
+    projectIcon,
+    runningSince,
+    recordedSeconds,
+    serverNow,
+  } = data as Partial<Record<keyof TimerSnapshot, unknown>>;
   if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) {
     throw new Error("Invalid timer revision.");
   }
+  const display = {
+    projectColor: projectColors.find((color) => color === projectColor) ?? null,
+    projectIcon: projectIcons.find((icon) => icon === projectIcon) ?? null,
+  };
   if (team) {
     if (state === "idle" && projectId === null && projectName === null) {
-      return { revision, state, projectId, projectName };
+      return { revision, state, projectId, projectName, projectColor: null, projectIcon: null };
     }
     const project = ProjectId.safeParse(projectId);
     if (
@@ -50,7 +68,7 @@ function readSnapshot(body: unknown, team: boolean): TimerSnapshot | TeamState {
       project.success &&
       typeof projectName === "string"
     ) {
-      return { revision, state, projectId: project.data, projectName };
+      return { revision, state, projectId: project.data, projectName, ...display };
     }
     throw new Error("Invalid timer state.");
   }
@@ -71,11 +89,20 @@ function readSnapshot(body: unknown, team: boolean): TimerSnapshot | TeamState {
     runningSince === null &&
     recordedSeconds === 0
   ) {
-    return { ...sample, state, projectId, projectName, runningSince, recordedSeconds };
+    return {
+      ...sample,
+      state,
+      projectId,
+      projectName,
+      projectColor: null,
+      projectIcon: null,
+      runningSince,
+      recordedSeconds,
+    };
   }
   const project = ProjectId.safeParse(projectId);
   if (project.success && typeof projectName === "string") {
-    const active = { ...sample, projectId: project.data, projectName, recordedSeconds };
+    const active = { ...sample, projectId: project.data, projectName, ...display, recordedSeconds };
     if (state === "paused" && runningSince === null) return { ...active, state, runningSince };
     if (
       state === "running" &&
@@ -134,6 +161,20 @@ export function ProjectTimer({
   const billable = canBill && billableRevision === snapshot.revision;
   const active = snapshot.state !== "idle";
   const otherProject = active && snapshot.projectId !== projectId;
+  // A project edit can refresh the display without changing the timer revision.
+  const project =
+    snapshot.revision === initial.revision && snapshot.projectId === initial.projectId
+      ? initial
+      : snapshot;
+  const projectMark =
+    project.projectId && project.projectName ? (
+      <ProjectMark
+        id={project.projectId}
+        name={project.projectName}
+        color={project.projectColor}
+        icon={project.projectIcon}
+      />
+    ) : null;
   const projectsPath = `/app/workspaces/${workspaceId}/projects`;
   const apiPath = `/api/v1/workspaces/${workspaceId}/timer`;
 
@@ -255,10 +296,10 @@ export function ProjectTimer({
               href={`${projectsPath}/${snapshot.projectId}${team ? "" : "/time-entries"}`}
               className="w-fit max-w-full text-sm wrap-anywhere underline underline-offset-4"
             >
-              {snapshot.projectName}
+              {projectMark}
             </Link>
           ) : (
-            <p className="text-sm wrap-anywhere">{snapshot.projectName}</p>
+            <p className="text-sm wrap-anywhere">{projectMark}</p>
           )}
           {otherProject ? (
             <p className="text-sm text-muted-foreground">

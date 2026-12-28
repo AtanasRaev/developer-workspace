@@ -1,3 +1,4 @@
+import { ProjectMark } from "@/components/ui/project-mark";
 import { DashboardHistoryRefresh } from "@/components/app/dashboard-history-refresh";
 import { formatDuration } from "@/components/app/time-entries/duration";
 import { toLocalTime } from "@/components/app/time-entries/local-time";
@@ -87,9 +88,14 @@ export function MonthlyDashboard({ dashboard }: { dashboard: Dashboard }) {
             {" · "}
             <a
               href={`/app/workspaces/${workspaceId}/projects/${dashboard.timer.projectId}/time-entries`}
-              className="font-medium wrap-anywhere underline underline-offset-4 focus-visible:ring-3 focus-visible:ring-ring"
+              className="inline-flex max-w-full align-middle font-medium wrap-anywhere underline underline-offset-4 focus-visible:ring-3 focus-visible:ring-ring"
             >
-              {dashboard.timer.projectName}
+              <ProjectMark
+                id={dashboard.timer.projectId}
+                name={dashboard.timer.projectName}
+                color={dashboard.timer.projectColor}
+                icon={dashboard.timer.projectIcon}
+              />
             </a>
           </p>
         ) : (

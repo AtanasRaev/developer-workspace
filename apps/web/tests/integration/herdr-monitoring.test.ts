@@ -474,10 +474,14 @@ it("links each type, serializes duplicate attempts, and unlinks only the selecte
   expect(items).toEqual([
     {
       target: { type: "workSession", projectId, workSessionId },
+      projectColor: null,
+      projectIcon: null,
       label: `Synthetic project / ${stoppedAt.toISOString()}`,
     },
     {
       target: { type: "workSession", projectId, workSessionId: secondSessionId },
+      projectColor: null,
+      projectIcon: null,
       label: `Synthetic project / ${secondStoppedAt.toISOString()}`,
     },
   ]);
@@ -585,7 +589,15 @@ it.each([true, false])(
       const result = await getHerdrMonitoringPageData(principal, workspaceId, {});
       expect(result.linkAgentTypes).toEqual(agentType ? { [id]: agentType } : {});
       expect(result.data.associations).toEqual([
-        { id, agent, target, label: "Synthetic project", archived: false },
+        {
+          id,
+          agent,
+          target,
+          label: "Synthetic project",
+          projectColor: null,
+          projectIcon: null,
+          archived: false,
+        },
       ]);
     }
     await checkType(savedType);
@@ -898,6 +910,7 @@ it.each([
     const outsider = await createSignedInUser(db, "monitor-search-outsider@example.com");
     const foreign = await db.workspace.findFirstOrThrow({ where: { ownerId: outsider.userId } });
     const own = await project(workspaceId, name);
+    await db.project.update({ where: { id: own.id }, data: { color: "mint", icon: "orbit" } });
     const duplicate = await project(workspaceId, name);
     const other = await project(foreign.id, name);
     const label = type === "task" ? `${name} / ${title}` : name;
@@ -935,8 +948,8 @@ it.each([
     expect(named).toHaveLength(2);
     expect(named).toEqual(
       expect.arrayContaining([
-        { target: ownTarget, label },
-        { target: duplicateTarget, label },
+        { target: ownTarget, label, projectColor: "mint", projectIcon: "orbit" },
+        { target: duplicateTarget, label, projectColor: null, projectIcon: null },
       ]),
     );
     const displayedLabel = label.replace(/\s+/g, " ");
@@ -946,7 +959,9 @@ it.each([
       ` \t${displayedLabel}\t ·\nID \u00a0${ownId} \n`,
       ownId.toUpperCase(),
     ])) {
-      expect(await search(query)).toEqual([{ target: ownTarget, label }]);
+      expect(await search(query)).toEqual([
+        { target: ownTarget, label, projectColor: "mint", projectIcon: "orbit" },
+      ]);
     }
     for (const query of new Set([
       `${label} · ID ${foreignId}`,
@@ -1242,9 +1257,29 @@ it("includes project activity only while a matching scoped target link exists", 
   const { id: linkId } = (await direct.json()).data;
   const before = (await snapshot()).data.devices[0]!.activity;
   expect(before.byProject).toEqual([
-    { projectId, label: "Private summary project", byAgentType: before.byAgentType },
+    {
+      projectId,
+      label: "Private summary project",
+      projectColor: null,
+      projectIcon: null,
+      byAgentType: before.byAgentType,
+    },
   ]);
   expect(before.byProject[0]?.byAgentType[0]?.sessions).toBe(1);
+  expect((await snapshot()).data.associations[0]).toMatchObject({
+    projectColor: null,
+    projectIcon: null,
+  });
+  await db.project.update({ where: { id: projectId }, data: { color: "mint", icon: "orbit" } });
+  const updated = (await snapshot()).data;
+  expect(updated.devices[0]?.activity.byProject[0]).toMatchObject({
+    projectColor: "mint",
+    projectIcon: "orbit",
+  });
+  expect(updated.associations).toMatchObject([
+    { projectColor: "mint", projectIcon: "orbit" },
+    { projectColor: "mint", projectIcon: "orbit" },
+  ]);
 
   expect((await unlink(browser("DELETE", {}), context(workspaceId, linkId))).status).toBe(200);
   expect((await snapshot()).data.devices[0]?.activity.byProject).toHaveLength(1);
@@ -1273,7 +1308,12 @@ it("uses a bare UUID as an exact scoped ID even when another label contains it",
   const query = new URLSearchParams({ type: "project", search: own.id });
   const response = await targets(browser("GET", undefined, cookie, `/targets?${query}`), context());
   expect((await response.json()).data.items).toEqual([
-    { target: { type: "project", projectId: own.id }, label: own.name },
+    {
+      target: { type: "project", projectId: own.id },
+      label: own.name,
+      projectColor: null,
+      projectIcon: null,
+    },
   ]);
 });
 

@@ -1,4 +1,5 @@
 import "server-only";
+import { projectDisplay, projectDisplaySelect } from "@/modules/projects/display";
 import {
   DEFAULT_PAGE_LIMIT,
   ProjectIdParams,
@@ -7,7 +8,7 @@ import {
   type ListProjectsQuery,
   type Pagination,
   type ProjectDetailItem,
-  ProjectItem,
+  type ProjectItem,
   type ProjectListItem,
   type ProjectRateItem,
   type SetProjectRateInput,
@@ -30,9 +31,7 @@ type ProjectDb = Pick<Prisma.TransactionClient, "project" | "projectRate">;
 const budgetFields = { budgetAmount: true, budgetCurrency: true } as const;
 const projectFields = {
   id: true,
-  name: true,
-  color: true,
-  icon: true,
+  ...projectDisplaySelect,
   archivedAt: true,
   revision: true,
 } as const;
@@ -71,9 +70,7 @@ function projectKey(workspaceId: string, projectId: string): ProjectKey {
 function toProjectItem(row: ProjectRow): ProjectItem {
   return {
     id: row.id,
-    name: row.name,
-    color: ProjectItem.shape.color.parse(row.color),
-    icon: ProjectItem.shape.icon.parse(row.icon),
+    ...projectDisplay(row),
     revision: row.revision,
     archivedAt: row.archivedAt?.toISOString() ?? null,
   };

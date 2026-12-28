@@ -1,3 +1,4 @@
+import { ProjectResponseName, FlatProjectDisplay } from "./project-display.ts";
 import { z } from "zod";
 import { ProjectCurrency } from "./project-values";
 import { SavedEntryDateRange } from "./timesheet-csv";
@@ -23,7 +24,8 @@ export const DevelopmentCostReport = reportRange.extend({
   projects: z.array(
     z.object({
       projectId: z.uuid(),
-      projectName: z.string(),
+      ...FlatProjectDisplay.shape,
+      projectName: ProjectResponseName,
       projectLabel: z.string(),
       duplicateName: z.boolean(),
       archived: z.boolean(),

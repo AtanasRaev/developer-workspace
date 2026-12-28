@@ -899,6 +899,8 @@ describe("Invoice preparation", () => {
       await data(await request(project, picker, "GET", { suffix: "/eligible-entries" }), 200),
     );
     expect(first.entries).toHaveLength(100);
+    expect(first).toMatchObject({ projectColor: null, projectIcon: null });
+    await db.project.update({ where: { id: projectId }, data: { color: "mint", icon: "orbit" } });
     const second = InvoicePicker.parse(
       await data(
         await request(project, picker, "GET", {
@@ -908,6 +910,7 @@ describe("Invoice preparation", () => {
       ),
     );
     expect(second.entries).toHaveLength(1);
+    expect(second).toMatchObject({ projectColor: "mint", projectIcon: "orbit" });
     expect(second.nextAfter).toBeNull();
     expect(new Set([...first.entries, ...second.entries].map(({ id }) => id)).size).toBe(101);
     const invoice = await draft(

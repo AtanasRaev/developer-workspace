@@ -1,4 +1,5 @@
 import "server-only";
+import { projectObject } from "@/modules/projects/display";
 import type { HerdrAlert, HerdrAlertsQuery } from "@devws/contracts/herdr-alerts";
 import { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
@@ -83,7 +84,7 @@ export function listAlerts(principal: Principal, id: string, query: HerdrAlertsQ
       LEFT JOIN "HerdrAgentProfile" p ON p."workspaceId"=s."workspaceId" AND p.id=s."profileId"
         AND p."userId"=d."userId" AND (s."releasedAt" IS NULL OR h."observedAt" < s."releasedAt")
       LEFT JOIN LATERAL (
-        SELECT jsonb_build_object('id',pr.id,'name',pr.name) AS project
+        SELECT ${projectObject(Prisma.sql`pr`)} AS project
         FROM "HerdrAssociation" l JOIN "Project" pr ON pr."workspaceId"=l."workspaceId" AND pr.id=l."projectId"
         WHERE l."workspaceId"=h."workspaceId" AND l."userId"=d."userId" AND l."deviceId"=h."deviceId"
           AND l."agentSessionId"=h."agentSessionId" AND l."streamId"=coalesce(s."firstStreamId",h."legacyStreamId")

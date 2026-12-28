@@ -1,3 +1,4 @@
+import { defaultProjectMark } from "@devws/contracts/project-mark";
 import type { Page } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
 import {
@@ -176,4 +177,77 @@ test("shows a stopped interval across the Sofia offset change and in Kathmandu",
   await page.reload();
   await expect(start).toHaveText("2024-10-27 06:44:59 UTC+05:45");
   await expect(end).toHaveText("2024-10-27 06:45:01 UTC+05:45");
+});
+
+test("keeps the dashboard timer inline and refreshes the mounted Team timer project", async ({
+  page,
+}) => {
+  const personal = await openProjects(page, E2E_USERS.timerRefresh);
+  const path = await createProject(page, personal, "Short");
+  await page.goto(path + "/time-entries");
+  const timer = timerSection(page);
+  await timer.getByRole("button", { name: "Start timer" }).click();
+  await expect(timer.getByRole("status")).toHaveText("Timer running.");
+  await page.goto("/app");
+  const link = page
+    .getByRole("region", { name: "Timer", exact: true })
+    .getByRole("link", { name: "Short" });
+  await expect(link).toBeVisible();
+  expect
+    .soft(
+      await link.evaluate((element) => {
+        const state = document.createRange();
+        state.selectNodeContents(element.parentElement!.firstChild!);
+        return (
+          state.getBoundingClientRect().bottom >
+          element.querySelector("svg")!.getBoundingClientRect().top
+        );
+      }),
+    )
+    .toBe(true);
+
+  await page.getByLabel("Team workspace name").fill("Timer team");
+  await page.getByRole("button", { name: "Create team workspace" }).click();
+  await page
+    .getByRole("listitem")
+    .filter({ hasText: "Timer team" })
+    .getByRole("link", { name: "Projects", exact: true })
+    .click();
+  await page.getByLabel("Project name").fill("Before");
+  await page.getByRole("button", { name: "Create project" }).click();
+  await timer.getByRole("button", { name: "Start timer" }).click();
+  await expect(timer.getByText("Before", { exact: true })).toBeVisible();
+  const billable = timer.getByRole("checkbox");
+  await billable.check();
+
+  const api = new URL(page.url()).pathname.replace(/^\/app/, "/api/v1");
+  const mark = defaultProjectMark(api.split("/").at(-1)!);
+  const color = mark.color === "blue" ? "orange" : "blue";
+  const icon = mark.icon === "logo" ? "layers" : "logo";
+  const edit = await page.request.patch(api, {
+    headers: { origin: BASE_URL },
+    data: { revision: 0, name: "After", color, icon },
+  });
+  expect(edit.status()).toBe(200);
+  await page.getByLabel("Project name").fill("Stale edit");
+  await page.getByRole("button", { name: "Save name" }).click();
+  await page.getByRole("button", { name: "Reload project" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("After");
+  await expect(billable).toBeChecked();
+  const refreshed = timer.getByText("After", { exact: true });
+  await expect(refreshed).toBeVisible();
+  const svg = refreshed.locator("..").locator("svg");
+  await expect(svg).toHaveClass(color === "blue" ? /295dc1/ : /a54908/);
+  await expect(svg.locator("path")).toHaveAttribute("d", icon === "logo" ? /^M1 6/ : /^m2 7/);
+
+  // The local pause is newer than the running snapshot from the refresh.
+  const secondEdit = await page.request.patch(api, {
+    headers: { origin: BASE_URL },
+    data: { revision: 1, name: "Latest", color: null, icon: null },
+  });
+  expect(secondEdit.status()).toBe(200);
+  await timer.getByRole("button", { name: "Pause timer" }).click();
+  await expect(timer.getByRole("status")).toHaveText("Timer paused.");
+  await expect(billable).toBeChecked();
+  await expect(timer.getByText("Latest", { exact: true })).toBeVisible();
 });

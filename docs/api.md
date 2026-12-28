@@ -73,14 +73,14 @@ If the result is unknown, send the same request again. Reusing the creation key 
 
 The response contains `data` and `pagination.nextCursor`. Each item has these fields.
 
-| Field                    | Value                                                                   |
-| ------------------------ | ----------------------------------------------------------------------- |
-| `userId`, `name`, `role` | The current member's user ID, name and role.                            |
-| `isYou`                  | `true` for the caller. Otherwise, `false`.                              |
-| `online`                 | `true` if the member appears in `presence/online`. Otherwise, `null`.   |
-| `lastActive`             | One of the four last active ranges below, or `null`.                    |
-| `workStatus`             | The state from `work-status/shared` (`Working` or `Paused`), or `null`. |
-| `project`                | The shared project (`{ id, name }`) from that state, or `null`.         |
+| Field                    | Value                                                                        |
+| ------------------------ | ---------------------------------------------------------------------------- |
+| `userId`, `name`, `role` | The current member's user ID, name and role.                                 |
+| `isYou`                  | `true` for the caller. Otherwise, `false`.                                   |
+| `online`                 | `true` if the member appears in `presence/online`. Otherwise, `null`.        |
+| `lastActive`             | One of the four last active ranges below, or `null`.                         |
+| `workStatus`             | The state from `work-status/shared` (`Working` or `Paused`), or `null`.      |
+| `project`                | The shared project (`{ id, name, color, icon }`) from that state, or `null`. |
 
 The server sorts by name and then by user ID. Use the same cursor format and limit as the Team member roster (1 to 100, default 20). Use the cursor from the previous overview page. A malformed cursor or a cursor for a user outside the Team gives `400 VALIDATION_ERROR`. Each page uses a new database snapshot. A name change between requests can move a member across the page boundary.
 
@@ -197,6 +197,16 @@ Use an Owner browser session to edit an active project. Send the current `revisi
 | `icon`  | `logo`, `layers`, `clapperboard`, `dumbbell`, `folders`, `orbit`, `activity`, `sun`, `bug`, `grid-2x2` |
 
 The strings are case-sensitive. Each `ProjectItem` includes both saved values. A new project has `null` in both fields. The server never substitutes a calculated value. To show the project, import `defaultProjectMark` from `@devws/contracts/project-mark`. Call `defaultProjectMark(project.id)` with the ID from the response. For each null field, use the corresponding field from the result. Always show the project name.
+
+### Current project names (Implemented, P6b)
+
+When a JSON response gives a current project name, it also gives the saved color and icon. A project object has `name`, `color` and `icon`. A row with `projectName` has `projectColor` and `projectIcon`. Either value can be `null`. An idle timer has `null` in all three fields.
+
+This rule applies to task search, timers, completed sessions, work history, daily work, time summaries, finance reports and the invoice entry picker. History shows the current values even if the project has a new name or is archived. Shared work status and Team overview return `project: null` when the viewer cannot see the project.
+
+Herdr alerts and history lanes use project objects. Herdr activity, associations, profile links and target options use `projectColor` and `projectIcon` beside `label`. A history group has these fields only when its label identifies a project.
+
+Invoice documents and invoice lists keep the saved invoice name without a color or icon. CSV files keep their existing columns. In a ZIP export, only the project records include the saved color and icon.
 
 ## Team projects (Implemented, v0.4)
 
@@ -559,7 +569,7 @@ The workspace routes start with `/api/v1/workspaces/{id}/herdr-alerts`. The time
 
 - `GET` returns up to 50 items, newest first by receipt time and then ID. Pass `pagination.nextCursor` as `cursor` with the same filters. A null cursor indicates the last page. IDs are decimal strings.
 - Filter by `kind` (`attention`, `finished`, `error`), `state` (`current`, `resolved`, `historical`), `deviceId`, `agentSessionId` or `profileId`. Use inclusive UTC receipt times with milliseconds for `from` and `to`. Current alerts ignore these two filters within the 30-day limit. Use `state=current` for current alerts only.
-- Each item includes `id`, `kind`, `state`, `observedAt`, `receivedAt`, `resolvedAt` (or null), `read`, the device ID, name and revocation flag, and the agent session ID, type and provider. The list and `profileId` filter keep the assigned profile for the whole run, except for alerts observed at or after a move or archive (`releasedAt`). The profile and linked project contain only ID and name. Each is null if unavailable. If several projects qualify, the first by project ID appears.
+- Each item includes `id`, `kind`, `state`, `observedAt`, `receivedAt`, `resolvedAt` (or null), `read`, the device ID, name and revocation flag, and the agent session ID, type and provider. The list and `profileId` filter keep the assigned profile for the whole run, except for alerts observed at or after a move or archive (`releasedAt`). The profile contains an ID and a name. The linked project also includes its color and icon. Each is null if unavailable. If several projects qualify, the first by project ID appears.
 - `GET /summary` gives `unread` (0 through 100 or `"more"`), `current` (count) and `newestId` (null for an empty list). Only the unread count uses preferences.
 - `PUT /read` accepts and returns `{"through":"123"}`. Use the ID of an alert you have seen. The operation marks that alert and all older alerts as read, including disabled kinds. Repeating it has no effect. An unknown, expired or foreign ID gives HTTP 404 `NOT_FOUND`.
 
@@ -624,7 +634,7 @@ Each route starts with `/api/v1/workspaces/{id}/projects/{projectId}/time-entrie
 
 Use `/api/v1/workspaces/{id}/timer`. In a Personal workspace, access requires the actual owner with `OWNER` membership.
 
-- `GET` returns the revision, state, project ID and name, running start instant, closed work in seconds, and a database time sample. The idle response has no project or running instant. The paused response has no running instant.
+- `GET` returns the revision, state, project ID, name, color and icon, running start instant, closed work in seconds, and a database time sample. The idle response has no project or running instant. The paused response has no running instant.
 - `PATCH` requires `action`, `revision`, and `requestKey`. Send `projectId` only with `start`. The available actions are `start`, `pause`, `resume`, and `stop`. The API returns the current state after a successful change or an exact replay of a successful request.
 - Send the same body if the first response is lost. For a new change, send a new request key and the last read revision. After a conflict, read the current state. The API returns `409 CONFLICT` for stale revisions, illegal transitions, request key reuse with different input, overlaps, archived projects, or a clock that moved back during an unfinished timer.
 - Manual creation and correction return detail code `timer_overlap` when an unfinished timer reserves the interval. An archive request returns `timer_unfinished` if that project has an unfinished timer.
@@ -633,10 +643,10 @@ Use `/api/v1/workspaces/{id}/timer`. In a Personal workspace, access requires th
 ### Team timer access (Implemented, v0.4)
 
 - Use the same timer route with a session cookie. Each current Team member can read and change their own timer in that Team.
-- GET and PATCH return the revision, state, project ID and project name for the caller's timer. The same snapshot includes `serverNow`, `runningSince` and `recordedSeconds`. Only a running timer has a non-null `runningSince`. Add the whole seconds from `runningSince` to `serverNow` to the recorded seconds. Use zero for a negative difference. Paused and idle timers use only the recorded seconds.
+- GET and PATCH return the revision, state, project ID, name, color and icon for the caller's timer. The same snapshot includes `serverNow`, `runningSince` and `recordedSeconds`. Only a running timer has a non-null `runningSince`. Add the whole seconds from `runningSince` to `serverNow` to the recorded seconds. Use zero for a negative difference. Paused and idle timers use only the recorded seconds.
 - The app scopes the revision and request key to the workspace and caller. A retry of a successful request returns the caller's current state.
 - Only a Team Owner can set `billable: true` when they stop their own timer. Team time entries, rates and earnings require Team ownership. Members can read [their own completed sessions](#team-github-items-implemented-g5-part-2).
-- Use `GET /api/v1/workspaces/{id}/work-status/shared` with a current Team member session. The list includes only current members who share their status and have an unfinished timer on an active project in this Team. Each item contains `userId`, `name`, `state` (**Working** or **Paused**), and `project`. In either state, `project` is `null` unless the member also shares their project. With both preferences on, it contains only `id` and `name`. To select one project, filter the list by `project.id`.
+- Use `GET /api/v1/workspaces/{id}/work-status/shared` with a current Team member session. The list includes only current members who share their status and have an unfinished timer on an active project in this Team. Each item contains `userId`, `name`, `state` (**Working** or **Paused**), and `project`. In either state, `project` is `null` unless the member also shares their project. With both preferences on, it contains `id`, `name`, `color` and `icon`. To select one project, filter the list by `project.id`.
 
 ### Terminal timer access (Implemented, v0.2)
 
@@ -992,7 +1002,7 @@ The `amounts` object gives `estimated`, `invoiced`, `received`, `outstanding` an
 
 ## Uninvoiced work and lifetime budgets (Implemented, F4)
 
-Use a browser session as the current Personal or Team Owner. Both GET operations accept an optional `projectId`. Each returns `data.projects` in project name and ID order. Each project includes `projectId`, `projectName`, `projectLabel`, `duplicateName`, `archived` and the current `client` (ID and name, or null). The label follows the development cost report rule. Both reports include archived projects. An unknown or foreign filter ID gives an empty list. More than 500 matching projects gives `400 DEVELOPMENT_COST_REPORT_LIMIT`. The server sends `Cache-Control: no-store`.
+Use a browser session as the current Personal or Team Owner. Both GET operations accept an optional `projectId`. Each returns `data.projects` in project name and ID order. Each project includes `projectId`, `projectName`, `projectColor`, `projectIcon`, `projectLabel`, `duplicateName`, `archived` and the current `client` (ID and name, or null). The label follows the development cost report rule. Both reports include archived projects. An unknown or foreign filter ID gives an empty list. More than 500 matching projects gives `400 DEVELOPMENT_COST_REPORT_LIMIT`. The server sends `Cache-Control: no-store`.
 
 ### Uninvoiced work
 

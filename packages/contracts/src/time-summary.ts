@@ -1,3 +1,4 @@
+import { FlatProjectDisplay } from "./project-display.ts";
 import { z } from "zod";
 import { ProjectCurrency, ProjectId, ProjectName } from "./project-values";
 import { TimeEntryId, TimeEntryInstant } from "./time-entry-values";
@@ -33,6 +34,7 @@ export type TimeSummaryQuery = z.infer<typeof TimeSummaryQuery>;
 const seconds = z.int().nonnegative();
 const projectFields = {
   projectId: ProjectId,
+  ...FlatProjectDisplay.shape,
   projectName: ProjectName,
   projectArchived: z.boolean(),
 };

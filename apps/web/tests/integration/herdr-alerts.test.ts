@@ -157,7 +157,7 @@ it("uses the assigned profile, accessible link and exact receipt proof independe
     observedAt: old.toISOString(),
     receivedAt: old.toISOString(),
     profile: { id: profile.id, name: profile.name },
-    project: { id: project.id, name: project.name },
+    project: { id: project.id, color: null, icon: null, name: project.name },
     agent: { session: source.agentSessionId, type: "codex", provider: "herdr" },
     device: { id: deviceId, name: null, revoked: false },
   };
@@ -176,6 +176,12 @@ it("uses the assigned profile, accessible link and exact receipt proof independe
       )
     ).data,
   ).toEqual([expected]);
+  await db.project.update({ where: { id: project.id }, data: { color: "mint", icon: "orbit" } });
+  expect((await page()).data[0]?.project).toEqual({
+    ...expected.project,
+    color: "mint",
+    icon: "orbit",
+  });
   expect(await counts()).toEqual({ current: 1, unread: 1, newestId: id });
   for (const filter of [
     "profileId=" + randomUUID(),

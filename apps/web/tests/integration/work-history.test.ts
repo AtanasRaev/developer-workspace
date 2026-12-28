@@ -170,7 +170,7 @@ it("clips work and saved prices at both limits but returns the whole mixed sessi
     {
       kind: "session",
       id: linked.id,
-      project: { id: scope.projectId, name: "Work", archived: false },
+      project: { id: scope.projectId, name: "Work", color: null, icon: null, archived: false },
       task: { id: task.id, title: task.title, archived: false },
       description: "Investigation",
       startedAt: at(-60).toISOString(),
@@ -303,6 +303,7 @@ it("uses corrected intervals, ignores pauses and skips sessions without entries"
 });
 it("searches literal substrings in current titles and descriptions, including archived work", async () => {
   const { scope, task, history, read } = await fixture();
+  await db.project.update({ where: { id: scope.projectId }, data: { color: "blue", icon: "sun" } });
   const linked = await session(scope, { taskId: task.id, description: "A%Q A_Q A\\Q 🔬🦊" });
   await entry(scope, 0, 10, { completedSessionId: linked.id });
   const manual = await entry(scope, 10, 20, { taskId: task.id, description: "Werkstatt" });
@@ -313,14 +314,17 @@ it("searches literal substrings in current titles and descriptions, including ar
   expect(await find("KSTATT")).toEqual([manual.id]);
   const archivedAt = new Date();
   await db.task.update({ where: { id: task.id }, data: { archivedAt, title: "Änderung" } });
-  await db.project.update({ where: { id: scope.projectId }, data: { archivedAt } });
+  await db.project.update({
+    where: { id: scope.projectId },
+    data: { archivedAt, name: "Renamed", color: "mint", icon: "orbit" },
+  });
   expect(await find("über")).toEqual([]);
   const renamed = await history({ ...day, q: "änder" });
   expect(renamed.items).toHaveLength(2);
   for (const row of renamed.items)
     expect(row).toMatchObject({
       task: { title: "Änderung", archived: true },
-      project: { archived: true },
+      project: { archived: true, name: "Renamed", color: "mint", icon: "orbit" },
     });
   expect(await find("🦊".repeat(100))).toEqual([]);
   for (const q of [" ", " 🦊 ", "🦊".repeat(101), "a\0b"])
@@ -597,7 +601,16 @@ it("restricts Team work to its recorder, checks removal and transfer, and hides 
     ...day,
     timeZone: "UTC",
     timeZoneFallback: false,
-    projects: [{ id: scope.projectId, name: "Work", archived: false, days: ownDays }],
+    projects: [
+      {
+        id: scope.projectId,
+        name: "Work",
+        archived: false,
+        color: null,
+        icon: null,
+        days: ownDays,
+      },
+    ],
     otherProjects: [],
     totals: ownDays,
   });
@@ -728,7 +741,7 @@ it("splits daily work at local midnight and both limits, with current names, arc
   await entry(scope, end, end + 1);
   await db.project.update({
     where: { id: scope.projectId },
-    data: { archivedAt: new Date(), name: "Past" },
+    data: { archivedAt: new Date(), name: "Past", color: "mint", icon: "orbit" },
   });
   const query = { from: day.from, to: "2025-01-05" };
   const totals = [
@@ -737,7 +750,14 @@ it("splits daily work at local midnight and both limits, with current names, arc
     workDay("2025-01-04", 0, 0, 0),
     workDay(query.to, 0, 0, 4),
   ];
-  const past = { id: scope.projectId, name: "Past", archived: true, days: totals.slice(0, 2) };
+  const past = {
+    id: scope.projectId,
+    name: "Past",
+    archived: true,
+    color: "mint",
+    icon: "orbit",
+    days: totals.slice(0, 2),
+  };
   expect(await daily(query)).toEqual({
     ...query,
     timeZone: "Asia/Kathmandu",
@@ -745,7 +765,14 @@ it("splits daily work at local midnight and both limits, with current names, arc
     totals,
     projects: [
       past,
-      { id: second.scope.projectId, name: "Work", archived: false, days: totals.slice(3) },
+      {
+        id: second.scope.projectId,
+        name: "Work",
+        archived: false,
+        color: null,
+        icon: null,
+        days: totals.slice(3),
+      },
     ],
     otherProjects: [],
   });

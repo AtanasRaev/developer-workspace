@@ -253,8 +253,9 @@ describe("monthly dashboard", () => {
     const expectedTimer = { projectId: item.id, projectName: item.name };
     expect(await getMonthlyDashboard(principal)).toMatchObject({
       durationSeconds: 0,
-      timer: { ...expectedTimer, state: "RUNNING" },
+      timer: { ...expectedTimer, projectColor: null, projectIcon: null, state: "RUNNING" },
     });
+    await db.project.update({ where: { id: item.id }, data: { color: "mint", icon: "orbit" } });
     await db.projectTimer.update({
       where: { workspaceId },
       data: {
@@ -266,7 +267,7 @@ describe("monthly dashboard", () => {
     });
     expect(await getMonthlyDashboard(principal)).toMatchObject({
       durationSeconds: 0,
-      timer: { ...expectedTimer, state: "PAUSED" },
+      timer: { ...expectedTimer, projectColor: "mint", projectIcon: "orbit", state: "PAUSED" },
     });
     const stop = () =>
       apiRequest(changeTimer, `/workspaces/${workspaceId}/timer`, {

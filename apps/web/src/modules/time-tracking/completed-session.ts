@@ -1,4 +1,5 @@
 import "server-only";
+import { projectDisplay, projectDisplaySelect } from "@/modules/projects/display";
 import type {
   CompletedTimerSessionDetail,
   ProjectCurrency,
@@ -113,7 +114,7 @@ async function sessionDetail(
       ...sessionFields,
       id: true,
       stoppedAt: true,
-      project: { select: { id: true, name: true } },
+      project: { select: { id: true, ...projectDisplaySelect } },
     },
   });
   const entries = await db.timeEntry.findMany({
@@ -153,7 +154,7 @@ async function sessionDetail(
     last = entries.at(-1);
   return {
     id: session.id,
-    project: session.project,
+    project: { id: session.project.id, ...projectDisplay(session.project) },
     ...sessionDetails(session),
     stoppedAt: session.stoppedAt.toISOString(),
     ...(first && last ? sessionTime(first.startsAt, last.endsAt, workedSeconds) : unlinkedTime),

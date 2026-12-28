@@ -1,4 +1,6 @@
 import "server-only";
+import type { FlatProjectDisplay } from "@devws/contracts";
+import { projectColumns } from "@/modules/projects/display";
 import { Prisma } from "@/generated/prisma/client";
 import { earningsSummaryCtes, pricedContributionsCte } from "@/modules/finance/summary-query";
 import type { EarningsCurrencyRow, EarningsQueryRow } from "@/modules/finance/summary-totals";
@@ -11,14 +13,14 @@ export interface SummaryQueryRow {
   earnings: EarningsQueryRow[];
   projectCursorValid: boolean;
   entryCursorValid: boolean;
-  projects: {
+  projects: (FlatProjectDisplay & {
     projectId: string;
     projectName: string;
     projectArchived: boolean;
     weekSeconds: number;
     daySeconds: number;
-  }[];
-  entries: {
+  })[];
+  entries: (FlatProjectDisplay & {
     id: string;
     projectId: string;
     projectName: string;
@@ -29,7 +31,7 @@ export interface SummaryQueryRow {
     contributionSeconds: number;
     billable: boolean | null;
     hasMissingRate: boolean;
-  }[];
+  })[];
 }
 
 function timeContributionsCtes(workspaceId: string, periods: DateSpans, team = false): Prisma.Sql {
@@ -107,7 +109,7 @@ export function timeSummarySql(
       FROM contributions GROUP BY "projectId"
     ),
     project_page AS (
-      SELECT totals.*, project."name" AS "projectName",
+      SELECT totals.*, ${projectColumns(Prisma.sql`project`)},
              project."archivedAt" IS NOT NULL AS "projectArchived"
       FROM (
         SELECT * FROM project_totals
@@ -132,7 +134,7 @@ export function timeSummarySql(
                WHERE segment."workspaceId" = ${workspaceId}::uuid
                  AND segment."entryId" = e."id" AND segment.currency IS NULL
              ) AS "hasMissingRate",
-             project."name" AS "projectName", project."archivedAt" IS NOT NULL AS "projectArchived",
+             ${projectColumns(Prisma.sql`project`)}, project."archivedAt" IS NOT NULL AS "projectArchived",
              to_char(e."startsAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS "startsAt",
              to_char(e."endsAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS "endsAt",
              EXTRACT(EPOCH FROM e."endsAt" - e."startsAt")::bigint AS "durationSeconds"

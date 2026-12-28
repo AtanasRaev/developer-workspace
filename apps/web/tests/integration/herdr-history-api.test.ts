@@ -292,13 +292,30 @@ it("applies every filter, reads corrected project links and exports current name
   const b = await project("Second");
   await link(base, a.id);
   await link(base, b.id);
-  await db.project.updateMany({ where: { id: a.id }, data: { archivedAt: new Date() } });
+  await db.project.updateMany({
+    where: { id: a.id },
+    data: { archivedAt: new Date(), color: "mint", icon: "orbit" },
+  });
   const result = await read(projects + "&detail=true");
   expect(result.totals).toEqual(expected);
   expect(result.groups).toHaveLength(2);
   for (const g of result.groups) expect(g.totals).toEqual(expected);
   expect(result.groups.find((g) => g.key === a.id)?.archived).toBe(true);
   expect(result.lanes![0]?.projects).toHaveLength(2);
+  expect(result.groups.find((g) => g.key === a.id)).toMatchObject({
+    projectColor: "mint",
+    projectIcon: "orbit",
+  });
+  expect(result.groups.find((g) => g.key === b.id)).toMatchObject({
+    projectColor: null,
+    projectIcon: null,
+  });
+  expect(result.lanes![0]?.projects).toEqual(
+    expect.arrayContaining([
+      { id: a.id, name: a.name, archived: true, color: "mint", icon: "orbit" },
+      { id: b.id, name: b.name, archived: false, color: null, icon: null },
+    ]),
+  );
   const filters = {
     deviceId,
     profileId: p.id,
@@ -328,6 +345,9 @@ it("applies every filter, reads corrected project links and exports current name
       agentType: "codex",
       date,
     },
+  ]);
+  expect(JSON.parse(files["herdrHistorySessions.json"]!)[0].projects).toEqual([
+    { id: a.id, name: a.name, archived: true },
   ]);
   expect(JSON.stringify(files)).not.toContain(base.observations[0]!.observationId);
   await db.herdrSubmission.deleteMany({ where: { deviceId } });

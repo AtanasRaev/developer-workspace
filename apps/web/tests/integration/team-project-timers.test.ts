@@ -299,6 +299,8 @@ describe("Team project timers", () => {
         state: "running",
         projectId: project.id,
         projectName: project.name,
+        projectColor: null,
+        projectIcon: null,
         recordedSeconds: 0,
         serverNow: expect.any(String),
         runningSince: expect.any(String),
@@ -584,7 +586,20 @@ describe("Team project timers", () => {
       data: [{ ...identity, state: "Working", project: null }],
     });
     await preference(team, member.userId, member.cookie, true, true);
-    const visible = { ...identity, project: { id: project.id, name: project.name } };
+    expect(await (await shared(team, second.cookie)).json()).toEqual({
+      data: [
+        {
+          ...identity,
+          state: "Working",
+          project: { id: project.id, name: project.name, color: null, icon: null },
+        },
+      ],
+    });
+    await db.project.update({ where: { id: project.id }, data: { color: "mint", icon: "orbit" } });
+    const visible = {
+      ...identity,
+      project: { id: project.id, color: "mint", icon: "orbit", name: project.name },
+    };
     expect(await (await shared(team, second.cookie)).json()).toEqual({
       data: [{ ...visible, state: "Working" }],
     });
@@ -630,6 +645,7 @@ describe("Team project timers", () => {
   it("closes a departing member's timer, retains completed work, and rejects new and retried requests", async () => {
     const { owner, member, second, team, project } = await fixture();
     const task = await taskIn(team, project.id);
+    await db.project.update({ where: { id: project.id }, data: { color: "mint", icon: "orbit" } });
     const starting = { ...start(project.id), taskId: task.id, description: "Last changes" };
     await snapshot(await timer(team, member.cookie, starting));
     await backdateRunning(team, member.userId);
@@ -647,7 +663,11 @@ describe("Team project timers", () => {
       });
 
     expect((await remove(randomUUID())).status).toBe(409);
-    expect(await snapshot(await timer(team, member.cookie))).toMatchObject({ state: "running" });
+    expect(await snapshot(await timer(team, member.cookie))).toMatchObject({
+      state: "running",
+      projectColor: "mint",
+      projectIcon: "orbit",
+    });
     const [removed, pause] = await Promise.all([
       remove(membershipVersion),
       timer(team, member.cookie, change("pause", 1)),
@@ -778,6 +798,7 @@ describe("Team member overview", () => {
       { userId: viewer.userId, role: "VIEWER" },
     ]);
     const project = await projectIn(team);
+    await db.project.update({ where: { id: project.id }, data: { color: "mint", icon: "orbit" } });
     const onlineUntil = new Date(Date.now() + 300_000);
     const since = new Date("2025-01-02T03:00:00Z");
     for (const person of [admin, member, owner, viewer]) {
@@ -851,7 +872,7 @@ describe("Team member overview", () => {
             online: true,
             lastActive: null,
             workStatus: "Paused",
-            project: { id: project.id, name: project.name },
+            project: { id: project.id, color: "mint", icon: "orbit", name: project.name },
           },
         ],
         pagination: { nextCursor: null },
@@ -986,7 +1007,7 @@ describe("Team member overview", () => {
       online: true,
       lastActive: null,
       workStatus: "Working",
-      project: { id: project.id, name: project.name },
+      project: { id: project.id, color: null, icon: null, name: project.name },
     });
     expect((await readOverview(team, member.cookie)).status).toBe(404);
     expect((await overview(team, owner.cookie)).data.map((row) => row.userId)).not.toContain(

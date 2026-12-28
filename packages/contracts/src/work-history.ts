@@ -1,3 +1,4 @@
+import { ProjectDisplay } from "./project-display.ts";
 import { z } from "zod";
 import { ProjectId, ProjectName } from "./project-values";
 import { EntryInvoice } from "./time-entries";
@@ -32,7 +33,12 @@ const pricing = {
 const WorkHistoryRow = z.object({
   kind: z.enum(["session", "entry"]),
   id: z.uuid(),
-  project: z.object({ id: ProjectId, name: ProjectName, archived: z.boolean() }),
+  project: z.object({
+    id: ProjectId,
+    name: ProjectName,
+    ...ProjectDisplay.shape,
+    archived: z.boolean(),
+  }),
   task: WorkTask.extend({ archived: z.boolean() }).nullable(),
   description: WorkDescription,
   startedAt: z.iso.datetime(),

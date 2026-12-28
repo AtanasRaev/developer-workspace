@@ -1,4 +1,5 @@
 import "server-only";
+import { flatProjectDisplay, projectDisplaySelect } from "@/modules/projects/display";
 import { MAX_DEVELOPMENT_COST_REPORT_PROJECTS } from "@devws/contracts";
 import type { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
@@ -15,7 +16,7 @@ export async function reportProjects(
     take: MAX_DEVELOPMENT_COST_REPORT_PROJECTS + 1,
     select: {
       id: true,
-      name: true,
+      ...projectDisplaySelect,
       archivedAt: true,
       client: { select: { id: true, name: true } },
       budgetAmount: true,
@@ -25,10 +26,10 @@ export async function reportProjects(
   if (projects.length > MAX_DEVELOPMENT_COST_REPORT_PROJECTS)
     throw new ApiError("DEVELOPMENT_COST_REPORT_LIMIT");
   return labelByName(projects).map(
-    ({ id, name, label, archivedAt, client, budgetAmount, budgetCurrency }) => ({
+    ({ id, name, color, icon, label, archivedAt, client, budgetAmount, budgetCurrency }) => ({
       project: {
         projectId: id,
-        projectName: name,
+        ...flatProjectDisplay({ name, color, icon }),
         projectLabel: label,
         duplicateName: label !== name,
         archived: archivedAt !== null,
