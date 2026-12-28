@@ -549,6 +549,56 @@ describe("Personal projects and hourly rates", () => {
 });
 
 it.each(["PERSONAL", "TEAM"] as const)(
+  "keeps %s task counts if the project is archived or restored between reads",
+  async (type) => {
+    const owner = await personalOwner();
+    const workspaceId =
+      type === "PERSONAL" ? owner.workspaceId : await createTeamWorkspace(db, owner.userId);
+    const reader = { ...owner, workspaceId };
+    const { id } = await expectProject(await create(reader), 201);
+    await db.task.create({
+      data: {
+        workspaceId,
+        projectId: id,
+        title: "Work",
+        type: "FEATURE",
+        creationKey: randomUUID(),
+      },
+    });
+    const client: { query(config: QueryConfig): Promise<QueryResult> } = Client.prototype;
+    const run = client.query;
+    for (const archived of [false, true]) {
+      const spy = vi.spyOn(client, "query").mockImplementation(async function (
+        this: Client,
+        config,
+        ...rest: unknown[]
+      ) {
+        if (config.text?.includes('"Task"') && config.text.includes("GROUP BY")) {
+          await db.project.update({
+            where: { id },
+            data: { archivedAt: archived ? null : new Date() },
+          });
+        }
+        return Reflect.apply(run, this, [config, ...rest]);
+      });
+      try {
+        const response = await projectRequest(listProjects, reader, {
+          query: `?archived=${archived}`,
+        });
+        expect((await response.json()).data).toMatchObject([
+          { id, taskStatusCounts: { ...zeroCounts, TODO: 1 } },
+        ]);
+        expect((await db.project.findUniqueOrThrow({ where: { id } })).archivedAt !== null).toBe(
+          !archived,
+        );
+      } finally {
+        spy.mockRestore();
+      }
+    }
+  },
+);
+
+it.each(["PERSONAL", "TEAM"] as const)(
   "groups non-archived tasks once per active or archived %s project page",
   async (type) => {
     const owner = await personalOwner();

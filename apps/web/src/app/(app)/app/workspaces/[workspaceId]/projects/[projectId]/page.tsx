@@ -155,7 +155,7 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
             />
           </div>
           <TerminalTokens
-            key={project.id}
+            key={`${project.id}:${project.archivedAt !== null}`}
             apiPath={`/api/v1/workspaces/${workspaceId}/projects/${projectId}/terminal-tokens`}
             archived={project.archivedAt !== null}
             tokens={terminalTokens}

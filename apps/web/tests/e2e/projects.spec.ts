@@ -189,8 +189,13 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
     await page.goto(projectPath);
   });
 
+  const tokens = page.getByRole("region", { name: "Terminal tokens" });
+  const secret = tokens.getByRole("textbox", { name: "New terminal token" });
+  await tokens.getByRole("button", { name: "Create terminal token", exact: true }).press("Enter");
+  await expect(secret).toBeVisible();
   await page.getByRole("button", { name: "Archive project" }).press("Enter");
   await expect(page.getByRole("button", { name: "Save rate" })).toHaveCount(0);
+  await expect(secret).toHaveCount(0);
   await expect(saveBudget).toHaveCount(0);
   await expect(
     page.getByRole("region", { name: "Project budget" }).getByText("3600 JPY"),
@@ -217,6 +222,8 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
 
   await page.getByRole("button", { name: "Restore project" }).press("Enter");
   await expect(page.getByRole("button", { name: "Save name" })).toBeVisible();
+  await expect(tokens.getByText("Revoked", { exact: true })).toBeVisible();
+  await expect(secret).toHaveCount(0);
   await expect(budgetAmount).toHaveValue("3600");
   await expect(budgetCurrency).toHaveValue("JPY");
   await expectNoHorizontalScroll(page);

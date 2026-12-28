@@ -140,7 +140,7 @@ export async function listProjects(
         workspaceId: workspace.workspaceId,
         projectId: { in: [...counts.keys()] },
         archivedAt: null,
-        project: scope,
+        project: teamReadScope(workspace.type, principal.userId),
       },
       _count: { _all: true },
     });
