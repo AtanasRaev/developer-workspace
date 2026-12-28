@@ -290,7 +290,15 @@ export const runtimeGrants: Grant[] = [
   {
     table: "UserPreferences",
     privilege: "UPDATE",
-    columns: ["onboardingHidden", "updatedAt", "notifyAttention", "notifyErrors", "notifyFinished"],
+    columns: [
+      "timezone",
+      "currency",
+      "onboardingHidden",
+      "updatedAt",
+      "notifyAttention",
+      "notifyErrors",
+      "notifyFinished",
+    ],
   },
   { table: "Workspace", privilege: "UPDATE", columns: ["name", "ownerId", "updatedAt"] },
   { table: "Client", privilege: "UPDATE", columns: ["name", "updatedAt"] },

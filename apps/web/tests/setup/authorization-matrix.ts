@@ -185,6 +185,7 @@ export const apiAuthorizationMatrix: Record<string, AccessRule> = {
   getReady: publicAccess,
   getOpenApiDocument: publicAccess,
   getMe: session("account"),
+  changePreferences: session("account"),
   listWorkspaces: session("account"),
   createTeamWorkspace: session("account"),
   getWorkspace: session("member"),

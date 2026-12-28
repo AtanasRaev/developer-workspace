@@ -1494,10 +1494,12 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
           ORDER BY name
         `,
         ).toEqual([
+          { name: "currency" },
           { name: "notifyAttention" },
           { name: "notifyErrors" },
           { name: "notifyFinished" },
           { name: "onboardingHidden" },
+          { name: "timezone" },
           { name: "updatedAt" },
         ]);
       }

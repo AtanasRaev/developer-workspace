@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { ErrorResponse, MeResponse, WorkspaceDetail, WorkspaceListItem } from "@devws/contracts";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { PATCH as patchPreferences } from "@/app/api/v1/me/preferences/route";
 import { GET as getMe } from "@/app/api/v1/me/route";
 import { GET as getReady } from "@/app/api/v1/ready/route";
 import {
@@ -13,12 +14,23 @@ import { GET as listProjects } from "@/app/api/v1/workspaces/[id]/projects/route
 import { GET as getWorkspace } from "@/app/api/v1/workspaces/[id]/route";
 import { GET as listWorkspaces, POST as createWorkspace } from "@/app/api/v1/workspaces/route";
 import { getAuth } from "@/lib/auth";
+import * as calendarRange from "@/lib/calendar-range";
+import { readHistory } from "@/modules/herdr/history";
+import { getMonthlyDashboard } from "@/modules/time-tracking/monthly-dashboard";
+import { getTimeSummary } from "@/modules/time-tracking/summary";
+import { searchWorkHistory } from "@/modules/time-tracking/work-history";
+import { requireAuth } from "@/modules/workspaces/authorization";
 import { getDb } from "@/lib/db";
 import { uuidv7 } from "@/lib/uuidv7";
 import { apiRequest } from "../setup/api-request";
-import { SESSION_COOKIE } from "../setup/auth-request";
+import { BASE_URL, SESSION_COOKIE } from "../setup/auth-request";
 import { resetTestDatabase } from "../setup/reset-db";
-import { createSignedInUser, createTeamWorkspace, type TestUser } from "../setup/users";
+import {
+  cookieHeaders,
+  createSignedInUser,
+  createTeamWorkspace,
+  type TestUser,
+} from "../setup/users";
 
 const db = getDb();
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -493,6 +505,113 @@ describe("GET /api/v1/me", () => {
     expect(data.user).toMatchObject({ id: user.userId, email: "owner@example.com", name: "Owner" });
     expect(data.preferences).toEqual({ timezone: "UTC", currency: "EUR" });
     expect(JSON.stringify(body)).not.toMatch(/password|emailVerified|token/i);
+  });
+});
+
+describe("PATCH /api/v1/me/preferences", () => {
+  function patch(cookie: string | undefined, body: unknown, headers: Record<string, string> = {}) {
+    return apiRequest(patchPreferences, "/me/preferences", {
+      method: "PATCH",
+      headers: { origin: BASE_URL, "content-type": "application/json", ...headers },
+      cookie,
+      body: JSON.stringify(body),
+    });
+  }
+
+  it("requires a web session and exact Origin and rejects invalid settings without echoing them", async () => {
+    const { cookie } = await createSignedInUser(db, "settings@example.com");
+    const valid = { timezone: "Asia/Tokyo", currency: "JPY" };
+    expect((await patch(undefined, valid)).status).toBe(401);
+    expect((await patch(undefined, valid, { authorization: "Bearer example" })).status).toBe(401);
+    expect((await patch(cookie, valid, { authorization: "Bearer example" })).status).toBe(400);
+    expect((await patch(cookie, valid, { origin: BASE_URL + ".example.com" })).status).toBe(403);
+    for (const timezone of [
+      "+02:00",
+      "EST",
+      "GMT",
+      "Unknown/Place",
+      "",
+      "Area/" + "a".repeat(60),
+      "europe/sofia",
+      "Europe/sofia",
+      " UTC",
+    ]) {
+      const res = await patch(cookie, { timezone, currency: "JPY" });
+      expect(res.status).toBe(400);
+      const error = await errorBody(res);
+      expect(error.code).toBe("VALIDATION_ERROR");
+      if (timezone) expect(JSON.stringify(error)).not.toContain(timezone);
+    }
+    for (const body of [
+      undefined,
+      null,
+      [],
+      {},
+      { userId: randomUUID(), ...valid },
+      { currency: "BGN" },
+      { currency: "eur" },
+      { timezone: null },
+    ]) {
+      expect((await patch(cookie, body)).status).toBe(400);
+    }
+    const me = await apiRequest(getMe, "/me", { cookie });
+    expect((await me.json()).data.preferences).toEqual({ timezone: "UTC", currency: "EUR" });
+  });
+
+  it("refuses a zone when the server knows its spelling but the database does not", async () => {
+    const { cookie } = await createSignedInUser(db, "zone@example.com");
+    const missing = "Area/Missing";
+    const calendar = calendarRange.localCalendar(new Date(), "UTC");
+    Object.defineProperty(calendar.local, "timeZoneId", { value: missing });
+    const check = vi.spyOn(calendarRange, "localCalendar").mockReturnValueOnce(calendar);
+    try {
+      const response = await patch(cookie, { timezone: missing });
+      expect(response.status).toBe(400);
+      expect(await response.text()).not.toContain(missing);
+    } finally {
+      check.mockRestore();
+    }
+  });
+
+  it("updates only supplied fields for this account, even from two tabs, and reads old currencies", async () => {
+    const { cookie, userId } = await createSignedInUser(db, "tabs@example.com");
+    const other = await createSignedInUser(db, "other@example.com");
+    await db.userPreferences.update({ where: { userId }, data: { currency: "BGN" } });
+    const first = await patch(cookie, { timezone: "Europe/Sofia" });
+    expectCommonHeaders(first);
+    expect(await first.json()).toEqual({ data: { timezone: "Europe/Sofia", currency: "BGN" } });
+    const me = () => apiRequest(getMe, "/me", { cookie }).then((response) => response.json());
+    expect((await me()).data.preferences.currency).toBe("BGN");
+    const writes = await Promise.all([
+      patch(cookie, { timezone: "America/New_York" }),
+      patch(cookie, { currency: "USD" }),
+    ]);
+    expect(writes.map((r) => r.status)).toEqual([200, 200]);
+    expect((await me()).data.preferences).toEqual({
+      timezone: "America/New_York",
+      currency: "USD",
+    });
+    const both = { timezone: "UTC", currency: "JPY" };
+    expect(await (await patch(cookie, both)).json()).toEqual({ data: both });
+    expect((await me()).data.preferences).toEqual(both);
+    const untouched = await apiRequest(getMe, "/me", { cookie: other.cookie });
+    expect((await untouched.json()).data.preferences).toEqual({ timezone: "UTC", currency: "EUR" });
+  });
+
+  it("uses the saved zone on the next summary, dashboard and history reads", async () => {
+    const { cookie, userId } = await createSignedInUser(db, "calendar@example.com");
+    const { id } = await db.workspace.findFirstOrThrow({ where: { ownerId: userId } });
+    const principal = await requireAuth(cookieHeaders(cookie));
+    for (const timeZone of ["UTC", "Asia/Tokyo"]) {
+      if (timeZone !== "UTC")
+        expect((await patch(cookie, { timezone: timeZone })).status).toBe(200);
+      expect(await getTimeSummary(principal, id, {})).toMatchObject({ timeZone });
+      expect(await getMonthlyDashboard(principal)).toMatchObject({ timeZone });
+      expect(await searchWorkHistory(principal, id, {})).toMatchObject({ timeZone });
+      expect(
+        await readHistory(principal, id, { period: "day", groupBy: "agentType" }),
+      ).toMatchObject({ timeZone });
+    }
   });
 });
 

@@ -76,7 +76,7 @@ import {
   PlanGrantItem,
   PlanGrantParams,
 } from "./plans";
-import { DevelopmentCostReport } from "./development-cost-report";
+import { DevelopmentCostReport, DevelopmentCostReportQuery } from "./development-cost-report";
 import { OnboardingPreference } from "./onboarding";
 import { BillingProviderErrorResponse, BillingSession } from "./billing";
 import { z } from "zod";
@@ -179,12 +179,13 @@ import {
 } from "./terminal";
 import { WorkHistory, SearchWorkHistoryInput } from "./work-history";
 import { TimeSummary, TimeSummaryQuery } from "./time-summary";
-import { SavedEntryDateRange, TimesheetCsvQuery } from "./timesheet-csv";
+import { TimesheetCsvQuery } from "./timesheet-csv";
 import { SetTimerDetailsInput, TeamTimerSnapshot, TimerSnapshot, UpdateTimerInput } from "./timers";
 import {
   CreateTeamWorkspaceInput,
   HealthResponse,
   ListWorkspacesQuery,
+  ChangePreferences,
   MeResponse,
   Pagination,
   ReadyResponse,
@@ -256,6 +257,7 @@ const components = {
   HealthEnvelope: dataEnvelope(HealthResponse),
   ReadyEnvelope: dataEnvelope(ReadyResponse),
   MeEnvelope: dataEnvelope(MeResponse),
+  PreferencesEnvelope: dataEnvelope(MeResponse.shape.preferences),
   WorkspaceListEnvelope: listEnvelope(WorkspaceListItem),
   WorkspaceDetailEnvelope: dataEnvelope(WorkspaceDetail),
   TeamMemberListEnvelope: listEnvelope(TeamMemberItem),
@@ -378,6 +380,7 @@ const writeSchemas = {
   PresenceActivity,
   ReadHerdrAlerts,
   ChangeHerdrAlertPreferences,
+  ChangePreferences,
   SetOnboardingPreferenceInput: OnboardingPreference,
   AccountEmailVerificationInput,
   IssueTeamInvitation,
@@ -938,6 +941,22 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           responses: {
             "200": successResponse("The current user.", "MeEnvelope"),
             "400": errorResponse("Do not send both cookie and bearer credentials."),
+            ...AUTH_ERRORS,
+          },
+        },
+      },
+      "/api/v1/me/preferences": {
+        patch: {
+          operationId: "changePreferences",
+          summary: "Change the time zone, suggested currency or both for the signed-in user.",
+          security: SESSION_SECURITY,
+          parameters: [originParameter],
+          requestBody: writeBody("ChangePreferences"),
+          responses: {
+            "413": payloadTooLarge,
+            "200": successResponse("Saved preferences.", "PreferencesEnvelope"),
+            "400": errorResponse("The request is not valid."),
+            "403": errorResponse("The origin is not allowed."),
             ...AUTH_ERRORS,
           },
         },
@@ -2682,9 +2701,16 @@ export function buildOpenApiDocument(sessionCookieName: string) {
               name,
               in: "query",
               required: true,
-              description: `Inclusive ${name} date in UTC. The range can contain up to 366 days.`,
-              schema: parameterSchema(SavedEntryDateRange.shape[name]),
+              description: `Inclusive ${name} date in UTC or the Owner's zone with dates=local. Maximum 366 days.`,
+              schema: parameterSchema(DevelopmentCostReportQuery.shape[name]),
             })),
+            {
+              name: "dates",
+              in: "query",
+              required: false,
+              description: "Use the Owner's local days and count only work inside the range.",
+              schema: parameterSchema(DevelopmentCostReportQuery.shape.dates),
+            },
           ],
           responses: {
             "200": successResponse("Project totals by currency.", "DevelopmentCostReportEnvelope"),

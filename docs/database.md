@@ -650,7 +650,15 @@ Apply the migration before the new server. For a self-hosted rollback, change on
 
 ## Onboarding preference (Implemented, v0.8)
 
-The migration adds `UserPreferences.onboardingHidden` with a default of `false`. The app derives checklist status from Personal workspace records. The runtime can update only `onboardingHidden`, `updatedAt` and the three alert switches on this table. The role setup scripts apply the same grants.
+The migration adds `UserPreferences.onboardingHidden` with a default of `false`. The app derives checklist status from Personal workspace records. The runtime can update `onboardingHidden` and `updatedAt` for this operation.
+
+## Account preferences (Implemented, F1)
+
+Migration `20261228160000_finance_preferences` grants `devws_app_runtime` permission to update only two more `UserPreferences` columns, `timezone` and `currency`. It skips the grant if the role does not exist. It changes no table definition, default or saved row. The existing update grants cover only `updatedAt`, `onboardingHidden`, `notifyAttention`, `notifyErrors` and `notifyFinished`. The self-host and production role scripts use the same column list.
+
+Apply the migration before the new server. For a self-hosted rollback, keep the new migration service and grants. The earlier web image can read the preferences. The server checks a single time zone with `pg_input_is_valid` on a timestamp with that zone. It does not scan `pg_timezone_names`.
+
+The local cost report checks `startsAt` and `endsAt` against the range. The existing workspace indexes on these columns support short ranges. The server reads the project count, entries, saved prices, invoices, payments and reversals in one repeatable read transaction.
 
 ## Platform roles and plans (Implemented, v0.9 slice 1)
 

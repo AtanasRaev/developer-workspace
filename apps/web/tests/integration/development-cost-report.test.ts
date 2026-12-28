@@ -7,6 +7,7 @@ import {
   TimeEntryItem,
 } from "@devws/contracts";
 import { afterAll, beforeEach, expect, it } from "vitest";
+import { PATCH as transferOwnership } from "@/app/api/v1/workspaces/[id]/members/route";
 import { GET as readReport } from "@/app/api/v1/workspaces/[id]/development-cost-report/route";
 import { POST as recordPayment } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/invoices/[invoiceId]/payments/route";
 import { POST as reversePayment } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/invoices/[invoiceId]/payments/[paymentId]/reversal/route";
@@ -17,7 +18,7 @@ import { apiRequest } from "../setup/api-request";
 import { BASE_URL } from "../setup/auth-request";
 import { inDatabaseTimeZone } from "../setup/database-time-zone";
 import { resetTestDatabase } from "../setup/reset-db";
-import { createSignedInUser } from "../setup/users";
+import { createSignedInUser, createTeamWorkspace } from "../setup/users";
 
 const db = getDb();
 const dayMs = 86_400_000;
@@ -25,27 +26,40 @@ const dayMs = 86_400_000;
 beforeEach(() => resetTestDatabase(db));
 afterAll(() => db.$disconnect());
 
-async function personalOwner() {
+async function personalOwner(timezone = "UTC") {
   const owner = await createSignedInUser(db, "cost-owner@example.com");
   const { id } = await db.workspace.findFirstOrThrow({
     where: { ownerId: owner.userId, type: "PERSONAL" },
   });
-  return { cookie: owner.cookie, id };
+  if (timezone !== "UTC")
+    await db.userPreferences.update({ where: { userId: owner.userId }, data: { timezone } });
+  return { cookie: owner.cookie, userId: owner.userId, id };
 }
 
 function requestReport(
   owner: Awaited<ReturnType<typeof personalOwner>>,
   start: string,
   end: string,
+  dates?: string,
 ) {
   return apiRequest(
     readReport,
-    `/workspaces/${owner.id}/development-cost-report?start=${start}&end=${end}`,
+    `/workspaces/${owner.id}/development-cost-report?start=${start}&end=${end}${dates ? `&dates=${dates}` : ""}`,
     {
       cookie: owner.cookie,
       params: { id: owner.id },
     },
   );
+}
+
+async function localReport(
+  owner: Awaited<ReturnType<typeof personalOwner>>,
+  start: string,
+  end = start,
+) {
+  const res = await requestReport(owner, start, end, "local");
+  expect(res.status).toBe(200);
+  return DevelopmentCostReport.parse((await res.json()).data);
 }
 
 it("groups full saved time and historical invoice balances independently by project and currency", async () => {
@@ -178,7 +192,7 @@ it("groups full saved time and historical invoice balances independently by proj
   });
   await db.invoice.update({
     where: { id: onlyInvoice.id },
-    data: { number: 4, finalizedAt: new Date(at(3600)) },
+    data: { number: 4, finalizedAt: new Date(at(17999)) },
   });
 
   async function pay(invoiceId: string, amount: string, paymentDate: string) {
@@ -298,10 +312,50 @@ it("groups full saved time and historical invoice balances independently by proj
       })
     ).rateBreakdown,
   ).toEqual(breakdown);
+
+  const original = await (await requestReport(owner, date, date)).text();
+  await db.userPreferences.update({
+    where: { userId: owner.userId },
+    data: { timezone: "America/Bogota" },
+  });
+  expect(await (await requestReport(owner, date, date)).text()).toBe(original);
+  expect(Object.keys(JSON.parse(original).data)).toEqual(["start", "end", "projects"]);
+
+  // Local midnight is 05:00 UTC. The invoice-only project was finalized one second earlier.
+  const previous = at(-86400).slice(0, 10);
+  const balance = async () => {
+    const local = await localReport(owner, previous);
+    expect(local.projects.find((p) => p.projectId === invoiceOnly.id)?.currencies[0]).toMatchObject(
+      { finalizedInvoiceTotal: "9.50" },
+    );
+    return local.projects.find((p) => p.projectId === project.id)?.currencies[0];
+  };
+  // Move only the test clock value on the reversal. The payment date is the last local date.
+  for (const [second, netPaid] of [
+    [18001, "0.01"],
+    [18000, "0.01"],
+    [17999, "0.00"],
+  ] as const) {
+    await db.invoicePaymentReversal.update({
+      where: {
+        workspaceId_invoiceId_paymentId: {
+          workspaceId: owner.id,
+          invoiceId: mainInvoice.id,
+          paymentId: firstPayment.id,
+        },
+      },
+      data: { recordedAt: new Date(at(second)) },
+    });
+    expect(await balance()).toMatchObject({ finalizedInvoiceTotal: "0.02", netPaid });
+  }
+  expect(
+    (await localReport(owner, date)).projects.some((p) => p.projectId === invoiceOnly.id),
+  ).toBe(false);
 });
 
 it("accepts 366 inclusive UTC dates and rejects longer or reversed ranges", async () => {
   const owner = await personalOwner();
+  expect((await requestReport(owner, "2024-01-01", "2024-01-01", "unknown")).status).toBe(400);
   for (const [start, end] of [
     ["2024-01-01", "2024-12-31"],
     ["0001-01-01", "0001-01-01"],
@@ -310,6 +364,7 @@ it("accepts 366 inclusive UTC dates and rejects longer or reversed ranges", asyn
     const response = await requestReport(owner, start, end);
     expect(response.status).toBe(200);
     expect((await response.json()).data.projects).toEqual([]);
+    expect((await localReport(owner, start, end)).projects).toEqual([]);
   }
 
   for (const [start, end, code] of [
@@ -319,6 +374,9 @@ it("accepts 366 inclusive UTC dates and rejects longer or reversed ranges", asyn
     const response = await requestReport(owner, start, end);
     expect(response.status).toBe(400);
     expect((await response.json()).error.details).toEqual([{ path: ["end"], code }]);
+    const local = await requestReport(owner, start, end, "local");
+    expect(local.status).toBe(400);
+    expect((await local.json()).error.details).toEqual([{ path: ["end"], code }]);
   }
 });
 
@@ -386,6 +444,20 @@ it("keeps all currencies at the project limit and rejects an over-limit range wi
   expect(report.projects).toHaveLength(cap);
   const priced = report.projects.find((project) => project.projectId === projectId);
   expect(priced?.currencies.map(({ currency }) => currency)).toEqual(["EUR", "USD"]);
+  const date = "2025-01-02";
+  expect((await localReport(owner, date)).projects).toHaveLength(cap);
+  const extra = await db.timeEntry.findFirstOrThrow({
+    where: { workspaceId: owner.id, endsAt: { lt: new Date(date) } },
+  });
+  await db.timeEntry.update({ where: { id: extra.id }, data: { endsAt: new Date(date) } });
+  expect((await localReport(owner, date)).projects).toHaveLength(cap);
+  await db.timeEntry.update({
+    where: { id: extra.id },
+    data: { endsAt: new Date(date + "T00:00:01Z") },
+  });
+  const over = await requestReport(owner, date, date, "local");
+  expect(over.status).toBe(400);
+  expect((await over.json()).error.code).toBe("DEVELOPMENT_COST_REPORT_LIMIT");
 });
 
 it("counts a saved price segment longer than 2^31 seconds", async () => {
@@ -417,5 +489,181 @@ it("counts a saved price segment longer than 2^31 seconds", async () => {
     trackedSeconds: seconds,
     unratedBillableSeconds: 0,
     currencies: [{ currency: "EUR", pricedBillableSeconds: seconds, billableAmount: "2147483.65" }],
+  });
+});
+
+it.each([
+  ["America/New_York", "2024-03-10", "05:00", 23],
+  ["America/New_York", "2024-11-03", "04:00", 25],
+  ["America/Sao_Paulo", "2018-11-04", "03:00", 23], // First local instant is 01:00.
+] as const)("clips a spanning price on %s %s", async (timezone, date, start, hours) => {
+  const owner = await personalOwner(timezone);
+  const workspaceId = owner.id;
+  const { id: projectId } = await db.project.create({
+    data: { workspaceId, name: "Day", creationKey: randomUUID() },
+  });
+  const first = Date.parse(`${date}T${start}:00Z`);
+  const seconds = hours * 3600;
+  const startsAt = new Date(first - 1000);
+  const endsAt = new Date(first + (seconds + 1) * 1000);
+  await db.timeEntry.create({
+    data: {
+      workspaceId,
+      projectId,
+      creationKey: randomUUID(),
+      startsAt,
+      endsAt,
+      billable: true,
+      priceSegments: {
+        create: { startsAt, endsAt, rateAmount: "1.0000", currency: "USD", rateRevision: 1 },
+      },
+    },
+  });
+  const report = await inDatabaseTimeZone("America/Los_Angeles", () => localReport(owner, date));
+  expect(report).toMatchObject({
+    start: date,
+    end: date,
+    timeZone: timezone,
+    timeZoneFallback: false,
+    projects: [
+      {
+        trackedSeconds: seconds,
+        unratedBillableSeconds: 0,
+        currencies: [{ pricedBillableSeconds: seconds, billableAmount: `${hours}.00` }],
+      },
+    ],
+  });
+});
+
+it("assigns each second once across adjoining Tokyo days and rounds only the displayed totals", async () => {
+  const owner = await personalOwner("Asia/Tokyo");
+  const workspaceId = owner.id;
+  const { id: projectId } = await db.project.create({
+    data: { workspaceId, name: "Two days", creationKey: randomUUID() },
+  });
+  const midnight = Date.parse("2025-01-01T15:00:00Z");
+  const at = (seconds: number) => new Date(midnight + 1000 * seconds);
+  await db.timeEntry.create({
+    data: {
+      workspaceId,
+      projectId,
+      creationKey: randomUUID(),
+      startsAt: at(-2),
+      endsAt: at(2),
+      billable: true,
+      priceSegments: {
+        create: [
+          {
+            startsAt: at(-2),
+            endsAt: at(-1),
+            rateAmount: "18.0000",
+            currency: "EUR",
+            rateRevision: 1,
+          },
+          {
+            startsAt: at(-1),
+            endsAt: at(0),
+            rateAmount: "18.0000",
+            currency: "EUR",
+            rateRevision: 2,
+          },
+          {
+            startsAt: at(0),
+            endsAt: at(2),
+            rateAmount: "36.0000",
+            currency: "EUR",
+            rateRevision: 3,
+          },
+        ],
+      },
+    },
+  });
+  const left = (await localReport(owner, "2025-01-01")).projects[0]!;
+  const right = (await localReport(owner, "2025-01-02")).projects[0]!;
+  const both = (await localReport(owner, "2025-01-01", "2025-01-02")).projects[0]!;
+  expect(left.currencies).toMatchObject([{ pricedBillableSeconds: 2, billableAmount: "0.01" }]);
+  expect(right.currencies).toMatchObject([{ pricedBillableSeconds: 2, billableAmount: "0.02" }]);
+  expect(left.trackedSeconds + right.trackedSeconds).toBe(both.trackedSeconds);
+  expect(both).toMatchObject({
+    trackedSeconds: 4,
+    currencies: [{ pricedBillableSeconds: 4, billableAmount: "0.03" }],
+  });
+});
+
+it("uses UTC for an unknown zone and excludes work across a skipped date", async () => {
+  const owner = await personalOwner("Unknown/Zone");
+  const workspaceId = owner.id;
+  const { id: projectId } = await db.project.create({
+    data: { workspaceId, name: "Date line", creationKey: randomUUID() },
+  });
+  await db.timeEntry.create({
+    data: {
+      workspaceId,
+      projectId,
+      creationKey: randomUUID(),
+      startsAt: new Date("2011-12-30T09:00:00Z"),
+      endsAt: new Date("2011-12-30T11:00:00Z"),
+    },
+  });
+  expect(await localReport(owner, "2011-12-30")).toMatchObject({
+    timeZone: "UTC",
+    timeZoneFallback: true,
+    projects: [{ trackedSeconds: 7200 }],
+  });
+  await db.userPreferences.update({
+    where: { userId: owner.userId },
+    data: { timezone: "Pacific/Apia" },
+  });
+  expect(await localReport(owner, "2011-12-30")).toMatchObject({
+    timeZone: "Pacific/Apia",
+    timeZoneFallback: false,
+    projects: [],
+  });
+});
+
+it("checks the current Team Owner and uses the new Owner's zone after transfer", async () => {
+  const first = await personalOwner("Asia/Tokyo");
+  const second = await createSignedInUser(db, "new-owner@example.com");
+  const outsider = await createSignedInUser(db, "outside@example.com");
+  const id = await createTeamWorkspace(db, first.userId, [
+    { userId: second.userId, role: "MEMBER" },
+  ]);
+  const { id: projectId } = await db.project.create({
+    data: { workspaceId: id, name: "Team", creationKey: randomUUID() },
+  });
+  await db.timeEntry.create({
+    data: {
+      workspaceId: id,
+      projectId,
+      creationKey: randomUUID(),
+      startsAt: new Date("2025-01-01T15:00:00Z"),
+      endsAt: new Date("2025-01-01T16:00:00Z"),
+    },
+  });
+  const date = "2025-01-02";
+  const member = { ...second, id };
+  const owner = { ...first, id };
+  expect((await requestReport({ ...outsider, id }, date, date, "local")).status).toBe(404);
+  expect((await requestReport(member, date, date, "local")).status).toBe(403);
+  expect(await localReport(owner, date)).toMatchObject({
+    timeZone: "Asia/Tokyo",
+    projects: [{ projectId, trackedSeconds: 3600 }],
+  });
+  const target = await db.workspaceMember.findUniqueOrThrow({
+    where: { workspaceId_userId: { workspaceId: id, userId: second.userId } },
+    select: { userId: true, membershipVersion: true },
+  });
+  const transfer = await apiRequest(transferOwnership, `/workspaces/${id}/members`, {
+    method: "PATCH",
+    cookie: first.cookie,
+    params: { id },
+    headers: { origin: BASE_URL, "content-type": "application/json" },
+    body: JSON.stringify(target),
+  });
+  expect(transfer.status).toBe(200);
+  expect((await requestReport(owner, date, date, "local")).status).toBe(403);
+  expect(await localReport(member, date)).toMatchObject({ timeZone: "UTC", projects: [] });
+  expect(await localReport(member, "2025-01-01")).toMatchObject({
+    projects: [{ projectId, trackedSeconds: 3600 }],
   });
 });
