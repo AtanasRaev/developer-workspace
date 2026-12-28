@@ -188,7 +188,11 @@ Open **Account settings** from the sidebar. Each tab has a link. The server send
 - **Billing** (`?tab=billing`) shows your plan and billing controls. Platform administrators also see the administration link. Checkout return links with `?billing=` open this tab.
 - **Data** (`?tab=data`) has the personal export, the feedback link and the list of workspaces you can export. Links with `?cursor=` still open the specified page of this list.
 
-A password change ends all other sessions and cancels open reset links. Select the checkbox to disconnect CLI tokens and agent devices as well. The page checks the session with `GET /api/v1/me` after the server confirms the change. If this check or a later request returns `401`, the page keeps the confirmation and shows a sign-in link. Use the new password to sign in.
+A password change ends all other sessions and cancels open reset links. Select the checkbox to disconnect CLI tokens and agent devices as well. The password row shows “Password changed. Use your new password the next time you sign in.” Then the page checks the session with `GET /api/v1/me`. This check stops after ten seconds. Only a `401` response affects the page.
+
+Each Security row shows the result of the last attempt for that action. A missing response or a `5xx` status leaves the result unknown. For a password change, the row shows “We could not confirm the change. When you sign in, try the new password first, then the previous one.”
+
+When the session ends, the page clears the fields and closes the Security dialog immediately. The page stays open if any row has a pending, successful or unknown result. It shows “Your session ended. Sign in again to continue.” and a **Sign in** link. A pending row shows “Working…” until the response arrives. A refusal status is sufficient to decide whether to go to sign-in. If no other result keeps the page open, the browser goes to sign-in without waiting for the error details.
 
 A reset link request keeps all sessions active. When you complete the reset, DevAxis ends all sessions and revokes CLI tokens and agent device enrollments.
 

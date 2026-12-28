@@ -14,7 +14,7 @@ The **Settings** navigation contains links to five tabs. The selected link has `
 
 The theme buttons use `aria-pressed`. The checklist and notification switches use `aria-checked`. Press Space to change a switch. Status messages announce saves. Alerts identify errors near the controls.
 
-Security actions open a dialog. Escape cancels the action before submission. Focus returns to the button that opened the dialog. If a password change ends the current session, focus moves to the confirmation with the sign-in link.
+Security actions open a dialog. Escape cancels the action before submission. Focus returns to the button that opened the dialog. Each row uses `role="status"` to announce the latest result for its action. If the session ends and the page has a pending, successful or unknown result, the dialog closes. Focus moves to the session notice. Press Tab to go to the **Sign in** link. Results that arrive later stay in their rows.
 
 Browser tests check keyboard operation, narrow screens at 360 CSS pixels, both color schemes and the password dialog. They also check that the server sends readable content for each tab with JavaScript off.
 

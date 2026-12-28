@@ -320,6 +320,15 @@ async function fillPassword(page: Page, current = E2E_PASSWORD) {
   await dialog.getByLabel("Confirm new password").fill(nextPassword);
 }
 const change = "Change password";
+const confirmedText = "Password changed. Use your new password the next time you sign in.";
+const unknownText =
+  "We could not confirm the change. When you sign in, try the new password first, then the previous one.";
+const sessionText = "Your session ended. Sign in again to continue.";
+const result = (page: Page, title = change) =>
+  page
+    .getByRole("heading", { name: title, exact: true, level: 3 })
+    .locator("../../..")
+    .getByRole("status");
 
 test("keyboard password dialog clears entries, reports refusals and ends the second browser session", async ({
   page,
@@ -383,7 +392,7 @@ test("keyboard password dialog clears entries, reports refusals and ends the sec
     expect((await request).postDataJSON().revokeDevices).toBe(true);
     expect((await checked).status()).toBe(200);
     await expect(open).toBeFocused();
-    await expect(page.getByText("Password changed.", { exact: true })).toBeVisible();
+    await expect(page.getByText(confirmedText, { exact: true })).toBeVisible();
     await expect(page.locator("input[type=password]")).toHaveCount(0);
     await other.goto(root);
     await expect(other).toHaveURL("/sign-in");
@@ -395,9 +404,8 @@ test("keyboard password dialog clears entries, reports refusals and ends the sec
     await page.locator("summary[aria-label^='Switch workspace']").click();
     expect((await workspaceList).status()).toBe(401);
     await expect(page.getByRole("main").getByRole("alert")).toBeFocused();
-    await expect(page.getByRole("main").getByRole("alert")).toContainText(
-      "Password changed. Sign in with your new password.",
-    );
+    await expectSignIn(page);
+    await expect(result(page)).toHaveText(confirmedText);
   } finally {
     await other.close();
   }
@@ -502,7 +510,7 @@ for (const timing of ["before", "after"] as const) {
       expect(response.request().postDataJSON().revokeDevices).toBe(false);
       expect((await checked).status()).toBe(timing === "before" ? 401 : 200);
       if (timing === "after") {
-        await expect(page.getByText("Password changed.", { exact: true })).toBeVisible();
+        await expect(page.getByText(confirmedText, { exact: true })).toBeVisible();
         release();
         expect(await late).toBe(401);
         const label = "Sign out other sessions";
@@ -512,7 +520,8 @@ for (const timing of ["before", "after"] as const) {
         expect((await denied).status()).toBe(401);
       }
       const notice = page.getByRole("main").getByRole("alert");
-      await expect(notice).toContainText("Password changed. Sign in with your new password.");
+      await expect(notice).toHaveText(sessionText + " Sign in");
+      await expect(result(page)).toHaveText(confirmedText);
       await notice.getByRole("link", { name: "Sign in" }).click();
       await expect(page).toHaveURL("/sign-in");
       await signIn(page, user.email, nextPassword);
@@ -549,11 +558,10 @@ test("a late session response from the frame preserves a confirmed password chan
     const checked = page.waitForResponse(me);
     await confirm(page, change).click();
     expect((await checked).status()).toBe(200);
-    await expect(page.getByText("Password changed.", { exact: true })).toBeVisible();
+    await expect(page.getByText(confirmedText, { exact: true })).toBeVisible();
     release();
-    await expect(page.getByRole("main").getByRole("alert")).toContainText(
-      "Password changed. Sign in with your new password.",
-    );
+    await expectSignIn(page);
+    await expect(result(page)).toHaveText(confirmedText);
   } finally {
     release();
   }
@@ -567,7 +575,7 @@ test("a feedback refusal after a password change keeps the confirmation and the 
   await button(page, change).click();
   await fillPassword(page);
   await confirm(page, change).click();
-  await expect(page.getByText("Password changed.", { exact: true })).toBeVisible();
+  await expect(page.getByText(confirmedText, { exact: true })).toBeVisible();
   await page.context().clearCookies();
   await page.getByRole("button", { name: "Send feedback" }).click();
   const dialog = page.getByRole("dialog");
@@ -579,7 +587,8 @@ test("a feedback refusal after a password change keeps the confirmation and the 
   await expect(dialog.getByLabel("Message")).toHaveValue("Test feedback from Settings");
   await page.keyboard.press("Escape");
   const notice = page.getByRole("main").getByRole("alert");
-  await expect(notice).toContainText("Password changed. Sign in with your new password.");
+  await expect(notice).toHaveText(sessionText + " Sign in");
+  await expect(result(page)).toHaveText(confirmedText);
   await expect(notice.getByRole("link")).toHaveAttribute("href", "/sign-in");
 });
 
@@ -622,13 +631,10 @@ async function expectClosed(page: Page) {
   await expect(page.locator("input[type=password]")).toHaveCount(0);
 }
 
-async function expectSignIn(
-  page: Page,
-  message = "Password changed. Sign in with your new password.",
-) {
+async function expectSignIn(page: Page) {
   await expectClosed(page);
   const notice = page.getByRole("main").getByRole("alert");
-  await expect(notice).toContainText(message);
+  await expect(notice).toHaveText(sessionText + " Sign in");
   await expect(notice.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/sign-in");
   await expect(notice).toBeFocused();
 }
@@ -657,10 +663,9 @@ for (const outcome of ["Refused", "Offline", "Unavailable", "Confirmed"] as cons
     expect(await answered).toBe(outcome === "Refused" ? 400 : 200);
     await page.context().clearCookies();
     expire();
-    await expect(page.locator("input[type=password]")).toHaveCount(3);
-    for (const field of await page.locator("input[type=password]").all())
-      await expect(field).toHaveValue("");
-    await expect(page.getByRole("button", { name: "Working…" })).toBeDisabled();
+    await expectSignIn(page);
+    await expect(result(page)).toHaveText("Working…");
+    await expect(button(page, change)).toBeDisabled();
     const checked = outcome === "Confirmed" ? page.waitForResponse(me) : null;
     release();
     if (outcome === "Refused") {
@@ -668,12 +673,11 @@ for (const outcome of ["Refused", "Offline", "Unavailable", "Confirmed"] as cons
       await expect(page.locator("#currentPassword, #newPassword, #repeat")).toHaveCount(0);
     } else if (checked) {
       expect((await checked).status()).toBe(200);
+      await expect(result(page)).toHaveText(confirmedText);
       await expectSignIn(page);
     } else {
-      await expectSignIn(
-        page,
-        "We could not confirm the change. Try your new password first, then your old password.",
-      );
+      await expect(result(page)).toHaveText(unknownText);
+      await expectSignIn(page);
     }
   });
 }
@@ -685,13 +689,14 @@ test("a slow check cannot delay the confirmation or a frame sign-in notice", asy
   await submitChange(page);
   await check.started;
   await expectClosed(page);
-  await expect(page.getByText("Password changed.", { exact: true })).toBeVisible();
+  await expect(page.getByText(confirmedText, { exact: true })).toBeVisible();
   expire();
   await expectSignIn(page);
   const checked = page.waitForResponse(me);
   check.release();
   expect((await checked).status()).toBe(200);
   await expectSignIn(page);
+  await expect(result(page)).toHaveText(confirmedText);
 });
 
 test("the session check stops after ten seconds and keeps the confirmation", async ({ page }) => {
@@ -706,18 +711,15 @@ test("the session check stops after ten seconds and keeps the confirmation", asy
   await submitChange(page);
   await check.started;
   await expectClosed(page);
-  await expect(page.getByText("Password changed.", { exact: true })).toBeVisible();
-  await expect(
-    page.getByText(
-      "Password changed. We could not check this session. Use your new password to sign in again.",
-    ),
-  ).toBeVisible({ timeout: 14000 });
+  await expect(page.getByText(confirmedText, { exact: true })).toBeVisible();
   await failed;
+  await expect(result(page)).toHaveText(confirmedText);
+  await expect(page.getByText(/could not check this session/)).toHaveCount(0);
   expect(Date.now() - start).toBeGreaterThanOrEqual(10_000);
   check.release();
 });
 
-test("a new submission clears only its old result and preserves the confirmed change for a late 401", async ({
+test("a new submission replaces only its old result and a late 401 redirects after refusals", async ({
   page,
 }) => {
   await signUp(page, E2E_USERS.settingsRepeat);
@@ -726,7 +728,7 @@ test("a new submission clears only its old result and preserves the confirmed ch
   await submitChange(page);
   await check.started;
   await expectClosed(page);
-  const changed = page.getByText("Password changed.", { exact: true });
+  const changed = page.getByText(confirmedText, { exact: true });
   await expect(changed).toBeVisible();
   const label = "Sign out other sessions";
   await button(page, label).click();
@@ -753,7 +755,7 @@ test("a new submission clears only its old result and preserves the confirmed ch
   await expect(page.getByText(/^Password changed/)).toHaveCount(0);
   await page.context().clearCookies();
   await page.locator("summary[aria-label^='Switch workspace']").click();
-  await expectSignIn(page);
+  await expect(page).toHaveURL("/sign-in");
 });
 
 test("an expired workspace request closes narrow navigation before focusing the confirmation", async ({
@@ -778,6 +780,7 @@ test("an expired workspace request closes narrow navigation before focusing the 
     ).toHaveCount(0);
     await expect(page.getByText(/Could not load Teams/)).toHaveCount(0);
     await expectSignIn(page);
+    await expect(result(page)).toHaveText(confirmedText);
     await page.keyboard.press("Tab");
     await expect(page.getByRole("link", { name: "Sign in", exact: true })).toBeFocused();
   }
@@ -797,7 +800,8 @@ test("an unknown result permits a retry until the password route reports an ende
   await expect(dialog.getByRole("alert")).toContainText("Too many attempts.");
   await page.context().clearCookies();
   await confirm(page, change).click();
-  await expectSignIn(page, "Your session ended.");
+  await expect(page).toHaveURL("/sign-in");
+  await expect(page.locator("#currentPassword, #newPassword, #repeat")).toHaveCount(0);
 });
 
 test("the frame can still redirect to sign-in before a password submission", async ({ page }) => {
@@ -809,4 +813,159 @@ test("the frame can still redirect to sign-in before a password submission", asy
   expire();
   await expect(page).toHaveURL("/sign-in");
   await expect(page.locator("#currentPassword, #newPassword, #repeat")).toHaveCount(0);
+});
+
+// Hold the initial frame request. Let the independent session check finish.
+async function changeBeforeExpiry(page: Page) {
+  const expire = await holdFrame(page);
+  await page.route(BASE_URL + me, (route) => route.continue());
+  const checked = page.waitForResponse(me);
+  await submitChange(page);
+  expect((await checked).status()).toBe(200);
+  await expectClosed(page);
+  return expire;
+}
+
+for (const order of ["LostFirst", "FrameFirst"] as const) {
+  test(
+    "a lost second password response cannot restore the first confirmation: " + order,
+    async ({ page }) => {
+      await signUp(page, E2E_USERS[`settings${order}`]);
+      const expire = await changeBeforeExpiry(page);
+      const lost = await holdRequest(page, changeEndpoint, async (route) => {
+        const response = await route.fetch();
+        expect(response.status()).toBe(400);
+        await route.abort();
+      });
+      await button(page, change).click();
+      await fillPassword(page, "incorrect");
+      const dialog = page.getByRole("dialog");
+      await dialog.getByLabel("New password", { exact: true }).fill(nextPassword + "-second");
+      await dialog.getByLabel("Confirm new password").fill(nextPassword + "-second");
+      await confirm(page, change).click();
+      await lost.started;
+      if (order === "LostFirst") {
+        lost.release();
+        await expect(dialog.getByRole("alert")).toContainText("We could not confirm the change.");
+        await page.context().clearCookies();
+        expire();
+      } else {
+        expire();
+        await expectClosed(page);
+        await expect(result(page)).toHaveText("Working…");
+        lost.release();
+      }
+      await expectSignIn(page);
+      await expect(result(page)).toHaveText(unknownText);
+      await expect(page.getByText(/^Password changed/)).toHaveCount(0);
+    },
+  );
+}
+
+for (const [key, title, label, path, success] of [
+  [
+    "Reset",
+    "Password reset",
+    "Send reset link",
+    "/api/auth/request-password-reset",
+    "Reset link requested. Check your inbox.",
+  ],
+  ["Others", "Other sessions", "Sign out other sessions", sessions, "Other sessions signed out."],
+] as const) {
+  for (const outcome of ["Success", "Refusal"] as const) {
+    test("a late " + key + " action keeps both results: " + outcome, async ({ page }) => {
+      await signUp(page, E2E_USERS[`settings${key}${outcome}`]);
+      const expire = await changeBeforeExpiry(page);
+      const request = await holdRequest(page, path, (route) =>
+        route.fulfill({
+          status: outcome === "Success" ? 200 : 429,
+          json: {},
+        }),
+      );
+      await button(page, label).click();
+      await confirm(page, label).click();
+      await request.started;
+      await page.context().clearCookies();
+      expire();
+      await expectClosed(page);
+      await expect(result(page, title)).toHaveText("Working…");
+      await expect(result(page)).toHaveText(confirmedText);
+      request.release();
+      await expect(result(page, title)).toHaveText(
+        outcome === "Success" ? success : /Too many attempts\./,
+      );
+      await expect(result(page)).toHaveText(confirmedText);
+      await expectSignIn(page);
+      await expect(button(page, label)).toBeDisabled();
+    });
+  }
+
+  test(label + " can keep its own result without a password attempt", async ({ page }) => {
+    await signUp(page, E2E_USERS[`settingsOnly${key}`]);
+    const expire = await holdFrame(page);
+    await button(page, label).click();
+    await confirm(page, label).click();
+    await expect(result(page, title)).toHaveText(success);
+    await page.context().clearCookies();
+    expire();
+    await expectSignIn(page);
+    await expect(result(page, title)).toHaveText(success);
+  });
+}
+
+test("a held refusal body cannot delay sign-in once the frame reports expiry", async ({ page }) => {
+  await signUp(page, E2E_USERS.settingsSlowBody);
+  const expire = await holdFrame(page);
+  // Deliver the real refusal status with a body that never finishes.
+  await page.evaluate((path) => {
+    const original = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await original(...args);
+      if (new URL(response.url).pathname !== path) return response;
+      document.documentElement.dataset.refusal = String(response.status);
+      return new Response(new ReadableStream(), { status: response.status });
+    };
+  }, changeEndpoint);
+  await submitChange(page, "incorrect");
+  await expect(page.locator("html")).toHaveAttribute("data-refusal", "400");
+  await page.context().clearCookies();
+  expire();
+  await expect(page).toHaveURL("/sign-in");
+  await expect(page.locator("#currentPassword, #newPassword, #repeat")).toHaveCount(0);
+});
+
+test("sign out here can finish after the session notice takes focus", async ({ page }) => {
+  await signUp(page, E2E_USERS.settingsLateHere);
+  const expire = await holdFrame(page);
+  const request = await holdRequest(page, "/api/auth/sign-out", (route) =>
+    route.fulfill({ status: 200, json: {} }),
+  );
+  await button(page, "Sign out here").click();
+  await confirm(page, "Sign out here").click();
+  await request.started;
+  await page.context().clearCookies();
+  expire();
+  await expectSignIn(page);
+  await expect(result(page, "This session")).toHaveText("Working…");
+  request.release();
+  await expect(result(page, "This session")).toHaveText("Signed out here.");
+  await expectSignIn(page);
+});
+
+test("an unknown reset result keeps the session notice after the dialog closes", async ({
+  page,
+}) => {
+  await signUp(page, E2E_USERS.settingsUnknownReset);
+  const expire = await holdFrame(page);
+  await refuse(page, "/api/auth/request-password-reset", 503);
+  await button(page, "Send reset link").click();
+  await confirm(page, "Send reset link").click();
+  const unknown = "We could not confirm the request. Check your connection and try again.";
+  await expect(page.getByRole("dialog").getByRole("alert")).toHaveText(unknown);
+  await page.keyboard.press("Escape");
+  await expect(result(page, "Password reset")).toHaveText(unknown);
+  await page.context().clearCookies();
+  expire();
+  await expectSignIn(page);
+  await expect(result(page, "Password reset")).toHaveText(unknown);
 });

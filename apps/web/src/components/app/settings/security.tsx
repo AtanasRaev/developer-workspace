@@ -4,13 +4,14 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { readAuthError } from "@/modules/identity/auth-errors";
+import { authErrorMessage, readAuthError } from "@/modules/identity/auth-errors";
 import { SESSION_EXPIRED, shouldRedirectOnExpiry } from "../session-keep-alive";
 import { useHydrated } from "../use-hydrated";
 import { Panel, Row } from "./panels";
 
 const actions = {
   password: {
+    success: "Password changed. Use your new password the next time you sign in.",
     title: "Change password",
     label: "Change password",
     hint: "Use your current password to set a new one.",
@@ -18,6 +19,7 @@ const actions = {
     path: "/api/v1/account/password",
   },
   reset: {
+    success: "Reset link requested. Check your inbox.",
     title: "Password reset",
     label: "Send reset link",
     hint: "Completing a reset signs you out everywhere and revokes CLI tokens and AI agent device enrollments.",
@@ -26,6 +28,7 @@ const actions = {
     path: "/api/auth/request-password-reset",
   },
   here: {
+    success: "Signed out here.",
     title: "This session",
     label: "Sign out here",
     hint: "Your other sessions stay active.",
@@ -33,6 +36,7 @@ const actions = {
     path: "/api/auth/sign-out",
   },
   others: {
+    success: "Other sessions signed out.",
     title: "Other sessions",
     label: "Sign out other sessions",
     hint: "Keep this browser signed in.",
@@ -48,32 +52,18 @@ const fields = [
   ["repeat", "Confirm new password", "new-password"],
 ] as const;
 
-async function refusal(response: Response, action: Action) {
-  if (action === "reset" || action === "here") return (await readAuthError(response)).message;
+type Result = { kind: "pending" | "confirmed" | "unknown" | "refused"; message: string };
+type View = { expired: boolean; rows: Partial<Record<Action, Result>> };
+
+function refusal(response: Response, action: Action) {
+  if (response.status === 401) return "Your session ended.";
+  if (action === "reset" || action === "here")
+    return authErrorMessage({
+      status: response.status,
+      retryAfter: response.headers.get("x-retry-after"),
+    });
   if (response.status === 429) return "Too many attempts. Wait one minute and try again.";
-  if (response.status === 400) {
-    const body = await response.json().catch(() => null);
-    if (body?.error?.code === "WRONG_CURRENT_PASSWORD") return "The current password is incorrect.";
-    if (body?.error?.code === "PASSWORD_UNCHANGED") return "Choose a different new password.";
-  }
-  return "The server did not confirm the change. Try again.";
-}
-
-type PasswordState = {
-  phase: "idle" | "pending" | "pending-expired" | "ended";
-  confirmed: boolean;
-};
-type PasswordOutcome =
-  | { kind: "confirmed" }
-  | { kind: "refused"; message: string }
-  | { kind: "ended" }
-  | { kind: "unknown" };
-
-async function passwordOutcome(response: Response | null): Promise<PasswordOutcome> {
-  if (!response || response.status >= 500) return { kind: "unknown" };
-  if (response.status === 200) return { kind: "confirmed" };
-  if (response.status === 401) return { kind: "ended" };
-  return { kind: "refused", message: await refusal(response, "password") };
+  return "The server refused the request. Try again.";
 }
 
 export function Security({ email }: { email: string }) {
@@ -81,14 +71,21 @@ export function Security({ email }: { email: string }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const error = useRef<HTMLParagraphElement>(null);
   const [action, setAction] = useState<Action>();
-  const [pending, setPending] = useState(false);
   const [issue, setIssue] = useState("");
-  const [result, setResult] = useState<Partial<Record<Action, string>>>({});
-  const [notice, setNotice] = useState("");
   const alert = useRef<HTMLParagraphElement>(null);
-  // Frame requests can finish between a response and the next render.
-  // Keep the session history independent of the visible row messages.
-  const password = useRef<PasswordState>({ phase: "idle", confirmed: false });
+  const detail = useRef<AbortController | null>(null);
+  const [view, setView] = useState<View>({ expired: false, rows: {} });
+  const pending = !!action && view.rows[action]?.kind === "pending";
+  // A frame response can arrive before React renders the latest result.
+  const latest = useRef(view);
+  function publish(next: View) {
+    latest.current = next;
+    setView(next);
+  }
+  function record(key: Action, result?: Result) {
+    const state = latest.current;
+    publish({ ...state, rows: { ...state.rows, [key]: result } });
+  }
 
   useLayoutEffect(() => {
     if (action) dialog.current?.showModal();
@@ -97,110 +94,51 @@ export function Security({ email }: { email: string }) {
     if (issue && !pending) error.current?.focus();
   }, [issue, pending]);
   useLayoutEffect(() => {
-    if (notice) alert.current?.focus();
-  }, [notice]);
+    if (view.expired) alert.current?.focus();
+  }, [view.expired]);
 
   function close() {
+    detail.current?.abort();
     dialog.current?.querySelector("form")?.reset();
     dialog.current?.close();
     setAction(undefined);
     setIssue("");
   }
 
-  function endSession(message?: string) {
-    const state = password.current;
-    if (state.phase === "ended") {
-      // The workspace switch can open again. Let the sidebar close first.
-      queueMicrotask(() => alert.current?.focus());
-      return;
-    }
-    state.phase = "ended";
+  function expire(event?: Event) {
     close();
-    setNotice(
-      message ??
-        (state.confirmed
-          ? "Password changed. Sign in with your new password."
-          : "Your session ended."),
-    );
-  }
-
-  const onExpired = useEffectEvent((event: Event) => {
-    const state = password.current;
-    if (state.phase === "idle" && !state.confirmed) return;
-    event.preventDefault();
-    if (state.phase === "pending" || state.phase === "pending-expired") {
-      state.phase = "pending-expired";
-      dialog.current?.querySelector("form")?.reset();
+    const { rows, expired } = latest.current;
+    if (!Object.values(rows).some((result) => result && result.kind !== "refused")) {
+      if (!event) window.location.replace("/sign-in");
       return;
     }
-    endSession();
-  });
+    event?.preventDefault();
+    if (expired) queueMicrotask(() => alert.current?.focus());
+    else publish({ rows, expired: true });
+  }
+  const onExpired = useEffectEvent((event: Event) => expire(event));
   useLayoutEffect(() => {
     window.addEventListener(SESSION_EXPIRED, onExpired);
     return () => window.removeEventListener(SESSION_EXPIRED, onExpired);
   }, []);
 
-  async function checkSession(attempt: PasswordState) {
+  async function checkSession() {
     const session = await fetch("/api/v1/me", {
       cache: "no-store",
       signal: AbortSignal.timeout(10_000),
     }).catch(() => null);
-    if (session?.status === 401) {
-      shouldRedirectOnExpiry();
-    } else if (!session?.ok && password.current === attempt && attempt.phase === "idle") {
-      setResult((previous) => ({
-        ...previous,
-        password:
-          "Password changed. We could not check this session. Use your new password to sign in again.",
-      }));
-    }
-  }
-
-  function finishPassword(outcome: PasswordOutcome) {
-    const state = password.current;
-    const expired = state.phase === "pending-expired";
-    state.phase = "idle";
-    switch (outcome.kind) {
-      case "confirmed":
-        state.confirmed = true;
-        if (expired) endSession();
-        else {
-          close();
-          setResult((previous) => ({ ...previous, password: "Password changed." }));
-        }
-        void checkSession(state);
-        break;
-      case "ended":
-        endSession();
-        break;
-      case "refused":
-        if (expired) {
-          close();
-          state.phase = "ended";
-          window.location.replace("/sign-in");
-        } else setIssue(outcome.message);
-        break;
-      case "unknown":
-        if (expired)
-          endSession(
-            "We could not confirm the change. Try your new password first, then your old password.",
-          );
-        else
-          setIssue(
-            "We could not confirm the change. If you need to sign in again, try your new password.",
-          );
-        break;
-    }
+    if (session?.status === 401 && dialog.current && shouldRedirectOnExpiry())
+      window.location.replace("/sign-in");
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!action || pending) return;
-    setResult((previous) => ({ ...previous, [action]: undefined }));
+    detail.current?.abort();
+    record(action);
     const form = event.currentTarget;
     let body: object | undefined;
     if (action === "password") {
-      password.current = { phase: "idle", confirmed: password.current.confirmed };
       const data = new FormData(form);
       const currentPassword = String(data.get("currentPassword"));
       const newPassword = String(data.get("newPassword"));
@@ -208,39 +146,54 @@ export function Security({ email }: { email: string }) {
         return setIssue("Use 15 to 128 characters for the new password.");
       if (newPassword !== data.get("repeat")) return setIssue("The new passwords do not match.");
       body = { currentPassword, newPassword, revokeDevices: data.has("revokeDevices") };
-      password.current.phase = "pending";
     } else if (action === "reset") body = { email };
     else if (action === "here") body = {};
-    setPending(true);
+    record(action, { kind: "pending", message: "Working…" });
+    const controller = new AbortController();
     setIssue("");
     const response = await fetch(actions[action].path, {
       method: "POST",
+      signal: controller.signal,
       ...(body && {
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
       }),
     }).catch(() => null);
-    if (action === "password") {
-      finishPassword(await passwordOutcome(response));
-    } else if (!response) {
-      setIssue("We could not confirm the request. Check your connection and try again.");
-    } else if (response.status === 401) {
-      endSession();
-    } else if (!response.ok) {
-      setIssue(await refusal(response, action));
-    } else if (action === "here") {
-      window.location.replace("/sign-in");
-    } else {
-      setResult((previous) => ({
-        ...previous,
-        [action]:
-          action === "reset"
-            ? "Reset link requested. Check your inbox."
-            : "Other sessions signed out.",
-      }));
-      close();
+    if (!response || response.status >= 500) {
+      const message =
+        action === "password"
+          ? "We could not confirm the change. When you sign in, try the new password first, then the previous one."
+          : "We could not confirm the request. Check your connection and try again.";
+      record(action, { kind: "unknown", message });
+      if (!latest.current.expired) setIssue(message);
+      return;
     }
-    setPending(false);
+    if (response.ok) {
+      record(action, { kind: "confirmed", message: actions[action].success });
+      close();
+      if (action === "password") void checkSession();
+      if (action === "here" && !latest.current.expired) window.location.replace("/sign-in");
+      return;
+    }
+
+    // The status settles the request. Only an open dialog needs the error detail.
+    let message = refusal(response, action);
+    record(action, { kind: "refused", message });
+    detail.current = controller;
+    if (latest.current.expired || response.status === 401) return expire();
+    setIssue(message);
+    if (response.status === 429) return;
+    if (action === "reset" || action === "here") message = (await readAuthError(response)).message;
+    else if (response.status === 400) {
+      const body = await response.json().catch(() => null);
+      if (body?.error?.code === "WRONG_CURRENT_PASSWORD")
+        message = "The current password is incorrect.";
+      if (body?.error?.code === "PASSWORD_UNCHANGED") message = "Choose a different new password.";
+    }
+    if (!controller.signal.aborted) {
+      record(action, { kind: "refused", message });
+      setIssue(message);
+    }
   }
   function row(key: Action) {
     const { title, hint, label } = actions[key];
@@ -250,11 +203,11 @@ export function Security({ email }: { email: string }) {
         hint={hint}
         feedback={
           <p role="status" className="text-accent-foreground empty:hidden">
-            {!notice && result[key]}
+            {view.rows[key]?.message}
           </p>
         }
       >
-        <Button variant="outline" disabled={!ready || !!notice} onClick={() => setAction(key)}>
+        <Button variant="outline" disabled={!ready || view.expired} onClick={() => setAction(key)}>
           {label}
         </Button>
       </Row>
@@ -263,9 +216,9 @@ export function Security({ email }: { email: string }) {
 
   return (
     <>
-      {notice && (
+      {view.expired && (
         <p role="alert" tabIndex={-1} ref={alert}>
-          {notice}{" "}
+          Your session ended. Sign in again to continue.{" "}
           <a className="underline" href="/sign-in">
             Sign in
           </a>
