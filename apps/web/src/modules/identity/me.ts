@@ -42,6 +42,7 @@ export async function changePreferences(principal: Principal, input: ChangePrefe
   const db = getDb();
   const { timezone } = input;
   if (timezone !== undefined) {
+    if (/^SystemV\//i.test(timezone)) throw new ApiError("VALIDATION_ERROR");
     const { local, timeZoneFallback } = localCalendar(new Date(), timezone);
     if (timeZoneFallback || local.timeZoneId !== timezone) throw new ApiError("VALIDATION_ERROR");
 
