@@ -77,6 +77,7 @@ it("reads legacy names and accepts only a valid name for either write", async ()
       { name: "" },
       { name: "   " },
       { name: "a".repeat(201) },
+      { name: "🌱".repeat(201) },
       { name: "a\nb" },
       { name: "a\u007fb" },
       { name: "a\ud800b" },
@@ -97,7 +98,7 @@ it("reads legacy names and accepts only a valid name for either write", async ()
             ).json()
           ).data
         : (await readMe()).user;
-    for (const name of ["x", "a".repeat(200), "New 🌱"]) {
+    for (const name of ["x", "a".repeat(200), "🌱".repeat(200), "New 🌱"]) {
       const expected = { ...(await get()), name };
       const response = await patch(cookie, { name: `  ${name}  ` }, id);
       expect(response.status).toBe(200);
