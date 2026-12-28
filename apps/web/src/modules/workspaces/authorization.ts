@@ -18,6 +18,7 @@ export interface SessionPrincipal {
 export interface TerminalPrincipal {
   readonly userId: string;
   readonly authMethod: "token";
+  readonly tokenId?: string;
   readonly workspaceId: string;
   readonly projectId: string;
   readonly purpose: TerminalTokenPurpose;

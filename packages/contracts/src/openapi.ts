@@ -1742,7 +1742,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
         patch: {
           operationId: "updateProject",
           summary:
-            "Rename, change the client or budget of, or archive an active project. A Team Owner can restore an archived project.",
+            "As the workspace Owner, edit or archive an active project or restore an archived project.",
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter, projectIdParameter, originParameter],
           requestBody: writeBody("UpdateProjectInput"),
@@ -1750,7 +1750,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
             "413": payloadTooLarge,
             "200": successResponse("The project.", "ProjectEnvelope"),
             "409": errorResponse(
-              "The revision is stale, the project is archived, or it has an unfinished timer.",
+              "The revision is stale or at its limit, the project state is incorrect, or a timer is unfinished.",
             ),
             ...PROJECT_ERRORS,
             "404": errorResponse("The workspace, project, or client was not found."),

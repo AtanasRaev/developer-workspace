@@ -4,6 +4,13 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Personal and Team project directories (Implemented, P1)
+
+<!-- api-breaking-change-approved: sha256:14235b601de6c3cc6cee7cc5ece74e1c710e7f1e3a4a4461b5bbe5cf7520c169 Project PATCH removes Team from the archive description. Personal Owners can now restore projects. All request fields and values stay the same. -->
+
+- The Personal Owner can restore an archived project. A restore revokes the active terminal tokens for that project.
+- Active and archived project lists include task counts by status. The counts exclude archived tasks. Project lists and details include `createdAt`.
+
 ### Task search across projects (Implemented, T3)
 
 - Use `POST /api/v1/tasks/search` to filter and sort tasks across Personal and current Team projects. The first page includes counts by status. Each task includes its current assignee and up to three saved pull request links.

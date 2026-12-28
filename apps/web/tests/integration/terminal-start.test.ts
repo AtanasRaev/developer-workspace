@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { PATCH as patchProject } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/route";
 import { GET as getProjects } from "@/app/api/v1/workspaces/[id]/projects/route";
 import { DELETE as revokeToken } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/terminal-tokens/[tokenId]/route";
 import {
@@ -8,6 +9,8 @@ import {
 } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/terminal-tokens/route";
 import { GET as getTimer, PATCH as patchTimer } from "@/app/api/v1/workspaces/[id]/timer/route";
 import { getDb } from "@/lib/db";
+import { authenticateTerminalToken } from "@/modules/terminal-tokens";
+import { getTerminalProjectTimer } from "@/modules/time-tracking/timer";
 import { readOnboardingSteps } from "@/modules/onboarding";
 import { apiRequest } from "../setup/api-request";
 import { BASE_URL } from "../setup/auth-request";
@@ -154,6 +157,89 @@ it("marks a CLI start in the checklist and keeps a browser stop of that timer se
     1,
   );
   expect(await steps()).toMatchObject({ cli: { done: true }, timer: { done: false } });
+});
+
+function setArchive(
+  { workspaceId: id, projectId, cookie }: Fixture,
+  archive: boolean,
+  revision: number,
+) {
+  return apiRequest(patchProject, `/workspaces/${id}/projects/${projectId}`, {
+    params: { id, projectId },
+    method: "PATCH",
+    cookie,
+    headers: sameOrigin,
+    body: JSON.stringify({ archive, revision }),
+  });
+}
+
+it("revokes only live tokens for the restored project and permits a new timer token", async () => {
+  const owner = await fixture();
+  const other = { ...owner, projectId: owner.otherProjectId };
+  const unrelated = await newToken(other);
+  const old = await newToken(owner, true);
+  const expired = await newToken(owner);
+  const revoked = await newToken(owner);
+  const expiry = new Date(Date.now() - dayMs);
+  const revokedAt = new Date(Date.now() - 1000);
+  await db.projectTerminalToken.update({
+    where: { id: expired.id },
+    data: { createdAt: new Date(+expiry - 30 * dayMs), expiresAt: expiry },
+  });
+  await db.projectTerminalToken.update({ where: { id: revoked.id }, data: { revokedAt } });
+  const state = (id: string) =>
+    db.projectTerminalToken.findUniqueOrThrow({
+      where: { id },
+      select: { expiresAt: true, revokedAt: true },
+    });
+  const prior = await state(revoked.id);
+  expect((await setArchive(owner, true, 0)).status).toBe(200);
+  expect((await setArchive(owner, false, 0)).status).toBe(409);
+  expect((await state(old.id)).revokedAt).toBeNull();
+  const pending = await authenticateTerminalToken(`Bearer ${old.token}`);
+  expect((await setArchive(owner, false, 1)).status).toBe(200);
+  await expect(
+    getTerminalProjectTimer(pending, owner.workspaceId, owner.projectId),
+  ).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
+  expect((await readTimer(owner, old.token)).status).toBe(401);
+  expect((await state(old.id)).revokedAt).toBeInstanceOf(Date);
+  expect(await state(expired.id)).toEqual({ expiresAt: expiry, revokedAt: null });
+  expect(await state(revoked.id)).toEqual(prior);
+  expect((await readTimer(other, unrelated.token)).status).toBe(200);
+  const fresh = await newToken(owner);
+  expect((await readTimer(owner, fresh.token)).status).toBe(200);
+});
+
+it("rejects a terminal start that passed authentication while restore waits for its token", async () => {
+  const owner = await fixture();
+  const { id, token } = await newToken(owner);
+  expect((await setArchive(owner, true, 0)).status).toBe(200);
+  let restore!: Promise<Response>;
+  let request!: Promise<Response>;
+  await db.$transaction(async (tx) => {
+    const [holder] = await tx.$queryRaw<{ pid: number }[]>`
+      SELECT pg_backend_pid() AS pid FROM "ProjectTerminalToken" WHERE id = ${id}::uuid FOR UPDATE`;
+    const blockedBy = (pid: number) => db.$queryRaw<{ pid: number }[]>`
+      SELECT pid FROM pg_stat_activity WHERE ${pid}::int = ANY(pg_blocking_pids(pid))`;
+    restore = setArchive(owner, false, 1);
+    await expect
+      .poll(() => blockedBy(holder!.pid), { interval: 20, timeout: 2000 })
+      .toHaveLength(1);
+    const [writer] = await blockedBy(holder!.pid);
+    const project = await tx.project.findUniqueOrThrow({ where: { id: owner.projectId } });
+    expect(project.archivedAt).not.toBeNull();
+    request = transition(
+      owner,
+      { ...start(owner), gitContext: { state: "detached" } },
+      bearer(token),
+    );
+    await expect
+      .poll(() => blockedBy(writer!.pid), { interval: 20, timeout: 2000 })
+      .toHaveLength(1);
+  });
+  expect((await restore).status).toBe(200);
+  expect((await request).status).toBe(401);
+  expect(await db.projectTimer.count()).toBe(0);
 });
 
 describe("project terminal tokens", () => {
