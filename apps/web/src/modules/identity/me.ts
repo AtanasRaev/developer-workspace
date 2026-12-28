@@ -1,6 +1,6 @@
 import "server-only";
 import { cache } from "react";
-import type { ChangePreferences, MeResponse } from "@devws/contracts";
+import { MeResponse, type ChangePreferences } from "@devws/contracts";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { localCalendar } from "@/lib/calendar-range";
@@ -24,7 +24,7 @@ export async function getMe(
       email: true,
       image: true,
       createdAt: true,
-      preferences: { select: { timezone: true, currency: true } },
+      preferences: { select: { timezone: true, currency: true, appearance: true } },
     },
   });
   if (!user.preferences) {
@@ -38,7 +38,7 @@ export async function getMe(
       image: user.image,
       createdAt: user.createdAt.toISOString(),
     },
-    preferences: { timezone: user.preferences.timezone, currency: user.preferences.currency },
+    preferences: MeResponse.shape.preferences.parse(user.preferences),
   };
 }
 
@@ -74,7 +74,7 @@ export async function changePreferences(principal: Principal, input: ChangePrefe
   return db.userPreferences.update({
     where: { userId: principal.userId },
     data: input,
-    select: { timezone: true, currency: true },
+    select: { timezone: true, currency: true, appearance: true },
   });
 }
 

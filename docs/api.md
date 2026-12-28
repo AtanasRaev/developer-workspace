@@ -46,7 +46,7 @@ The foundation routes use `GET`. `HEAD` runs the `GET` handler and sends no body
 
 Response fields:
 
-- `/api/v1/me`: `user` has `id`, `name`, `email`, `image` (or `null`) and `createdAt`. `preferences` has `timezone` and `currency`. The response does not contain the session or the session token.
+- `/api/v1/me`: `user` has `id`, `name`, `email`, `image` (or `null`) and `createdAt`. `preferences` has `timezone`, `currency` and `appearance`. The response does not contain the session or the session token.
 - `/api/v1/workspaces`: each item has `id`, `name`, `slug`, `type` (`PERSONAL` or `TEAM`), `role` (`OWNER`, `ADMIN`, `MEMBER` or `VIEWER`) and `createdAt`. The list contains only the workspaces in which the caller is a member.
 - `/api/v1/workspaces/{id}`: the same fields as a list item, and `ownerId`.
 - Times are ISO 8601 strings in UTC.
@@ -61,13 +61,15 @@ Use a web session and the exact application Origin. Send only `{"name":"New name
 
 Both requests return `200` on success. The last write sets the name. The same name leaves the record unchanged. Current views and exports show the new names on the next read. Saved task attribution in `completedAssignees` and saved invoices stay unchanged.
 
-## Time zone and currency (Implemented, F1)
+## Time zone, currency and appearance (Implemented, F1 and P4b)
 
-Send `PATCH /api/v1/me/preferences` with a web session and the exact Origin. Use a JSON object such as `{"timezone":"Europe/Sofia","currency":"EUR"}`. Supply one or both fields. The server rejects other fields. It uses the same account setup check as `GET /api/v1/me`. It does not accept tokens.
+Send `PATCH /api/v1/me/preferences` with a web session and the exact Origin. Use a JSON object such as `{"timezone":"Europe/Sofia","currency":"EUR","appearance":"DARK"}`. Supply one or more fields. The server rejects other fields. It uses the same account setup check as `GET /api/v1/me`. It does not accept tokens.
 
 - Use `UTC` or an IANA name with a slash and the correct case. The limit is 64 characters. The server calendar and PostgreSQL must both recognize the name. The server rejects all names with the prefix `SystemV/` in any case. An offset, an abbreviation other than `UTC`, or an unknown name gives `400 VALIDATION_ERROR`.
 - Use a currency from `SUPPORTED_PROJECT_CURRENCIES`. An older saved currency stays readable. The currency is only a suggestion for new rates, budgets and invoices in forms. It changes no saved amount and no server default of an existing route. The server does no currency conversion.
-- The response gives both saved fields in `data`. An omitted field stays unchanged. If two tabs change the same field, the last write sets its value.
+- Send `{"appearance":"SYSTEM"}` to use the system setting. This is the default. Use `LIGHT` or `DARK` to select a theme. Other values and an empty object give `400 VALIDATION_ERROR`.
+- A successful appearance change sets or clears the [appearance cookie](security.md#appearance-cookie-implemented-p4b). Another device with an active session gets the change at the next sign-in.
+- The response gives all three saved fields in `data`. An omitted field stays unchanged. If two tabs change the same field, the last write sets its value.
 - Time summary, the monthly dashboard, work history and Herdr history use the new time zone on the next request. Finished agent days that the server already saved keep their original start and end instants.
 
 ## Team workspace creation (Implemented, v0.4)

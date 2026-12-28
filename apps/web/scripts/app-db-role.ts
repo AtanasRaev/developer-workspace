@@ -306,6 +306,7 @@ export const runtimeGrants: Grant[] = [
     columns: [
       "timezone",
       "currency",
+      "appearance",
       "onboardingHidden",
       "updatedAt",
       "notifyAttention",

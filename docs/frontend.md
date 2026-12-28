@@ -2,6 +2,12 @@
 
 This document describes the web user interface of `apps/web`. The security rules for the pages (Content Security Policy, page sessions, browser authentication client) are in [docs/security.md](security.md).
 
+## Appearance (Implemented, P4b)
+
+The root layout reads the appearance cookie for the initial HTML response. It sets `data-theme` on `<html>` only for `light` or `dark`. If the cookie is missing or has a different value, the page uses the system setting. The layout and proxy make no database request for appearance. The browser needs no script or inline style to select the theme. Printed invoices always use light colors.
+
+Use the [preferences API](api.md#time-zone-currency-and-appearance-implemented-f1-and-p4b) to save the choice. The change applies on the next full page load. Sign-out keeps the theme. Another device with an active session gets the saved choice at the next sign-in. There is no page control yet.
+
 ## Pages (Implemented, v0.0.5)
 
 | Path       | File                                    | Access          | Content                                                                                    |

@@ -17,6 +17,7 @@ export const exportSelect = {
     notifyErrors: true,
     notifyFinished: true,
     currency: true,
+    appearance: true,
     createdAt: true,
     updatedAt: true,
   },

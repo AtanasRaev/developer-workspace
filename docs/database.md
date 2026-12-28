@@ -220,7 +220,7 @@ This method does not need a database connection. v0.0.3 used it for `20261130200
 | Table             | Purpose                                                                             | Keys and constraints                                                                                        |
 | ----------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `User`            | Identity. Better Auth owns the core fields (v0.0.3).                                | PK `id`; unique `email`                                                                                     |
-| `UserPreferences` | Timezone and currency of a user                                                     | PK and FK `userId` → `User` (cascade); currency check                                                       |
+| `UserPreferences` | Time zone, currency and appearance of a user                                        | PK and FK `userId` → `User` (cascade); currency check                                                       |
 | `Workspace`       | Personal or team environment                                                        | PK `id`; unique `slug`; FK `ownerId` → `User` (restrict); index `ownerId`; one PERSONAL workspace per owner |
 | `WorkspaceMember` | Membership and role of a user in a workspace                                        | PK `(workspaceId, userId)`; FK `workspaceId` (cascade), FK `userId` (cascade); index `userId`               |
 | `Session`         | Login session. Better Auth owns it (v0.0.3).                                        | PK `id`; unique `token`; FK `userId` → `User` (cascade); index `userId`                                     |
@@ -420,7 +420,7 @@ Team ownership transfer is implemented in v0.4. The Personal workspace bootstrap
 1. It finds the `PERSONAL` workspace of the user. If there is none, it creates a workspace with the name `Personal` and the slug `p-<workspace id>`.
 2. It creates the `OWNER` membership with `INSERT … ON CONFLICT DO NOTHING` (`createMany` with `skipDuplicates`).
 3. If the owner has a membership with a different role, it changes the role back to `OWNER`.
-4. It creates the `UserPreferences` row with `INSERT … ON CONFLICT DO NOTHING`. The database defaults set the timezone (`UTC`) and the currency (`EUR`).
+4. It creates the `UserPreferences` row with `INSERT … ON CONFLICT DO NOTHING`. The database defaults set the time zone (`UTC`), currency (`EUR`) and appearance (`SYSTEM`).
 
 Rules:
 
@@ -685,6 +685,12 @@ Apply the migration before the new server. For a self-hosted rollback, change on
 ## Onboarding preference (Implemented, v0.8)
 
 The migration adds `UserPreferences.onboardingHidden` with a default of `false`. The app derives checklist status from Personal workspace records. The runtime can update `onboardingHidden` and `updatedAt` for this operation.
+
+## Appearance (Implemented, P4b)
+
+Migration `20261228220000_appearance` adds `UserPreferences.appearance` as a required text column. Existing and new rows use `SYSTEM` by default. The previous server can omit this column on insert and update. The migration grants `devws_app_runtime` UPDATE on this additional column only. The role setup script gives the same permission.
+
+The check constraint accepts `SYSTEM`, `LIGHT` and `DARK`. Migration `20261228221000_validate_appearance` validates the constraint in a separate transaction. Both migrations limit each lock wait to two seconds.
 
 ## Account preferences (Implemented, F1)
 

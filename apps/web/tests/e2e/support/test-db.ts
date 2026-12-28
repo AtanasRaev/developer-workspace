@@ -479,7 +479,12 @@ export function seedReceivedReports(
 export function seedInvoiceProject(
   projectId: string,
   workDate: string,
-  owner: "invoiceOwner" | "accessibility" | "matrixOwner" | "shellInvoice" = "invoiceOwner",
+  owner:
+    | "appearance"
+    | "invoiceOwner"
+    | "accessibility"
+    | "matrixOwner"
+    | "shellInvoice" = "invoiceOwner",
 ): Promise<void> {
   return withTestDatabase(async (client) => {
     const { rows } = await client.query<{ workspaceId: string }>(

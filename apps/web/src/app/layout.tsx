@@ -2,6 +2,9 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import "./globals.css";
 import { Inter } from "next/font/google";
+import { headers } from "next/headers";
+import { getAuthEnv } from "@/lib/env/server";
+import { readAppearance } from "@/lib/security/appearance-cookie";
 import { connection } from "next/server";
 import { cn } from "@/lib/utils";
 import { PageFocus, SkipToMain } from "@/components/page-focus";
@@ -20,8 +23,9 @@ export const metadata: Metadata = {
  */
 export default async function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
   await connection();
+  const theme = readAppearance(getAuthEnv().BETTER_AUTH_URL, (await headers()).get("cookie"));
   return (
-    <html lang="en" className={cn("font-sans", inter.variable)}>
+    <html lang="en" data-theme={theme} className={cn("font-sans", inter.variable)}>
       <body className="min-h-dvh antialiased">
         <SkipToMain />
         <PageFocus />

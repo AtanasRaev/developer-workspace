@@ -801,7 +801,7 @@ async function prepare(operation: Operation) {
     },
     changePreferences: {
       body: { currency: "USD" },
-      data: { timezone: "UTC", currency: "USD" },
+      data: { timezone: "UTC", currency: "USD", appearance: "SYSTEM" },
       changes: ["UserPreferences"],
       effects: [{ table: "UserPreferences", fields: { userId: owner.userId, currency: "USD" } }],
     },

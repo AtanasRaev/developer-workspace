@@ -11,6 +11,7 @@ import { verifyPassword } from "better-auth/crypto";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { DEFAULT_MAX_BODY_BYTES, readBodyBytes } from "@/lib/api/mutation-body";
+import { appearanceCookie } from "@/lib/security/appearance-cookie";
 import { sessionCookieName } from "@/lib/security/session-cookie";
 import { getDb } from "@/lib/db";
 import { type AuthEnv, getAuthEnv, type TrustedProxy } from "@/lib/env/server";
@@ -332,6 +333,7 @@ interface AuthRequestState {
   scheduleMail?: ScheduleMail;
   verifiedPassword?: string;
   signOutToken?: string;
+  signedInUserId?: string;
 }
 
 /** Creates a Better Auth instance. Call `getAuth()` in application code. */
@@ -545,6 +547,8 @@ export function createAuth(env: AuthEnv, db: PrismaClient, readOnlySession?: tru
           // Repairs a missing personal setup on each sign-in.
           after: async (session) => {
             await bootstrap(session.userId);
+            const state = requestState.getStore();
+            if (state) state.signedInUserId = session.userId;
           },
         },
       },
@@ -588,6 +592,17 @@ export function createAuth(env: AuthEnv, db: PrismaClient, readOnlySession?: tru
             })
           : trusted;
       response = await requestState.run(state, () => handler(bounded));
+      if (response.ok && state.signedInUserId) {
+        // A failed bootstrap can leave the account without preferences.
+        const preferences = await db.userPreferences.findUnique({
+          where: { userId: state.signedInUserId },
+          select: { appearance: true },
+        });
+        response.headers.append(
+          "set-cookie",
+          appearanceCookie(env.BETTER_AUTH_URL, preferences?.appearance ?? "SYSTEM"),
+        );
+      }
       // Better Auth catches deletion errors. Discard its cookie headers on failure
       // so the browser can retry with the same token. A read error also returns 500.
       if (response.ok && state.signOutToken) {

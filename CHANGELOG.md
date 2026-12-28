@@ -4,6 +4,12 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Appearance (Implemented, P4b)
+
+- The account preferences API accepts the optional `appearance` field. Both GET and PATCH return the saved value. Existing clients can ignore this field.
+- Sign-in applies the saved theme. Sign-out keeps it on the device. Other active sessions get the change at the next sign-in. Printed invoices stay light.
+- The personal export includes the saved appearance.
+
 ### Display names and Team names (Implemented, P4a and P7)
 
 - Signed-in users can change their display name with `PATCH /api/v1/me`. Registration and activation now reject control characters in the trimmed name.

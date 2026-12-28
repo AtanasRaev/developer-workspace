@@ -937,9 +937,9 @@ it("updates names with the runtime login but cannot change a workspace slug or t
   await expect(db.$executeRaw`UPDATE "Workspace" SET type = type WHERE false`).rejects.toThrow();
 });
 
-it("updates the time zone and currency with the restricted runtime login", async () => {
+it("updates the time zone, currency and appearance with the restricted runtime login", async () => {
   const { cookie } = await createSignedInUser(runtimeDb!, "preferences@example.test");
-  const body = { timezone: "Asia/Tokyo", currency: "JPY" };
+  const body = { timezone: "Asia/Tokyo", currency: "JPY", appearance: "DARK" };
   const response = await apiRequest(changePreferences, "/me/preferences", {
     method: "PATCH",
     cookie,
@@ -1060,7 +1060,7 @@ it("enforces the production grants for existing runtime and backup roles", async
         'UPDATE public."UserPreferences" SET "notifyAttention"=false,"notifyFinished"=true,"notifyErrors"=false WHERE false',
       );
       await app.query(
-        'UPDATE public."UserPreferences" SET timezone=timezone,currency=currency WHERE false',
+        'UPDATE public."UserPreferences" SET timezone=timezone,currency=currency,appearance=appearance WHERE false',
       );
       await reader.query('SELECT automatic FROM public."HerdrAssociation" LIMIT 0');
       await reader.query('SELECT * FROM public."GitHubAttachment" LIMIT 0');
