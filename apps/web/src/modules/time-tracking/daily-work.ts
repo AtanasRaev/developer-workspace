@@ -10,7 +10,7 @@ import { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { calendarRange, dayBounds } from "@/lib/calendar-range";
 import type { Principal } from "@/modules/workspaces/authorization";
-import { visibleSessions, workEntryScope, workRead } from "./work-read";
+import { visibleSessionIds, workEntryScope, workRead } from "./work-read";
 
 const { sql, empty } = Prisma;
 type Day = DailyWork["totals"][number];
@@ -35,9 +35,15 @@ function dailySql(
       SELECT e."projectId", e."startsAt", e."endsAt", ${member ? empty : sql`e.billable,`}
         width_bucket(greatest(e."startsAt", ${start}), edges) AS first_day
       FROM "TimeEntry" e CROSS JOIN bounds
+      ${
+        member
+          ? sql`LEFT JOIN (${visibleSessionIds(workspaceId, member)}) visible
+        ON visible.id = e."completedSessionId"`
+          : empty
+      }
       WHERE ${workEntryScope(workspaceId, member, projectId)}
         AND e."startsAt" < ${end} AND e."endsAt" > ${start}
-        ${member ? sql`AND (e."completedSessionId" IS NULL OR ${visibleSessions(workspaceId, member)})` : empty}
+        ${member ? sql`AND (e."completedSessionId" IS NULL OR visible.id IS NOT NULL)` : empty}
       OFFSET 0
     ), pieces AS (
       SELECT entries.*, generate_series(first_day, CASE WHEN "endsAt" <= edges[first_day+1]
@@ -87,10 +93,13 @@ export function getDailyWork(
   query: DailyWorkQuery,
 ): Promise<DailyWork> {
   return workRead(principal, requestedId, async (db, { workspaceId, userId, owner, now, zone }) => {
+    const first = Temporal.PlainDate.from(query.from);
+    const length = first.until(query.to).days + 1;
+    if (length <= 0 || length > DAILY_WORK_MAX_DAYS)
+      throw new ApiError("VALIDATION_ERROR", {
+        details: [{ path: ["to"], code: length <= 0 ? "reversed_range" : "range_too_long" }],
+      });
     const { start, end, ...range } = calendarRange(now, zone, query);
-    const first = Temporal.PlainDate.from(range.from);
-    const length = first.until(range.to).days + 1;
-    if (length > DAILY_WORK_MAX_DAYS) throw new ApiError("VALIDATION_ERROR");
     const totals = Array.from({ length }, (_, i) =>
       emptyDay(first.add({ days: i }).toString(), owner),
     );

@@ -154,21 +154,28 @@ export const InvoiceDetailItem = InvoiceItem.extend({
 });
 
 export const InvoiceListItem = InvoiceFields.extend({ payments: paymentBalance.nullable() });
-export const SearchWorkspaceInvoicesInput = z
-  .strictObject({
-    state: paymentBalance.shape.status.or(z.literal("draft")).optional(),
-    overdue: z.literal(true).optional(),
-    clientId: ClientId.optional(),
-    projectId: SearchWorkHistoryInput.shape.projectId,
-    currency: ProjectCurrency.optional(),
-    from: SearchWorkHistoryInput.shape.from,
-    to: SearchWorkHistoryInput.shape.to,
-    text: SearchWorkHistoryInput.shape.q,
-    sort: z.enum(["newest", "due"]).optional(),
+const invoiceFilters = z.strictObject({
+  state: paymentBalance.shape.status.or(z.literal("draft")).optional(),
+  overdue: z.literal(true).optional(),
+  clientId: ClientId.optional(),
+  projectId: SearchWorkHistoryInput.shape.projectId,
+  currency: ProjectCurrency.optional(),
+  from: SearchWorkHistoryInput.shape.from,
+  to: SearchWorkHistoryInput.shape.to,
+  text: SearchWorkHistoryInput.shape.q,
+  sort: z.enum(["newest", "due"]).optional(),
+});
+function pairedDates({ from, to }: z.infer<typeof invoiceFilters>) {
+  return (from === undefined) === (to === undefined);
+}
+export const ExportWorkspaceInvoicesInput = invoiceFilters.refine(pairedDates);
+export type ExportWorkspaceInvoicesInput = z.infer<typeof ExportWorkspaceInvoicesInput>;
+export const SearchWorkspaceInvoicesInput = invoiceFilters
+  .extend({
     limit: z.int().min(1).max(50).optional(),
     cursor: SearchWorkHistoryInput.shape.cursor,
   })
-  .refine(({ from, to }) => (from === undefined) === (to === undefined));
+  .refine(pairedDates);
 export type SearchWorkspaceInvoicesInput = z.infer<typeof SearchWorkspaceInvoicesInput>;
 
 const invoiceTotal = z.object({ count: z.int().nonnegative(), amount });

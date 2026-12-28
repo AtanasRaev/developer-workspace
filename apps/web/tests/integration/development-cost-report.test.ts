@@ -8,6 +8,7 @@ import {
 } from "@devws/contracts";
 import { afterAll, beforeEach, expect, it } from "vitest";
 import { PATCH as transferOwnership } from "@/app/api/v1/workspaces/[id]/members/route";
+import { GET as download } from "@/app/api/v1/workspaces/[id]/development-cost-report.csv/route";
 import { GET as readReport } from "@/app/api/v1/workspaces/[id]/development-cost-report/route";
 import { POST as recordPayment } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/invoices/[invoiceId]/payments/route";
 import { POST as reversePayment } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/invoices/[invoiceId]/payments/[paymentId]/reversal/route";
@@ -18,6 +19,7 @@ import { getDb } from "@/lib/db";
 import { apiRequest } from "../setup/api-request";
 import { BASE_URL } from "../setup/auth-request";
 import { inDatabaseTimeZone } from "../setup/database-time-zone";
+import { csvNames, parseCsv } from "../setup/parse-csv";
 import { resetTestDatabase } from "../setup/reset-db";
 import { createSignedInUser, createTeamWorkspace } from "../setup/users";
 
@@ -52,6 +54,107 @@ function requestReport(
     },
   );
 }
+
+function requestCsv(
+  owner: { id: string; cookie: string },
+  start: string,
+  end = start,
+  dates?: string,
+) {
+  return apiRequest(
+    download,
+    `/workspaces/${owner.id}/development-cost-report.csv?start=${start}&end=${end}${dates ? `&dates=${dates}` : ""}`,
+    { cookie: owner.cookie, params: { id: owner.id } },
+  );
+}
+
+async function checkCsv(owner: { id: string; cookie: string }, report: DevelopmentCostReport) {
+  const { start, end, timeZone, timeZoneFallback } = report;
+  const response = await requestCsv(owner, start, end, timeZone ? "local" : undefined);
+  expect(response.headers.get("content-disposition")).toBe(
+    `attachment; filename="development-cost-report-${start}-to-${end}${timeZone ? "-local" : ""}.csv"`,
+  );
+  expect(response.headers.get("x-time-zone")).toBe(timeZone ?? "UTC");
+  expect(response.headers.get("x-time-zone-fallback")).toBe(String(timeZoneFallback ?? false));
+  expect(response.headers.get("x-range-start")).toBe(start);
+  expect(response.headers.get("x-range-end")).toBe(end);
+  const [header, ...rows] = await parseCsv(response);
+  expect(header).toEqual([
+    "Project",
+    "Project ID",
+    "Currency",
+    "Tracked (seconds)",
+    "Billable (seconds)",
+    "Unrated billable (seconds)",
+    "Billable amount",
+    "Finalized invoice total",
+    "Net paid",
+    "Outstanding",
+    "Budget",
+    "Usage (%)",
+  ]);
+  let index = 0;
+  for (const p of report.projects) {
+    const name = csvNames.includes(p.projectName) ? "'" + p.projectName : p.projectName;
+    if (!p.currencies.length) {
+      expect(rows[index++]).toEqual([
+        name,
+        p.projectId,
+        "",
+        String(p.trackedSeconds),
+        "0",
+        String(p.unratedBillableSeconds),
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+      ]);
+    }
+    for (const [i, c] of p.currencies.entries()) {
+      expect(rows[index++]).toEqual([
+        name,
+        p.projectId,
+        c.currency,
+        i ? "" : String(p.trackedSeconds),
+        String(c.pricedBillableSeconds),
+        i ? "" : String(p.unratedBillableSeconds),
+        c.billableAmount,
+        c.finalizedInvoiceTotal,
+        c.netPaid,
+        c.outstanding,
+        c.budget?.amount ?? "",
+        c.budget?.usagePercent ?? "",
+      ]);
+    }
+  }
+  expect(rows).toHaveLength(index);
+}
+
+it("protects CSV names and returns only the header outside the selected dates", async () => {
+  const owner = await personalOwner("Invalid/Zone");
+  const workspaceId = owner.id;
+  for (const [i, name] of csvNames.entries()) {
+    const { id: projectId } = await db.project.create({
+      data: { name, workspaceId, creationKey: randomUUID() },
+    });
+    await db.timeEntry.create({
+      data: {
+        workspaceId,
+        projectId,
+        creationKey: randomUUID(),
+        startsAt: new Date(Date.UTC(2025, 0, 1, i)),
+        endsAt: new Date(Date.UTC(2025, 0, 1, i, 1)),
+      },
+    });
+  }
+  const report = await localReport(owner, "2025-01-01", "2025-01-02");
+  expect(report.projects).toHaveLength(csvNames.length);
+  await checkCsv(owner, report);
+  await checkCsv(owner, await localReport(owner, "2025-01-03"));
+  expect((await requestCsv(owner, "2025-01-01", "2025-01-02", "unknown")).status).toBe(400);
+});
 
 async function localReport(
   owner: Awaited<ReturnType<typeof personalOwner>>,
@@ -296,6 +399,7 @@ it("groups full saved time and historical invoice balances independently by proj
     ]),
   );
   expect(report.projects).toHaveLength(3);
+  await checkCsv(owner, report);
   const later = await requestReport(owner, date, reversalDate);
   expect(later.status).toBe(200);
   const updated = DevelopmentCostReport.parse((await later.json()).data);
@@ -446,6 +550,7 @@ it("keeps all currencies at the project limit and rejects an over-limit range wi
   expect(atLimit.status).toBe(200);
   const report = DevelopmentCostReport.parse((await atLimit.json()).data);
   expect(report.projects).toHaveLength(cap);
+  await checkCsv(owner, report);
   const priced = report.projects.find((project) => project.projectId === projectId);
   expect(priced?.currencies.map(({ currency }) => currency)).toEqual(["EUR", "USD"]);
   const date = "2025-01-02";
@@ -459,6 +564,12 @@ it("keeps all currencies at the project limit and rejects an over-limit range wi
     where: { id: extra.id },
     data: { endsAt: new Date(date + "T00:00:01Z") },
   });
+  for (const mode of ["local", undefined]) {
+    const csv = await requestCsv(owner, mode ? date : "2025-01-01", date, mode);
+    expect(csv.status).toBe(400);
+    expect(csv.headers.has("content-disposition")).toBe(false);
+    expect((await csv.json()).error.code).toBe("DEVELOPMENT_COST_REPORT_LIMIT");
+  }
   const over = await requestReport(owner, date, date, "local");
   expect(over.status).toBe(400);
   expect((await over.json()).error.code).toBe("DEVELOPMENT_COST_REPORT_LIMIT");
@@ -582,6 +693,7 @@ it("assigns each second once across adjoining Tokyo days and rounds only the dis
       },
     },
   });
+  await checkCsv(owner, await localReport(owner, "2025-01-02"));
   const left = (await localReport(owner, "2025-01-01")).projects[0]!;
   const right = (await localReport(owner, "2025-01-02")).projects[0]!;
   const both = (await localReport(owner, "2025-01-01", "2025-01-02")).projects[0]!;
@@ -649,6 +761,9 @@ it("checks the current Team Owner and uses the new Owner's zone after transfer",
   const owner = { ...first, id };
   expect((await requestReport({ ...outsider, id }, date, date, "local")).status).toBe(404);
   expect((await requestReport(member, date, date, "local")).status).toBe(403);
+  expect((await requestCsv({ ...outsider, id }, date)).status).toBe(404);
+  expect((await requestCsv(member, date)).status).toBe(403);
+  await checkCsv(owner, await localReport(owner, date));
   expect(await localReport(owner, date)).toMatchObject({
     timeZone: "Asia/Tokyo",
     projects: [{ projectId, trackedSeconds: 3600 }],
@@ -666,6 +781,8 @@ it("checks the current Team Owner and uses the new Owner's zone after transfer",
   });
   expect(transfer.status).toBe(200);
   expect((await requestReport(owner, date, date, "local")).status).toBe(403);
+  expect((await requestCsv(owner, date)).status).toBe(403);
+  await checkCsv(member, await localReport(member, date));
   expect(await localReport(member, date)).toMatchObject({ timeZone: "UTC", projects: [] });
   expect(await localReport(member, "2025-01-01")).toMatchObject({
     projects: [{ projectId, trackedSeconds: 3600 }],

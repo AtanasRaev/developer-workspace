@@ -4,6 +4,13 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Finance CSV files (Implemented, F6)
+
+- Personal and Team Owners can download the cost report and invoice search results as CSV files. The limits are 500 projects and 10,000 invoices.
+- Daily work checks linked sessions in one join. Invalid date ranges now identify the error on `to`.
+
+<!-- api-breaking-change-approved: sha256:761e58d7f032898a1535aae85da9e121884c060113ea855ff20c6235b3f63e7f Add INVOICE_EXPORT_LIMIT for the new invoice CSV operation. Existing operations keep their error codes. -->
+
 ### Daily work per project (Implemented, F5b)
 
 - Owners can read daily work and billing time per project for up to 92 local days. Other Team members can read their own time. Daily totals include work on archived projects and projects beyond the first 100.

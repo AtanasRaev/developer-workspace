@@ -795,11 +795,18 @@ it("requires both daily dates, accepts 92 days, rejects 93 and reports UTC fallb
   });
   expect(result.totals).toHaveLength(92);
   expect(result.totals.at(-1)).toEqual(workDay("2025-04-02", 0, 0, 0));
+  for (const to of ["2024-12-31", "2025-04-03", "2026-04-03"]) {
+    const response = await readDaily({ from, to }, owner.cookie);
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toMatchObject({
+      code: "VALIDATION_ERROR",
+      details: [{ path: ["to"], code: to < from ? "reversed_range" : "range_too_long" }],
+    });
+  }
   const invalid: Record<string, string>[] = [
     { from },
     { to: from },
-    { from, to: "2025-04-03" },
-    { from, to: "2024-12-31" },
+
     { from, to: "2025-02-29" },
     { ...day, projectId: "bad" },
     { ...day, billable: "true" },

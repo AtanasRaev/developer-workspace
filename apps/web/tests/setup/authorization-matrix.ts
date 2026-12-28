@@ -225,6 +225,8 @@ export const apiAuthorizationMatrix: Record<string, AccessRule> = {
   getProject: session("member"),
   updateProject: session("owner"),
   searchWorkspaceInvoices: session("owner"),
+  exportWorkspaceInvoicesCsv: session("owner"),
+  exportDevelopmentCostReportCsv: session("owner"),
   listInvoices: session("owner"),
   createInvoice: session("owner"),
   listInvoiceEntries: session("owner"),

@@ -1,8 +1,10 @@
 import "server-only";
-import type {
-  SearchWorkspaceInvoicesInput,
-  WorkspaceInvoices,
-  ProjectCurrency,
+import {
+  MAX_INVOICE_EXPORT_ROWS,
+  type ExportWorkspaceInvoicesInput,
+  type SearchWorkspaceInvoicesInput,
+  type WorkspaceInvoices,
+  type ProjectCurrency,
 } from "@devws/contracts";
 import { projectCurrencyMinorUnitDigits } from "@devws/contracts/project-values";
 import { Prisma } from "@/generated/prisma/client";
@@ -73,11 +75,12 @@ async function allTimeTotals(db: Prisma.TransactionClient, balances: Prisma.Sql)
   });
 }
 
-export async function searchWorkspaceInvoices(
+async function readInvoices(
   principal: Principal,
   requestedId: string,
   query: SearchWorkspaceInvoicesInput,
-): Promise<WorkspaceInvoices> {
+  mode: "page" | "csv",
+) {
   if (principal.authMethod !== "session") throw new ApiError("UNAUTHENTICATED");
   return getDb().$transaction(
     async (db) => {
@@ -98,8 +101,9 @@ export async function searchWorkspaceInvoices(
       };
       const { cursor, ...filters } = query;
       const scope = JSON.stringify(["invoices", workspaceId, userId, dates, filters]);
-      const key = cursor ? readCursor(scope, cursor) : undefined;
-      const { clientId, projectId, currency, overdue, state, sort, limit = 50 } = filters;
+      const key = mode === "page" && cursor ? readCursor(scope, cursor) : undefined;
+      const { clientId, projectId, currency, overdue, state, sort } = filters;
+      const limit = mode === "csv" ? MAX_INVOICE_EXPORT_ROWS : (filters.limit ?? 50);
       const due = sort === "due";
       const balances = invoiceBalances(
         workspaceId,
@@ -118,23 +122,49 @@ export async function searchWorkspaceInvoices(
         ${afterKey(due, key)}
       ORDER BY ${due ? sql`"dueDate" ASC NULLS LAST, id ASC` : sql`${effective} DESC,id DESC`}
       LIMIT ${limit + 1}`;
-      const last = rows[limit - 1];
-      // The shared cursor flag distinguishes an absent due date from the epoch.
-      const boundary = last && (due ? last.dueDate : (last.finalizedAt ?? last.createdAt));
-      return {
-        ...dates,
-        items: rows.slice(0, limit).map(listItem),
-        nextCursor:
-          last && rows.length > limit
-            ? cursorFor(scope, {
-                instant: boundary ?? new Date(0),
-                id: last.id,
-                flag: boundary === null,
-              })
-            : null,
-        ...(key ? {} : { allTimeTotals: await allTimeTotals(db, balances) }),
-      };
+      const totals =
+        mode === "page" && !key ? { allTimeTotals: await allTimeTotals(db, balances) } : {};
+      return { rows, dates, totals, due, scope, limit };
     },
     { isolationLevel: "RepeatableRead" },
   );
+}
+
+export async function searchWorkspaceInvoices(
+  principal: Principal,
+  requestedId: string,
+  query: SearchWorkspaceInvoicesInput,
+): Promise<WorkspaceInvoices> {
+  const { rows, dates, totals, due, scope, limit } = await readInvoices(
+    principal,
+    requestedId,
+    query,
+    "page",
+  );
+  const last = rows[limit - 1];
+  // The shared cursor flag distinguishes an absent due date from the epoch.
+  const boundary = last && (due ? last.dueDate : (last.finalizedAt ?? last.createdAt));
+  return {
+    ...dates,
+    items: rows.slice(0, limit).map(listItem),
+    nextCursor:
+      last && rows.length > limit
+        ? cursorFor(scope, {
+            instant: boundary ?? new Date(0),
+            id: last.id,
+            flag: boundary === null,
+          })
+        : null,
+    ...totals,
+  };
+}
+
+export async function invoicesForExport(
+  principal: Principal,
+  requestedId: string,
+  filters: ExportWorkspaceInvoicesInput,
+) {
+  const { rows, dates, limit } = await readInvoices(principal, requestedId, filters, "csv");
+  if (rows.length > limit) throw new ApiError("INVOICE_EXPORT_LIMIT");
+  return { ...dates, items: rows.map(listItem) };
 }
