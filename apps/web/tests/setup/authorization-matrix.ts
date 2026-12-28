@@ -301,6 +301,7 @@ export const apiAuthorizationMatrix: Record<string, AccessRule> = {
   getUninvoicedWork: session("owner"),
   getFinanceHistory: session("owner"),
   getClientTotals: session("owner"),
+  getProjectFigures: session("owner"),
   getProjectBudgets: session("owner"),
   getDevelopmentCostReport: session("owner"),
   receiveReport: machineOnly("report"),

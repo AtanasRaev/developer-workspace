@@ -709,6 +709,17 @@ The Owner can read all work in the workspace. Other current Team members can rea
 - Only Owner rows include `billable`, `hasMissingRate` and `amounts` for the whole row. Each amount has a `currency` and a decimal string `amount`. Only saved price segments of billable intervals contribute. The server sums each currency before rounding.
 - Only the first page includes `data.totals`. It gives `rows` and `inRangeSeconds` for all matching rows. Owner totals also include `hasMissingRate` and `amounts`. These totals use only the part of each price segment inside the range. The server rounds once per currency across all matching rows.
 
+## Tracked time per project (Implemented, P3)
+
+Send `GET /api/v1/workspaces/{id}/project-figures` with the current Personal or Team Owner's web session. The server rejects tokens. A Team Admin, Member or Viewer gets `403 FORBIDDEN`. A caller without membership gets `404 WORKSPACE_NOT_FOUND`.
+
+- Omit `projectId` to select all active and archived projects. More than 500 projects give `400 DEVELOPMENT_COST_REPORT_LIMIT`.
+- To select projects, supply one `projectId` per UUID. For example, use `?projectId={firstId}&projectId={secondId}`. The server accepts up to 100 values, including duplicates. An empty value, an invalid UUID or more than 100 values gives `400 VALIDATION_ERROR`. Each matching project occurs once. The server omits unknown IDs and IDs from other workspaces.
+- Read `data.timeZone` and `data.timeZoneFallback` for the Owner's time zone. If the saved zone is unknown, the server uses UTC and sets the flag to true.
+- `data.ranges` gives the inclusive local dates `from` and `to` for `today`, `week` (Monday through Sunday) and `month` (the current calendar month). Both dates are null for `allTime`.
+- Each item in `data.projects` has `projectId` and `trackedSeconds`. The latter contains `today`, `week`, `month` and `allTime`. Each total includes saved seconds from all workers. The server counts only the part of each entry inside the range. It excludes the first instant of the next day after `to`. Running timers add no time. A project without saved time has four zeros.
+- Use the existing project budgets, uninvoiced work and development cost report routes for money.
+
 ## Daily work per project (Implemented, F5b)
 
 Send `GET /api/v1/workspaces/{id}/daily-work?from=2025-01-01&to=2025-01-31` with a web session. The Owner can read all saved work in a Personal or Team workspace. Other current Team members can read only their own work. The server rejects tokens.
@@ -890,7 +901,7 @@ Thus a caller without a session gets `401` also when the parameters are not vali
 ## Query parameters (Implemented, v0.0.4)
 
 - This rule applies only to routes that have query parameters. In v0.0.4, only `/api/v1/workspaces` has query parameters. The other routes ignore the query string, also a key that occurs two or more times.
-- On a route with query parameters, each query parameter can occur one time only. A key that occurs two or more times gives `400 VALIDATION_ERROR` with the detail code `duplicate_parameter`. Example: `?limit=5&limit=500`.
+- Each query parameter can occur once unless the route permits repeated values. A duplicate key without this permission gives `400 VALIDATION_ERROR` with the detail code `duplicate_parameter`. Example: `?limit=5&limit=500`.
 - The detail `path` contains the key only when the query schema of the route has that key (for example `limit` or `cursor`). For other keys, the `path` is empty. Thus the response does not repeat a key that the client made. The details never contain a parameter value.
 
 ## Request ID (Implemented, v0.0.4)

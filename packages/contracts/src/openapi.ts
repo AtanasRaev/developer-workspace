@@ -196,6 +196,7 @@ import {
   TerminalTokenSummary,
   TerminalTokenWriteInput,
 } from "./terminal";
+import { ProjectFigures, ProjectFiguresQuery } from "./project-figures";
 import { DailyWork, DailyWorkQuery } from "./daily-work";
 import { WorkHistory, SearchWorkHistoryInput } from "./work-history";
 import { TimeSummary, TimeSummaryQuery } from "./time-summary";
@@ -383,6 +384,7 @@ const components = {
   UninvoicedWorkEnvelope: dataEnvelope(UninvoicedWork),
   FinanceHistoryEnvelope: dataEnvelope(FinanceHistory),
   ClientTotalsEnvelope: dataEnvelope(ClientTotals),
+  ProjectFiguresEnvelope: dataEnvelope(ProjectFigures),
   ProjectBudgetsEnvelope: dataEnvelope(ProjectBudgets),
   DevelopmentCostReportEnvelope: dataEnvelope(DevelopmentCostReport),
 } as const;
@@ -2985,6 +2987,35 @@ export function buildOpenApiDocument(sessionCookieName: string) {
             ),
             ...PROJECT_ERRORS,
             "400": errorResponse("Invalid query or report limit exceeded."),
+            "404": errorResponse("The workspace was not found."),
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/project-figures": {
+        get: {
+          operationId: "getProjectFigures",
+          summary:
+            "Read saved seconds per project for today, this week, this month and all time as the Owner.",
+          security: SESSION_SECURITY,
+          parameters: [
+            workspaceIdParameter,
+            {
+              name: "projectId",
+              in: "query",
+              required: false,
+              style: "form",
+              explode: true,
+              description: "Repeat for up to 100 IDs. Omit to read up to 500 projects.",
+              schema: parameterSchema(ProjectFiguresQuery.shape.projectId),
+            },
+          ],
+          responses: {
+            "200": successResponse(
+              "Saved seconds and inclusive local dates. Null dates have no limit.",
+              "ProjectFiguresEnvelope",
+            ),
+            ...PROJECT_ERRORS,
+            "400": errorResponse("Invalid query or too many projects."),
             "404": errorResponse("The workspace was not found."),
           },
         },

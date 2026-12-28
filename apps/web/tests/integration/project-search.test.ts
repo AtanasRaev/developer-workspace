@@ -402,6 +402,17 @@ it("reads one page of slots and one task group in the same membership snapshot",
   expect(server.calls).not.toHaveBeenCalled();
 });
 
+it("rejects an existing session that expired before the project search", async () => {
+  const owner = await personal();
+  const { userId } = await createSignedInUser(db, "member@example.com");
+  const id = await createTeamWorkspace(db, owner.userId, [{ userId, role: "MEMBER" }]);
+  const { id: sessionId } = await db.session.findFirstOrThrow({ where: { userId } });
+  await db.session.update({ where: { id: sessionId }, data: { expiresAt: new Date(0) } });
+  await expect(
+    searchProjects({ authMethod: "session", userId, sessionId }, id, SearchProjectsInput.parse({})),
+  ).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
+});
+
 it("requires a live web session, exact Origin and strict body and keeps text out of logs and errors", async () => {
   const { id, userId, cookie } = await personal();
   const { id: projectId } = await project(id, "Release");
