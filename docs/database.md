@@ -443,6 +443,8 @@ The server locks the workspace before it changes the due date or finalizes the i
 
 The server calculates `overdue` from the balance, the due date and the current Owner's local day. It reads the time zone and payments in the same repeatable read transaction. The database does not store the flag.
 
+The database also limits due dates to 0001-01-01 through 9999-12-31. A separate migration validates this constraint. If you roll back to a server from before F2, keep the migrations. That server does not check the local day. Do not finalize drafts with a due date until the new server runs again.
+
 ## Manual invoice payments (Implemented, v0.6 fifth slice)
 
 - `InvoicePayment` stores the positive amount in the invoice currency, the calendar date, the request ID, and the UTC recording time. The request ID is unique within the invoice.

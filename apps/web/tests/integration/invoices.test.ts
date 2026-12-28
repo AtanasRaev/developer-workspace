@@ -339,6 +339,11 @@ describe("Invoice due dates", () => {
       for (const fields of [`${due}, "clientName" = 'Change'`, `${due}, ${finish}`]) {
         await expect(change(fields)).rejects.toMatchObject({ constraint: "Invoice_state_guard" });
       }
+      for (const date of ["0001-01-01 BC", "10000-01-01", "infinity"]) {
+        await expect(change(`"dueDate" = '${date}'`)).rejects.toMatchObject({
+          constraint: "Invoice_dueDate_range_check",
+        });
+      }
       await change(due);
       await sql.query("SET TIME ZONE 'America/Los_Angeles'");
       await expect(change(finish)).rejects.toMatchObject({ constraint: "Invoice_dueDate_check" });
