@@ -1,5 +1,5 @@
+import { ProjectDisplay } from "./project-display.ts";
 import { z } from "zod";
-import { projectColors, projectIcons } from "./project-mark";
 import { ClientId } from "./client-values";
 import {
   projectCurrencyMinorUnitDigits,
@@ -38,8 +38,7 @@ export type ListProjectRatesQuery = z.infer<typeof ListProjectRatesQuery>;
 export const ProjectItem = z.object({
   id: ProjectId,
   name: z.string(),
-  color: z.enum(projectColors).nullable(),
-  icon: z.enum(projectIcons).nullable(),
+  ...ProjectDisplay.shape,
   archivedAt: z.iso.datetime().nullable(),
   revision: ProjectRevision,
 });

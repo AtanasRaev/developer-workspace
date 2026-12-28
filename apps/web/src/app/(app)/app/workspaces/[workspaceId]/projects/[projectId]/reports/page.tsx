@@ -1,3 +1,4 @@
+import { ProjectMark } from "@/components/ui/project-mark";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -33,7 +34,9 @@ export default async function ReceivedReportsPage({
       </Link>
       <header className="grid gap-1">
         <h1 className="text-2xl font-semibold tracking-tight">Received reports</h1>
-        <p className="text-sm wrap-anywhere text-muted-foreground">{project.name}</p>
+        <p className="text-sm wrap-anywhere text-muted-foreground">
+          <ProjectMark {...project} />
+        </p>
       </header>
       {items.length > 0 ? (
         <ul

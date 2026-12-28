@@ -1,4 +1,5 @@
 import "server-only";
+import type { FlatProjectDisplay } from "@devws/contracts";
 import {
   HerdrReading,
   type HerdrAlertCursor,
@@ -450,14 +451,19 @@ export async function summarizeRecentHerdrActivity(
     first?.revokedAt,
   );
 
-  const projectSessions = new Map<string, { label: string; sessions: Set<Totals> }>();
-  for (const { agent, target, projectLabel, durable } of associations) {
+  const projectSessions = new Map<
+    string,
+    FlatProjectDisplay & { label: string; sessions: Set<Totals> }
+  >();
+  for (const { agent, target, projectLabel, projectColor, projectIcon, durable } of associations) {
     if (agent.deviceId !== deviceId) continue;
     for (const type of herdrAgentTypes) {
       const total = sessions.get(sessionKey(agent.streamId, agent.agentSessionId, type, durable));
       if (!total) continue;
       const project = projectSessions.get(target.projectId) ?? {
         label: projectLabel,
+        projectColor,
+        projectIcon,
         sessions: new Set<Totals>(),
       };
       project.sessions.add(total);
@@ -473,6 +479,8 @@ export async function summarizeRecentHerdrActivity(
       byProject: [...projectSessions].map(([projectId, project]) => ({
         projectId,
         label: project.label,
+        projectColor: project.projectColor,
+        projectIcon: project.projectIcon,
         byAgentType: sumByAgentType(project.sessions),
       })),
     },

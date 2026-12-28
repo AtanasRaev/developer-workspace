@@ -363,7 +363,7 @@ it("uses present clients, shows unassigned work, disambiguates names and include
   await entry(second, 60, 120);
   await db.project.update({
     where: { id: p.projectId },
-    data: { clientId: second.clientId, archivedAt: new Date() },
+    data: { clientId: second.clientId, color: "mint", icon: "orbit", archivedAt: new Date() },
   });
   await db.project.update({ where: { id: second.projectId }, data: { clientId: null } });
   for (const result of [await read(p), await budget(p)]) {
@@ -371,6 +371,8 @@ it("uses present clients, shows unassigned work, disambiguates names and include
     expect(result.projects.every((x) => x.duplicateName)).toBe(true);
     expect(new Set(result.projects.map((x) => x.projectLabel)).size).toBe(2);
     expect(result.projects[0]!.client).toBeNull();
+    expect(result.projects[0]).toMatchObject({ projectColor: null, projectIcon: null });
+    expect(result.projects[1]).toMatchObject({ projectColor: "mint", projectIcon: "orbit" });
     expect(result.projects[1]).toMatchObject({ client: { id: second.clientId }, archived: true });
   }
   expect((await read(p, { clientId: p.clientId })).projects).toEqual([]);

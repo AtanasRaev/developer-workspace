@@ -1,3 +1,4 @@
+import { ProjectDisplay } from "./project-display.ts";
 import { z } from "zod";
 import { HerdrId, HerdrProvider, herdrAgentTypes } from "./herdr-values.ts";
 
@@ -24,7 +25,7 @@ export const HerdrAlert = z.strictObject({
     provider: HerdrProvider,
   }),
   profile: named.nullable(),
-  project: named.nullable(),
+  project: named.extend(ProjectDisplay.shape).nullable(),
 });
 export type HerdrAlert = z.infer<typeof HerdrAlert>;
 export const HerdrAlertsQuery = z

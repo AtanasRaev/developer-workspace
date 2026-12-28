@@ -249,6 +249,8 @@ describe("timer requests", () => {
       revision: 0,
       projectId: null,
       projectName: null,
+      projectColor: null,
+      projectIcon: null,
       runningSince: null,
       recordedSeconds: 0,
     });
@@ -326,9 +328,16 @@ describe("timer intervals", () => {
       state: "running",
       projectId: tracked.id,
       projectName: tracked.name,
+      projectColor: null,
+      projectIcon: null,
       recordedSeconds: 0,
     });
     expect(running.runningSince).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+    await db.project.update({ where: { id: tracked.id }, data: { color: "mint", icon: "orbit" } });
+    expect(await expectTimer(await timerRequest(owner))).toMatchObject({
+      projectColor: "mint",
+      projectIcon: "orbit",
+    });
     const firstStart = offset(running.serverNow, -180);
     await runningSince(owner, firstStart);
 

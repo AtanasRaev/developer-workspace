@@ -1,4 +1,5 @@
 import "server-only";
+import { flatProjectDisplay, projectDisplaySelect } from "@/modules/projects/display";
 import {
   INVOICE_ENTRY_LIMIT,
   InvoiceIdParams,
@@ -61,7 +62,7 @@ async function authorize(
 async function getProject(db: Prisma.TransactionClient, scope: Scope) {
   const project = await db.project.findUnique({
     where: { workspaceId_id: { workspaceId: scope.workspaceId, id: scope.projectId } },
-    select: { name: true, client: { select: { id: true, name: true } } },
+    select: { ...projectDisplaySelect, client: { select: { id: true, name: true } } },
   });
   if (!project) throw new ApiError("NOT_FOUND");
   return project;
@@ -205,22 +206,22 @@ export function listInvoices(principal: Principal, requested: Scope, after?: str
 export function getInvoicePicker(principal: Principal, requested: Scope, after?: string) {
   return getDb().$transaction(async (db) => {
     const scope = await authorize(db, principal, requested);
-    const { name, client } = await getProject(db, scope);
+    const project = await getProject(db, scope);
     if (
       after &&
       !(await db.timeEntry.findUnique({ where: { ...scope, id: after }, select: { id: true } }))
     ) {
       throw invalidPageBoundary();
     }
-    const rows = client ? await eligibleEntries(db, scope, { after }) : [];
+    const rows = project.client ? await eligibleEntries(db, scope, { after }) : [];
     const entries = rows.slice(0, INVOICE_ENTRY_LIMIT).map((row) => ({
       id: row.id,
       currency: row.currency,
       ...interval(row),
     }));
     return {
-      projectName: name,
-      client,
+      ...flatProjectDisplay(project),
+      client: project.client,
       entries,
       nextAfter: rows.length > INVOICE_ENTRY_LIMIT ? (entries.at(-1)?.id ?? null) : null,
     };

@@ -202,7 +202,15 @@ test(
         windowStart: checkedAt,
         limited: false,
         byAgentType: [activity],
-        byProject: [{ projectId, label: "SENSITIVE_project", byAgentType: [activity] }],
+        byProject: [
+          {
+            projectId,
+            label: "SENSITIVE_project",
+            projectColor: "mint",
+            projectIcon: "orbit",
+            byAgentType: [activity],
+          },
+        ],
       },
       attention: [
         { receiptId: randomUUID(), agentSessionId, agentType: "codex", observedAt: checkedAt },
@@ -237,6 +245,8 @@ test(
                 ? { type: "workSession", projectId, workSessionId: randomUUID() }
                 : { type: "project", projectId },
           label: "SENSITIVE_label",
+          projectColor: "mint",
+          projectIcon: "orbit",
           archived: false,
         })),
       },

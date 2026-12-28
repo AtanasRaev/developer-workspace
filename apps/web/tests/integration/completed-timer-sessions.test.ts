@@ -876,7 +876,7 @@ it("links a paused CLI stop once and reads only the gaps between saved intervals
     ...work,
     ...totals,
     id: session!.id,
-    project: { id: target.projectId, name: "Synthetic work sessions" },
+    project: { id: target.projectId, color: null, icon: null, name: "Synthetic work sessions" },
     stoppedAt: session!.stoppedAt,
     linked: true,
     intervals: [0, 3, 7].map((start) => ({
@@ -888,9 +888,27 @@ it("links a paused CLI stop once and reads only the gaps between saved intervals
     })),
     pauses: [span(2, 3), span(5, 7)],
   });
+  await db.project.update({
+    where: { id: target.projectId },
+    data: { color: "mint", icon: "orbit" },
+  });
+  const edited = await responseData(
+    await projectRequest(editSession, target, `/completed-timer-sessions/${session!.id}`, {
+      method: "PATCH",
+      params: { ...target, sessionId: session!.id },
+      body: JSON.stringify({ revision: 0, description: null }),
+    }),
+  );
+  expect(edited.project).toEqual({
+    id: target.projectId,
+    name: "Synthetic work sessions",
+    color: "mint",
+    icon: "orbit",
+  });
   await db.timeEntry.deleteMany({ where: { ...scope, startsAt: at(3) } });
   expect(await responseData(await detail(target, session!.id))).toMatchObject({
     workedSeconds: 240,
+    project: { color: "mint", icon: "orbit" },
     pausedSeconds: 300,
     pauses: [span(2, 7)],
   });
@@ -943,7 +961,12 @@ it("uses both saved prices after a rate change and preserves the invoice when bi
       body: JSON.stringify({ revision, description: "Saved work" }),
     });
   const changed = await responseData(await edit(0));
-  expect(changed).toMatchObject({ revision: 1, description: "Saved work", intervals: [saved] });
+  expect(changed).toMatchObject({
+    revision: 1,
+    description: "Saved work",
+    intervals: [saved],
+    project: { color: null, icon: null },
+  });
   await failure(
     await projectRequest(correctEntry, target, `/time-entries/${entry.id}`, {
       method: "PATCH",

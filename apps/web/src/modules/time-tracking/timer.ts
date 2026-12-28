@@ -1,4 +1,6 @@
 import "server-only";
+import type { FlatProjectDisplay } from "@devws/contracts";
+import { projectColumns } from "@/modules/projects/display";
 import { randomUUID } from "node:crypto";
 import type {
   SetTimerDetailsInput,
@@ -36,7 +38,7 @@ const timerFields = {
 type TimerScope = { workspaceId: string; userId: string | null };
 type TimerProject = TimerScope & { projectId: string };
 type Timer = Prisma.ProjectTimerGetPayload<{ select: typeof timerFields }>;
-type TimerRead = {
+type TimerRead = FlatProjectDisplay & {
   taskId: string | null;
   taskTitle: string | null;
   description: string | null;
@@ -65,7 +67,7 @@ async function readTimerState(
   const [row] = await db.$queryRaw<TimerRead[]>`
     SELECT COALESCE(timer."revision", 0) AS "revision",
            timer."taskId", timer.description, task.title AS "taskTitle",
-           timer."projectId", project."name" AS "projectName", timer."runningSince",
+           timer."projectId", ${projectColumns(Prisma.sql`project`)}, timer."runningSince",
            COALESCE((
              SELECT SUM(EXTRACT(EPOCH FROM (segment."endsAt" - segment."startsAt")))
              FROM ${segments} segment
@@ -95,6 +97,8 @@ async function readTimerState(
       state: "idle",
       projectId: null,
       projectName: null,
+      projectColor: null,
+      projectIcon: null,
       runningSince: null,
       recordedSeconds: 0,
     };
@@ -104,6 +108,8 @@ async function readTimerState(
     ...sample,
     projectId: row.projectId,
     projectName: row.projectName,
+    projectColor: row.projectColor,
+    projectIcon: row.projectIcon,
     recordedSeconds: row.recordedSeconds,
   };
   if (row.runningSince === null) return { ...active, state: "paused", runningSince: null };

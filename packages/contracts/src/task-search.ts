@@ -1,3 +1,4 @@
+import { ProjectDisplay } from "./project-display.ts";
 import { z } from "zod";
 import { ProjectId, ProjectName } from "./project-values";
 import { TaskPriority, TaskStatus, TaskType } from "./task-values";
@@ -30,7 +31,12 @@ export type SearchTasksInput = z.infer<typeof SearchTasksInput>;
 
 const TaskSearchItem = TaskItem.omit({ description: true }).extend({
   archivedAt: z.iso.datetime().nullable(),
-  project: z.object({ id: ProjectId, name: ProjectName, archived: z.boolean() }),
+  project: z.object({
+    id: ProjectId,
+    name: ProjectName,
+    ...ProjectDisplay.shape,
+    archived: z.boolean(),
+  }),
   workspace: WorkspaceListItem.pick({ id: true, name: true, type: true }),
   assignee: TaskAssignee.nullable(),
   pullRequests: z.object({

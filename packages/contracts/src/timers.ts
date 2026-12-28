@@ -1,3 +1,4 @@
+import { FlatProjectDisplay } from "./project-display.ts";
 import { z } from "zod";
 import { ProjectId, ProjectName } from "./project-values";
 import { TerminalStartInput, TimerRevision } from "./terminal";
@@ -32,6 +33,7 @@ const active = {
   ...sample,
   projectId: ProjectId,
   projectName: ProjectName,
+  ...FlatProjectDisplay.shape,
   recordedSeconds: z.int().nonnegative(),
 };
 
@@ -41,6 +43,8 @@ export const TimerSnapshot = z.discriminatedUnion("state", [
     state: z.literal("idle"),
     projectId: z.null(),
     projectName: z.null(),
+    projectColor: z.null(),
+    projectIcon: z.null(),
     runningSince: z.null(),
     recordedSeconds: z.literal(0),
   }),

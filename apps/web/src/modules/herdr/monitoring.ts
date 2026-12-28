@@ -283,12 +283,24 @@ async function loadHerdrMonitoring(
         ...(query.deviceLimit === undefined ? {} : { devicesTruncated: devices.truncated }),
         associationsTruncated: links.length > associations.length,
         associations: associations.map(
-          ({ id, agent, target, label, archived, origin, firstStreamId }) => ({
+          ({
+            id,
+            agent,
+            target,
+            label,
+            projectColor,
+            projectIcon,
+            archived,
+            origin,
+            firstStreamId,
+          }) => ({
             ...(query.profiles && firstStreamId ? { origin, firstStreamId } : {}),
             id,
             agent,
             target,
             label,
+            projectColor,
+            projectIcon,
             archived,
           }),
         ),

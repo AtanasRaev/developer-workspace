@@ -1,3 +1,4 @@
+import { ProjectMark } from "@/components/ui/project-mark";
 import { TimeSummaryQuery } from "@devws/contracts";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -58,7 +59,9 @@ export default async function TimeEntryPage({ params, searchParams }: TimeEntryP
       </nav>
       <header className="grid gap-1">
         <h1 className="text-2xl font-semibold tracking-tight">Time entry</h1>
-        <p className="text-sm wrap-anywhere text-muted-foreground">{project.name}</p>
+        <p className="text-sm wrap-anywhere text-muted-foreground">
+          <ProjectMark {...project} />
+        </p>
         <TimeEntryZone timeZone={timeZone} supported={supported} />
       </header>
       <TimeEntryDetails entry={entry} timeZone={timeZone} />

@@ -1,4 +1,5 @@
 import "server-only";
+import { projectObject } from "@/modules/projects/display";
 import {
   DAILY_WORK_MAX_DAYS,
   DAILY_WORK_MAX_PROJECTS,
@@ -16,7 +17,7 @@ const { sql, empty } = Prisma;
 type Day = DailyWork["totals"][number];
 type Project = DailyWork["projects"][number];
 type Piece = [day: number, seconds: number, billable?: number, nonBillable?: number];
-type Row = Omit<Project, "days"> & { pieces: Piece[] };
+type Row = { project: Omit<Project, "days">; pieces: Piece[] };
 
 function dailySql(
   workspaceId: string,
@@ -67,7 +68,7 @@ function dailySql(
         json_agg(ARRAY[day, seconds ${member ? empty : sql`, yes, no`}] ORDER BY day) AS pieces
       FROM daily GROUP BY "projectId"
     )
-    SELECT p.id, p.name, p."archivedAt" IS NOT NULL AS archived, pieces
+    SELECT ${projectObject(sql`p`, true)} AS project, pieces
     FROM series JOIN "Project" p ON p."workspaceId" = ${workspaceId}::uuid AND p.id = "projectId"
     ORDER BY total DESC, p.name COLLATE "C", p.id`;
 }
@@ -112,7 +113,7 @@ export function getDailyWork(
       dailySql(workspaceId, owner ? null : userId, query.projectId, edges),
     );
     const projects: Project[] = [];
-    for (const { pieces, ...project } of rows) {
+    for (const { pieces, project } of rows) {
       const days: Day[] = [];
       const include = projects.length < DAILY_WORK_MAX_PROJECTS;
       for (const piece of pieces) {

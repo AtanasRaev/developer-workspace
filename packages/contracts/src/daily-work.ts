@@ -1,3 +1,4 @@
+import { ProjectDisplay } from "./project-display.ts";
 import { z } from "zod";
 import { ProjectId, ProjectName } from "./project-values";
 import { TimeSummaryDate, TimeSummaryQueryDate } from "./time-summary";
@@ -29,7 +30,15 @@ export const DailyWork = z.object({
   timeZoneFallback: z.boolean(),
   totals: days.min(1),
   projects: z
-    .array(z.object({ id: ProjectId, name: ProjectName, archived: z.boolean(), days }))
+    .array(
+      z.object({
+        id: ProjectId,
+        name: ProjectName,
+        ...ProjectDisplay.shape,
+        archived: z.boolean(),
+        days,
+      }),
+    )
     .max(DAILY_WORK_MAX_PROJECTS),
   otherProjects: days,
 });

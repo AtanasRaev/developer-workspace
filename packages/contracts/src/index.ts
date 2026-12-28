@@ -2,6 +2,7 @@ export * from "./errors";
 export * from "./v1";
 export * from "./projects";
 export * from "./project-mark";
+export * from "./project-display";
 export * from "./invoices";
 export * from "./clients";
 export * from "./tasks";

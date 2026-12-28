@@ -1,3 +1,4 @@
+import { FlatProjectDisplay } from "./project-display.ts";
 import { HerdrTarget, targetSchema, HerdrLinkOrigin } from "./herdr-links.ts";
 import { HerdrProfileSession } from "./herdr-profiles.ts";
 import { z } from "zod";
@@ -43,7 +44,9 @@ export type HerdrTargetQuery = z.infer<typeof HerdrTargetQuery>;
 
 const TargetLabel = z.string().max(herdrTargetLabelMaxLength);
 export const HerdrTargetOptions = z.object({
-  items: z.array(z.object({ target: HerdrTarget, label: TargetLabel })),
+  items: z.array(
+    z.object({ target: HerdrTarget, label: TargetLabel, ...FlatProjectDisplay.shape }),
+  ),
   hasMore: z.boolean(),
 });
 export type HerdrTargetOptions = z.infer<typeof HerdrTargetOptions>;
@@ -125,6 +128,7 @@ function monitoringSchemas<T extends z.ZodType<number | undefined>>(
     agent: strict ? HerdrAgentIdentity : HerdrAgentIdentity.strip(),
     target: strict ? HerdrTarget : targetSchema(z.object),
     label: TargetLabel,
+    ...(strict ? FlatProjectDisplay.shape : FlatProjectDisplay.partial().shape),
     archived: z.boolean(),
   });
 
@@ -166,6 +170,7 @@ function monitoringSchemas<T extends z.ZodType<number | undefined>>(
   const ProjectActivity = object({
     projectId: z.uuid(),
     label: TargetLabel,
+    ...(strict ? FlatProjectDisplay.shape : FlatProjectDisplay.partial().shape),
     byAgentType: boundedArray(observedActivity, herdrAgentTypes.length),
   });
   const Device = DeviceSummary.extend({

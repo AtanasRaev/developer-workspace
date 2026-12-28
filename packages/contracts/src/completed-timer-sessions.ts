@@ -1,3 +1,4 @@
+import { ProjectDisplay } from "./project-display.ts";
 import { z } from "zod";
 import { GitHubRepositoryName } from "./github-repositories";
 import { ProjectIdParams } from "./projects";
@@ -39,7 +40,7 @@ const span = TimeEntryItem.pick({ startsAt: true, endsAt: true, durationSeconds:
 export const CompletedTimerSessionDetail = z.object({
   ...sessionDetails,
   id: z.uuid(),
-  project: z.object({ id: ProjectId, name: ProjectName }),
+  project: z.object({ id: ProjectId, name: ProjectName, ...ProjectDisplay.shape }),
   stoppedAt: z.iso.datetime(),
   startedAt: sessionTime.shape.startedAt.nullable(),
   workedSeconds: sessionTime.shape.workedSeconds.nullable(),

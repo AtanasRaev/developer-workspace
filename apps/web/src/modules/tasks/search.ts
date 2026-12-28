@@ -1,4 +1,5 @@
 import "server-only";
+import { projectObject } from "@/modules/projects/display";
 import { CompletedTaskAssignees, type SearchTasksInput, type TaskSearch } from "@devws/contracts";
 import { PullRequestLinkUrl } from "@devws/contracts/manual-link-values";
 import { Prisma } from "@/generated/prisma/client";
@@ -20,9 +21,7 @@ type Row = Pick<Item, "id" | "title" | "type" | "status" | "priority" | "revisio
   workspaceId: string;
   workspaceName: string;
   workspaceType: Item["workspace"]["type"];
-  projectId: string;
-  projectName: string;
-  projectArchived: boolean;
+  project: Item["project"];
   urls: string[];
   rank: number;
 };
@@ -47,7 +46,7 @@ function item(row: Row): Item {
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     archivedAt: row.archivedAt?.toISOString() ?? null,
-    project: { id: row.projectId, name: row.projectName, archived: row.projectArchived },
+    project: row.project,
     workspace: { id: row.workspaceId, name: row.workspaceName, type: row.workspaceType },
     assignee:
       row.userId && row.userName !== null ? { userId: row.userId, name: row.userName } : null,
@@ -138,10 +137,9 @@ export async function searchTasks(
       }
       const rows = await db.$queryRaw<Row[]>`
       SELECT t.id, t.title, t.type, t.priority, t.status, t.revision, t."createdAt", t."updatedAt",
-        t."archivedAt", t."completedAssignees", t."workspaceId", t."projectId", a."userId",
+        t."archivedAt", t."completedAssignees", t."workspaceId", a."userId",
         (SELECT name FROM "User" WHERE id=a."userId") AS "userName",
-        w.name AS "workspaceName", w.type AS "workspaceType", p.name AS "projectName",
-        p."archivedAt" IS NOT NULL AS "projectArchived", ${rank} AS rank,
+        w.name AS "workspaceName", w.type AS "workspaceType", ${projectObject(sql`p`, true)} AS project, ${rank} AS rank,
         ARRAY(SELECT l.url FROM "TaskPullRequestLink" l
           WHERE l."workspaceId"=t."workspaceId" AND l."projectId"=t."projectId"
             AND l."taskId"=t.id AND l."removedAt" IS NULL

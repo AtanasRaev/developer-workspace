@@ -120,18 +120,36 @@ it("keeps running and paused edits on the same revision, replays the present sta
     await data(
       await transition("start", 0, { requestKey, taskId: task.id, description: " First " }),
     ),
-  ).toMatchObject({ revision: 1, task: selected, description: "First" });
+  ).toMatchObject({
+    revision: 1,
+    task: selected,
+    description: "First",
+    projectColor: null,
+    projectIcon: null,
+  });
   for (let i = 0; i < 2; i++)
     expect(await data(await put(1, " Second "))).toMatchObject({
       revision: 1,
       task: selected,
       description: "Second",
+      projectColor: null,
+      projectIcon: null,
     });
+  await db.project.update({
+    where: { id: task.projectId },
+    data: { color: "mint", icon: "orbit" },
+  });
   expect(
     await data(
       await transition("start", 0, { requestKey, taskId: randomUUID(), description: "Ignored" }),
     ),
-  ).toMatchObject({ revision: 1, task: selected, description: "Second" });
+  ).toMatchObject({
+    revision: 1,
+    task: selected,
+    description: "Second",
+    projectColor: "mint",
+    projectIcon: "orbit",
+  });
   expect(JSON.stringify(await db.projectTimerRequest.findMany())).not.toMatch(
     /First|Second|taskId|description/,
   );
@@ -145,6 +163,8 @@ it("keeps running and paused edits on the same revision, replays the present sta
   expect(await data(await put(2, "   ", null))).toMatchObject({
     revision: 2,
     state: "paused",
+    projectColor: "mint",
+    projectIcon: "orbit",
     task: null,
     description: null,
   });

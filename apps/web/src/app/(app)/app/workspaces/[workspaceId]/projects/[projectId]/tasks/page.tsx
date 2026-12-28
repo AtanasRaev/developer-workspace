@@ -1,3 +1,4 @@
+import { ProjectMark } from "@/components/ui/project-mark";
 import { ListTasksQuery } from "@devws/contracts";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -40,7 +41,9 @@ export default async function TaskListPage({ params, searchParams }: TaskListPag
       </Link>
       <header className="grid gap-1">
         <h1 className="text-2xl font-semibold tracking-tight">Tasks</h1>
-        <p className="text-sm wrap-anywhere text-muted-foreground">{project.name}</p>
+        <p className="text-sm wrap-anywhere text-muted-foreground">
+          <ProjectMark {...project} />
+        </p>
       </header>
       {!items.length && !query.data.cursor && (
         <p className="text-sm text-muted-foreground">

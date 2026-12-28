@@ -233,7 +233,7 @@ export async function writePersonalRows(
     ${days}
     JOIN "HerdrHistorySession" h ON h."workspaceId"=day."workspaceId" AND h."deviceId"=d.id
       AND h."startAt"=day."startAt"
-    ${historyLinks}
+    ${historyLinks("export")}
     WHERE d."userId"=${userId}::uuid ORDER BY d.id,day."startAt",h.id
   `;
   await rows.json(

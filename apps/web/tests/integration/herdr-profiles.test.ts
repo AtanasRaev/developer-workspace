@@ -1246,7 +1246,22 @@ it("shows the current link on the device and in profile history without transfer
     }),
     201,
   );
-  const links = [{ id: saved.id, origin: "manual", target, label: project.name, archived: false }];
+  expect((await current(run)).links).toMatchObject([{ projectColor: null, projectIcon: null }]);
+  expect((await history(p.id)).items[0]?.links).toMatchObject([
+    { projectColor: null, projectIcon: null },
+  ]);
+  await db.project.update({ where: { id: project.id }, data: { color: "mint", icon: "orbit" } });
+  const links = [
+    {
+      id: saved.id,
+      origin: "manual",
+      target,
+      label: project.name,
+      projectColor: "mint",
+      projectIcon: "orbit",
+      archived: false,
+    },
+  ];
   expect((await current(run)).links).toEqual(links);
   const next = (await start(device, [1]))[0]!;
   expect(await current(next)).not.toHaveProperty("links");

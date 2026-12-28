@@ -1,3 +1,4 @@
+import { FlatProjectDisplay } from "./project-display.ts";
 import { z } from "zod";
 import { HerdrId } from "./herdr-values.ts";
 import { herdrTargetLabelMaxLength } from "./herdr-target-values.ts";
@@ -20,6 +21,7 @@ export const HerdrSessionLink = z.strictObject({
   id: HerdrId,
   origin: HerdrLinkOrigin,
   target: HerdrTarget,
+  ...FlatProjectDisplay.shape,
   label: z.string().max(herdrTargetLabelMaxLength),
   archived: z.boolean(),
 });

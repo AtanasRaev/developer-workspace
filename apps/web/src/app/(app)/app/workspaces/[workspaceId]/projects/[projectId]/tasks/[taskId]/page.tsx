@@ -1,3 +1,4 @@
+import { ProjectMark } from "@/components/ui/project-mark";
 import { ArchiveForm } from "@/components/app/archive-form";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -64,7 +65,9 @@ export default async function TaskPage({ params }: TaskPageProps) {
         >
           {task.title}
         </h1>
-        <p className="text-sm wrap-anywhere text-muted-foreground">{project.name}</p>
+        <p className="text-sm wrap-anywhere text-muted-foreground">
+          <ProjectMark {...project} />
+        </p>
       </header>
       {project.archivedAt ? (
         <p className="text-sm text-muted-foreground">

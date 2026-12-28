@@ -1,3 +1,4 @@
+import { ProjectMark } from "@/components/ui/project-mark";
 import { SavedEntryDateRange } from "@devws/contracts";
 import type { Metadata } from "next";
 import { OverviewLink } from "@/components/app/overview-link";
@@ -81,7 +82,14 @@ export default async function DevelopmentCostReportPage({
               {report.projects.map((project) => (
                 <li key={project.projectId} className="grid min-w-0 gap-3 rounded-lg border p-4">
                   <div>
-                    <h2 className="font-semibold wrap-anywhere">{project.projectLabel}</h2>
+                    <h2 className="font-semibold wrap-anywhere">
+                      <ProjectMark
+                        id={project.projectId}
+                        name={project.projectLabel}
+                        color={project.projectColor}
+                        icon={project.projectIcon}
+                      />
+                    </h2>
                     {project.duplicateName ? (
                       <p className="text-sm wrap-anywhere text-muted-foreground">
                         Project ID {project.projectId}

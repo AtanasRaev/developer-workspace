@@ -1,4 +1,10 @@
-import { type EarningsTotal, TimeSummaryQuery, TimeSummaryQueryDate } from "@devws/contracts";
+import { ProjectMark } from "@/components/ui/project-mark";
+import {
+  type FlatProjectDisplay,
+  type EarningsTotal,
+  TimeSummaryQuery,
+  TimeSummaryQueryDate,
+} from "@devws/contracts";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { OverviewLink } from "@/components/app/overview-link";
@@ -89,11 +95,28 @@ function PageLinks({
   );
 }
 
-function ProjectName({ name, archived }: { name: string; archived: boolean }) {
+function ProjectName({
+  project,
+}: {
+  project: FlatProjectDisplay & {
+    projectId: string;
+    projectName: string;
+    projectArchived: boolean;
+  };
+}) {
   return (
     <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-      <span className="min-w-0 font-semibold wrap-anywhere">{name}</span>
-      {archived ? <span className="text-sm text-muted-foreground">Archived</span> : null}
+      <span className="min-w-0 font-semibold wrap-anywhere">
+        <ProjectMark
+          id={project.projectId}
+          name={project.projectName}
+          color={project.projectColor}
+          icon={project.projectIcon}
+        />
+      </span>
+      {project.projectArchived ? (
+        <span className="text-sm text-muted-foreground">Archived</span>
+      ) : null}
     </span>
   );
 }
@@ -284,7 +307,7 @@ export default async function TimeOverviewPage({ params, searchParams }: TimeOve
           <ul className="divide-y divide-border rounded-lg border border-border">
             {projects.items.map((project) => (
               <li key={project.projectId} className="grid gap-2 px-4 py-3">
-                <ProjectName name={project.projectName} archived={project.projectArchived} />
+                <ProjectName project={project} />
                 <dl className="grid gap-3 text-sm sm:grid-cols-2">
                   <div className="min-w-0">
                     <dt className="font-medium">Week</dt>
@@ -339,7 +362,7 @@ export default async function TimeOverviewPage({ params, searchParams }: TimeOve
                   prefetch={false}
                   className="grid gap-3 rounded-lg px-4 py-3 hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring"
                 >
-                  <ProjectName name={entry.projectName} archived={entry.projectArchived} />
+                  <ProjectName project={entry} />
                   <TimeEntryDetails entry={entry} timeZone={summary.timeZone} />
                   <p className="text-sm">
                     Counted on this date {duration(entry.contributionSeconds)}

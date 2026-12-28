@@ -1,4 +1,6 @@
 import "server-only";
+import type { FlatProjectDisplay } from "@devws/contracts";
+import { projectColumns } from "@/modules/projects/display";
 import { type HerdrLinkInput, type HerdrTargetQuery } from "@devws/contracts/herdr-monitoring";
 import { herdrTargetIdSeparator } from "@devws/contracts/herdr-target-values";
 import { herdrAgentTypes } from "@devws/contracts/herdr-values";
@@ -23,13 +25,18 @@ function normalizeWhitespace(value: string | Prisma.Sql): Prisma.Sql {
 
 type Target = HerdrLinkInput["target"];
 type TargetFields = { projectId: string; taskId: string | null; workSessionId: string | null };
-type TargetRow = TargetFields & {
-  projectName: string;
-  taskTitle: string | null;
-  stoppedAt: Date | null;
-};
+type TargetRow = TargetFields &
+  FlatProjectDisplay & {
+    projectName: string;
+    taskTitle: string | null;
+    stoppedAt: Date | null;
+  };
 
-function targetDetails(row: TargetRow): { target: Target; label: string } {
+function targetDetails(row: TargetRow) {
+  return { ...targetLabel(row), projectColor: row.projectColor, projectIcon: row.projectIcon };
+}
+
+function targetLabel(row: TargetRow): { target: Target; label: string } {
   const { projectName, projectId, taskId, taskTitle, workSessionId, stoppedAt } = row;
   if (taskId && taskTitle !== null) {
     return { target: { type: "task", projectId, taskId }, label: `${projectName} / ${taskTitle}` };
@@ -94,7 +101,7 @@ export async function listAssociations(
              THEN c."streamId" ELSE a."streamId" END AS "streamId",
         run."agentSessionId" IS NOT NULL AS durable, a."agentSessionId", a."projectId", a."taskId", a."workSessionId",
         coalesce(state."latestReading"->>'agentType', a."agentType") AS "agentType",
-        p.name AS "projectName", t.title AS "taskTitle", s."stoppedAt",
+        ${projectColumns(Prisma.sql`p`)}, t.title AS "taskTitle", s."stoppedAt",
         (p."archivedAt" IS NOT NULL OR t."archivedAt" IS NOT NULL) AS archived
     FROM links a
     LEFT JOIN "HerdrAgentSession" run ON run."workspaceId" = a."workspaceId" AND run."deviceId" = a."deviceId"
@@ -172,7 +179,7 @@ export async function listHerdrTargets(
         ? Prisma.sql`${id} = ${query.search}::uuid`
         : Prisma.sql`strpos(lower(${reference}), lower(${query.search})) > 0 ${normalizedMatch}`;
       const rows = await db.$queryRaw<TargetRow[]>`
-      SELECT p.id AS "projectId", p.name AS "projectName",
+      SELECT p.id AS "projectId", ${projectColumns(Prisma.sql`p`)},
         ${task ? Prisma.sql`t.id` : Prisma.sql`NULL::uuid`} AS "taskId",
         ${task ? Prisma.sql`t.title` : Prisma.sql`NULL::text`} AS "taskTitle",
         ${session ? Prisma.sql`s.id` : Prisma.sql`NULL::uuid`} AS "workSessionId",

@@ -180,6 +180,8 @@ it("groups full saved time and historical invoice balances independently by proj
       workspaceId: owner.id,
       clientId: client.id,
       name: "Blue  Sky",
+      color: "mint",
+      icon: "orbit",
       creationKey: randomUUID(),
       budgetCurrency: "EUR",
       budgetAmount: "2.00",
@@ -340,6 +342,8 @@ it("groups full saved time and historical invoice balances independently by proj
       {
         projectId: invoiceOnly.id,
         projectName: "Invoice only",
+        projectColor: null,
+        projectIcon: null,
         projectLabel: "Invoice only",
         duplicateName: false,
         archived: false,
@@ -360,6 +364,8 @@ it("groups full saved time and historical invoice balances independently by proj
       {
         projectId: project.id,
         projectName: project.name,
+        projectColor: "mint",
+        projectIcon: "orbit",
         projectLabel: `Blue Sky (${project.id.slice(-8)})`,
         duplicateName: true,
         archived: true,
@@ -389,6 +395,8 @@ it("groups full saved time and historical invoice balances independently by proj
       {
         projectId: collision.id,
         projectName: collision.name,
+        projectColor: null,
+        projectIcon: null,
         projectLabel: `Blue Sky (${collision.id.slice(-8)})`,
         duplicateName: true,
         archived: false,

@@ -779,3 +779,40 @@ describe("published field boundaries", () => {
     }
   });
 });
+
+it("includes the saved color and icon with every current project name in OpenAPI responses", () => {
+  function visit(schema: Schema, key: string, path: string) {
+    const fields = (schema.properties ?? {}) as Record<string, Schema>;
+    const project =
+      "name" in fields &&
+      (key === "project" ||
+        key === "projects" ||
+        ("archivedAt" in fields && "revision" in fields && !("role" in fields)));
+    // Invoice documents and list rows retain the name that was saved with the invoice.
+    const invoice = "clientName" in fields && "number" in fields && "finalizedAt" in fields;
+    // Herdr groups can also represent a device, profile, role or agent type.
+    const group = key === "groups" && "label" in fields && "days" in fields;
+    const label = "label" in fields && ("target" in fields || "projectId" in fields || group);
+    if (project || label || ("projectName" in fields && !invoice)) {
+      const expected = project ? ["color", "icon"] : ["projectColor", "projectIcon"];
+      expect(Object.keys(fields), path).toEqual(expect.arrayContaining(expected));
+      if (!group) expect(schema.required, path).toEqual(expect.arrayContaining(expected));
+    }
+    for (const [name, child] of Object.entries(fields)) visit(child, name, path + "." + name);
+    if (schema.items) visit(schema.items as Schema, key, path + "[]");
+    for (const union of ["oneOf", "anyOf", "allOf"]) {
+      for (const choice of (schema[union] ?? []) as Schema[]) visit(choice, key, path);
+    }
+  }
+
+  for (const operations of Object.values(paths)) {
+    for (const operation of Object.values(operations)) {
+      for (const [status, response] of Object.entries(operation.responses)) {
+        // CSV and ZIP downloads have their own file formats.
+        const schema = response.content?.["application/json"]?.schema;
+        if (status.startsWith("2") && schema)
+          visit(expand(schema) as Schema, "", operation.operationId);
+      }
+    }
+  }
+});

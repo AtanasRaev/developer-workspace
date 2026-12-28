@@ -1,3 +1,4 @@
+import { FlatProjectDisplay } from "./project-display.ts";
 import { z } from "zod";
 import { ClientItem } from "./clients";
 import { DevelopmentCostReportQuery } from "./development-cost-report";
@@ -15,6 +16,7 @@ export type UninvoicedWorkQuery = z.infer<typeof UninvoicedWorkQuery>;
 
 const project = z.object({
   projectId: ProjectId,
+  ...FlatProjectDisplay.shape,
   projectName: z.string(),
   projectLabel: z.string(),
   duplicateName: z.boolean(),

@@ -336,9 +336,10 @@ async function addSessionLinks(db: Db, scope: Scope, rows: HerdrProfileSession[]
   }));
   const links = await listAssociations(db, scope, { sessions, details: true });
   const byRun = new Map(rows.map((row) => [row.deviceId + row.agentSessionId, row]));
-  for (const { agent, id, label, origin, target, archived } of links) {
+  for (const { agent, id, label, projectColor, projectIcon, origin, target, archived } of links) {
     const row = byRun.get(agent.deviceId + agent.agentSessionId);
-    if (row) (row.links ??= []).push({ id, label, origin, target, archived });
+    if (row)
+      (row.links ??= []).push({ id, label, projectColor, projectIcon, origin, target, archived });
   }
 }
 

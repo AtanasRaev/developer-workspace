@@ -1,4 +1,6 @@
 import "server-only";
+import type { FlatProjectDisplay } from "@devws/contracts";
+import { flatProjectDisplay, projectDisplaySelect } from "@/modules/projects/display";
 import type { EarningsTotal } from "@devws/contracts";
 import { Prisma } from "@/generated/prisma/client";
 import { getDb } from "@/lib/db";
@@ -7,7 +9,7 @@ import { type Principal, requirePersonalWorkspaceOwner } from "@/modules/workspa
 import { resolveCalendarMonth } from "./calendar-dates";
 import { monthlyDashboardSql, type MonthlyDashboardQueryRow } from "./summary-query";
 
-type UnfinishedTimer = {
+type UnfinishedTimer = FlatProjectDisplay & {
   projectId: string;
   projectName: string;
   state: "RUNNING" | "PAUSED";
@@ -51,14 +53,14 @@ async function readUnfinishedTimer(
     select: {
       projectId: true,
       runningSince: true,
-      project: { select: { name: true } },
+      project: { select: projectDisplaySelect },
     },
   });
   if (!timer?.projectId) return null;
   if (!timer.project) throw new Error("Missing timer project.");
   return {
     projectId: timer.projectId,
-    projectName: timer.project.name,
+    ...flatProjectDisplay(timer.project),
     state: timer.runningSince === null ? "PAUSED" : "RUNNING",
   };
 }

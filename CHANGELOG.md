@@ -4,6 +4,13 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Current project names (Implemented, P6b)
+
+<!-- api-breaking-change-approved: sha256:3aa2bce9b9d98960122b1e13f5281f1d06fed56dd06d90f60f281bef9493e356 JSON responses with current project names add the saved color and icon. Existing clients can ignore both fields. -->
+
+- Project names in timers, work history, search, reports and Herdr now include the current color and icon. The same access rules apply to all three fields.
+- The project page hides the copy field and instructions when the refreshed token list shows that another tab revoked the token.
+
 ### Project colors and icons (Implemented, P6a)
 
 <!-- api-breaking-change-approved: sha256:72515708f3f697630078a6292bb5690e661af3466bfeeda0fea855920a075b7e Project PATCH accepts color and icon with or without a name. Existing requests stay valid. Clients need no migration. -->
