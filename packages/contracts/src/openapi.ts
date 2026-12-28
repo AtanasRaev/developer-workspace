@@ -1042,7 +1042,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
       "/api/v1/me/preferences": {
         patch: {
           operationId: "changePreferences",
-          summary: "Change the time zone, suggested currency or both for the signed-in user.",
+          summary: "Change the time zone, suggested currency or appearance of the signed-in user.",
           security: SESSION_SECURITY,
           parameters: [originParameter],
           requestBody: writeBody("ChangePreferences"),

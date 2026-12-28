@@ -217,7 +217,7 @@ For `PATCH /api/v1/workspaces/{id}`, the server checks the Owner role. It locks 
 
 ### Account preferences and cost reports (Implemented, F1)
 
-`PATCH /api/v1/me/preferences` requires a web session and the exact Origin. The server uses the user ID from the session. It accepts only the time zone and currency. It checks the zone with the calendar library and PostgreSQL. Validation errors omit the input.
+`PATCH /api/v1/me/preferences` requires a web session and the exact Origin. The server uses the user ID from the session. It accepts only the time zone, currency and appearance. It checks the zone with the calendar library and PostgreSQL. Validation errors omit the input.
 
 Only the current Personal or Team Owner can read the development cost report. The transaction checks ownership and reads the Owner's time zone and report data from one snapshot. A transfer gives this access to the new Owner. The report does not identify workers.
 
@@ -404,6 +404,16 @@ The ESLint team [ended support for ESLint 9](https://eslint.org/version-support/
 CI verifies the checksum of its secret scanner and checks changed lines before tests. The scanner uses fixed patterns and a path-specific allow-list of synthetic values. It cannot detect every possible credential. See [CI checks](deployment.md#dependency-and-secret-checks-implemented-v08).
 
 The [threat model](threat-model.md) lists the write routes, their controls and the remaining production checks. Use the [private reporting procedure](../SECURITY.md) for suspected vulnerabilities.
+
+## Appearance cookie (Implemented, P4b)
+
+The server uses `devws-appearance` on HTTP. On HTTPS, it uses `__Host-devws-appearance` and sets `Secure`. The server uses the configured `BETTER_AUTH_URL` for both the appearance cookie and the session cookie. The appearance cookie has `Path=/`, `HttpOnly`, `SameSite=Lax` and no Domain attribute. Its life is 365 days.
+
+Only a successful PATCH that includes `appearance` or a successful sign-in writes this cookie. The value is `light` or `dark`. For `SYSTEM`, the server clears the cookie with `Max-Age=0`. It contains no account or session data. The server never uses it for authorization.
+
+The server reads the saved appearance in the transaction that creates the session. If the preferences row is missing, the server uses `SYSTEM`. If the read fails, the server rolls back the transaction and returns HTTP 500 without cookies.
+
+A failed sign-in leaves the cookie unchanged. Sign-out keeps the theme visible on the sign-in page. The next successful sign-in applies the saved choice of that user. A session refresh does not change the theme.
 
 ## Page sessions (Implemented, v0.0.5)
 

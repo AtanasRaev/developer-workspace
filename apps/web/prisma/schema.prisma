@@ -245,6 +245,7 @@ model UserPreferences {
   userId           String   @id @db.Uuid
   timezone         String   @default("UTC")
   currency         String   @default("EUR") @db.Char(3)
+  appearance       String   @default(dbgenerated("'SYSTEM'::text"))
   notifyAttention  Boolean  @default(dbgenerated("true"))
   notifyErrors     Boolean  @default(dbgenerated("true"))
   notifyFinished   Boolean  @default(dbgenerated("false"))

@@ -11,6 +11,7 @@ import { verifyPassword } from "better-auth/crypto";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { DEFAULT_MAX_BODY_BYTES, readBodyBytes } from "@/lib/api/mutation-body";
+import { appendSignInAppearanceCookie } from "@/lib/security/appearance-cookie";
 import { sessionCookieName } from "@/lib/security/session-cookie";
 import { getDb } from "@/lib/db";
 import { type AuthEnv, getAuthEnv, type TrustedProxy } from "@/lib/env/server";
@@ -332,6 +333,7 @@ interface AuthRequestState {
   scheduleMail?: ScheduleMail;
   verifiedPassword?: string;
   signOutToken?: string;
+  signInAppearance?: string;
 }
 
 /** Creates a Better Auth instance. Call `getAuth()` in application code. */
@@ -414,19 +416,30 @@ export function createAuth(env: AuthEnv, db: PrismaClient, readOnlySession?: tru
           if (!isRecord(data) || typeof data.userId !== "string")
             throw new APIError("UNAUTHORIZED");
           const userId = data.userId;
-          const password = requestState.getStore()?.verifiedPassword;
+          const state = requestState.getStore();
           // Serialize session creation with address changes and password recovery.
           return db.$transaction(async (tx) => {
             const user = await lockAccount(tx, userId);
             const credential =
-              password &&
+              state?.verifiedPassword &&
               (await tx.account.findFirst({
-                where: { userId, accountId: userId, providerId: "credential", password },
+                where: {
+                  userId,
+                  accountId: userId,
+                  providerId: "credential",
+                  password: state.verifiedPassword,
+                },
                 select: { id: true },
               }));
             if (!user?.emailVerified || !credential) {
               throw new APIError("UNAUTHORIZED", { code: "INVALID_EMAIL_OR_PASSWORD" });
             }
+            const preferences = await tx.userPreferences.findUnique({
+              where: { userId },
+              select: { appearance: true },
+            });
+            // The first sign-in can precede the creation of preferences.
+            state.signInAppearance = preferences?.appearance ?? "SYSTEM";
             return prismaAdapter(tx, { provider: "postgresql" })(options).create(input);
           });
         },
@@ -588,6 +601,7 @@ export function createAuth(env: AuthEnv, db: PrismaClient, readOnlySession?: tru
             })
           : trusted;
       response = await requestState.run(state, () => handler(bounded));
+      appendSignInAppearanceCookie(response, env.BETTER_AUTH_URL, state.signInAppearance);
       // Better Auth catches deletion errors. Discard its cookie headers on failure
       // so the browser can retry with the same token. A read error also returns 500.
       if (response.ok && state.signOutToken) {

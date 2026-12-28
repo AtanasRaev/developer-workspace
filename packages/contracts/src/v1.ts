@@ -163,6 +163,8 @@ export const IncomingTeamInvitation = TeamInvitationResult.extend({
   expiresAt: z.iso.datetime(),
 });
 
+export const Appearance = z.enum(["SYSTEM", "LIGHT", "DARK"]);
+
 export const ChangePreferences = z
   .strictObject({
     timezone: z
@@ -172,8 +174,9 @@ export const ChangePreferences = z
       .regex(/^(?:UTC|[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+)+)$/)
       .optional(),
     currency: ProjectCurrency.optional(),
+    appearance: Appearance.optional(),
   })
-  .refine(({ timezone, currency }) => timezone !== undefined || currency !== undefined)
+  .refine((input) => Object.values(input).some((value) => value !== undefined))
   .meta({ minProperties: 1 });
 export type ChangePreferences = z.infer<typeof ChangePreferences>;
 
@@ -188,6 +191,7 @@ export const MeResponse = z.object({
   preferences: z.object({
     timezone: z.string(),
     currency: z.string(),
+    appearance: Appearance,
   }),
 });
 export type MeResponse = z.infer<typeof MeResponse>;

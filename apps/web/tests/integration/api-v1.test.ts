@@ -503,7 +503,7 @@ describe("GET /api/v1/me", () => {
       })
       .parse(body.data);
     expect(data.user).toMatchObject({ id: user.userId, email: "owner@example.com", name: "Owner" });
-    expect(data.preferences).toEqual({ timezone: "UTC", currency: "EUR" });
+    expect(data.preferences).toEqual({ timezone: "UTC", currency: "EUR", appearance: "SYSTEM" });
     expect(JSON.stringify(body)).not.toMatch(/password|emailVerified|token/i);
   });
 });
@@ -555,7 +555,11 @@ describe("PATCH /api/v1/me/preferences", () => {
       expect((await patch(cookie, body)).status).toBe(400);
     }
     const me = await apiRequest(getMe, "/me", { cookie });
-    expect((await me.json()).data.preferences).toEqual({ timezone: "UTC", currency: "EUR" });
+    expect((await me.json()).data.preferences).toEqual({
+      timezone: "UTC",
+      currency: "EUR",
+      appearance: "SYSTEM",
+    });
   });
 
   it("rejects SystemV zones in any case and leaves the preference row unchanged", async () => {
@@ -589,7 +593,9 @@ describe("PATCH /api/v1/me/preferences", () => {
     await db.userPreferences.update({ where: { userId }, data: { currency: "BGN" } });
     const first = await patch(cookie, { timezone: "Europe/Sofia" });
     expectCommonHeaders(first);
-    expect(await first.json()).toEqual({ data: { timezone: "Europe/Sofia", currency: "BGN" } });
+    expect(await first.json()).toEqual({
+      data: { timezone: "Europe/Sofia", currency: "BGN", appearance: "SYSTEM" },
+    });
     const me = () => apiRequest(getMe, "/me", { cookie }).then((response) => response.json());
     expect((await me()).data.preferences.currency).toBe("BGN");
     const writes = await Promise.all([
@@ -600,12 +606,19 @@ describe("PATCH /api/v1/me/preferences", () => {
     expect((await me()).data.preferences).toEqual({
       timezone: "America/New_York",
       currency: "USD",
+      appearance: "SYSTEM",
     });
     const both = { timezone: "UTC", currency: "JPY" };
-    expect(await (await patch(cookie, both)).json()).toEqual({ data: both });
-    expect((await me()).data.preferences).toEqual(both);
+    expect(await (await patch(cookie, both)).json()).toEqual({
+      data: { ...both, appearance: "SYSTEM" },
+    });
+    expect((await me()).data.preferences).toEqual({ ...both, appearance: "SYSTEM" });
     const untouched = await apiRequest(getMe, "/me", { cookie: other.cookie });
-    expect((await untouched.json()).data.preferences).toEqual({ timezone: "UTC", currency: "EUR" });
+    expect((await untouched.json()).data.preferences).toEqual({
+      timezone: "UTC",
+      currency: "EUR",
+      appearance: "SYSTEM",
+    });
   });
 
   it("uses the saved zone on the next summary, dashboard and history reads", async () => {

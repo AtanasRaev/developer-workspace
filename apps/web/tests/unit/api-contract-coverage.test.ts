@@ -217,7 +217,7 @@ const requestExamples: Record<string, Record<string, unknown>> = {
   CreatePlanGrantInput: { plan: "PRO", reason: "Test grant" },
   ReadHerdrAlerts: { through: "1" },
   ChangeHerdrAlertPreferences: { errors: false },
-  ChangePreferences: { timezone: "Europe/Sofia", currency: "USD" },
+  ChangePreferences: { timezone: "Europe/Sofia", currency: "USD", appearance: "DARK" },
   SetOnboardingPreferenceInput: { hidden: true },
   AccountEmailVerificationInput: { action: "request" },
   TeamInvitationAction: { invitationId: id },

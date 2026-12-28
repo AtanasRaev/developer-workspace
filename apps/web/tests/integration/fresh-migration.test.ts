@@ -392,7 +392,8 @@ describe("fresh migration", () => {
         'ALTER TABLE "UserPreferences" ALTER COLUMN "onboardingHidden" SET DEFAULT false,',
         'ALTER COLUMN "notifyAttention" SET DEFAULT true,',
         'ALTER COLUMN "notifyErrors" SET DEFAULT true,',
-        'ALTER COLUMN "notifyFinished" SET DEFAULT false;',
+        'ALTER COLUMN "notifyFinished" SET DEFAULT false,',
+        `ALTER COLUMN "appearance" SET DEFAULT 'SYSTEM'::text;`,
         'ALTER TABLE "WorkspaceMember" ALTER COLUMN "shareWorkStatus" SET DEFAULT false,',
         'ALTER COLUMN "shareOnlinePresence" SET DEFAULT false,',
         'ALTER COLUMN "shareWorkProject" SET DEFAULT false,',
@@ -543,6 +544,18 @@ describe("fresh migration", () => {
         SELECT c.conname FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace
         WHERE n.nspname = ${SCHEMA} AND c.conname = 'UserPreferences_currency_iso4217_check'`;
       expect(check).toHaveLength(1);
+      expect(
+        await db.$queryRaw`
+        SELECT column_default, is_nullable FROM information_schema.columns
+        WHERE table_schema = ${SCHEMA} AND table_name = 'UserPreferences' AND column_name = 'appearance'
+      `,
+      ).toEqual([{ column_default: "'SYSTEM'::text", is_nullable: "NO" }]);
+      expect(
+        await db.$queryRaw`
+        SELECT c.convalidated FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace
+        WHERE n.nspname = ${SCHEMA} AND c.conname = 'UserPreferences_appearance_check'
+      `,
+      ).toEqual([{ convalidated: true }]);
 
       const terminalConstraints = await db.$queryRaw<{ conname: string }[]>`
         SELECT c.conname FROM pg_constraint c
@@ -919,6 +932,7 @@ describe("v0.0.7 migration upgrade", () => {
                   notifyErrors: true,
                   notifyFinished: true,
                   onboardingHidden: true,
+                  appearance: true,
                 },
               },
               memberships: { select: baselineMembership },
@@ -950,6 +964,7 @@ describe("v0.0.7 migration upgrade", () => {
               notifyErrors: true,
               notifyFinished: true,
               onboardingHidden: true,
+              appearance: true,
             },
           }),
         ).toEqual({
@@ -957,6 +972,7 @@ describe("v0.0.7 migration upgrade", () => {
           notifyErrors: true,
           notifyFinished: false,
           onboardingHidden: false,
+          appearance: "SYSTEM",
         });
         expect(await client.project.count()).toBe(0);
         expect(await client.projectRate.count()).toBe(0);
@@ -1369,6 +1385,7 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
                 notifyErrors: true,
                 notifyFinished: true,
                 onboardingHidden: true,
+                appearance: true,
               },
             },
             ownedWorkspaces: {
@@ -1501,6 +1518,7 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
           ORDER BY name
         `,
         ).toEqual([
+          { name: "appearance" },
           { name: "currency" },
           { name: "notifyAttention" },
           { name: "notifyErrors" },

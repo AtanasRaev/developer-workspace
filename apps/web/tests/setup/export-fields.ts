@@ -4,7 +4,7 @@ import { expect } from "vitest";
 const personal = {
   profile: "id name email emailVerified image createdAt updatedAt",
   preferences:
-    "userId timezone currency notifyAttention notifyErrors notifyFinished onboardingHidden createdAt updatedAt",
+    "userId timezone currency appearance notifyAttention notifyErrors notifyFinished onboardingHidden createdAt updatedAt",
   sessions: "id createdAt updatedAt expiresAt ipAddress userAgent",
   memberships:
     "workspaceId userId role createdAt updatedAt shareWorkStatus shareWorkProject shareOnlinePresence shareLastActive workspace",

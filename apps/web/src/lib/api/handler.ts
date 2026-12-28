@@ -39,6 +39,7 @@ export type ApiResult =
       rights?: z.infer<typeof GitHubItemRights>;
       pagination?: Pagination;
       status?: 200 | 201 | 202;
+      setCookie?: string;
     }
   | Response;
 
@@ -203,6 +204,7 @@ export function apiHandler<P = undefined, Q = undefined, A extends boolean = fal
             },
             { status: result.status ?? config.successStatus ?? 200 },
           );
+          if (result.setCookie) response.headers.append("set-cookie", result.setCookie);
         }
       } catch (error) {
         if (error instanceof ApiError) {
