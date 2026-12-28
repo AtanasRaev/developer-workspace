@@ -742,6 +742,7 @@ model InvoiceLine {
   durationSeconds BigInt
   amount          Decimal  @db.Decimal(30, 2)
   rateBreakdown   Json
+  text            String?
 
   invoice Invoice @relation(fields: [workspaceId, invoiceId], references: [workspaceId, id], onDelete: Cascade, onUpdate: NoAction, map: "InvoiceLine_invoice_fkey")
 

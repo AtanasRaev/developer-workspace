@@ -4449,16 +4449,35 @@ it(
       await finalize(saved.id, 1n);
       const before = await client.invoice.findMany({
         omit: { dueDate: true },
-        include: { lines: true },
+        include: { lines: { omit: { text: true } } },
         orderBy: { id: "asc" },
       });
       await deployMigrations(schema);
+      const upgraded = before.map((row) => ({
+        ...row,
+        dueDate: null,
+        lines: row.lines.map((line) => ({ ...line, text: null })),
+      }));
+      expect(
+        await client.$queryRaw`
+        SELECT conname, convalidated FROM pg_constraint
+        WHERE connamespace = ${schema}::regnamespace
+          AND conname IN ('Invoice_dueDate_range_check', 'InvoiceLine_text_check')
+        ORDER BY conname COLLATE "C"
+      `,
+      ).toEqual([
+        { conname: "InvoiceLine_text_check", convalidated: true },
+        { conname: "Invoice_dueDate_range_check", convalidated: true },
+      ]);
       expect(
         await client.invoice.findMany({ include: { lines: true }, orderBy: { id: "asc" } }),
-      ).toEqual(before.map((row) => ({ ...row, dueDate: null })));
+      ).toEqual(upgraded);
       await client.invoice.delete({ where: { id: draft.id }, select: { id: true } });
       const next = await create();
       await finalize(next.id, 2n);
+      expect(await client.invoiceLine.findMany({ where: { invoiceId: next.id } })).toMatchObject([
+        { text: null },
+      ]);
       await client.invoicePayment.create({
         data: {
           workspaceId,
@@ -4477,10 +4496,7 @@ it(
           where: { id: saved.id },
           include: { lines: true },
         }),
-      ).toEqual({
-        ...before.find((row) => row.id === saved.id),
-        dueDate: null,
-      });
+      ).toEqual(upgraded.find((row) => row.id === saved.id));
     } finally {
       await client.$disconnect();
       await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);

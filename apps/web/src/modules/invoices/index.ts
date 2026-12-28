@@ -104,6 +104,7 @@ function toItem({ lines, ...row }: Invoice): InvoiceItem {
       ...interval(line),
       sourceEntryId: line.sourceEntryId,
       sourceRevision: line.sourceRevision,
+      text: line.text,
       amount: line.amount.toFixed(digits),
       rateBreakdown: InvoiceRateBreakdown.parse(line.rateBreakdown),
     })),
@@ -113,11 +114,34 @@ function toItem({ lines, ...row }: Invoice): InvoiceItem {
 interface EligibleEntry {
   id: string;
   revision: number;
+  taskTitle: string | null;
   startsAt: Date;
   endsAt: Date;
   durationSeconds: bigint;
   currency: ProjectCurrency;
   rateSegments: { hourlyRate: string; billableSeconds: number }[];
+}
+
+// Timer entries inherit their task from the completed session. Keep both joins
+// inside the authorized project, including archived tasks and former members' work.
+const taskJoins = Prisma.sql`
+  LEFT JOIN "CompletedTimerSession" session
+    ON session."workspaceId" = e."workspaceId" AND session."projectId" = e."projectId"
+    AND session.id = e."completedSessionId"
+  LEFT JOIN "Task" task
+    ON task."workspaceId" = e."workspaceId" AND task."projectId" = e."projectId"
+    AND task.id = coalesce(session."taskId", e."taskId")
+`;
+
+// Task titles can contain line breaks and controls. A title with no printable
+// text falls back to the saved project name.
+const taskTitle = Prisma.sql`nullif(btrim(
+  regexp_replace(task.title COLLATE "C", ${"[\u0001-\u001f\u007f-\u009f\u2028\u2029]+"}, ' ', 'g'),
+  ${" \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u202f\u205f\u3000\ufeff"}
+), '')`;
+
+function projectText(name: string) {
+  return name.replace(/[\u2028\u2029]+/gu, " ").trim();
 }
 
 function eligibleEntries(
@@ -137,8 +161,10 @@ function eligibleEntries(
       : Prisma.sql`ORDER BY e.id DESC LIMIT ${INVOICE_ENTRY_LIMIT + 1}`;
   return db.$queryRaw<EligibleEntry[]>`
     SELECT e.id, e.revision, e."startsAt", e."endsAt", price."durationSeconds",
-           price.currency, price."rateSegments"
+           price.currency, price."rateSegments",
+           ${"ids" in selection ? taskTitle : Prisma.sql`NULL`} AS "taskTitle"
     FROM "TimeEntry" e
+    ${"ids" in selection ? taskJoins : Prisma.empty}
     JOIN LATERAL (
       SELECT min(s.currency::text) AS currency,
              sum(extract(epoch FROM s."endsAt" - s."startsAt"))::bigint AS "durationSeconds",
@@ -315,6 +341,7 @@ export async function createInvoice(
         return {
           sourceEntryId: entry.id,
           sourceRevision: entry.revision,
+          text: entry.taskTitle ?? projectText(project.name),
           startsAt: entry.startsAt,
           endsAt: entry.endsAt,
           durationSeconds: entry.durationSeconds,
@@ -354,9 +381,36 @@ export function patchInvoice(
     const invoice = await findInvoice(db, scope, id);
     if (input.action === "update") {
       if (invoice.number !== null) throw new ApiError("CONFLICT");
-      const dueDate = input.dueDate ? new Date(input.dueDate) : null;
-      await db.invoice.update({ where: { ...scope, id }, data: { dueDate }, select: { id: true } });
-      return toItem({ ...invoice, dueDate });
+      if (input.dueDate !== undefined) {
+        const dueDate = input.dueDate ? new Date(input.dueDate) : null;
+        await db.invoice.update({
+          where: { ...scope, id },
+          data: { dueDate },
+          select: { id: true },
+        });
+        invoice.dueDate = dueDate;
+      }
+      if (input.lines) {
+        const edits = input.lines.map(
+          ({ sourceEntryId, text }) => Prisma.sql`(${sourceEntryId}::uuid, ${text}::text)`,
+        );
+        const changed = await db.$queryRaw<{ sourceEntryId: string; text: string }[]>`
+          UPDATE "InvoiceLine" line
+          SET "text" = coalesce(edit.value, (
+            SELECT ${taskTitle} FROM "TimeEntry" e ${taskJoins}
+            WHERE e."workspaceId" = line."workspaceId" AND e."projectId" = ${scope.projectId}::uuid
+              AND e.id = line."sourceEntryId"
+          ), ${projectText(invoice.projectName)})
+          FROM (VALUES ${Prisma.join(edits)}) AS edit(id, value)
+          WHERE line."workspaceId" = ${scope.workspaceId}::uuid AND line."invoiceId" = ${id}::uuid
+            AND line."sourceEntryId" = edit.id
+          RETURNING line."sourceEntryId", line."text"
+        `;
+        if (changed.length !== edits.length) throw new ApiError("CONFLICT");
+        const texts = new Map(changed.map((row) => [row.sourceEntryId, row.text]));
+        for (const line of invoice.lines) line.text = texts.get(line.sourceEntryId) ?? line.text;
+      }
+      return toItem(invoice);
     }
     if (invoice.number !== null) return toItem(invoice);
 

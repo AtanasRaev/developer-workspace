@@ -76,6 +76,7 @@ export function InvoiceDocument({ invoice }: { invoice: InvoiceItem }) {
             {invoice.lines.map((line) => (
               <tr key={line.sourceEntryId} className="break-inside-avoid border-b">
                 <td className="p-2">
+                  {line.text !== null && <div className="wrap-anywhere">{line.text}</div>}
                   <WorkTime value={line.startsAt} />
                   {" – "}
                   <WorkTime value={line.endsAt} />

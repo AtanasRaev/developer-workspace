@@ -1,10 +1,12 @@
 import { z } from "zod";
 import { ClientId } from "./client-values";
-import { ProjectCurrency } from "./project-values";
+import { PROJECT_NAME_MAX_LENGTH, ProjectCurrency } from "./project-values";
 import { ProjectIdParams } from "./projects";
 
 export const INVOICE_ENTRY_LIMIT = 100;
 export const INVOICE_CREATE_MAX_BODY_BYTES = 8192;
+// Allow 100 escaped texts (12 bytes per Unicode code point), IDs and the date.
+export const INVOICE_PATCH_MAX_BODY_BYTES = 256 * 1024;
 export const InvoiceIdParams = ProjectIdParams.extend({ invoiceId: z.uuid() });
 export const InvoiceListQuery = z.object({ after: z.uuid().optional() });
 
@@ -23,10 +25,29 @@ export const CreateInvoiceInput = z.strictObject({
 });
 export type CreateInvoiceInput = z.infer<typeof CreateInvoiceInput>;
 
+const lineText = z
+  .string()
+  .min(1)
+  .max(PROJECT_NAME_MAX_LENGTH)
+  .regex(/^[^\p{Cc}\p{Cs}\u2028\u2029]+$/u)
+  .refine((value) => value === value.trim())
+  .nullable();
+const lineUpdates = z
+  .array(z.strictObject({ sourceEntryId: z.uuid().toLowerCase(), text: lineText }))
+  .min(1)
+  .max(INVOICE_ENTRY_LIMIT)
+  .refine((lines) => new Set(lines.map((line) => line.sourceEntryId)).size === lines.length);
+
 export const FinalizeInvoiceInput = z.strictObject({ action: z.literal("finalize") });
 export const PatchInvoiceInput = z.discriminatedUnion("action", [
   FinalizeInvoiceInput,
-  z.strictObject({ action: z.literal("update"), dueDate }),
+  z
+    .strictObject({
+      action: z.literal("update"),
+      dueDate: dueDate.optional(),
+      lines: lineUpdates.optional(),
+    })
+    .refine((input) => input.dueDate !== undefined || input.lines !== undefined),
 ]);
 export type PatchInvoiceInput = z.infer<typeof PatchInvoiceInput>;
 export const DiscardInvoiceInput = z.strictObject({ action: z.literal("discard") });
@@ -70,6 +91,7 @@ export const InvoiceItem = InvoiceListItem.extend({
     sourceInterval.extend({
       sourceEntryId: z.uuid(),
       sourceRevision: z.int().nonnegative(),
+      text: lineText,
       amount,
       rateBreakdown: InvoiceRateBreakdown,
     }),

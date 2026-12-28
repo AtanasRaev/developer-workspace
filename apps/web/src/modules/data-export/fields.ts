@@ -233,6 +233,7 @@ export const exportSelect = {
     durationSeconds: true,
     amount: true,
     rateBreakdown: true,
+    text: true,
   },
   InvoicePayment: {
     id: true,

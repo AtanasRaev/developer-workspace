@@ -4,6 +4,13 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Invoice line text (Implemented, F2b)
+
+- The server saves the task title or project name on each new invoice line. Owners can edit draft lines through the API. Finalization freezes the text. The invoice document and workspace ZIP use the saved text.
+- Apply the migrations before the server update. Earlier lines keep null text. The database also limits due dates to years 0001 through 9999.
+
+<!-- api-breaking-change-approved: sha256:7602421a63eb6a1e3de76127b164a3bf27d535b0c9e63515d3d749aa7edd54f1 Invoice PATCH accepts optional line edits. Existing date updates and finalization requests need no changes. -->
+
 ### Invoice due dates (Implemented, F2)
 
 - Owners can set or remove a draft due date through the API. Finalization fixes the date and rejects a date before the Owner's local day. Apply the invoice migration before the server update.
