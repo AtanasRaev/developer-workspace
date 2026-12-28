@@ -1,5 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { loadProjectPage } from "@/app/(app)/app/workspaces/[workspaceId]/projects/page-data";
+import { ApiError } from "@/lib/api/errors";
 import { PAGE_FAILURE_MESSAGE, toPageFailure, withPageErrors } from "@/lib/page-errors";
 import { type CapturedLogs, captureLogs, withoutTime } from "../setup/logs";
 
@@ -29,6 +31,15 @@ async function rejection(promise: Promise<unknown>): Promise<unknown> {
   }
   throw new Error("expected a rejection");
 }
+
+it("redirects to sign-in without logging when the project read loses its session", async () => {
+  await expect(
+    loadProjectPage(async () => {
+      throw new ApiError("UNAUTHENTICATED");
+    }),
+  ).rejects.toMatchObject({ digest: expect.stringContaining(";/sign-in;") });
+  expect(logs.lines()).toHaveLength(0);
+});
 
 describe("withPageErrors", () => {
   it("returns the result of the load function", async () => {
