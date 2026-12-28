@@ -1,3 +1,4 @@
+import { controlDeadline } from "./support/deadline";
 import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
 import { BASE_URL, E2E_USERS, serverLogFile } from "./support/env";
@@ -112,6 +113,7 @@ test("Personal projects render without scripts, page, sort and search without ex
   await expect(main(page)).not.toContainText("Shared status");
   await button(page, "Show more").click();
   await expect(tiles).toHaveCount(13);
+  const beacon = await link(page, "Beacon").getAttribute("href");
   const last = await link(page, "Search engine").getAttribute("href");
   await expect(button(page, "Show more")).toHaveCount(0);
   for (const [sort, name] of [
@@ -196,6 +198,21 @@ test("Personal projects render without scripts, page, sort and search without ex
   await expect(link(page, "Active 13")).toBeVisible();
   await expect(tiles).toHaveCount(12);
   await expect(tiles.first().getByRole("link", { name: orbit })).toHaveAttribute("href", last!);
+  await link(page, "List").click();
+  await expect(main(page).getByRole("status")).toHaveCount(0);
+  await link(page, "Grid").click();
+  const moved = await page.request.patch(beacon!.replace("/app/", "/api/v1/"), {
+    headers: { origin: BASE_URL },
+    data: { revision: 0, name: "Beacon app" },
+  });
+  expect(moved.ok()).toBe(true);
+  await button(page, "Show more").click();
+  await expect(main(page).getByRole("status")).toHaveText(
+    "The list changed. It starts from the beginning.",
+  );
+  await menu(page, "Tracked time").click();
+  await link(page, "Today").click();
+  await expect(main(page).getByRole("status")).toHaveCount(0);
   await button(page, "Show more").click();
   await expect(tiles).toHaveCount(13);
   await expect(link(page, orbit)).toHaveCount(2);
@@ -248,7 +265,9 @@ test("Team roles share status while only the Owner receives time and budgets", a
     await act(page, orbit, "Archive");
     await button(page, "Archive project").click();
     await expect(page.getByRole("dialog")).toContainText("Unfinished timer");
+    const reload = page.waitForResponse("**/projects/search");
     await button(page, "Cancel").click();
+    expect((await reload).ok()).toBe(true);
     await timer.getByRole("button", { name: "Pause timer" }).click();
     await expect(timer.getByRole("button", { name: "Resume timer" })).toBeVisible();
     for (const rsc of [false, true]) {
@@ -491,4 +510,210 @@ test("Leaving an unconfirmed change reloads the list and both counts", async ({ 
   await expect(link(page, "Active 1")).toBeVisible();
   await expect(link(page, "Archived 2")).toBeVisible();
   await expect(link(page, "From project")).toHaveCount(0);
+});
+
+async function addProject(page: Page, path: string, name: string) {
+  const response = await page.request.post(path.replace("/app/", "/api/v1/"), {
+    headers: { origin: BASE_URL },
+    data: { name, creationKey: crypto.randomUUID() },
+  });
+  expect(response.status()).toBe(201);
+  return (await response.json()).data.id as string;
+}
+
+test("Cancel and Escape refresh a project archived elsewhere after an edit conflict", async ({
+  page,
+}) => {
+  const path = await projects(page, E2E_USERS.directoryConflict);
+  for (const [index, exit] of ["Cancel", "Escape"].entries()) {
+    const id = await addProject(page, path, "Canvas");
+    await page.goto(path);
+    let reads = 0;
+    page.on("request", (r) => {
+      if (r.url().endsWith("/projects/search")) reads++;
+    });
+    await act(page, "Canvas", "Edit");
+    await page.getByLabel("Project name").fill("   ");
+    await button(page, "Save changes").click();
+    await expect(page.getByRole("dialog")).toContainText("Enter a project name");
+    await button(page, "Cancel").click();
+    await act(page, "Canvas", "Edit");
+    expect(reads).toBe(0);
+    const archive = await page.request.patch(path.replace("/app/", "/api/v1/") + "/" + id, {
+      headers: { origin: BASE_URL },
+      data: { revision: 0, archive: true },
+    });
+    expect(archive.ok()).toBe(true);
+    await button(page, "Save changes").click();
+    await expect(page.getByRole("dialog")).toContainText("changed elsewhere");
+    if (exit === "Escape") await page.keyboard.press("Escape");
+    else await button(page, exit!).click();
+    await expect(link(page, "Active 0")).toBeVisible();
+    await expect(link(page, "Archived " + (index + 1))).toBeVisible();
+    await expect(link(page, "Canvas")).toHaveCount(0);
+  }
+});
+
+test("a slow project opening leaves a confirmed creation first in a usable list", async ({
+  page,
+}) => {
+  const path = await projects(page, E2E_USERS.directorySlow);
+  await addProject(page, path, "Other");
+  await menu(page, "Sort").click();
+  await link(page, "Oldest").click();
+  const search = main(page).getByRole("searchbox");
+  await search.fill("Other");
+  await expect(link(page, "Other")).toBeVisible();
+  const release = gate();
+  const started = gate();
+  await page.route(BASE_URL + path + "/*", async (route) => {
+    started.resolve();
+    await release.promise;
+    await route.continue();
+  });
+  try {
+    await newProject(page);
+    await page.getByLabel("Project name").fill("Saved");
+    await button(page, "Create project").click();
+    await started.promise;
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(main(page).getByRole("heading", { level: 1 })).toBeFocused();
+    await expect(link(page, "Active 2")).toHaveAttribute("aria-current", "page");
+    await expect(grid(page).getByRole("listitem").first()).toContainText("Saved");
+    await expect(search).toHaveValue("");
+    await expect(menu(page, "Sort")).toContainText("Recently updated");
+    await expect(page).toHaveURL(path);
+    await search.fill("Other");
+    await expect(link(page, "Active 1")).toBeVisible();
+    await expect(link(page, "Other")).toBeVisible();
+  } finally {
+    release.resolve();
+  }
+  await expect(page.getByRole("heading", { level: 1, name: "Saved" })).toBeVisible();
+});
+
+test("same-page Back and Forward restore controls and read the selected list", async ({ page }) => {
+  const path = await projects(page, E2E_USERS.directoryHistory);
+  await addProject(page, path, "Canvas");
+  await page.goto(path);
+  await page.evaluate(() => {
+    location.hash = "create-project-name";
+  });
+  await button(page, "Cancel").click();
+  await link(page, "Archived 0").click();
+  await link(page, "List").click();
+  await menu(page, "Sort").click();
+  await link(page, "Oldest").click();
+  await menu(page, "Tracked time").click();
+  await link(page, "Today").click();
+  await expect(main(page)).toContainText("No archived projects.");
+  await addProject(page, path, "Poster");
+  await page.goBack();
+  await expect(page).toHaveURL(path);
+  await expect(link(page, "Active 2")).toHaveAttribute("aria-current", "page");
+  await expect(link(page, "Grid")).toHaveAttribute("aria-current", "page");
+  await expect(grid(page)).toContainText("Poster");
+  await page.goForward();
+  await expect(link(page, "Archived 0")).toHaveAttribute("aria-current", "page");
+  await expect(link(page, "List")).toHaveAttribute("aria-current", "page");
+  await expect(menu(page, "Sort")).toContainText("Oldest");
+  await expect(menu(page, "Tracked time")).toContainText("Today");
+  await expect(main(page)).toContainText("No archived projects.");
+});
+
+for (const filtered of [false, true]) {
+  test(
+    "a timer refresh updates the open list " + (filtered ? "with search" : "without search"),
+    async ({ page }) => {
+      const path = await projects(
+        page,
+        filtered ? E2E_USERS.directoryFilter : E2E_USERS.directoryTimer,
+        true,
+      );
+      const id = await addProject(page, path, "Canvas");
+      await addProject(page, path, "Other");
+      await page.goto(path);
+      await link(page, "Canvas").click();
+      const timer = page.getByRole("region", { name: "Project timer" });
+      await timer.getByRole("button", { name: "Start timer" }).click();
+      await expect(timer.getByRole("status")).toHaveText("Timer running.");
+      const started = gate();
+      const release = gate();
+      await page.route(
+        "**/timer",
+        async (route) => {
+          started.resolve();
+          await release.promise;
+          await route.continue();
+        },
+        { times: 1 },
+      );
+      await timer.getByRole("button", { name: "Stop timer" }).click();
+      await started.promise;
+      await page.goBack();
+      const search = main(page).getByRole("searchbox");
+      if (filtered) await search.fill("Canvas");
+      await expect(link(page, filtered ? "Active 1" : "Active 2")).toBeVisible();
+      await expect(link(page, "Canvas")).toBeVisible();
+      const edit = await page.request.patch(path.replace("/app/", "/api/v1/") + "/" + id, {
+        headers: { origin: BASE_URL },
+        data: { revision: 0, name: "Canvas updated" },
+      });
+      expect(edit.ok()).toBe(true);
+      let searches = 0;
+      page.on("request", (r) => {
+        if (r.url().endsWith("/projects/search")) searches++;
+      });
+      release.resolve();
+      await expect(link(page, "Canvas updated")).toBeVisible();
+      await expect(search).toHaveValue(filtered ? "Canvas" : "");
+      await expect(link(page, "Other")).toHaveCount(filtered ? 0 : 1);
+      expect(searches).toBe(filtered ? 2 : 0);
+    },
+  );
+}
+
+test("one deadline covers search and details and a late reply cannot replace the retry", async ({
+  page,
+}) => {
+  const path = await projects(page, E2E_USERS.directoryDeadline);
+  const projectsByPhase = [
+    ["search", "Canvas", await addProject(page, path, "Canvas")],
+    ["details", "Other", await addProject(page, path, "Other")],
+  ] as const;
+  await page.goto(path);
+  const expire = await controlDeadline(page);
+  const search = main(page).getByRole("searchbox");
+  for (const [phase, title, id] of projectsByPhase) {
+    const started = gate();
+    const release = gate();
+    const finished = gate();
+    await page.route(
+      phase === "search" ? "**/projects/search" : BASE_URL + path,
+      async (route) => {
+        const response = await route.fetch();
+        started.resolve();
+        await release.promise;
+        await route.fulfill({ response });
+        finished.resolve();
+      },
+      { times: 1 },
+    );
+    await search.fill(title);
+    await started.promise;
+    await expire();
+    await expect(main(page).getByRole("alert")).toContainText("Projects unavailable.");
+    await expect(grid(page)).toHaveCount(0);
+    const edit = await page.request.patch(path.replace("/app/", "/api/v1/") + "/" + id, {
+      headers: { origin: BASE_URL },
+      data: { revision: 0, name: title + " updated" },
+    });
+    expect(edit.ok()).toBe(true);
+    await button(page, "Try again").click();
+    await expect(link(page, title + " updated")).toBeVisible();
+    release.resolve();
+    await finished.promise;
+    await expect(grid(page)).toContainText("No budget");
+    await expect(link(page, title)).toHaveCount(0);
+  }
 });

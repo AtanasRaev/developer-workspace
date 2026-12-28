@@ -26,6 +26,25 @@ export type Controls = {
   sort: keyof typeof sorts;
   period?: keyof typeof periods;
 };
+export function directoryControls(
+  { archived, view, sort, period }: Record<string, string | string[] | undefined>,
+  owner: boolean,
+): Controls {
+  return {
+    archived: archived === "true",
+    list: view === "list",
+    sort:
+      typeof sort === "string" && Object.hasOwn(sorts, sort)
+        ? (sort as keyof typeof sorts)
+        : "updated",
+    ...(owner && {
+      period:
+        typeof period === "string" && Object.hasOwn(periods, period)
+          ? (period as keyof typeof periods)
+          : "week",
+    }),
+  };
+}
 export function query(
   { archived, sort }: Controls,
   text?: string,

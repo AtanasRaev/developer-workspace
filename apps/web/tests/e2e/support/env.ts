@@ -16,6 +16,14 @@ export const BASE_URL = `http://localhost:${E2E_PORT}`;
 
 /** The E2E users. Only these emails are in the allowlist of the E2E server. */
 export const E2E_USERS = {
+  directoryConflict: { name: "Alex Morgan", email: "directoryconflict@example.test" },
+  directoryTimer: { name: "Alex Morgan", email: "directorytimer@example.test" },
+  directoryFilter: { name: "Alex Morgan", email: "directoryfilter@example.test" },
+  directorySlow: { name: "Alex Morgan", email: "directoryslow@example.test" },
+  directoryDeadline: { name: "Alex Morgan", email: "directorydeadline@example.test" },
+  directoryHistory: { name: "Alex Morgan", email: "directoryhistory@example.test" },
+  settingsResetDeadline: { name: "Alex Morgan", email: "settingsresetdeadline@example.test" },
+  settingsTokenDeadline: { name: "Alex Morgan", email: "settingstokendeadline@example.test" },
   directoryOwner: { name: "Alex Morgan", email: "directory-owner@example.test" },
   directoryMember: { name: "Jamie River", email: "directory-member@example.test" },
   directoryPersonal: { name: "Casey Green", email: "directory-personal@example.test" },

@@ -157,7 +157,7 @@ export function Security({ email }: { email: string }) {
     setIssue("");
     const response = await fetch(actions[action].path, {
       method: "POST",
-      signal: controller.signal,
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
       ...(body && {
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),

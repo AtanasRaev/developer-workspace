@@ -53,7 +53,7 @@ export async function changeToken(
       credentials: "same-origin",
       cache: "no-store",
       redirect: "error",
-      signal,
+      signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
       body: revoke ? "{}" : JSON.stringify(input),
     });
     if (result.status === 401) return { kind: "expired" };

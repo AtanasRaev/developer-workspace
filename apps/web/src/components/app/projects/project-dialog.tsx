@@ -20,7 +20,7 @@ export function ProjectDialog({
   action,
   path,
   team,
-  close,
+  close: onClose,
 }: {
   action: Action;
   path: string;
@@ -36,8 +36,8 @@ export function ProjectDialog({
         ? "Edit project"
         : (kind === "archive" ? "Archive " : "Restore ") + project.name + "?";
   const modal = useRef<HTMLDialogElement>(null);
-  const [pending, setPending] = useState(false);
-  const [uncertain, setUncertain] = useState(false);
+  const [submission, setSubmission] = useState<"idle" | "pending" | "sent">("idle");
+  const pending = submission === "pending";
   const [issue, setIssue] = useState("");
   const [attempt, saveKey] = useState<{ key: string; data: FormData }>();
   const notice = useContext(CreationNotice);
@@ -48,9 +48,13 @@ export function ProjectDialog({
     return () => dialog.close();
   }, []);
 
+  function close(mode: "cancel" | "reload" | "recent") {
+    modal.current?.close();
+    onClose(mode);
+  }
+
   function dismiss() {
-    if (attempt) close("recent");
-    else close(uncertain ? "reload" : "cancel");
+    close(attempt ? "recent" : submission === "idle" ? "cancel" : "reload");
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -65,7 +69,7 @@ export function ProjectDialog({
     const mark = { icon: data.get("icon") || null, color: data.get("color") || null };
     const api = path.replace("/app/", "/api/v1/");
     setIssue("");
-    setPending(true);
+    setSubmission("pending");
     const key = attempt?.key ?? crypto.randomUUID();
     const result = await change(
       api,
@@ -82,12 +86,9 @@ export function ProjectDialog({
       return;
     }
     if (result.kind !== "confirmed") {
-      if (result.kind === "unknown" || result.saved) {
-        if (project) setUncertain(true);
-        else saveKey({ key, data });
-      }
+      if (!project && (result.kind === "unknown" || result.saved)) saveKey({ key, data });
       setIssue(result.message);
-      setPending(false);
+      setSubmission("sent");
       return;
     }
     if (project) {
@@ -110,6 +111,7 @@ export function ProjectDialog({
               : "Project created. The icon and color were not saved.",
         });
     }
+    close("recent");
     router.push(target);
   }
   return (
@@ -173,7 +175,7 @@ export function ProjectDialog({
             >
               {issue}
             </p>
-            <Button variant="outline" onClick={() => close(attempt ? "recent" : "reload")}>
+            <Button variant="outline" onClick={dismiss}>
               Reload projects
             </Button>
           </div>
