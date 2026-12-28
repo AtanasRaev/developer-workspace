@@ -28,7 +28,7 @@ import { type Principal } from "@/modules/workspaces/authorization";
 import { resolveGitHubConnection, slotSelect, type Connection, type Slot } from "./connection";
 import { type Permission } from "./app-provider";
 import { readCiStatus } from "./ci-status";
-import { appState, checkApp, lockConnectionProject, savedAccess } from "./flow";
+import { type StateContext, appState, checkApp, lockConnectionProject, savedAccess } from "./flow";
 import {
   listGitHubBranches,
   listGitHubCommits,
@@ -94,7 +94,11 @@ export async function readGitHubRepository(
   projectId: string,
 ): Promise<GitHubRepositoryState> {
   const context = await readContext(principal, workspaceId, projectId);
-  if (context.slot?.binding === "app") return appState(context.slot, principal.userId, context);
+  return repositoryState(principal.userId, context);
+}
+
+export function repositoryState(userId: string, context: StateContext): GitHubRepositoryState {
+  if (context.slot?.binding === "app") return appState(context.slot, userId, context);
   return state(
     context.slot,
     context.project,

@@ -149,6 +149,14 @@ async function creationDate(id: string) {
   return createdAt.toISOString();
 }
 
+async function listFields(id: string) {
+  const { updatedAt } = await db.project.findUniqueOrThrow({
+    where: { id },
+    select: { updatedAt: true },
+  });
+  return { repository: null, updatedAt: updatedAt.toISOString() };
+}
+
 const zeroCounts = { TODO: 0, IN_PROGRESS: 0, DONE: 0 };
 
 describe("Personal projects and hourly rates", () => {
@@ -222,7 +230,12 @@ describe("Personal projects and hourly rates", () => {
     const archivedList = await projectRequest(listProjects, owner, { query: "?archived=true" });
     expect(archivedList.status).toBe(200);
     expect((await archivedList.json()).data).toEqual([
-      { ...archived, createdAt: await creationDate(project.id), taskStatusCounts: zeroCounts },
+      {
+        ...archived,
+        ...(await listFields(project.id)),
+        createdAt: await creationDate(project.id),
+        taskStatusCounts: zeroCounts,
+      },
     ]);
 
     await expectError(
@@ -743,8 +756,18 @@ describe("Team projects", () => {
       expect(response.status).toBe(200);
       expect(await response.json()).toStrictEqual({
         data: [
-          { ...empty, createdAt: emptyCreatedAt, taskStatusCounts: zeroCounts },
-          { ...active, createdAt: activeCreatedAt, taskStatusCounts: activeCounts },
+          {
+            ...empty,
+            ...(await listFields(empty.id)),
+            createdAt: emptyCreatedAt,
+            taskStatusCounts: zeroCounts,
+          },
+          {
+            ...active,
+            ...(await listFields(active.id)),
+            createdAt: activeCreatedAt,
+            taskStatusCounts: activeCounts,
+          },
         ],
         pagination: { nextCursor: null },
       });
@@ -753,11 +776,25 @@ describe("Team projects", () => {
     const page = await list(teamGuest, "?limit=1");
     expect(page.status).toBe(200);
     const { data, pagination } = await page.json();
-    expect(data).toEqual([{ ...empty, createdAt: emptyCreatedAt, taskStatusCounts: zeroCounts }]);
+    expect(data).toEqual([
+      {
+        ...empty,
+        ...(await listFields(empty.id)),
+        createdAt: emptyCreatedAt,
+        taskStatusCounts: zeroCounts,
+      },
+    ]);
     const nextPage = await list(teamGuest, `?limit=1&cursor=${pagination.nextCursor}`);
     expect(nextPage.status).toBe(200);
     expect(await nextPage.json()).toStrictEqual({
-      data: [{ ...active, createdAt: activeCreatedAt, taskStatusCounts: activeCounts }],
+      data: [
+        {
+          ...active,
+          ...(await listFields(active.id)),
+          createdAt: activeCreatedAt,
+          taskStatusCounts: activeCounts,
+        },
+      ],
       pagination: { nextCursor: null },
     });
 
@@ -773,6 +810,8 @@ describe("Team projects", () => {
           revision: archived.revision,
           archivedAt: archived.archivedAt?.toISOString(),
           createdAt: archived.createdAt.toISOString(),
+          repository: null,
+          updatedAt: archived.updatedAt.toISOString(),
           taskStatusCounts: { ...zeroCounts, DONE: 1 },
         },
       ],
@@ -786,6 +825,7 @@ describe("Team projects", () => {
           ...personal,
           revision: 1,
           createdAt: await creationDate(personal.id),
+          ...(await listFields(personal.id)),
           taskStatusCounts: { ...zeroCounts, DONE: 1 },
         },
       ],

@@ -1,6 +1,7 @@
 export * from "./errors";
 export * from "./v1";
 export * from "./projects";
+export * from "./project-search";
 export * from "./project-mark";
 export * from "./project-display";
 export * from "./invoices";

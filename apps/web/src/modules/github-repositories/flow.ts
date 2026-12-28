@@ -52,7 +52,16 @@ function session(principal: Principal): asserts principal is SessionPrincipal {
   if (principal.authMethod !== "session") throw new ApiError("UNAUTHENTICATED");
 }
 
-export function appState(slot: Slot, userId: string, context?: Context): GitHubRepositoryState {
+export type StateContext = Pick<
+  Context,
+  "team" | "owner" | "connectorOwner" | "project" | "slot" | "started" | "sent" | "workspaceId"
+>;
+
+export function appState(
+  slot: Slot,
+  userId: string,
+  context?: StateContext,
+): GitHubRepositoryState {
   const available = configuredApp()?.appId === slot.appId;
   const changed = context?.team && !context.connectorOwner;
   const member = context?.team && !context.owner;

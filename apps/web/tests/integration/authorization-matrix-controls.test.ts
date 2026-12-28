@@ -126,6 +126,7 @@ const pathDenialCodes: Record<string, Record<string, ErrorCode>> = {
   createClient: workspaceErrors(),
   renameClient: workspaceErrors("clientId"),
   listProjects: workspaceErrors(),
+  searchProjects: workspaceErrors(),
   createProject: workspaceErrors(),
   getProject: workspaceErrors("projectId"),
   updateProject: workspaceErrors("projectId"),
@@ -865,6 +866,12 @@ async function prepare(operation: Operation) {
       data: record({ id: clientId, name: newName }),
       changes: ["Client"],
       effects: [{ table: "Client", fields: { id: clientId, workspaceId: id, name: newName } }],
+    },
+    searchProjects: {
+      body: {},
+      changes: [],
+      effects: [],
+      data: record({ items: includes(project) }),
     },
     listProjects: { data: includes(project) },
     createProject: {
@@ -1629,7 +1636,7 @@ it("keeps the single-field and parent-field denial pairs", () => {
   expect(parentPairs.filter((items) => items.length > 0)).toHaveLength(64);
   expect(
     pairs.flat().filter((pair) => pair.foreignFields.length === 1 && !pair.relatedBody),
-  ).toHaveLength(218);
+  ).toHaveLength(219);
   expect(pairs.flat().filter((pair) => pair.relatedBody)).toHaveLength(8);
 });
 

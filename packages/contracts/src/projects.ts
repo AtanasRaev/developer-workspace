@@ -1,5 +1,6 @@
 import { ProjectResponseName, ProjectDisplay } from "./project-display.ts";
 import { z } from "zod";
+import { GitHubRepositoryName } from "./github-repositories";
 import { ClientId } from "./client-values";
 import {
   projectCurrencyMinorUnitDigits,
@@ -78,6 +79,13 @@ const TaskStatusCounts = z.record(TaskStatus, z.int().nonnegative());
 export type TaskStatusCounts = z.infer<typeof TaskStatusCounts>;
 
 export const ProjectListItem = ProjectReadItem.extend({
+  updatedAt: z.iso.datetime(),
+  repository: z
+    .strictObject({
+      name: GitHubRepositoryName.nullable(),
+      status: z.enum(["connected", "needs_attention"]),
+    })
+    .nullable(),
   taskStatusCounts: TaskStatusCounts.describe("Counts of tasks that are not archived, by status."),
 });
 export type ProjectListItem = z.infer<typeof ProjectListItem>;

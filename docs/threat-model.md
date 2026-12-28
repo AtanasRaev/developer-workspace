@@ -100,6 +100,12 @@ A filter or count could disclose another person's work or a billing decision. Th
 
 The cursor sets a position and gives no access rights. A change of Owner changes access on the next request. URL logs and traces can expose private search text. Clients send all filters in the POST body. The application excludes search text from logs and error responses.
 
+## Project directory (Implemented, P2)
+
+A caller could use a match count to find a private client or a hidden repository name. Project search excludes client names. It checks the saved repository name before it counts matches. It ignores manual links. A transfer changes the connector check on the next read. The query checks current membership for each page, including requests with a cursor.
+
+The name cursor contains a folded project name. The client sends it and the search text only in the POST body. The cursor gives no access rights. Logs and errors omit both values.
+
 ## Task search across projects (Implemented, T3)
 
 A former Team member could reuse a cursor or compare counts to detect tasks. Each query joins the caller's memberships to the tasks in the same snapshot. A cursor gives no access rights. Removal takes effect on the next request. The server gives the same answer for a foreign ID and an unknown ID of the same kind.
@@ -207,6 +213,7 @@ Each route row gives the operation, authentication, browser Origin control, appl
 | `PATCH /api/v1/workspaces/[id]/timer`                                                                   | Personal Owner or current Team member session for own timer. Project timer bearer token for the Personal workspace. | Exact Origin or bearer exemption | None                                                                    | Request log, completed timer record   |
 | `POST /api/v1/workspaces/[id]/invoices/search`                                                          | Workspace Owner session                                                                                             | Exact Origin                     | None                                                                    | Request log                           |
 | `POST /api/v1/workspaces/[id]/invoices/search.csv`                                                      | Workspace Owner session                                                                                             | Exact Origin                     | None                                                                    | Request log                           |
+| `POST /api/v1/workspaces/[id]/projects/search`                                                          | Personal Owner or current Team member session                                                                       | Exact Origin                     | None                                                                    | Request log                           |
 | `POST /api/v1/tasks/search`                                                                             | Personal Owner or current Team member session                                                                       | Exact Origin                     | None                                                                    | Request log                           |
 | `POST /api/v1/workspaces/[id]/work-history/search`                                                      | Personal Owner or current Team member session                                                                       | Exact Origin                     | None                                                                    | Request log                           |
 | `PATCH /api/v1/workspaces/[id]/work-status`                                                             | Current Team member session for own preference                                                                      | Exact Origin                     | None                                                                    | Request log                           |
