@@ -10,7 +10,7 @@
     "/admin/users/[userId]": 639698,
     "/app": 752031,
     "/app/invitations": 645142,
-    "/app/settings": 663205,
+    "/app/settings": 663453,
     "/app/settings/feedback": 637262,
     "/app/workspaces/[workspaceId]/clients": 756427,
     "/app/workspaces/[workspaceId]/development-cost-report": 638165,
@@ -42,5 +42,5 @@
     "/sign-up": 649364,
     "/verify-email": 650033
   },
-  "total": 1387071
+  "total": 1388063
 }

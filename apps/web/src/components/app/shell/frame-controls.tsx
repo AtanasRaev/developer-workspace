@@ -229,7 +229,7 @@ export function Sidebar({
       onMouseOver={schedule}
       onMouseOut={schedule}
       onKeyDown={schedule}
-      className="static m-0 block w-full max-w-none shrink-0 border-0 bg-transparent p-0 text-foreground lg:sticky lg:top-0 lg:h-dvh lg:w-auto lg:overflow-clip"
+      className="static m-0 block w-full max-w-none shrink-0 border-0 bg-transparent p-0 text-foreground lg:sticky lg:top-0 lg:z-10 lg:h-dvh lg:w-auto lg:overflow-clip"
       onClick={(event) => {
         if (
           !event.defaultPrevented &&
