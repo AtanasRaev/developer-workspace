@@ -2442,8 +2442,9 @@ it(
         GRANT SELECT, INSERT, UPDATE ON "Project", "Task" TO devws_app_runtime;
         GRANT SELECT, INSERT ON "CompletedTimerSession" TO devws_app_runtime;
       `);
+      type ColumnGrant = { relname: string; attname: string; op: string; allowed: boolean };
       const effectiveExisting = () =>
-        connection.query(`
+        connection.query<ColumnGrant>(`
         SELECT c.relname, a.attname, op, has_column_privilege('devws_app_runtime', c.oid, a.attnum, op) AS allowed
         FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
         CROSS JOIN unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'REFERENCES']) op
@@ -2607,9 +2608,25 @@ it(
         },
       ]);
       const upgradedGrants = (await effectiveExisting()).rows;
+      const sessionColumns = ["description", "revision", "taskId"];
+      const sessionGrant = ({ relname, attname }: ColumnGrant) =>
+        relname === "CompletedTimerSession" && sessionColumns.includes(attname);
+      expect(upgradedGrants.filter(sessionGrant)).toEqual(
+        sessionColumns.flatMap((attname) =>
+          ["INSERT", "REFERENCES", "SELECT", "UPDATE"].map((op) => ({
+            relname: "CompletedTimerSession",
+            attname,
+            op,
+            allowed: op !== "REFERENCES",
+          })),
+        ),
+      );
       expect(
         upgradedGrants.filter(
-          ({ attname }) => attname !== "webStartedAndStopped" && attname !== "shareWorkProject",
+          (grant) =>
+            !sessionGrant(grant) &&
+            grant.attname !== "webStartedAndStopped" &&
+            grant.attname !== "shareWorkProject",
         ),
       ).toEqual(
         preservedGrants.map((grant) =>
