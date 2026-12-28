@@ -46,27 +46,26 @@ beforeEach(() => resetTestDatabase(db));
 afterEach(() => vi.restoreAllMocks());
 afterAll(() => db.$disconnect());
 
+const changePath = "/account/password";
+const revokePath = "/account/sessions/revoke-others";
+
 function post(
   handler: typeof change | typeof revoke,
   cookie?: string,
   body?: unknown,
   headers = {},
 ) {
-  return apiRequest(
-    handler,
-    handler === change ? "/account/password" : "/account/sessions/revoke-others",
-    {
-      method: "POST",
-      headers: {
-        origin: BASE_URL,
-        "content-type": "application/json",
-        "x-forwarded-for": ip,
-        ...headers,
-      },
-      cookie,
-      body: JSON.stringify(body),
+  return apiRequest(handler, handler === change ? changePath : revokePath, {
+    method: "POST",
+    headers: {
+      origin: BASE_URL,
+      "content-type": "application/json",
+      "x-forwarded-for": ip,
+      ...headers,
     },
-  );
+    cookie,
+    body: JSON.stringify(body),
+  });
 }
 
 async function resetLink() {
