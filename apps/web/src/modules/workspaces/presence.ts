@@ -84,7 +84,7 @@ export async function recordTeamPresence(
   const recordHour = Prisma.sql`${current.shareLastActive} AND "shareLastActive"
     AND ("lastActiveHour" IS NULL OR "lastActiveHour" < ${hour})`;
   const renewOnline = Prisma.sql`${current.shareOnlinePresence} AND "shareOnlinePresence"
-    AND "onlineUntil" IS DISTINCT FROM signal.expiry`;
+    AND ("onlineUntil" IS NULL OR "onlineUntil" < signal.expiry)`;
   await db.$executeRaw`
     UPDATE "WorkspaceMember"
     SET "lastActiveHour" = CASE WHEN ${recordHour} THEN ${hour} ELSE "lastActiveHour" END,

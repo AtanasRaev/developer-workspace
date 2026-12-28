@@ -165,6 +165,7 @@ import {
   RecordInvoicePaymentInput,
   ReverseInvoicePaymentInput,
 } from "./invoices";
+import { SearchTasksInput, TaskSearch } from "./task-search";
 import { TASK_WRITE_MAX_BODY_BYTES } from "./task-values";
 import {
   CreateTaskInput,
@@ -374,6 +375,7 @@ const components = {
   TimeSummary,
   WorkHistory,
   DailyWorkEnvelope: dataEnvelope(DailyWork),
+  TaskSearchEnvelope: dataEnvelope(TaskSearch),
   WorkHistoryEnvelope: dataEnvelope(WorkHistory),
   TimeSummaryEnvelope: dataEnvelope(TimeSummary),
   UninvoicedWorkEnvelope: dataEnvelope(UninvoicedWork),
@@ -387,6 +389,7 @@ const writeSchemas = {
   SearchWorkspaceInvoicesInput,
   ExportWorkspaceInvoicesInput,
   SearchWorkHistoryInput,
+  SearchTasksInput,
   CreateHerdrProfile,
   UpdateHerdrProfile,
   DeleteHerdrProfile,
@@ -2727,6 +2730,23 @@ export function buildOpenApiDocument(sessionCookieName: string) {
               "Up to 50 invoices with payment balances.",
               "WorkspaceInvoicesEnvelope",
             ),
+            ...PROJECT_ERRORS,
+            "413": payloadTooLarge,
+            "404": errorResponse("The workspace was not found."),
+          },
+        },
+      },
+      "/api/v1/tasks/search": {
+        post: {
+          operationId: "searchTasks",
+          summary: "Search tasks across projects in Personal and Team workspaces.",
+          description:
+            "Use a browser session and exact Origin. Send all filters in JSON. Search titles with 2 to 100 characters. A member ID requires a Team workspace ID. In Personal, me includes all tasks. The first page includes counts by status without the status filter.",
+          security: SESSION_SECURITY,
+          parameters: [originParameter],
+          requestBody: writeBody("SearchTasksInput"),
+          responses: {
+            "200": successResponse("Up to 50 tasks and their saved links.", "TaskSearchEnvelope"),
             ...PROJECT_ERRORS,
             "413": payloadTooLarge,
             "404": errorResponse("The workspace was not found."),

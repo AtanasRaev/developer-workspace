@@ -4,6 +4,11 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Task search across projects (Implemented, T3)
+
+- Use `POST /api/v1/tasks/search` to filter and sort tasks across Personal and current Team projects. The first page includes counts by status. Each task includes its current assignee and up to three saved pull request links.
+- A delayed presence signal can no longer shorten the online period.
+
 ### Personal task archive and restore (Implemented, R5)
 
 - The Personal Owner can archive and restore tasks in an active project. Use the task page or send a separate `PATCH` with `revision` and `archive`.

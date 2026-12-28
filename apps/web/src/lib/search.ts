@@ -5,11 +5,17 @@ import { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 
 export type CursorKey = { instant: Date; id: string; flag: boolean };
-const cursorKey = z.tuple([z.iso.datetime(), z.uuid(), z.boolean(), z.string()]);
+type RankedKey = { instant: Date; id: string; rank: number };
+const cursorKey = z.tuple([
+  z.iso.datetime(),
+  z.uuid(),
+  z.union([z.boolean(), z.int32()]),
+  z.string(),
+]);
 
 // The digest binds the key to the filters. Every page checks access independently.
-export function cursorFor(scope: string, key: CursorKey) {
-  const values = [key.instant.toISOString(), key.id, key.flag];
+export function cursorFor(scope: string, key: CursorKey | RankedKey) {
+  const values = [key.instant.toISOString(), key.id, "rank" in key ? key.rank : key.flag];
   const digest = createHash("sha256")
     .update(scope)
     .update(JSON.stringify(values))
@@ -17,7 +23,9 @@ export function cursorFor(scope: string, key: CursorKey) {
   return Buffer.from(JSON.stringify([...values, digest])).toString("base64url");
 }
 
-export function readCursor(scope: string, cursor: string): CursorKey {
+export function readCursor(scope: string, cursor: string): CursorKey;
+export function readCursor(scope: string, cursor: string, kind: "rank"): RankedKey;
+export function readCursor(scope: string, cursor: string, kind?: "rank") {
   const error = new ApiError("VALIDATION_ERROR", {
     details: [{ path: ["cursor"], code: "invalid_cursor" }],
   });
@@ -29,8 +37,11 @@ export function readCursor(scope: string, cursor: string): CursorKey {
   }
   const key = cursorKey.safeParse(decoded);
   if (!key.success) throw error;
-  const [value, id, flag] = key.data;
-  const boundary = { instant: new Date(value), id, flag };
+  const [value, id, part] = key.data;
+  if ((kind === "rank") !== (typeof part === "number")) throw error;
+  const instant = new Date(value);
+  const boundary =
+    typeof part === "number" ? { instant, id, rank: part } : { instant, id, flag: part };
   if (cursorFor(scope, boundary) !== cursor) throw error;
   return boundary;
 }

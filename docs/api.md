@@ -246,6 +246,24 @@ Each route starts with `/api/v1/workspaces/{id}/projects/{projectId}/tasks`. In 
 - The default page limit is 20. The maximum is 100. A cursor that is outside the project or workspace gives `400 VALIDATION_ERROR`.
 - A project or task ID outside the authorized scope gives `404 NOT_FOUND`. Reusing a client-generated creation UUID in the same project, editing with a stale revision, or writing to an archived project gives `409 CONFLICT`. A task starts at revision 0. Saving the current values at the current revision leaves the revision unchanged.
 
+### Task search across projects (Implemented, T3)
+
+Use `POST /api/v1/tasks/search` with a browser session and the exact Origin. Send the filters in an `application/json` object of up to 4,096 bytes. Keep search text out of URLs. Send `{}` for the first page with the defaults. The server rejects unknown fields. The operation reads data only.
+
+- Omit `workspaceId` to search your Personal workspace and all Teams of which you are a current member. Supply `workspaceId` to search one workspace. An unknown workspace or one outside your access gives `404 WORKSPACE_NOT_FOUND`.
+- Use `projectId` to select one project. Use `assignee` to select `"me"`, `"none"` or a member's user ID. A user ID requires a Team `workspaceId`. In Personal, `"me"` selects all your tasks as Owner. They have no assignee, so `"none"` also selects them. In Teams, these filters use only the current assignment. Unknown and out-of-scope project and member IDs give an empty list.
+- Send `status`, `type` and `priority` as nonempty arrays of the task values above. A task must match one value in each supplied array.
+- Set `archived` to `"exclude"` (default), `"only"` or `"include"`. All tasks in an archived project count as archived. The task's own `archivedAt` stays unchanged.
+- Set `text` to a literal part of the title. Supply 2 to 100 Unicode characters after trimming. The search ignores case. The characters `%`, `_` and `\` have no special function.
+- Set `sort` to `"updated"` (default) or `"created"` for the latest time first. Use `"priority"` for HIGH, NORMAL, LOW or `"status"` for TODO, IN_PROGRESS, DONE. Within each priority or status, the latest update comes first. The last key is the task ID in descending order.
+- Set `limit` to an integer from 1 to 50. The default is 50. Send `data.nextCursor` as `cursor` with the same filters, sort and limit. A null cursor indicates the last page. An invalid cursor gives `400 VALIDATION_ERROR`. Each page reads a new snapshot. An edit can move a task across the page boundary.
+
+The first page includes `data.countsByStatus` with the count for each status, including zeros. The counts apply all filters except `status`. For example, `{"assignee":"me","status":["IN_PROGRESS"]}` lists your tasks in progress and counts your tasks in all three statuses.
+
+Each row in `data.items` has the task list fields, `revision`, `createdAt`, `updatedAt`, `project` with `id`, `name` and `archived`, and `workspace` with `id`, `name` and `type`. The row omits the description. An unassigned task has `assignee: null`. Team tasks keep the same previous assignees as the project list.
+
+`pullRequests.count` counts all saved pull request links that remain on the task. `pullRequests.items` contains up to three links, newest first. Each has `number`, `state` and `url`. A number above the safe integer range is a decimal string. Saved links contain no state, so `state` is null. The server makes no GitHub request. The links remain after disconnection.
+
 ### Team task reads (Implemented, v0.4)
 
 Use a browser session to list and read tasks in an active or archived Team project. Each GET request checks current Team membership. Users without membership get `404 WORKSPACE_NOT_FOUND`. A project or task ID outside the requested Team project gives `404 NOT_FOUND`.

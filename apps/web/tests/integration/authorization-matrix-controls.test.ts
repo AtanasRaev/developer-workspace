@@ -974,6 +974,12 @@ async function prepare(operation: Operation) {
         },
       ],
     },
+    searchTasks: {
+      body: {},
+      changes: [],
+      effects: [],
+      data: record({ items: includes({ id: taskId }) }),
+    },
     listTasks: { data: includes({ id: taskId }) },
     createTask: {
       body: { title: newName, type: "FEATURE", creationKey: uuidv7() },
