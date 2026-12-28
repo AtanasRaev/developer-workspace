@@ -858,6 +858,33 @@ Send UTF-8 JSON with `Content-Type: application/json`. The body limit is 4,096 b
 | Unknown exceptions are logged with the stack | No error message and no stack are logged for any error. The log line has the error class name and the safe code only. This keeps the v0.0.3 rule (see docs/security.md).                                                                                        |
 | No catch-all route and no `405` envelope     | Approved by the user as a narrow change: an unknown path gets `404 NOT_FOUND` and a wrong method gets `405 METHOD_NOT_ALLOWED`, both in the error envelope with `x-request-id`. `METHOD_NOT_ALLOWED` is a new error code. Refer to "Methods and unknown paths". |
 
+## Uninvoiced work and lifetime budgets (Implemented, F4)
+
+Use a browser session as the current Personal or Team Owner. Both GET operations accept an optional `projectId`. Each returns `data.projects` in project name and ID order. Each project includes `projectId`, `projectName`, `projectLabel`, `duplicateName`, `archived` and the current `client` (ID and name, or null). The label follows the development cost report rule. Both reports include archived projects. An unknown or foreign filter ID gives an empty list. More than 500 matching projects gives `400 DEVELOPMENT_COST_REPORT_LIMIT`. The server sends `Cache-Control: no-store`.
+
+### Uninvoiced work
+
+Use `GET /api/v1/workspaces/{id}/uninvoiced-work`. An optional `clientId` selects projects by their current client. A project without a client can have ready work.
+
+Supply both `start` and `end` as local dates for up to 366 days inclusive. Invalid, incomplete, reversed or longer ranges give `400 VALIDATION_ERROR`. Omit both dates for all time. The response includes `start` and `end` (both null for all time), `timeZone` and `timeZoneFallback`. An unknown zone gives UTC and a true fallback flag. The period starts at local midnight and excludes the start of the next day after `end`.
+
+Only projects with work to show appear. Each item in `currencies` has a `currency` and these totals.
+
+- `ready` gives seconds and amount for unclaimed billable entries that pass the invoice price checks.
+- `draft` gives seconds, amount and the number of distinct draft invoices. A saved line claims its entry until discard. Finalized lines stay out of both totals.
+
+The server checks prices for the full entry. Under `blocked`, `noRate` counts entries with missing or incomplete prices. `mixedCurrency` counts fully priced entries with more than one currency. Both give `seconds` and `entries` only. The report excludes unclaimed entries with a false or unknown billable flag.
+
+For all time, drafts use saved line amounts. For a period, the server counts only work inside the period. It splits saved prices at the two limits. For a draft it starts at the saved line start and advances by each saved segment duration in order. A later correction or deletion cannot change the draft. The server rounds each amount once in its currency and returns a decimal string.
+
+### Lifetime budgets
+
+Use `GET /api/v1/workspaces/{id}/project-budgets` without dates. Each project with a budget shows the current `budget` amount and currency. The `used` amount includes all saved billable prices in that currency, including invoiced work. The `remaining` amount can be negative. The server rounds `usagePercent` as in the development cost report. A zero budget gives null. Each project also shows `otherCurrencies` with amounts by currency and `unratedSeconds`.
+
+### Invoice markers
+
+Owner reads of project time entries, completed session intervals and work history rows include `invoice`. An unclaimed entry has null. A claim gives `id`, `number` (null for a draft), `state` (`draft` or `finalized`) and `changed`. A different source revision sets `changed` to true. A session row shows one invoice only if it claims all intervals. Any changed interval then sets the flag. Otherwise the row has null. Read the session intervals for individual claims. Other roles and the personal export omit the key.
+
 ## Workspace invoices (Implemented, F3)
 
 Use `POST /api/v1/workspaces/{id}/invoices/search` as the Personal or Team Owner. Use a browser session and the exact Origin. Send `{}` or the filters in an `application/json` body of up to 4,096 bytes. Keep search text out of URLs. The server rejects unknown fields. The request only reads data.

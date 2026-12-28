@@ -6,6 +6,7 @@ import type {
 } from "@devws/contracts";
 import { MAX_TIME_ENTRY_REVISION } from "@devws/contracts/time-entry-values";
 import { Prisma } from "@/generated/prisma/client";
+import { invoiceMarkers } from "@/modules/invoices/markers";
 import { getDb } from "@/lib/db";
 import { parseDecimalUnits, roundEarnings } from "@/modules/finance/summary-totals";
 import { readContext } from "@/modules/github-repositories/read-context";
@@ -86,11 +87,12 @@ export function getCompletedTimerSession(
 ): Promise<CompletedTimerSessionDetail> {
   return getDb().$transaction(
     async (db) => {
+      await db.$executeRaw`SET TRANSACTION READ ONLY`;
       const context = await readContext(principal, workspaceId, projectId, {
         db,
         request: { parent: { sessionId }, change: false },
       });
-      return sessionDetail(db, context.workspaceId, projectId, sessionId, context.owner);
+      return sessionDetail(db, context.workspaceId, projectId, sessionId, context.owner, true);
     },
     { isolationLevel: "RepeatableRead" },
   );
@@ -102,6 +104,7 @@ async function sessionDetail(
   projectId: string,
   sessionId: string,
   owner: boolean,
+  includeInvoice = false,
 ): Promise<CompletedTimerSessionDetail> {
   const scope = { workspaceId, projectId };
   const session = await db.completedTimerSession.findUniqueOrThrow({
@@ -119,10 +122,19 @@ async function sessionDetail(
     select: {
       startsAt: true,
       endsAt: true,
+      id: true,
       billable: owner,
       priceSegments: owner && { select: prices },
     },
   });
+  const markers =
+    owner && includeInvoice
+      ? await invoiceMarkers(
+          db,
+          workspaceId,
+          entries.map((e) => e.id),
+        )
+      : null;
   const pauses: CompletedTimerSessionDetail["pauses"] = [];
   let workedSeconds = 0;
   const intervals = entries.map((entry, index) => {
@@ -134,6 +146,7 @@ async function sessionDetail(
     return {
       ...interval,
       ...(owner ? billing(entry.billable, entry.priceSegments) : {}),
+      ...(markers ? { invoice: markers.get(entry.id) ?? null } : {}),
     };
   });
   const first = entries[0],

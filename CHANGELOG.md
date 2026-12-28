@@ -4,6 +4,12 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Uninvoiced work and lifetime budgets (Implemented, F4)
+
+- Owners can read ready, draft and blocked work by project. They can compare lifetime costs with current project budgets.
+- Owner reads of time entries, completed session intervals and work history now show invoice claims and revision changes.
+- Invoice search accepts the first local day of year 1 in time zones east of UTC.
+
 ### Workspace invoices (Implemented, F3)
 
 - Owners can search saved invoices and read all-time balances by currency. Each project invoice list now includes payment status and balances.

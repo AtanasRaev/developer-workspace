@@ -69,7 +69,7 @@ it.each([
     params: { id, projectId, entryId: entry.id },
   });
   expect(read.status).toBe(200);
-  expect(TimeEntryItem.parse((await read.json()).data)).toEqual(entry);
+  expect(TimeEntryItem.parse((await read.json()).data)).toEqual({ ...entry, invoice: null });
 
   const [stored] = await db.$queryRaw<{ startEpoch: number; endEpoch: number }[]>`
     SELECT extract(epoch FROM "startsAt")::float8 AS "startEpoch",

@@ -33,6 +33,7 @@ export * from "./time-summary";
 export * from "./work-history";
 export { buildOpenApiDocument } from "./openapi";
 export * from "./timesheet-csv";
+export * from "./project-finance";
 export * from "./development-cost-report";
 export { OnboardingPreference } from "./onboarding";
 

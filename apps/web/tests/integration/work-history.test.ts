@@ -155,6 +155,7 @@ it("clips work and saved prices at both limits but returns the whole mixed sessi
       pausedSeconds: 86160,
       intervalCount: 3,
       inRangeSeconds: 240,
+      invoice: null,
       billable: null,
       hasMissingRate: true,
       amounts: [

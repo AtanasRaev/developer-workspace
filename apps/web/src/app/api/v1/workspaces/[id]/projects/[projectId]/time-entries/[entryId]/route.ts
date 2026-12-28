@@ -1,4 +1,9 @@
-import { TimeEntryIdParams, TimeEntryItem, UpdateTimeEntryInput } from "@devws/contracts";
+import {
+  TimeEntryIdParams,
+  TimeEntryItem,
+  WrittenTimeEntry,
+  UpdateTimeEntryInput,
+} from "@devws/contracts";
 import { getRouteFallbackHandlers } from "@/lib/api/fallback";
 import { apiHandler } from "@/lib/api/handler";
 import { getTimeEntry, updateTimeEntry } from "@/modules/time-tracking";
@@ -8,6 +13,7 @@ const route = "/api/v1/workspaces/[id]/projects/[projectId]/time-entries/[entryI
 export const GET = apiHandler({
   route,
   auth: true,
+  readOnlySession: true,
   params: TimeEntryIdParams,
   response: TimeEntryItem,
   async handle({ principal, params }) {
@@ -20,7 +26,7 @@ export const PATCH = apiHandler({
   auth: true,
   params: TimeEntryIdParams,
   body: UpdateTimeEntryInput,
-  response: TimeEntryItem,
+  response: WrittenTimeEntry,
   async handle({ principal, params, body }) {
     return {
       data: await updateTimeEntry(principal, params.id, params.projectId, params.entryId, body),

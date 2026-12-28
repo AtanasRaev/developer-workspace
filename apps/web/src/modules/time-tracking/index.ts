@@ -11,6 +11,8 @@ import { MAX_TIME_ENTRY_REVISION } from "@devws/contracts/time-entry-values";
 import type { Prisma } from "@/generated/prisma/client";
 import { decodeCursor, encodeCursor } from "@/lib/api/cursor";
 import { ApiError } from "@/lib/api/errors";
+import { invoiceMarkers } from "@/modules/invoices/markers";
+import { ownerRead } from "@/modules/finance/owner-read";
 import { getDb } from "@/lib/db";
 import { isUniqueViolation } from "@/lib/prisma-errors";
 import { correctEntryPrices, saveBillableEntryPrices } from "@/modules/finance/pricing";
@@ -55,6 +57,10 @@ async function requireEntryScope(
     requestedWorkspaceId,
     lockTeam,
   );
+  return entryScope(workspaceId, projectId);
+}
+
+function entryScope(workspaceId: string, projectId: string): ProjectScope {
   if (!TimeEntryIdParams.shape.projectId.safeParse(projectId).success) {
     throw new ApiError("NOT_FOUND");
   }
@@ -153,53 +159,56 @@ export async function listTimeEntries(
   projectId: string,
   query: ListTimeEntriesQuery,
 ) {
-  return getDb().$transaction(
-    async (db) => {
-      const scope = await requireEntryScope(db, principal, requestedWorkspaceId, projectId);
-      const project = await db.project.findUnique({
-        where: { workspaceId_id: { workspaceId: scope.workspaceId, id: scope.projectId } },
-        select: { id: true },
-      });
-      if (!project) throw new ApiError("NOT_FOUND");
+  return ownerRead(principal, requestedWorkspaceId, async (db, workspaceId) => {
+    const scope = entryScope(workspaceId, projectId);
+    const project = await db.project.findUnique({
+      where: { workspaceId_id: { workspaceId: scope.workspaceId, id: scope.projectId } },
+      select: { id: true },
+    });
+    if (!project) throw new ApiError("NOT_FOUND");
 
-      const limit = query.limit ?? DEFAULT_PAGE_LIMIT;
-      const after = query.cursor === undefined ? undefined : decodeCursor(query.cursor);
-      let boundary: Prisma.TimeEntryWhereInput = {};
-      if (after !== undefined) {
-        const cursor = await db.timeEntry.findUnique({
-          where: { ...scope, id: after },
-          select: { startsAt: true },
+    const limit = query.limit ?? DEFAULT_PAGE_LIMIT;
+    const after = query.cursor === undefined ? undefined : decodeCursor(query.cursor);
+    let boundary: Prisma.TimeEntryWhereInput = {};
+    if (after !== undefined) {
+      const cursor = await db.timeEntry.findUnique({
+        where: { ...scope, id: after },
+        select: { startsAt: true },
+      });
+      if (!cursor) {
+        throw new ApiError("VALIDATION_ERROR", {
+          details: [{ path: ["cursor"], code: "invalid_cursor" }],
         });
-        if (!cursor) {
-          throw new ApiError("VALIDATION_ERROR", {
-            details: [{ path: ["cursor"], code: "invalid_cursor" }],
-          });
-        }
-        boundary = {
-          OR: [
-            { startsAt: { lt: cursor.startsAt } },
-            { startsAt: cursor.startsAt, id: { lt: after } },
-          ],
-        };
       }
-
-      const rows = await db.timeEntry.findMany({
-        where: { ...scope, ...boundary },
-        orderBy: [{ startsAt: "desc" }, { id: "desc" }],
-        take: limit + 1,
-        select: entryReadFields,
-      });
-      const items = rows
-        .slice(0, limit)
-        .map((row) => toEntryItem(row, row._count.priceSegments > 0));
-      const last = items.at(-1);
-      return {
-        items,
-        pagination: { nextCursor: last && rows.length > limit ? encodeCursor(last.id) : null },
+      boundary = {
+        OR: [
+          { startsAt: { lt: cursor.startsAt } },
+          { startsAt: cursor.startsAt, id: { lt: after } },
+        ],
       };
-    },
-    { isolationLevel: "RepeatableRead" },
-  );
+    }
+
+    const rows = await db.timeEntry.findMany({
+      where: { ...scope, ...boundary },
+      orderBy: [{ startsAt: "desc" }, { id: "desc" }],
+      take: limit + 1,
+      select: entryReadFields,
+    });
+    const markers = await invoiceMarkers(
+      db,
+      workspaceId,
+      rows.map((r) => r.id),
+    );
+    const items = rows.slice(0, limit).map((row) => ({
+      ...toEntryItem(row, row._count.priceSegments > 0),
+      invoice: markers.get(row.id) ?? null,
+    }));
+    const last = items.at(-1);
+    return {
+      items,
+      pagination: { nextCursor: last && rows.length > limit ? encodeCursor(last.id) : null },
+    };
+  });
 }
 
 export async function getTimeEntry(
@@ -208,14 +217,15 @@ export async function getTimeEntry(
   projectId: string,
   id: string,
 ): Promise<TimeEntryItem> {
-  return getDb().$transaction(
-    async (db) => {
-      const scope = await requireEntryScope(db, principal, requestedWorkspaceId, projectId);
-      const row = await findEntry(db, entryKey(scope, id));
-      return toEntryItem(row, row._count.priceSegments > 0);
-    },
-    { isolationLevel: "RepeatableRead" },
-  );
+  return ownerRead(principal, requestedWorkspaceId, async (db, workspaceId) => {
+    const scope = entryScope(workspaceId, projectId);
+    const row = await findEntry(db, entryKey(scope, id));
+    const markers = await invoiceMarkers(db, workspaceId, [row.id]);
+    return {
+      ...toEntryItem(row, row._count.priceSegments > 0),
+      invoice: markers.get(row.id) ?? null,
+    };
+  });
 }
 
 export async function createTimeEntry(

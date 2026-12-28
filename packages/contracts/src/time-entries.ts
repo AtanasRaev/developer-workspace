@@ -15,6 +15,16 @@ export const TimeEntryIdParams = ProjectIdParams.extend({ entryId: TimeEntryId }
 export const ListTimeEntriesQuery = ListWorkspacesQuery;
 export type ListTimeEntriesQuery = z.infer<typeof ListTimeEntriesQuery>;
 
+export const EntryInvoice = z
+  .object({
+    id: z.uuid(),
+    number: z.string().regex(/^\d+$/).nullable(),
+    state: z.enum(["draft", "finalized"]),
+    changed: z.boolean(),
+  })
+  .nullable();
+export type EntryInvoice = z.infer<typeof EntryInvoice>;
+
 export const TimeEntryItem = z.object({
   id: TimeEntryId,
   taskId: WorkDetails.shape.taskId,
@@ -23,11 +33,13 @@ export const TimeEntryItem = z.object({
   endsAt: TimeEntryInstant,
   durationSeconds: z.int().positive(),
   billable: z.boolean().nullable(),
+  invoice: EntryInvoice.optional(),
   hasMissingRate: z.boolean(),
   revision: TimeEntryRevision,
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });
+export const WrittenTimeEntry = TimeEntryItem.omit({ invoice: true });
 export type TimeEntryItem = z.infer<typeof TimeEntryItem>;
 
 const intervalFields = { startsAt: TimeEntryInstant, endsAt: TimeEntryInstant };

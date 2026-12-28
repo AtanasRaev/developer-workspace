@@ -29,6 +29,7 @@ import {
 } from "@/modules/time-tracking/locks";
 import type { Principal } from "@/modules/workspaces/authorization";
 import { requireWorkspaceOwner } from "@/modules/workspaces/team-owner";
+import { unclaimedBillable, priceStatus } from "./eligibility";
 import { invoiceFields, listItem, readBalances } from "./balances";
 import { invoiceClock, isPastDueDate } from "./clock";
 import { readInvoicePayments, saveInvoicePayment, saveInvoicePaymentReversal } from "./payments";
@@ -155,16 +156,10 @@ function eligibleEntries(
              ) ORDER BY s."startsAt") AS "rateSegments"
       FROM "TimeEntryPriceSegment" s
       WHERE s."workspaceId" = e."workspaceId" AND s."entryId" = e.id
-      HAVING count(*) = count(s."rateAmount")
-         AND min(s.currency::text) = max(s.currency::text)
-         AND range_agg(tstzrange(s."startsAt", s."endsAt", '[)')) = tstzmultirange(tstzrange(e."startsAt", e."endsAt", '[)'))
-         AND sum(s."endsAt" - s."startsAt") = e."endsAt" - e."startsAt"
+      HAVING ${priceStatus} = 'ready'
     ) price ON true
     WHERE e."workspaceId" = ${scope.workspaceId}::uuid AND e."projectId" = ${scope.projectId}::uuid
-      AND e.billable IS TRUE
-      AND NOT EXISTS (
-        SELECT 1 FROM "InvoiceLine" l WHERE l."workspaceId" = e."workspaceId" AND l."sourceEntryId" = e.id
-      )
+      AND ${unclaimedBillable}
       ${filter}
     ${order}
   `;

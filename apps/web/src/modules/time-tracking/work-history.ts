@@ -3,6 +3,7 @@ import { cursorFor, readCursor } from "@/lib/search";
 import type { WorkHistory, SearchWorkHistoryInput } from "@devws/contracts";
 import { ApiError } from "@/lib/api/errors";
 import { calendarRange } from "@/lib/calendar-range";
+import { invoiceMarkers } from "@/modules/invoices/markers";
 import { getDb } from "@/lib/db";
 import { roundEarnings } from "@/modules/finance/summary-totals";
 import { requireWorkspaceMember, type Principal } from "@/modules/workspaces/authorization";
@@ -24,6 +25,7 @@ export async function searchWorkHistory(
   if (principal.authMethod !== "session") throw new ApiError("UNAUTHENTICATED");
   return getDb().$transaction(
     async (db) => {
+      await db.$executeRaw`SET TRANSACTION READ ONLY`;
       const { workspaceId, userId, role } = await requireWorkspaceMember(
         principal,
         requestedId,
@@ -53,6 +55,14 @@ export async function searchWorkHistory(
         workHistorySql(workspaceId, owner ? null : userId, query, { start, end }, after),
       );
       const rows = result.items ?? [];
+      const markers = owner
+        ? await invoiceMarkers(
+            db,
+            workspaceId,
+            rows.filter((r) => !r.session).map((r) => r.id),
+            rows.filter((r) => r.session).map((r) => r.id),
+          )
+        : null;
       const items: WorkHistory["items"] = rows.slice(0, pageSize).map((row) => {
         const started = new Date(row.startedAt);
         const ended = new Date(row.endedAt);
@@ -70,7 +80,13 @@ export async function searchWorkHistory(
           pausedSeconds: (+ended - +started) / 1000 - row.workedSeconds,
           inRangeSeconds: row.inRangeSeconds,
           intervalCount: row.intervalCount,
-          ...(owner ? { billable: row.billable, ...pricing(row.prices) } : {}),
+          ...(owner
+            ? {
+                invoice: markers?.get(row.session ? "session/" + row.id : row.id) ?? null,
+                billable: row.billable,
+                ...pricing(row.prices),
+              }
+            : {}),
         };
       });
       const last = rows[pageSize - 1];

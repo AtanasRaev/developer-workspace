@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ProjectId, ProjectName } from "./project-values";
+import { EntryInvoice } from "./time-entries";
 import { TaskId } from "./task-values";
 import { EarningsTotal, TimeSummaryDate, TimeSummaryQueryDate } from "./time-summary";
 import { WorkDescription, WorkTask } from "./work-details";
@@ -40,6 +41,7 @@ const WorkHistoryRow = z.object({
   pausedSeconds: seconds,
   inRangeSeconds: seconds,
   intervalCount: z.int().positive(),
+  invoice: EntryInvoice.optional(),
   billable: z.boolean().nullable().optional(),
   ...pricing,
 });
