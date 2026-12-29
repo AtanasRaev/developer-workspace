@@ -41,7 +41,7 @@ type Filters = {
 };
 type Props = Filters & {
   initial: Summary;
-  items: HerdrAlert[];
+  items: (HerdrAlert & { durable: boolean })[];
   checkedAt: string;
   workspaceId: string;
   userId: string;
@@ -173,7 +173,7 @@ function AlertTable({
   marked,
   zone,
 }: {
-  items: HerdrAlert[];
+  items: Props["items"];
   workspaceId: string;
   marked: boolean;
   zone: string;
@@ -205,6 +205,7 @@ function AlertTable({
               state,
               read,
               agent,
+              durable,
               profile,
               device,
               project,
@@ -212,6 +213,7 @@ function AlertTable({
               resolvedAt,
             }) => {
               const type = agentNames[agent.type];
+              const name = <bdi className="font-semibold">{profile?.name ?? "Unassigned"}</bdi>;
               const tone = {
                 attention: "text-warning",
                 error: "text-destructive",
@@ -232,12 +234,16 @@ function AlertTable({
                 <div key="agent" className="flex items-center gap-2">
                   <Avatar name={profile?.name ?? type} />
                   <div className="min-w-0">
-                    <a
-                      className="font-semibold underline underline-offset-4"
-                      href={agentPath(workspaceId, device.id, agent.session)}
-                    >
-                      <bdi>{profile?.name ?? "Unassigned"}</bdi>
-                    </a>
+                    {durable ? (
+                      <a
+                        className="underline underline-offset-4"
+                        href={agentPath(workspaceId, device.id, agent.session) + "?durable=true"}
+                      >
+                        {name}
+                      </a>
+                    ) : (
+                      name
+                    )}
                     <p className="text-xs text-muted-foreground">
                       {type} · {shortHerdrId(agent.session)}
                     </p>

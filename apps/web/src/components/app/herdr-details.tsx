@@ -1,6 +1,5 @@
 "use client";
 
-import type { HerdrAlert } from "@devws/contracts/herdr-alerts";
 import type {
   CreateHerdrProfile,
   HerdrAssignmentInput,
@@ -34,7 +33,6 @@ import { useLeaveWarning } from "./work-history/use-leave-warning";
 import { AccessDenied, useWorkspaceDenial } from "./workspace-access";
 
 type Props = {
-  alerts: Pick<HerdrAlert, "id" | "kind" | "observedAt">[];
   detail: NonNullable<Awaited<ReturnType<typeof getAgentDetails>>>;
   profiles: Awaited<ReturnType<typeof listProfiles>>["data"];
   workspaceId: string;
@@ -110,23 +108,36 @@ function useAgentHead({ detail, workspaceId, userId }: Props, busy: boolean) {
       ).observations;
       if (controller.signal.aborted) return;
       const device = devices.find((d) => d.id === deviceId);
-      const current = device?.readings.find((r) => r.agentSessionId === agentSessionId);
-      const last =
-        current ??
-        device?.history.find(
-          (r) => r.kind === "observation" && r.agentSessionId === agentSessionId,
+      function sameRun(
+        row: { agentSessionId: string; firstStreamId?: string },
+        streamId?: string | null,
+      ) {
+        return (
+          row.agentSessionId === agentSessionId &&
+          (run
+            ? row.firstStreamId === run.firstStreamId
+            : !row.firstStreamId && streamId === agent.streamId)
         );
+      }
+      const current = device?.readings.find((r) => sameRun(r, device.streamId));
+      let last = current;
+      if (!current) {
+        for (const row of device?.history ?? []) {
+          if (
+            row.kind === "observation" &&
+            sameRun(row, row.streamId) &&
+            (!last || row.observedAt > last.observedAt)
+          )
+            last = row;
+        }
+      }
       setLatest({
         source: detail.checkedAt,
         checkedAt,
         freshness: device?.freshness,
         state: observedState(device?.coverage ?? "stale", run?.ended ? undefined : current?.status),
-        observedAt: current?.observedAt ?? head.observedAt,
-        changed:
-          head.changed ||
-          (!!last &&
-            "agentSessionId" in last &&
-            assignmentVersion(last) !== assignmentVersion(run)),
+        observedAt: last?.observedAt ?? head.observedAt,
+        changed: head.changed || (!!last && assignmentVersion(last) !== assignmentVersion(run)),
         stale: false,
       });
     } catch {
@@ -279,9 +290,9 @@ export function AgentDetails(props: Props) {
       />
       <section className="grid gap-3 text-sm">
         <h2 className="text-xl font-semibold">Recent alerts</h2>
-        {props.alerts.length ? (
+        {detail.alerts.length ? (
           <ol className="divide-y rounded-xl border bg-card px-4">
-            {props.alerts.map((alert) => (
+            {detail.alerts.map((alert) => (
               <li key={alert.id} className="flex flex-wrap justify-between gap-2 py-3">
                 {kinds[alert.kind]} {time(alert.observedAt)}
               </li>
@@ -290,12 +301,14 @@ export function AgentDetails(props: Props) {
         ) : (
           <p>No alerts in the last 30 days.</p>
         )}
-        <a
-          className="w-fit underline"
-          href={`/app/workspaces/${workspaceId}/herdr-monitoring/alerts?deviceId=${agent.deviceId}&agentSessionId=${agent.agentSessionId}`}
-        >
-          All alerts of this agent
-        </a>
+        {run && (
+          <a
+            className="w-fit underline"
+            href={`/app/workspaces/${workspaceId}/herdr-monitoring/alerts?deviceId=${agent.deviceId}&agentSessionId=${agent.agentSessionId}`}
+          >
+            All alerts of this agent
+          </a>
+        )}
       </section>
     </main>
   );
@@ -330,6 +343,12 @@ function NameForm({
     assignmentRevision,
   } = run;
   const session = { deviceId, agentSessionId, firstStreamId, assignmentRevision };
+  const suggested = suggestion && {
+    ...session,
+    profileId: suggestion.profile.id,
+    profileRevision: suggestion.profileRevision,
+    previousSessionId: suggestion.previousSessionId,
+  };
   const [draft, setDraft] = useState<CreateHerdrProfile>({ name: "", role: "UNSPECIFIED" });
   const [search, setSearch] = useState("");
   const [choice, choose] = useState("");
@@ -436,7 +455,12 @@ function NameForm({
           choose(key(data));
           setSearch("");
           setDraft({ name: "", role: "UNSPECIFIED" });
-          input = { ...session, action: "assign", profileId: data.id };
+          input = {
+            ...session,
+            action: "assign",
+            profileId: data.id,
+            profileRevision: data.revision,
+          };
         }
         const result = await post(input, target);
         if (result === undefined) return;
@@ -515,7 +539,7 @@ function NameForm({
           Named <bdi>{profile.name}</bdi> until {time(releasedAt)}
         </p>
       )}
-      {suggestion && (
+      {suggestion && suggested && (
         <div className="grid gap-3 rounded-xl border bg-accent p-4">
           <p>
             Previously <bdi>{suggestion.profile.name}</bdi>, {roles[suggestion.profile.role]}. Same
@@ -531,21 +555,14 @@ function NameForm({
             {action("Yes, same agent", () =>
               save({
                 action: "confirm",
-                items: [
-                  {
-                    ...session,
-                    profileId: suggestion.profile.id,
-                    profileRevision: suggestion.profileRevision,
-                    previousSessionId: suggestion.previousSessionId,
-                  },
-                ],
+                items: [suggested],
               }),
             )}
             {action(
               "No, different agent",
               () =>
                 confirm("Permanently dismiss this suggestion for this run?", "Dismiss suggestion", {
-                  ...session,
+                  ...suggested,
                   action: "dismiss",
                 }),
               false,
@@ -650,7 +667,14 @@ function NameForm({
           </label>
           {action(
             "Assign name",
-            () => selected && save({ ...session, action: "assign", profileId: selected.id }),
+            () =>
+              selected &&
+              save({
+                ...session,
+                action: "assign",
+                profileId: selected.id,
+                profileRevision: selected.revision,
+              }),
             !selected || (!releasedAt && selected.id === profile?.id),
           )}
         </div>

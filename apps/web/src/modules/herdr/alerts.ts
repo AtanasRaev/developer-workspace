@@ -57,14 +57,15 @@ type AlertRow = Omit<HerdrAlert, "receivedAt" | "observedAt" | "resolvedAt"> & {
 };
 
 export function listAlerts(principal: Principal, id: string, query: HerdrAlertsQuery) {
-  return withOwner(principal, id, rowsFor(query));
+  return withOwner(principal, id, rowsFor(query, "api"));
 }
 
-function rowsFor(query: HerdrAlertsQuery) {
+function rowsFor<Source extends "api" | "page">(query: HerdrAlertsQuery, source: Source) {
+  type Row = Source extends "page" ? AlertRow & { durable: boolean } : AlertRow;
   return async (db: Prisma.TransactionClient, access: WorkspaceAccess) => {
     const { workspaceId, userId } = access;
     const { state, kind, deviceId, agentSessionId, profileId, from, to, cursor } = query;
-    const rows = await db.$queryRaw<AlertRow[]>`
+    const rows = await db.$queryRaw<Row[]>`
       WITH live AS MATERIALIZED (${currentAlerts(access)}),
       classified AS (
         SELECT h.*, CASE WHEN h."resolvedAt" IS NOT NULL THEN 'resolved'
@@ -81,6 +82,7 @@ function rowsFor(query: HerdrAlertsQuery) {
         jsonb_build_object('session',h."agentSessionId",'type',h."agentType",'provider',h.provider) AS agent,
         CASE WHEN p.id IS NOT NULL THEN jsonb_build_object('id',p.id,'name',p.name) END AS profile,
         link.project
+        ${source === "page" ? Prisma.sql`, s."agentSessionId" IS NOT NULL AS durable` : Prisma.empty}
       FROM classified h
       JOIN "HerdrDevice" d ON d."workspaceId"=h."workspaceId" AND d.id=h."deviceId" AND d."userId"=${userId}::uuid
       LEFT JOIN "HerdrAgentSession" s ON h."legacyStreamId" IS NULL AND s."workspaceId"=h."workspaceId"
@@ -96,6 +98,7 @@ function rowsFor(query: HerdrAlertsQuery) {
       ) link ON true
       WHERE (h.state='current' OR (h."receivedAt" >= coalesce(${from ?? null}::timestamptz,'-infinity')
         AND h."receivedAt" <= coalesce(${to ?? null}::timestamptz,'infinity')))
+        ${source === "page" && agentSessionId ? Prisma.sql`AND s."agentSessionId" IS NOT NULL` : Prisma.empty}
         ${state ? Prisma.sql`AND h.state=${state}` : Prisma.empty}
         ${profileId ? Prisma.sql`AND p.id=${profileId}::uuid` : Prisma.empty}
       ORDER BY h."receivedAt" DESC,h.id DESC LIMIT ${pageSize + 1}
@@ -114,6 +117,22 @@ function rowsFor(query: HerdrAlertsQuery) {
       },
     };
   };
+}
+
+export async function recentRunAlerts(
+  db: Prisma.TransactionClient,
+  { workspaceId }: WorkspaceAccess,
+  { deviceId, agentSessionId }: { deviceId: string; agentSessionId: string },
+  legacyStreamId: string | null,
+) {
+  const rows = await db.$queryRaw<Pick<AlertRow, "id" | "kind" | "observedAt">[]>`
+    SELECT h.id::text, h.kind, h."observedAt" FROM "HerdrAlert" h
+    WHERE h."workspaceId"=${workspaceId}::uuid AND h."deviceId"=${deviceId}::uuid
+      AND h."agentSessionId"=${agentSessionId}::uuid AND h."receivedAt" >= ${cutoff}
+      AND h."legacyStreamId" IS NOT DISTINCT FROM ${legacyStreamId}::uuid
+    ORDER BY h."receivedAt" DESC, h.id DESC LIMIT 10
+  `;
+  return rows.map((row) => ({ ...row, observedAt: row.observedAt.toISOString() }));
 }
 
 export function alertSummary(principal: Principal, id: string) {
@@ -157,7 +176,7 @@ export function alertPage(principal: Principal, id: string, query: HerdrAlertsQu
       if (!match) return null;
     }
     const summary = await summaryFor(db, access);
-    return { summary, ...(await rowsFor(query)(db, access)) };
+    return { summary, ...(await rowsFor(query, "page")(db, access)) };
   });
 }
 

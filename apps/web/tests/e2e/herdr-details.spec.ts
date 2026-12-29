@@ -151,6 +151,181 @@ test("names a run, confirms a new type and permanently dismisses the next sugges
   await expect(button(page, "Yes, same agent")).toHaveCount(0);
 });
 
+test("keeps alerts separate when legacy and durable runs reuse a session ID", async ({
+  page,
+  request,
+}) => {
+  const { path, live, base, send, session, post } = await setup(
+    page,
+    request,
+    E2E_USERS.agentCollision,
+    true,
+  );
+  const { agentSessionId } = session;
+  const recent = page.locator("main ol li");
+  const all = page.getByRole("link", { name: "All alerts of this agent" });
+  await send(herdrObservation(base, base.observations[0]!, 2, "blocked", new Date().toISOString()));
+  const durable = herdrBaseline([agentSessionId], new Date().toISOString());
+  durable.durableSessions = true;
+  const row = durable.observations[0]!;
+  row.agentType = "claude";
+  row.slotId = "a".repeat(64);
+  await send(durable);
+  await send(herdrSignal(durable, 1));
+  const nova = await post(profiles, { name: "Nova" });
+  await post(assignments, {
+    ...session,
+    firstStreamId: durable.streamId,
+    action: "assign",
+    profileId: nova.id,
+  });
+  await page.goto(live + "/alerts");
+  const codex = page
+    .locator("tbody tr")
+    .filter({ hasText: agentSessionId.slice(0, 8) })
+    .filter({ hasText: "Codex" });
+  await expect(codex).toContainText("Unassigned");
+  await expect(codex.locator("a[href]")).toHaveCount(0);
+  await page.goto(path);
+  await expect(title(page)).toHaveText("Nova");
+  await expect(page.getByText("No alerts in the last 30 days.")).toBeVisible();
+  await all.click();
+  await expect(page.getByRole("link", { name: /Remove agent filter/ })).toBeVisible();
+  await expect(page.locator("tbody tr")).toHaveCount(0);
+
+  const observed = new Date().toISOString();
+  await send(herdrObservation(durable, row, 2, "blocked", observed));
+  const legacy = herdrBaseline([agentSessionId], new Date().toISOString());
+  await send(legacy);
+  await send(herdrSignal(legacy, 1));
+  const latest = new Date().toISOString();
+  await send(herdrObservation(legacy, legacy.observations[0]!, 2, "blocked", latest));
+  await page.goto(path);
+  await expect(page.getByText(/connector cannot keep names/)).toBeVisible();
+  await expect(recent).toHaveCount(1);
+  await expect(recent.locator("time")).toHaveAttribute("datetime", latest);
+  await expect(all).toHaveCount(0);
+  await page.goto(live + "/alerts");
+  await expect(codex).toHaveCount(2);
+  await expect(codex.locator("a[href]")).toHaveCount(0);
+  await page.getByRole("link", { name: "Nova" }).click();
+  await expect(title(page)).toHaveText("Nova");
+  await expect(recent).toHaveCount(1);
+  await expect(recent.locator("time")).toHaveAttribute("datetime", observed);
+  await expect(page.locator("dl time").first()).toHaveAttribute("datetime", observed);
+  await all.click();
+  await expect(page.locator("tbody tr")).toHaveCount(1);
+  await expect(page.locator("tbody")).toContainText("Nova");
+});
+
+test("refuses dismissal when the previous run changes from Alpha to Beta", async ({
+  page,
+  request,
+  context,
+}) => {
+  const { path, root, start, session, post } = await setup(page, request, E2E_USERS.agentDismiss);
+  const alpha = await post(profiles, { name: "Alpha" });
+  await post(profiles, { name: "Beta" });
+  await post(assignments, { ...session, action: "assign", profileId: alpha.id });
+  const next = await start(session.agentSessionId);
+  await page.clock.install();
+  await page.goto(root + next.observations[0]!.agentSessionId);
+  await expect(page.getByText(/Previously Alpha/)).toBeVisible();
+  await button(page, "No, different agent").click();
+  const tab = await context.newPage();
+  await tab.goto(path);
+  await select(tab).selectOption({ label: "Beta · Unspecified" });
+  await button(tab, "Assign name").click();
+  await expect(title(tab)).toHaveText("Beta");
+  await tab.close();
+  await page.clock.fastForward(60001);
+  await expect(page.getByText(/^This agent changed/)).toBeVisible();
+  await button(page, "Dismiss suggestion").click();
+  await expect(page.getByText(/data changed/)).toBeVisible();
+  await expect(button(page, "Dismiss suggestion")).toHaveCount(0);
+  await expect(page.getByText(/Previously Beta/)).toBeVisible();
+  await page.reload();
+  await expect(page.getByText(/Previously Beta/)).toBeVisible();
+});
+
+test("refuses a renamed profile when replacing history or assigning directly", async ({
+  page,
+  request,
+}) => {
+  const { path, other, api, post, session } = await setup(page, request, E2E_USERS.agentRename);
+  const atlas = await post(profiles, { name: "Atlas" });
+  const nova = await post(profiles, { name: "Nova" });
+  const rename = async (revision: number, name: string) => {
+    const response = await page.request.patch(api + profiles + "/" + nova.id, {
+      headers,
+      data: { revision, name },
+    });
+    expect(response.status()).toBe(200);
+  };
+  await post(assignments, { ...session, action: "assign", profileId: atlas.id });
+  await page.goto(other);
+  await select(page).selectOption({ label: "Atlas · Unspecified" });
+  await button(page, "Assign name").click();
+  const assignment = () =>
+    page.waitForRequest((r) => r.url().endsWith(assignments) && r.method() === "POST");
+  const moving = assignment();
+  await button(page, "Move name").click();
+  expect((await moving).postDataJSON()).toMatchObject({
+    profileId: atlas.id,
+    profileRevision: atlas.revision,
+    moveFrom: { agentSessionId: session.agentSessionId },
+  });
+  await expect(title(page)).toHaveText("Atlas");
+  await page.goto(path);
+  await select(page).selectOption({ label: "Nova · Unspecified" });
+  await button(page, "Assign name").click();
+  await expect(page.getByText(/Replace the history of Atlas with Nova/)).toBeVisible();
+  await rename(1, "Vega");
+  await button(page, "Replace history").click();
+  await expect(page.getByText(/data changed/)).toBeVisible();
+  await expect(button(page, "Replace history")).toHaveCount(0);
+  await expect(select(page)).toContainText("Vega");
+  await expect(page.getByText(/Named Atlas until/)).toBeVisible();
+  await expect(title(page)).toHaveText("Unassigned");
+  await page.goto(other);
+  await select(page).selectOption({ label: "Vega · Unspecified" });
+  await rename(2, "Lyra");
+  await button(page, "Assign name").click();
+  await expect(page.getByText(/data changed/)).toBeVisible();
+  await expect(select(page)).toContainText("Lyra");
+  await expect(title(page)).toHaveText("Atlas");
+  await draft(page).fill("Orion");
+  const created = assignment();
+  await button(page, "Create and assign").click();
+  expect((await created).postDataJSON()).toMatchObject({ action: "assign", profileRevision: 1 });
+  await expect(title(page)).toHaveText("Orion");
+});
+
+test("uses the last observation before exit even if a legacy stream reuses the ID", async ({
+  page,
+  request,
+}) => {
+  const { path, base, send, session, start } = await setup(page, request, E2E_USERS.agentExit);
+  await page.clock.install();
+  await page.goto(path);
+  await expect(page.getByText("No active targets found.")).toBeVisible();
+  const observed = new Date().toISOString();
+  await send(herdrObservation(base, base.observations[0]!, 2, "blocked", observed));
+  await start(session.agentSessionId);
+  await page.clock.fastForward(60001);
+  await expect(page.getByText("Unknown", { exact: true })).toBeVisible();
+  await expect(page.locator("dl time").first()).toHaveAttribute("datetime", observed);
+  const legacy = herdrBaseline([session.agentSessionId], new Date().toISOString());
+  await send(legacy);
+  await send(herdrSignal(legacy, 1));
+  const checked = page.locator("main time").first();
+  const before = await checked.getAttribute("datetime");
+  await page.clock.fastForward(60001);
+  await expect(checked).not.toHaveAttribute("datetime", before!);
+  await expect(page.getByText("Unknown", { exact: true })).toBeVisible();
+  await expect(page.locator("dl time").first()).toHaveAttribute("datetime", observed);
+});
+
 test("asks before a move, history replacement and removal", async ({ page, request }) => {
   const { path, other, post, session } = await setup(page, request, E2E_USERS.agentMove);
   const profile = await post(profiles, { name: "Atlas" });
@@ -295,7 +470,9 @@ test("keeps typed text on stale data, rejects an archived profile and warns befo
   ).toBe(true);
   await select(page).selectOption({ label: "West · Unspecified" });
   await button(page, "Assign name").click();
-  await expect(page.getByText(/profile is archived/)).toBeVisible();
+  await expect(
+    page.getByText("The data changed. Check the latest details and try again."),
+  ).toBeVisible();
   await expect(select(page).locator("option")).toHaveCount(2);
   await expect(button(page, "Assign name")).toBeDisabled();
   const dialog = page.waitForEvent("dialog").then(async (d) => {
@@ -322,6 +499,11 @@ test("legacy run, fixed links, offline and revoked devices, missing IDs and Forw
   const project = await post("/projects", { name: "Aurora", creationKey: randomUUID() });
   await send(herdrObservation(base, base.observations[0]!, 2, "blocked", new Date().toISOString()));
   await page.goto(live + "/alerts");
+  await expect(
+    page.locator("tbody").getByText("Unassigned", { exact: true }).first(),
+  ).toBeVisible();
+  await expect(page.locator('tbody a[href*="/agents/"]')).toHaveCount(0);
+  await page.goto(live);
   await page
     .locator('a[href="' + path + '"]')
     .first()

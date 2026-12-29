@@ -641,6 +641,54 @@ it("retains a release across intake and restore until the owner explicitly repla
   });
 });
 
+it("dismisses only the displayed suggestion and still accepts a session alone", async () => {
+  const d = await enrollDevice(id, owner);
+  const [first, other] = await start(d, [0, 1]);
+  const alpha = await create("Alpha");
+  const beta = await create("Beta");
+  await change(assign(first!, alpha.id));
+  await change(assign(other!, beta.id));
+  const [next, last] = await start(d, [0, 1], { end: [first!, other!] });
+  const dismiss = { action: "dismiss", ...confirmation(next!, alpha.id, first!) };
+  const before = await current(next!);
+  expect(before.suggestion?.profile.id).toBe(alpha.id);
+  for (const mismatch of [
+    { profileId: beta.id },
+    { profileRevision: 2 },
+    { previousSessionId: other!.agentSessionId },
+  ]) {
+    expect((await change({ ...dismiss, ...mismatch }, 409)).code).toBe("stale_suggestion");
+    expect(await current(next!)).toEqual(before);
+  }
+  expect((await change(dismiss)).items).toEqual([
+    { ...next, assignmentRevision: 1, profileId: null },
+  ]);
+  await change({ action: "dismiss", ...last });
+  for (const run of [next!, last!])
+    expect(await current(run)).toMatchObject({
+      suggestion: null,
+      profile: null,
+      assignmentRevision: 1,
+    });
+});
+
+it("checks the selected profile revision before a move and accepts an omitted revision", async () => {
+  const d = await enrollDevice(id, owner);
+  const [first, next] = await start(d, [0, 1]);
+  const p = await create("Nova");
+  await change(assign(first!, p.id));
+  const move = assign(next!, p.id, identity(first!));
+  const renamed = await patch(p.id, { revision: p.revision, name: "Vega" });
+  const source = await current(first!);
+  const target = await current(next!);
+  expect((await change({ ...move, profileRevision: p.revision }, 409)).code).toBe("stale_profile");
+  expect(await current(first!)).toEqual(source);
+  expect(await current(next!)).toEqual(target);
+  await change({ ...move, profileRevision: renamed.revision });
+  expect((await current(next!)).profile?.name).toBe("Vega");
+  expect((await current(first!)).releasedAt).not.toBeNull();
+});
+
 it("suggests the direct released predecessor only when active and free", async () => {
   const d = await enrollDevice(id, owner);
   const [run, other] = await start(d, [0, 1]);

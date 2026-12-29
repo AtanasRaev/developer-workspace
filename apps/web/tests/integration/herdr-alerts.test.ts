@@ -428,6 +428,28 @@ it("does not mark an alert that arrives while the update waits", async () => {
   expect((await page()).data).toMatchObject([{ read: false }, { read: true }]);
 });
 
+it("limits links and session filters to durable runs on the page only", async () => {
+  const principal = { userId, authMethod: "session" as const, sessionId: randomUUID() };
+  const {
+    source: { agentSessionId },
+  } = await blocked();
+  const legacy = await db.herdrAlert.create({
+    data: { ...sample(new Date()), agentSessionId, legacyStreamId: randomUUID() },
+  });
+  const missing = await db.herdrAlert.create({ data: sample(new Date()) });
+  const all = await alertPage(principal, workspaceId, {});
+  expect(all?.data).toMatchObject([
+    { id: String(missing.id), durable: false },
+    { id: String(legacy.id), durable: false },
+    { durable: true },
+  ]);
+  const filtered = await alertPage(principal, workspaceId, { deviceId, agentSessionId });
+  expect(filtered?.data).toEqual(all?.data.slice(2));
+  const api = await page("?deviceId=" + deviceId + "&agentSessionId=" + agentSessionId);
+  expect(api.data.map((row) => row.id)).toEqual(all?.data.slice(1).map((row) => row.id));
+  for (const row of api.data) expect(row).not.toHaveProperty("durable");
+});
+
 it("reads the filtered page and global boundary in one snapshot without repairing preferences", async () => {
   const principal = { userId, authMethod: "session" as const, sessionId: randomUUID() };
   await db.userPreferences.delete({ where: { userId } });

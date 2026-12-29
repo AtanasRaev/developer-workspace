@@ -22,10 +22,20 @@ import {
   readings,
   summarizeRecentHerdrActivity,
 } from "./activity";
+import { recentRunAlerts } from "./alerts";
 import { monitorProfiles } from "./profiles";
 import { listAssociations } from "./associations";
 
 type Device = HerdrMonitoring["devices"][number];
+
+function hasSlot(value: unknown) {
+  return (
+    !!value &&
+    typeof value === "object" &&
+    "slotId" in value &&
+    HerdrSlotId.safeParse(value.slotId).success
+  );
+}
 
 async function listDeviceRows(
   db: Prisma.TransactionClient,
@@ -170,12 +180,7 @@ async function listDevices(
         const row = { ...fields, ...reading };
         if (!query.profiles) return row;
         Object.assign(row, { profile: null, suggestion: null });
-        if (
-          value &&
-          typeof value === "object" &&
-          "slotId" in value &&
-          HerdrSlotId.safeParse(value.slotId).success
-        ) {
+        if (hasSlot(value)) {
           const { agentSessionId } = reading;
           const key = deviceId + agentSessionId;
           const run = runs.get(key);
@@ -363,6 +368,7 @@ export function getAgentDetails(
   requested: string,
   deviceId: string,
   agentSessionId: string,
+  durableOnly = false,
 ) {
   return getDb().$transaction(
     async (db) => {
@@ -372,10 +378,12 @@ export function getAgentDetails(
       const [device] = await listDeviceRows(db, access, checkedAt, { deviceId });
       if (!device) return null;
       const key = { deviceId, agentSessionId };
-      const current = await db.herdrAgentState.findUnique({
+      const state = await db.herdrAgentState.findUnique({
         where: { workspaceId_deviceId_agentSessionId: { workspaceId, ...key } },
         select: { latestReading: true },
       });
+      // A newer legacy stream can reuse the ID in a durable alert link.
+      const current = durableOnly && !hasSlot(state?.latestReading) ? null : state;
       const [last] = current
         ? [{ value: current.latestReading, streamId: device.streamId }]
         : await db.$queryRaw<{ value: unknown; streamId: string }[]>`
@@ -384,19 +392,15 @@ export function getAgentDetails(
         CROSS JOIN LATERAL jsonb_array_elements(s.observations) WITH ORDINALITY r(value,pos)
         WHERE s."workspaceId"=${workspaceId}::uuid AND s."deviceId"=${deviceId}::uuid
           AND r.value->>'agentSessionId'=${agentSessionId}
+          ${durableOnly ? Prisma.sql`AND r.value ? 'slotId'` : Prisma.empty}
         ORDER BY s."receivedAt" DESC, s."streamId", s.sequence DESC, r.pos DESC LIMIT 1
       `;
       const [observation] = readings([last?.value]);
-      const raw = last?.value;
-      // Never attach a durable profile to a legacy reading with a reused ID.
       const run =
-        !last ||
-        (raw &&
-          typeof raw === "object" &&
-          "slotId" in raw &&
-          HerdrSlotId.safeParse(raw.slotId).success)
+        !last || hasSlot(last.value)
           ? (await monitorProfiles(db, access, [key])).get(deviceId + agentSessionId)
           : undefined;
+      if (durableOnly && !run) return null;
       const reading =
         observation ??
         (run && {
@@ -408,6 +412,7 @@ export function getAgentDetails(
         });
       const streamId = run?.firstStreamId ?? last?.streamId;
       if (!reading || !streamId) return null;
+      const alerts = await recentRunAlerts(db, access, key, run ? null : streamId);
       const links = await listAssociations(db, access, {
         details: true,
         sessions: [{ ...key, firstStreamId: streamId }],
@@ -422,6 +427,7 @@ export function getAgentDetails(
         coverage: current && !run?.ended ? device.coverage : ("stale" as const),
         names: new Map(names.map((d) => [d.id, d.name])),
         reading,
+        alerts,
         run,
         agent: { ...key, streamId },
         associations: links.map(

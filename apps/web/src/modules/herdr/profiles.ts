@@ -445,6 +445,9 @@ export function changeAssignments(principal: Principal, id: string, input: Herdr
         if (!suggestion) conflict("stale_suggestion");
       } else if (item.action === "assign") {
         const profile = await findProfile(db, scope, item.profileId);
+        // The owner lock also covers updateProfile until this transaction commits.
+        if (item.profileRevision !== undefined && profile.revision !== item.profileRevision)
+          conflict("stale_profile", ["profileRevision"]);
         if (profile.archivedAt) conflict("profile_archived");
         if (run.releasedAt && !item.replaceHistory)
           conflict("confirm_replace_history", ["replaceHistory"]);
@@ -455,7 +458,7 @@ export function changeAssignments(principal: Principal, id: string, input: Herdr
           await releaseLive(db, workspaceId, item.profileId);
         } else if (source) conflict("stale_move");
       }
-      const profileId = "profileId" in item ? item.profileId : null;
+      const profileId = input.action !== "dismiss" && "profileId" in item ? item.profileId : null;
       await db.herdrAgentSession.update({
         where: { workspaceId_deviceId_agentSessionId: key },
         data: {

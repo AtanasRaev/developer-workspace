@@ -288,17 +288,17 @@ Open **Herdr devices** to read the consent statement and enroll a device. Select
 
 ### Agent details
 
-Select the name or **Unassigned** in **Live** or **Alerts**. The browser loads a new document for the device and agent session. Only the Personal workspace Owner can open it. The state is **Unknown** if the server no longer receives observations for this run. Check **Last observed** for the last reading time.
+Select the name or **Unassigned** in **Live**. In **Alerts**, only an alert for an existing durable run has this link. The browser loads a new document for the device and agent session. Only the Personal workspace Owner can open it. The state is **Unknown** if the server no longer receives observations for this run. If the current reading is missing, **Last observed** shows the newest observation for the same run in the response.
 
 Search the active profiles and select **Assign name**. Or enter a new name, select a role and select **Create and assign**. The browser sends separate requests to create the profile and assign it. If only creation succeeds, use **Assign name** to try the assignment again. If the server does not confirm creation, check the list before you try again. Older connectors without a durable session ID cannot keep names.
 
-The page requests confirmation before you move a name, replace released history, remove a name or dismiss a suggestion. After each change, the page reads all the details again. **Refresh** also checks the target list.
+The page requests confirmation before you move a name, replace released history, remove a name or dismiss a suggestion. Before assignment, the server checks the revision of the profile you selected. Before dismissal, it checks the suggestion you saw. If the data changed, the page closes the question, shows a message and reads the details again. After each change, the page reads all the details again. **Refresh** also checks the target list.
 
 Each minute, while the page is visible and the device is online, the browser sends one `GET …/herdr-monitoring?profiles=true&deviceId=…`. Only the header updates. It shows the connection, the state for the current observation coverage and the last observation time. **Checked at** gives the time of the last successful check. If the check fails, **Data are old** appears. Your text and open questions stay in place.
 
 If the assignment, profile, release time or suggestion changes, the page shows **This agent changed**. Select **Show latest** to read all the details again. Until then, the form keeps the previous assignment revision. The server refuses a change with an old revision.
 
-**Agent links** uses the target search from **Live** for this run. **Recent alerts** shows up to ten events. Select **All alerts of this agent** to filter **Alerts** by device and agent session. The address must include `deviceId` with `agentSessionId`. **Remove agent filter** keeps the device filter.
+**Agent links** uses the target search from **Live** for this run. **Recent alerts** shows up to ten events for this durable run or this specific legacy stream. For a durable run, select **All alerts of this agent** to filter **Alerts** by device and agent session. The page excludes legacy alerts with the same session ID. The address must include `deviceId` with `agentSessionId`. **Remove agent filter** keeps the device filter.
 
 ### Agent alerts
 
