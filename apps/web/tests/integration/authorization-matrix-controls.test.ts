@@ -1205,7 +1205,12 @@ async function prepare(operation: Operation) {
     },
     updateCompletedTimerSession: {
       body: { revision: 0, description: "Test" },
-      data: record({ id: params.sessionId, revision: 1, description: "Test" }),
+      data: record({
+        id: params.sessionId,
+        canEditDetails: true,
+        revision: 1,
+        description: "Test",
+      }),
       changes: ["CompletedTimerSession"],
       effects: [
         {
@@ -1214,7 +1219,7 @@ async function prepare(operation: Operation) {
         },
       ],
     },
-    getCompletedTimerSession: { data: record({ id: params.sessionId }) },
+    getCompletedTimerSession: { data: record({ id: params.sessionId, canEditDetails: true }) },
     listCompletedTimerSessions: { data: includes({ id: params.sessionId }) },
     createCompletedSessionAssociation: {
       body: selectedPull,

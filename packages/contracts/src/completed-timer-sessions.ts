@@ -39,6 +39,10 @@ const sessionTime = z.object({
 const span = TimeEntryItem.pick({ startsAt: true, endsAt: true, durationSeconds: true });
 export const CompletedTimerSessionDetail = z.object({
   ...sessionDetails,
+  canEditDetails: z.boolean().meta({
+    description: "The caller recorded the session and the project is active.",
+    examples: [true, false],
+  }),
   id: z.uuid(),
   project: z.object({ id: ProjectId, name: ProjectName, ...ProjectDisplay.shape }),
   stoppedAt: z.iso.datetime(),
@@ -48,6 +52,14 @@ export const CompletedTimerSessionDetail = z.object({
   linked: z.boolean(),
   intervals: z.array(
     span.extend({
+      entryId: z
+        .uuid()
+        .meta({
+          description:
+            "Time entry for this interval. Only the workspace Owner receives this field.",
+          examples: ["00000000-0000-4000-8000-000000000001"],
+        })
+        .optional(),
       billable: TimeEntryItem.shape.billable.optional(),
       invoice: TimeEntryItem.shape.invoice,
       hasMissingRate: z.boolean().optional(),

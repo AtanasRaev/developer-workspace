@@ -4,6 +4,10 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Completed session details (Implemented)
+
+- GET and PATCH return `canEditDetails` for a completed session. Only the Owner receives the `entryId` for each interval.
+
 ### Timer on Time overview (Implemented)
 
 - Start your workspace timer from **Sessions** or **Week**. You can select a task and enter a description.

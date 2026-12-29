@@ -2498,6 +2498,8 @@ export function buildOpenApiDocument(sessionCookieName: string) {
       "/api/v1/workspaces/{id}/projects/{projectId}/completed-timer-sessions/{sessionId}": {
         patch: {
           operationId: "updateCompletedTimerSession",
+          description:
+            "The response includes canEditDetails. Only the workspace Owner receives entryId and billing fields on each interval.",
           summary: "Change the task or description of your completed timer session.",
           security: SESSION_SECURITY,
           parameters: [
@@ -2519,7 +2521,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
         get: {
           operationId: "getCompletedTimerSession",
           description:
-            "Only the Owner and the current Team member who started the timer can read the session. Only the Owner receives billing fields.",
+            "Only the Owner and the current Team member who started the timer can read the session. Only the Owner receives entryId and billing fields on each interval. Check canEditDetails before you offer a change.",
           summary: "Read the work intervals and pauses of one completed timer session.",
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter, projectIdParameter, completedSessionIdParameter],

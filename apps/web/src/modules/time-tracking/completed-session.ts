@@ -10,7 +10,7 @@ import { Prisma } from "@/generated/prisma/client";
 import { invoiceMarkers } from "@/modules/invoices/markers";
 import { getDb } from "@/lib/db";
 import { parseDecimalUnits, roundEarnings } from "@/modules/finance/summary-totals";
-import { readContext } from "@/modules/github-repositories/read-context";
+import { readContext, type Context } from "@/modules/github-repositories/read-context";
 import { ApiError } from "@/lib/api/errors";
 import { lockWorkspaceForTimeWrite, lockTimeProject, timeWriteTransaction } from "./locks";
 import { sessionFields, sessionDetails, workDetails } from "./work-details";
@@ -80,6 +80,11 @@ function billing(
   return { billable, hasMissingRate, amounts };
 }
 
+function editRestriction(context: Context, timerUserId: string | null, archivedAt: Date | null) {
+  if (context.team && timerUserId !== context.principal.userId) return "FORBIDDEN";
+  return archivedAt ? "CONFLICT" : null;
+}
+
 export function getCompletedTimerSession(
   principal: Principal,
   workspaceId: string,
@@ -93,7 +98,7 @@ export function getCompletedTimerSession(
         db,
         request: { parent: { sessionId }, change: false },
       });
-      return sessionDetail(db, context.workspaceId, projectId, sessionId, context.owner, true);
+      return sessionDetail(db, context, projectId, sessionId, true);
     },
     { isolationLevel: "RepeatableRead" },
   );
@@ -101,12 +106,12 @@ export function getCompletedTimerSession(
 
 async function sessionDetail(
   db: Prisma.TransactionClient,
-  workspaceId: string,
+  context: Context,
   projectId: string,
   sessionId: string,
-  owner: boolean,
   includeInvoice = false,
 ): Promise<CompletedTimerSessionDetail> {
+  const { workspaceId, owner } = context;
   const scope = { workspaceId, projectId };
   const session = await db.completedTimerSession.findUniqueOrThrow({
     where: { ...scope, id: sessionId },
@@ -114,6 +119,7 @@ async function sessionDetail(
       ...sessionFields,
       id: true,
       stoppedAt: true,
+      startRequest: { select: { timerUserId: true } },
       project: { select: { id: true, ...projectDisplaySelect } },
     },
   });
@@ -146,7 +152,7 @@ async function sessionDetail(
     workedSeconds += interval.durationSeconds;
     return {
       ...interval,
-      ...(owner ? billing(entry.billable, entry.priceSegments) : {}),
+      ...(owner ? { entryId: entry.id, ...billing(entry.billable, entry.priceSegments) } : {}),
       ...(markers ? { invoice: markers.get(entry.id) ?? null } : {}),
     };
   });
@@ -154,6 +160,11 @@ async function sessionDetail(
     last = entries.at(-1);
   return {
     id: session.id,
+    canEditDetails: !editRestriction(
+      context,
+      session.startRequest.timerUserId,
+      context.project.archivedAt,
+    ),
     project: { id: session.project.id, ...projectDisplay(session.project) },
     ...sessionDetails(session),
     stoppedAt: session.stoppedAt.toISOString(),
@@ -190,10 +201,9 @@ export async function updateCompletedTimerSession(
         startRequest: { select: { timerUserId: true } },
       },
     });
-    if (context.team && row.startRequest.timerUserId !== principal.userId)
-      throw new ApiError("FORBIDDEN");
-    if (project.archivedAt !== null || row.revision !== input.revision)
-      throw new ApiError("CONFLICT");
+    const restriction = editRestriction(context, row.startRequest.timerUserId, project.archivedAt);
+    if (restriction) throw new ApiError(restriction);
+    if (row.revision !== input.revision) throw new ApiError("CONFLICT");
     const details = await workDetails(db, scope, input, row);
     if (row.taskId !== details.taskId || row.description !== details.description) {
       if (row.revision === MAX_TIME_ENTRY_REVISION) throw new ApiError("CONFLICT");
@@ -203,6 +213,6 @@ export async function updateCompletedTimerSession(
         select: { id: true },
       });
     }
-    return sessionDetail(db, workspaceId, projectId, sessionId, context.owner);
+    return sessionDetail(db, context, projectId, sessionId);
   }, timeWriteTransaction);
 }

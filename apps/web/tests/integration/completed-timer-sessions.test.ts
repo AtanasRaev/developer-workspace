@@ -872,14 +872,21 @@ it("links a paused CLI stop once and reads only the gaps between saved intervals
     ),
     401,
   );
+  const linkedEntries = await db.timeEntry.findMany({
+    where: { completedSessionId: session!.id },
+    orderBy: { startsAt: "asc" },
+  });
+  expect(session).not.toHaveProperty("canEditDetails");
   expect(await responseData(await detail(target, session!.id))).toEqual({
+    canEditDetails: true,
     ...work,
     ...totals,
     id: session!.id,
     project: { id: target.projectId, color: null, icon: null, name: "Synthetic work sessions" },
     stoppedAt: session!.stoppedAt,
     linked: true,
-    intervals: [0, 3, 7].map((start) => ({
+    intervals: [0, 3, 7].map((start, index) => ({
+      entryId: linkedEntries[index]!.id,
       ...span(start, start + 2),
       invoice: null,
       billable: false,
@@ -949,6 +956,7 @@ it("uses both saved prices after a rate change and preserves the invoice when bi
   await rate(3, 30, 100);
   const read = async () => responseData(await detail(target, sessionId));
   const saved = {
+    entryId: entry.id,
     billable: true,
     hasMissingRate: false,
     amounts: [{ currency: "EUR", amount: "30.00" }],
@@ -962,6 +970,7 @@ it("uses both saved prices after a rate change and preserves the invoice when bi
     });
   const changed = await responseData(await edit(0));
   expect(changed).toMatchObject({
+    canEditDetails: true,
     revision: 1,
     description: "Saved work",
     intervals: [saved],

@@ -891,3 +891,24 @@ describe("project names in OpenAPI responses", () => {
     expect(() => checkProjectNames(schema, "otherReport")).toThrow(/otherReport/);
   });
 });
+
+it.each(["CompletedTimerSessionEnvelope", "CompletedTimerSessionReadEnvelope"])(
+  "documents the edit permission and optional interval ID in %s",
+  (name) => {
+    const schema = expand(document.components.schemas[name]) as {
+      properties: {
+        data: { required: string[]; properties: { intervals: { items: { required: string[] } } } };
+      };
+    };
+    const detail = schema.properties.data;
+    expect(detail.required).toContain("canEditDetails");
+    expect(detail.properties).toMatchObject({
+      canEditDetails: { type: "boolean", examples: [true, false] },
+    });
+    const interval = detail.properties.intervals.items;
+    expect(interval.required).not.toContain("entryId");
+    expect(interval).toMatchObject({
+      properties: { entryId: { format: "uuid", examples: [expect.any(String)] } },
+    });
+  },
+);
