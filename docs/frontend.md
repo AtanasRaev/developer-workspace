@@ -117,15 +117,19 @@ The page shows an **Online** indicator next to the name of each online member wh
 
 ## Tasks across projects (Implemented)
 
-Open **Tasks** below **Overview**. **My tasks** shows your Personal tasks and the Team tasks assigned to you. Select **Personal**, **Team** or **All tasks** to change the scope. If you have more than one Team, select a Team name. **Archived** includes tasks in archived projects across your workspaces. The other tabs exclude archived tasks.
+Open **Tasks** below **Overview**. **My tasks** shows your active Personal tasks and the active Team tasks assigned to you. Select **Personal**, **Team** or **All tasks** to change the scope. If you have more than one Team, select a Team name. **Archived** includes tasks in archived projects across your workspaces. The other tabs exclude archived tasks.
 
 - Select a title or a card to open the task in its project. The search page has no edit controls.
 - Enter 2 to 100 characters in **Search by title**. The browser sends the text in the search request body. The text stays out of the address and page title. Reload clears the text.
 - Filter by type or priority. In **Personal** and **Team**, you can also select a project. In **Team**, select **Me** or **Unassigned**. The Owner can also select a member.
 - **List** also has a status filter and status sort. The count on the selected tab includes all statuses. **Board** has one column for each status. Each column has a separate count and a separate search.
 - Select a filter chip to remove one filter. **Clear filters** also clears the search text. The address keeps the tab, Team, view, sort and filters. Back and Forward restore these choices.
-- The server sends the first 20 results for the list or for each column. Select **Show more** for the next page. If the final count changes, the affected list or column starts again at the first page.
-- Each browser search has a 30-second limit. Select **Try again** to repeat a failed search. Other columns stay available. If you lose access, the app clears the page and checks access again.
+- If the server cannot get the project or member choices, select **Try again**. The server checks the filters in the current address again. The page uses only IDs that the server verified.
+- The server sends the first 20 results for the list or for each column. Select **Show more** to get the next page of that list or column. If the final count changes, the list or the full Board starts again at the first page.
+- If a column search fails, the other columns stay available. **Try again** reads all three columns from the beginning. The tab shows no total until all three searches succeed.
+- If two columns return the same task, the Board reads all three columns again once. If the conflict continues, the Board shows only the newer revision. The tab shows no total.
+- Each browser search also gets all pages of your workspace list. The requests start together and have one 30-second limit. Board searches that start together share one workspace check. If the check fails, the search fails. Select **Try again**.
+- The browser checks workspace IDs, types and roles against the list from the server before it shows new results. A name change alone has no effect on this check. If a membership or role changes, the app clears the page and loads it again. The app also clears the page if a request reports loss of access. The app can reload automatically only once per history entry. If the session ends, sign in again.
 
 ## Tasks in Projects (Implemented, v0.1 second slice)
 

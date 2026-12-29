@@ -1,3 +1,6 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { TaskDirectory } from "@/components/app/task-directory/task-directory";
 import { expect, it } from "vitest";
 import { SearchTasksInput } from "@devws/contracts";
 import {
@@ -112,4 +115,67 @@ it("uses the filtered count for paging and the full count for the tab", () => {
   expect(total(filtered.countsByStatus!)).toBe(37);
   expect(taskPage(page, { ...input, status: ["TODO"] }, filtered)).toEqual(filtered);
   expect(() => taskPage(page, input)).toThrow("Missing task counts");
+});
+
+function emptyDirectory(params: Record<string, string>, choices: Scope) {
+  const initial = parse(params, choices);
+  const empty = {
+    items: [],
+    nextCursor: null,
+    total: 0,
+    countsByStatus: { TODO: 0, IN_PROGRESS: 0, DONE: 0 },
+  };
+  return renderToStaticMarkup(
+    createElement(TaskDirectory, {
+      scope: choices,
+      initial,
+      memberships: [],
+      first: initial.view === "board" ? [empty, empty, empty] : [empty],
+    }),
+  );
+}
+
+it.each(["projects", "members"] as const)(
+  "retries the original address when %s fail without using an unchecked ID",
+  (field) => {
+    const params = {
+      tab: "team",
+      team,
+      view: "board",
+      sort: "priority",
+      type: "feature",
+      priority: "low",
+      project,
+      assignee: member,
+    };
+    const failed = { ...scope, [field]: null };
+    const html = emptyDirectory(params, failed);
+    const href = html.match(/href="([^"]*)">Try again<\/a>/)?.[1];
+    expect(href).toBeDefined();
+    const requested = "https://example.test/app/tasks?" + new URLSearchParams(params);
+    const retry = new URL(href!.replaceAll("&amp;", "&"), requested);
+    expect(retry.href).toBe(requested);
+    const unchecked = field === "projects" ? project : member;
+    expect(html).not.toContain(unchecked);
+    expect(JSON.stringify(query(parse(params, failed), scope.personal))).not.toContain(unchecked);
+    const restored = Object.fromEntries(retry.searchParams);
+    expect(query(parse(restored, scope), scope.personal)).toMatchObject({
+      projectId: project,
+      assignee: member,
+    });
+    expect(
+      JSON.stringify(
+        query(parse(restored, { ...scope, projects: [], members: [] }), scope.personal),
+      ),
+    ).not.toContain(unchecked);
+  },
+);
+
+it.each([
+  ["my", "You have no active Personal tasks and no active Team tasks assigned to you."],
+  ["personal", "You have no active Personal tasks."],
+  ["team", "This Team has no active tasks."],
+  ["all", "There are no active tasks in your workspaces."],
+])("describes only active tasks on %s when archived tasks can exist", (tab, message) => {
+  expect(emptyDirectory({ tab }, scope)).toContain(message);
 });

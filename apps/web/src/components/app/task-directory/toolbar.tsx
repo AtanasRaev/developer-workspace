@@ -188,7 +188,8 @@ export function Toolbar({ scope, controls: c, text, count, select, search }: Pro
         {(scope.projects === null || scope.members === null) && (
           <p role="alert">
             Some filter choices are unavailable.{" "}
-            <a className="underline" href={address(c)}>
+            {/* Reload the current address. The server must validate the omitted IDs again. */}
+            <a className="underline" href="">
               Try again
             </a>
           </p>

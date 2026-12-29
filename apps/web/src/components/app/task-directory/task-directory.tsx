@@ -1,27 +1,13 @@
 "use client";
-import { useLayoutEffect, useMemo, useState } from "react";
-import type { TaskStatus } from "@devws/contracts/task-values";
+import { useLayoutEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/surfaces";
-import { useDirectory } from "../use-directory";
+import { useTasks, type Props, type Result } from "./use-tasks";
 import { useHydrated } from "../use-hydrated";
-import { useWorkspaceDenial } from "../workspace-access";
 import { Cards, Status, TaskTable } from "./results";
-import {
-  address,
-  parse,
-  query,
-  statuses,
-  taskPage,
-  total,
-  filters,
-  type Controls,
-  type Page,
-  type Scope,
-} from "./query";
+import { address, parse, statuses, total, filters, type Controls } from "./query";
 import { Toolbar } from "./toolbar";
 
-type Props = { initial: Controls; scope: Scope; first: (Page | null)[] };
 type Current = Props & {
   controls: Controls;
   search: { text: string };
@@ -29,43 +15,6 @@ type Current = Props & {
   changeText: (text: string) => void;
 };
 
-function useTasks(
-  { controls, initial, scope, first, search }: Current,
-  index: number,
-  status?: TaskStatus,
-) {
-  const deny = useWorkspaceDenial();
-  const request = useMemo(() => {
-    const seed = controls === initial && !search.text ? first[index] : undefined;
-    return {
-      first: seed ?? { items: [], total: 0, nextCursor: null },
-      search,
-      initialState:
-        seed === null ? ("error" as const) : seed === undefined ? ("loading" as const) : undefined,
-    };
-  }, [controls, initial, first, index, search]);
-  return useDirectory<Page>(request, async (signal, previous) => {
-    const input = query(
-      controls,
-      scope.personal,
-      status,
-      search.text,
-      previous?.nextCursor ?? undefined,
-    );
-    const response = await fetch("/api/v1/tasks/search", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(input),
-      signal,
-    });
-    if (!response.ok) {
-      await deny(response, signal);
-      throw new Error("Task search failed");
-    }
-    return taskPage((await response.json()).data, input, previous);
-  });
-}
-type Result = ReturnType<typeof useTasks>;
 function visible({ state }: Result) {
   return state === "ready" || state === "changed" || state === "more";
 }
@@ -88,7 +37,7 @@ function Results({
   const empty = {
     my: (
       <>
-        You have no Personal tasks or Team tasks assigned to you.{" "}
+        You have no active Personal tasks and no active Team tasks assigned to you.{" "}
         <a href={"/app/workspaces/" + scope.personal + "/projects"} className="underline">
           Open projects
         </a>
@@ -138,26 +87,18 @@ function Results({
   );
 }
 
-function List(current: Current) {
-  const result = useTasks(current, 0);
-  return <Directory current={current} results={[result]} />;
-}
-function Board(current: Current) {
-  const todo = useTasks(current, 0, "TODO");
-  const progress = useTasks(current, 1, "IN_PROGRESS");
-  const done = useTasks(current, 2, "DONE");
-  return <Directory current={current} results={[todo, progress, done]} />;
-}
-function Directory({ current, results }: { current: Current; results: Result[] }) {
+function Directory(current: Current) {
+  const { results, conflict } = useTasks(current);
   const { controls, scope, search, changeText, select } = current;
-  const counts = results.find(visible)?.page.countsByStatus;
-  // A column can restart on its own with a newer count.
+  const counts = results[0]!.page.countsByStatus;
   const count =
-    controls.view === "board" && results.every(visible)
-      ? results.reduce((sum, result) => sum + result.page.total, 0)
-      : counts
-        ? total(counts)
-        : undefined;
+    conflict || !results.every(visible)
+      ? undefined
+      : controls.view === "board"
+        ? results.reduce((sum, result) => sum + result.page.total, 0)
+        : counts
+          ? total(counts)
+          : undefined;
   return (
     <>
       <Toolbar
@@ -221,7 +162,7 @@ export function TaskDirectory(props: Props) {
     history.pushState(null, "", address(next));
     setControls(next);
   }
-  const View = controls.view === "list" ? List : Board;
+
   return (
     <main
       data-task-directory
@@ -229,7 +170,7 @@ export function TaskDirectory(props: Props) {
       tabIndex={-1}
       className="grid min-w-0 grid-cols-1 gap-5"
     >
-      <View
+      <Directory
         {...props}
         controls={controls}
         search={search}

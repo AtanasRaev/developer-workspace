@@ -4,7 +4,7 @@ import { BASE_URL, E2E_USERS, serverLogFile } from "./support/env";
 import { expect, expectNoHorizontalScroll, signUp, test } from "./support/fixtures";
 import { controlDeadline } from "./support/deadline";
 import { scanAccessibility } from "./support/scan-accessibility";
-import { seedTaskPages, archiveSurvey } from "./support/test-db";
+import { seedTaskPages, archiveSurvey, moveSurvey } from "./support/test-db";
 
 const api = "/api/v1/tasks/search";
 const main = (page: Page) => page.getByRole("main");
@@ -28,8 +28,12 @@ test("an empty account has no Team tab and links to projects", async ({ page }) 
   await expect(active(page)).toHaveText("My tasks0");
   await expect(link(page, "Open projects")).toHaveAttribute("href", /\/projects$/);
   await expect(link(page, "Team")).toHaveCount(0);
-  await link(page, "Board").click();
+  await page.setViewportSize({ width: 360, height: 800 });
+  await expect(search(page)).toBeEnabled();
+  await link(page, "Board").press("Enter");
+  await expect(link(page, "Board")).toHaveAttribute("aria-current", "page");
   await expect(link(page, "Open projects")).toBeVisible();
+  await expect(link(page, "Board")).toBeFocused();
   await link(page, "List").click();
   for (const [tab, message] of [
     ["Personal", "You have no active Personal tasks."],
@@ -40,7 +44,7 @@ test("an empty account has no Team tab and links to projects", async ({ page }) 
     await expect(main(page).getByText(message)).toBeVisible();
   }
 });
-test("Show more restarts once on List and independently on Board after changes elsewhere", async ({
+test("Show more restarts once on List and on all Board columns after changes elsewhere", async ({
   page,
 }) => {
   await signUp(page, E2E_USERS.taskPaging);
@@ -67,7 +71,7 @@ test("Show more restarts once on List and independently on Board after changes e
   calls.length = 0;
   await todo.getByRole("button", { name: "Show more" }).click();
   await expect(todo.getByText(/list changed/)).toBeVisible();
-  expect(calls).toEqual(["more", "first"]);
+  expect(calls).toEqual(["more", "first", "first", "first"]);
   await expect(todo.getByRole("heading")).toHaveText("To do20");
   await expect(active(page)).toHaveText("Personal22");
   await expect(todo.getByRole("button")).toHaveCount(0);
@@ -88,7 +92,7 @@ test("private title search rejects invalid lengths, discards late answers and re
   page,
 }) => {
   await signUp(page, E2E_USERS.taskNetwork);
-  await seedTaskPages("taskNetwork");
+  const project = await seedTaskPages("taskNetwork");
   await page.goto("/app/tasks");
   const expire = await controlDeadline(page);
   const field = search(page);
@@ -143,11 +147,51 @@ test("private title search rejects invalid lengths, discards late answers and re
   await expect(link(page, "Plan field research")).toBeVisible();
   await expect(link(page, "Review notes")).toBeVisible();
   await expect(link(page, "Fix map labels")).toHaveCount(0);
+  await expect(active(page)).toHaveText("My tasks");
+  await moveSurvey(project.id, "Plan field research", "IN_PROGRESS");
   await page.unroute(api);
   await column.getByRole("button", { name: "Try again" }).click();
   await expect(link(page, "Fix map labels")).toBeVisible();
-  await page.context().clearCookies();
+  await expect(column.getByRole("link", { name: "Plan field research" })).toBeVisible();
+  await expect(link(page, "Plan field research")).toHaveCount(1);
+  await expect(board(page, "To do").getByRole("heading")).toHaveText("To do0");
+  await expect(active(page)).toHaveText("My tasks3");
+  const spaces = "**/api/v1/workspaces?*";
+  const checks: (string | null)[] = [];
+  let releaseSpaces!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    releaseSpaces = resolve;
+  });
+  await page.route(spaces, async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    checks.push(params.get("cursor"));
+    if (checks.length === 1) {
+      await waiting;
+      await route.fulfill({ status: 503, json: {} }).catch(() => {});
+    } else if (!params.has("cursor")) {
+      await route.fulfill({ json: { data: [], pagination: { nextCursor: "second" } } });
+    } else {
+      const response = await page.request.get("/api/v1/workspaces");
+      const body = await response.json();
+      body.data[0].name = "Renamed";
+      await route.fulfill({ json: body });
+    }
+  });
+  const finished = page.waitForResponse(
+    (r) => r.url().endsWith(api) && r.request().postDataJSON().status[0] === "IN_PROGRESS",
+  );
   await select(page, "Type").selectOption("bug");
+  await finished;
+  await expect.poll(() => checks).toEqual([null]);
+  await expect(link(page, "Fix map labels")).toHaveCount(0);
+  releaseSpaces();
+  await expect(main(page).getByRole("alert")).toHaveCount(3);
+  await column.getByRole("button", { name: "Try again" }).click();
+  await expect(active(page)).toHaveText("My tasks1");
+  expect(checks).toEqual([null, null, "second"]);
+  await page.unroute(spaces);
+  await page.context().clearCookies();
+  await select(page, "Type").selectOption("feature");
   await expect(page).toHaveURL(/sign-in/);
   expect(await page.content()).not.toContain("Fix map labels");
 });
@@ -244,6 +288,7 @@ test("My tasks, Personal, Team and archive respect membership, filters, history 
       ["Recently updated", "Plan field research"],
     ] as const) {
       await sort(page, order);
+      await expect(main(page).locator('summary[aria-label^="Sort:"]')).toBeFocused();
       await expect(rows(page).first()).toContainText(title);
     }
     await select(page, "Status").selectOption("done");
@@ -335,6 +380,118 @@ test("My tasks, Personal, Team and archive respect membership, filters, history 
     } finally {
       await plain.close();
     }
+  } finally {
+    await owner.close();
+  }
+});
+
+test("Board restarts all columns when an unseen task moves before Show more", async ({ page }) => {
+  await signUp(page, E2E_USERS.taskMove);
+  const project = await seedTaskPages("taskMove");
+  await page.goto("/app/tasks?view=board");
+  const todo = board(page, "To do");
+  await expect(active(page)).toHaveText("My tasks24");
+  await expect(link(page, "Survey 21")).toHaveCount(0);
+  await moveSurvey(project.id, "Survey 21", "DONE");
+  const calls: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith(api)) calls.push(r.postDataJSON().status?.[0] ?? "list");
+    if (new URL(r.url()).pathname === "/api/v1/workspaces") calls.push("spaces");
+  });
+  await todo.getByRole("button", { name: "Show more" }).click();
+  await expect(todo.getByText(/list changed/)).toBeVisible();
+  await expect(board(page, "Done").getByRole("link", { name: "Survey 21" })).toBeVisible();
+  await expect(active(page)).toHaveText("My tasks24");
+  expect(calls.sort()).toEqual(["DONE", "IN_PROGRESS", "TODO", "TODO", "spaces", "spaces"]);
+  calls.length = 0;
+  await todo.getByRole("button", { name: "Show more" }).click();
+  await expect(todo.getByRole("listitem")).toHaveCount(21);
+  expect(calls.sort()).toEqual(["TODO", "spaces"]);
+
+  // Return an older To do snapshot twice, after the new Done row is visible.
+  await link(page, "List").click();
+  await expect(rows(page)).toHaveCount(20);
+  const old = await (
+    await page.request.post(api, {
+      headers: { origin: BASE_URL },
+      data: { assignee: "me", status: ["TODO"], archived: "exclude", sort: "updated", limit: 20 },
+    })
+  ).json();
+  await moveSurvey(project.id, "Plan field research", "DONE");
+  let reads = 0;
+  await page.route(api, async (route) => {
+    if (route.request().postDataJSON().status[0] !== "TODO") return route.continue();
+    reads++;
+    await expect(
+      board(page, "Done").getByRole("link", { name: "Plan field research" }),
+    ).toBeVisible();
+    await expect(active(page)).toHaveText("My tasks");
+    await route.fulfill({ json: old });
+  });
+  await link(page, "Board").click();
+  await expect(todo.getByText(/list changed/)).toBeVisible();
+  expect(reads).toBe(2);
+  await expect(
+    board(page, "Done").getByRole("link", { name: "Plan field research" }),
+  ).toBeVisible();
+  await expect(link(page, "Plan field research")).toHaveCount(1);
+  await expect(active(page)).toHaveText("My tasks");
+});
+
+test("a former Owner loses member choices and a removed Member loses Team rows and page data", async ({
+  page,
+  browser,
+}) => {
+  const owner = await browser.newPage({ baseURL: BASE_URL });
+  try {
+    await signUp(owner, E2E_USERS.taskTransfer);
+    await signUp(page, E2E_USERS.taskRemoved);
+    const team = await seedTaskPages("taskRemoved");
+    const path = "/app/tasks?tab=team&team=" + team.workspaceId;
+    const members = "/api/v1/workspaces/" + team.workspaceId + "/members";
+    async function change(owner: Page, method: "PATCH" | "DELETE") {
+      const { userId, membershipVersion } = (
+        await (await owner.request.get(members)).json()
+      ).data.find((item: { role: string }) => item.role === "MEMBER");
+      expect(
+        (
+          await owner.request.fetch(members, {
+            method,
+            headers: { origin: BASE_URL },
+            data: { userId, membershipVersion },
+          })
+        ).ok(),
+      ).toBe(true);
+    }
+    await owner.goto(path);
+    await select(owner, "Assignee").selectOption({ label: E2E_USERS.taskRemoved.name });
+    await expect(rows(owner)).toHaveCount(3);
+    await change(owner, "PATCH");
+    await link(owner, "Board").press("Enter");
+    await expect(active(owner)).toHaveText("Team5");
+    await expect(select(owner, "Assignee").locator("option")).toHaveText([
+      "Assignee",
+      "Me",
+      "Unassigned",
+    ]);
+    await expect(main(owner).getByRole("listitem")).toHaveCount(5);
+    await change(page, "PATCH");
+    await page.goto("/app/tasks?tab=all");
+    await expect(active(page)).toHaveText("All tasks26");
+    await expect(rows(page).filter({ hasText: "Atlas mobile" })).toHaveCount(5);
+    await change(owner, "DELETE");
+    await main(page).getByRole("button", { name: "Show more" }).click();
+    await expect(active(page)).toHaveText("All tasks21");
+    await expect(link(page, "Team")).toHaveCount(0);
+    await expect(rows(page)).toHaveCount(20);
+    const html = await page.content();
+    expect(html).not.toContain(team.workspaceId);
+    expect(html).not.toContain(team.id);
+    expect(html).not.toMatch(
+      /Atlas Studio|Atlas mobile|Check sign-in|Design a route planner|Repair offline sync|Publish beta notes|Translate the guide/,
+    );
+    await main(page).getByRole("button", { name: "Show more" }).click();
+    await expect(rows(page)).toHaveCount(21);
   } finally {
     await owner.close();
   }

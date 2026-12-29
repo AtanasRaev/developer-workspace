@@ -99,6 +99,9 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
         return part(searchTasks(principal, input).then((data) => taskPage(data, input)));
       }),
     );
-    return <TaskDirectory initial={initial} first={first} scope={scope} />;
+    const memberships = spaces.map(({ id, type, role }) => ({ id, type, role }));
+    return (
+      <TaskDirectory initial={initial} first={first} scope={scope} memberships={memberships} />
+    );
   });
 }

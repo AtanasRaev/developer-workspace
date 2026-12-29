@@ -16,6 +16,9 @@ export const BASE_URL = `http://localhost:${E2E_PORT}`;
 
 /** The E2E users. Only these emails are in the allowlist of the E2E server. */
 export const E2E_USERS = {
+  taskTransfer: { name: "Sam Jordan", email: "task-transfer@example.test" },
+  taskRemoved: { name: "Taylor Vale", email: "task-removed@example.test" },
+  taskMove: { name: "Jo Miles", email: "task-move@example.test" },
   taskReader: { name: "Jamie River", email: "task-reader@example.test" },
   taskLead: { name: "Alex Morgan", email: "task-lead@example.test" },
   taskPaging: { name: "Casey Lane", email: "task-paging@example.test" },

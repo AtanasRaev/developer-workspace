@@ -743,7 +743,9 @@ export function seedDirectory(workspaceId: string, team = false) {
   });
 }
 
-export function seedTaskPages(user: "taskReader" | "taskNetwork" | "taskPaging") {
+export function seedTaskPages(
+  user: "taskReader" | "taskNetwork" | "taskPaging" | "taskMove" | "taskRemoved",
+) {
   return withTestDatabase(async (db) => {
     const email = E2E_USERS[user].email;
     async function project(owner: string, name: string, team = false) {
@@ -776,7 +778,13 @@ export function seedTaskPages(user: "taskReader" | "taskNetwork" | "taskPaging")
       "Fix map labels",
       "Review notes",
       "Archive old colors",
-      ...Array.from({ length: user === "taskPaging" ? 21 : 0 }, (_, i) => "Survey " + (i + 1)),
+      ...Array.from(
+        {
+          length:
+            user === "taskPaging" || user === "taskMove" ? 21 : user === "taskRemoved" ? 18 : 0,
+        },
+        (_, i) => "Survey " + (i + 1),
+      ),
     ]);
     await db.query(
       `INSERT INTO "TaskPullRequestLink" (id,"workspaceId","projectId","taskId","creationKey","creationFingerprint",url,"updatedAt")
@@ -784,8 +792,8 @@ export function seedTaskPages(user: "taskReader" | "taskNetwork" | "taskPaging")
       FROM "Task" CROSS JOIN generate_series(21,24) i WHERE "projectId"=$1 AND title='Fix map labels'`,
       [personal.id],
     );
-    if (user !== "taskReader") return personal;
-    const owner = E2E_USERS.taskLead.email;
+    if (user !== "taskReader" && user !== "taskRemoved") return personal;
+    const owner = E2E_USERS[user === "taskRemoved" ? "taskTransfer" : "taskLead"].email;
     await tasks((await project(owner, "Private roadmap")).id, ["Private launch plans"]);
     await db.query(
       `WITH teams AS (
@@ -823,6 +831,16 @@ export function archiveSurvey(projectId: string, title: string) {
     const { rowCount } = await db.query(
       'UPDATE "Task" SET "archivedAt"=now() WHERE "projectId"=$1 AND title=$2',
       [projectId, title],
+    );
+    if (rowCount !== 1) throw new Error("Missing survey task");
+  });
+}
+
+export function moveSurvey(projectId: string, title: string, status: "IN_PROGRESS" | "DONE") {
+  return withTestDatabase(async (db) => {
+    const { rowCount } = await db.query(
+      'UPDATE "Task" SET status=$3, revision=revision+1, "updatedAt"=now() WHERE "projectId"=$1 AND title=$2',
+      [projectId, title, status],
     );
     if (rowCount !== 1) throw new Error("Missing survey task");
   });
