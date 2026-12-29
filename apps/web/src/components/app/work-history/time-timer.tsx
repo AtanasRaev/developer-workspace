@@ -346,7 +346,6 @@ export function TimeTimer({
             <Clock key={snapshot.serverNow + snapshot.revision} snapshot={snapshot} />
             <div className="flex flex-wrap items-center gap-2">
               <Button
-                className="transition-none"
                 disabled={locked}
                 onClick={() => act(() => change(snapshot.state === "running" ? "pause" : "resume"))}
               >
@@ -373,7 +372,6 @@ export function TimeTimer({
           <>
             {form}
             <Button
-              className="transition-none"
               disabled={locked || !selected || detached}
               onClick={() =>
                 act(() => change("start", { projectId: values.projectId, ...details }))
@@ -403,7 +401,6 @@ export function TimeTimer({
         <div className="flex flex-wrap items-center gap-2">
           {active && (
             <Button
-              className="transition-none"
               disabled={locked || detached || !dirty}
               onClick={() =>
                 act(
@@ -437,7 +434,7 @@ export function TimeTimer({
       )}
       {retry && (
         <Button
-          className="w-fit transition-none"
+          className="w-fit"
           disabled={pending}
           onClick={() => act(() => void execute(retry))}
         >
