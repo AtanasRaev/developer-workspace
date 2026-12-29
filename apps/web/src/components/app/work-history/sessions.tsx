@@ -306,7 +306,13 @@ export function Sessions({
               }
             />
             {data.items.length ? (
-              <Rows data={data} workspaceId={workspaceId} owner={owner} names={names} />
+              <Rows
+                filters={address("", c)}
+                data={data}
+                workspaceId={workspaceId}
+                owner={owner}
+                names={names}
+              />
             ) : (
               <EmptyState>
                 {filtered ? "No sessions match these filters." : "No saved work in this period."}

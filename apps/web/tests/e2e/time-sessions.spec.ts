@@ -71,7 +71,7 @@ test("Personal work uses the local end day, saved prices, pauses and clipped tot
   await expect(rows.last()).toContainText("Not decided or mixedEUR 60.00USD 60.00");
   await expect(rows.last().getByRole("link")).toHaveAttribute(
     "href",
-    /\/time-entries#completed-timer-sessions$/,
+    /\/sessions\/[\da-f-]+\?from=2024-03-31&to=2024-03-31$/,
   );
   await inspect(page, "personal");
   await totals(page).getByRole("link", { name: "Missing rate" }).press("Enter");
@@ -200,7 +200,10 @@ test("Members see only their own work on every Time address, until removal or tr
       expect(await response!.text()).not.toMatch(privateWork);
       await expect(page.getByRole("article")).toHaveCount(1);
       await expect(page.getByRole("article")).toContainText("Update search results");
-      await expect(page.getByRole("article").getByRole("link")).toHaveCount(0);
+      await expect(page.getByRole("article").getByRole("link")).toHaveAttribute(
+        "href",
+        /\/sessions\/[\da-f-]+\?/,
+      );
       await expect(page.getByRole("link", { name: "Week", exact: true })).toHaveCount(0);
       await expect(select(page, "Billing")).toHaveCount(0);
       await expect(totals(page)).toHaveText("Total tracked30 minRows1");

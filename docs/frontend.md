@@ -212,7 +212,20 @@ Open **Time overview** in the workspace menu. **Sessions** shows saved work in t
 - **Show more** reads the next page and then the first page with the same dates and filters. Sessions checks the row count, tracked time, amount for each currency and missing rate status. If the totals agree, Sessions adds the next page. A day can continue on the next page.
 - If the totals, period or time zone change, Sessions reads the list again up to the requested page. Sessions also does this if the server rejects the cursor. Sessions checks the totals again after the last page it reads. If the problem occurs again, Sessions shows only the latest first page and its totals. Select **Show more** to continue.
 - Only the Owner sees billing filters, prices and invoice links. Row amounts cover the full row. Estimated earnings cover only work in the period. Each currency has its own total. Select **Missing rate** to find rows with billable work that has no saved rate.
-- The Owner can open a manual entry or the project's completed sessions. A session has an invoice link only when one invoice includes all intervals.
+- Select the session title to open its details. Only the Owner can open a manual entry. A session row has an invoice link only when one invoice includes all intervals.
+
+## Completed timer session (Implemented)
+
+Open a session from **Sessions** or select its stop time on the project **Time** page. **Back to Time** keeps the period and filters from **Sessions**. It excludes search text.
+
+- The Owner can read all sessions in the workspace. Other Team members can read their own sessions. The page shows no recorder name.
+- The start, end, work and pauses cover the full session. The page lists intervals and pauses in time order. Each time includes the UTC offset for your account time zone. Older sessions without intervals show the stop time and **No recorded intervals**.
+- Only the Owner sees billing, amounts by currency, missing rates and invoice links for each interval. **Changed** means the entry revision differs from the invoice line. Select **Correct** to open the entry in an active project.
+- The GitHub section uses the same saved links and permissions as the project **Time** page.
+- Only the person who recorded the session can select **Edit details**. Select or remove a task, or change the description. The Team Owner can read the description. Select **Save details** to send only the changes and the revision. Archived projects are read-only.
+- If the revision changed, compare your entries with the saved values above the form. If the result is unknown, the page does not repeat the request. Copy your text before you select **Reload session**. A reload discards the draft and reads the session again.
+
+The session page renders the timeline on the server. Its JavaScript budget includes task search, editing and the existing GitHub controls.
 
 ## Time summaries and calendar (Implemented, v0.1 fifth slice)
 

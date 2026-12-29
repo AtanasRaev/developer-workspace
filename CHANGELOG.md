@@ -6,6 +6,9 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Completed session details (Implemented)
 
+- Open a completed session to see work, pauses and GitHub links. The recorder can change the task and description in an active project.
+- The Owner can check billing, open an invoice and go to the entry for a correction.
+- Buttons change color immediately to keep text readable during a state change.
 - GET and PATCH return `canEditDetails` for a completed session. Only the Owner receives the `entryId` for each interval.
 
 ### Timer on Time overview (Implemented)

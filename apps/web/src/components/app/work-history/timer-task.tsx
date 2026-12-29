@@ -1,3 +1,5 @@
+import { Input } from "@/components/ui/input";
+import type { Ref } from "react";
 import { useContext, useMemo, useRef, useState } from "react";
 import type { TaskSearch, TimerSnapshot, SearchTasksInput } from "@devws/contracts";
 import { Button } from "@/components/ui/button";
@@ -136,5 +138,38 @@ export function TimerTask(props: Props) {
       </div>
       {open && <Search {...props} choose={choose} />}
     </div>
+  );
+}
+
+export function WorkDescription({
+  inputRef,
+  value,
+  change,
+  hint,
+  readOnly,
+}: {
+  inputRef: Ref<HTMLInputElement>;
+  value: string;
+  change: (value: string) => void;
+  hint?: string;
+  readOnly?: boolean;
+}) {
+  return (
+    <label className="grid min-w-0 flex-1 basis-56 gap-1">
+      Description · Optional
+      <Input
+        aria-label="Description · Optional"
+        ref={inputRef}
+        readOnly={readOnly}
+        autoComplete="off"
+        placeholder="What did you work on?"
+        value={value}
+        aria-describedby="timer-description"
+        onChange={(event) => change(event.target.value)}
+      />
+      <span id="timer-description" className="text-xs text-muted-foreground">
+        One line, up to 200 characters. {hint && <span>{hint}</span>}
+      </span>
+    </label>
   );
 }

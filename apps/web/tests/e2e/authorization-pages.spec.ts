@@ -6,6 +6,7 @@ import { capturedMail, expect, signUp, test } from "./support/fixtures";
 import {
   countSessions,
   seedInvoiceProject,
+  seedLegacySession,
   setE2ePlatformRole,
   setMatrixTeamMemberRole,
 } from "./support/test-db";
@@ -100,7 +101,8 @@ async function createProjectFixture(
   });
   expect(invoice.status()).toBe(201);
   const invoiceId = (await invoice.json()).data.id as string;
-  return { workspaceId, projectId, taskId, entryId, invoiceId };
+  const sessionId = await seedLegacySession(workspaceId, projectId);
+  return { workspaceId, projectId, taskId, entryId, invoiceId, sessionId };
 }
 
 function workspacePagePath(
@@ -143,7 +145,7 @@ test("app and admin pages enforce the session boundary", async ({ browser, page 
       clientName,
       taskTitle,
     });
-    const { projectId, taskId, entryId, invoiceId } = personalFixture;
+    const { projectId, taskId, entryId, invoiceId, sessionId } = personalFixture;
     const teamFixture = await createProjectFixture(page.request, teamId, {
       projectName: teamProjectName,
       clientName: teamClientName,
@@ -169,6 +171,7 @@ test("app and admin pages enforce the session boundary", async ({ browser, page 
         .replace("[projectId]", projectId)
         .replace("[taskId]", taskId)
         .replace("[entryId]", entryId)
+        .replace("[sessionId]", sessionId)
         .replace("[invoiceId]", invoiceId)
         .replace("[feedbackId]", feedbackId)
         .replace("[userId]", userId),
@@ -262,7 +265,7 @@ test("app and admin pages enforce the session boundary", async ({ browser, page 
 
     await test.step("Nested resource IDs remain bound to the workspace and project", async () => {
       for (const [route] of workspaceRoutes) {
-        for (const field of ["projectId", "taskId", "entryId", "invoiceId"] as const) {
+        for (const field of ["projectId", "taskId", "entryId", "invoiceId", "sessionId"] as const) {
           if (!route.includes(`[${field}]`)) continue;
           const personalPathFixture =
             field === "projectId"
