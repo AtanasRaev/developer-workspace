@@ -1027,3 +1027,25 @@ export function changeInvoicedInterval(entryId: string) {
     if (result.rowCount !== 1) throw new Error("Missing session interval");
   });
 }
+
+// The connector has no error signal. Use synthetic receipts for error and date filters.
+export function seedAlertEvents(
+  deviceId: string,
+  at: Date,
+  count = 1,
+  session: string = randomUUID(),
+  kind = "error",
+) {
+  return withTestDatabase(async (client) => {
+    const { rowCount } = await client.query(
+      `
+      INSERT INTO "HerdrAlert" ("workspaceId","deviceId","agentSessionId","agentType",provider,kind,
+        "receiptId",position,"observedAt","receivedAt")
+      SELECT d."workspaceId",d.id,$1,'opencode','herdr-core',$2,gen_random_uuid(),1,$3,$3
+      FROM "HerdrDevice" d CROSS JOIN generate_series(1,$4::int)
+      WHERE d.id=$5`,
+      [session, kind, at, count, deviceId],
+    );
+    if (rowCount !== count) throw new Error("Missing synthetic alerts.");
+  });
+}

@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { ProjectMark } from "@/components/ui/project-mark";
 import { Select } from "@/components/ui/select";
 import { Avatar, EmptyState } from "@/components/ui/surfaces";
-import { agentKey, identity } from "./herdr-agent-labels";
+import { agentKey, identity, agentNames as labels } from "./herdr-agent-labels";
 import {
   formatHerdrTimestamp,
   shortHerdrId,
@@ -16,15 +16,6 @@ import {
   workSessionText,
 } from "./herdr-format";
 
-const labels = {
-  claude: "Claude Code",
-  codex: "Codex",
-  opencode: "OpenCode",
-  pi: "Pi",
-  unknown: "Unknown",
-  "herdr-core": "Herdr Core",
-  herdr: "Herdr",
-};
 const states = {
   blocked: "Needs attention",
   working: "Working",

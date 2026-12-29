@@ -1,0 +1,412 @@
+import { randomUUID } from "node:crypto";
+import type { Page } from "@playwright/test";
+import { herdrBaseline, herdrObservation, herdrSignal } from "../fixtures/herdr-monitoring";
+import { E2E_USERS, BASE_URL } from "./support/env";
+import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
+import { scanAccessibility } from "./support/scan-accessibility";
+import { seedAlertEvents, setE2eTimeZone } from "./support/test-db";
+
+const headers = { origin: BASE_URL };
+const eventRows = (page: Page) => page.locator("tbody tr");
+const tab = (page: Page) => page.getByRole("link", { name: /^Alerts/ });
+const mark = (page: Page) => page.getByRole("button", { name: "Mark all as read" });
+
+async function setup(page: Page, user: { email: string; name: string }) {
+  await signUp(page, user);
+  const live = (await page
+    .locator("main")
+    .getByRole("link", { name: "AI agents" })
+    .getAttribute("href"))!;
+  const api = live.replace("/app/", "/api/v1/").replace("/herdr-monitoring", "");
+  async function post(url: string, data: unknown) {
+    const response = await page.request.post(api + url, { headers, data });
+    expect(response.ok(), url).toBe(true);
+    return (await response.json()).data;
+  }
+  const device = await post("/herdr-devices", { enroll: true, name: "North station" });
+  return {
+    live,
+    api,
+    path: live + "/alerts",
+    post,
+    device,
+    summary: async () =>
+      (await (await page.request.get(api + "/herdr-alerts/summary")).json()).data,
+  };
+}
+
+test("lists observations in server order across release, archive and revocation", async ({
+  page,
+  request,
+}, info) => {
+  const { path, api, post, device, live } = await setup(page, E2E_USERS.alertList);
+  await page.goto(path);
+  await expect(page.getByText("No alerts yet.")).toBeVisible();
+  await expect(mark(page)).toBeDisabled();
+  await expect(tab(page)).toHaveAccessibleName("Alerts");
+  const project = await post("/projects", { name: "Aurora", creationKey: randomUUID() });
+  const base = herdrBaseline();
+  base.durableSessions = true;
+  const [source, blocked] = base.observations;
+  base.observations.forEach((row, i) => {
+    row.status = "working";
+    row.slotId = String(i).repeat(64);
+    row.agentType = i ? "claude" : "codex";
+    row.projectId = project.id;
+  });
+  async function send(data: unknown) {
+    expect(
+      (
+        await request.post("/api/v1/herdr/intake", {
+          headers: { authorization: "Bearer " + device.credential },
+          data,
+        })
+      ).status(),
+    ).toBe(204);
+  }
+  await send(base);
+  delete source!.projectId;
+  delete blocked!.projectId;
+  await send(herdrSignal(base, 1));
+  await send(herdrObservation(base, blocked!, 2, "blocked", new Date().toISOString()));
+  const profile = await post("/herdr-profiles", { name: "Atlas", role: "REVIEWER" });
+  await post("/herdr-profiles/assignments", {
+    action: "assign",
+    deviceId: device.id,
+    firstStreamId: base.streamId,
+    agentSessionId: source!.agentSessionId,
+    assignmentRevision: 0,
+    profileId: profile.id,
+  });
+  for (const [i, status] of (["blocked", "working"] as const).entries())
+    await send(herdrObservation(base, source!, i + 3, status, new Date().toISOString()));
+  await page.reload();
+  const rows = eventRows(page);
+  await expect(rows.getByText("Aurora")).toHaveCount(2);
+  expect(
+    (
+      await page.request.patch(api + "/herdr-profiles/" + profile.id, {
+        headers,
+        data: { archived: true, revision: 1 },
+      })
+    ).ok(),
+  ).toBe(true);
+  await send(herdrObservation(base, source!, 5, "done", new Date().toISOString()));
+  expect(
+    (
+      await page.request.patch(api + "/projects/" + project.id, {
+        headers,
+        data: { archive: true, revision: project.revision },
+      })
+    ).ok(),
+  ).toBe(true);
+  const retired = await post("/herdr-devices", { enroll: true });
+  await seedAlertEvents(retired.id, new Date());
+  expect(
+    (await page.request.delete(api + "/herdr-devices/" + retired.id, { headers, data: {} })).ok(),
+  ).toBe(true);
+  await expectPageCsp(page, await page.goto(live));
+  await expect(page.getByRole("link", { name: "Live", exact: true })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await expect(tab(page)).toHaveAccessibleName("Alerts 3 unread");
+  await tab(page).press("Enter");
+  await expect(page).toHaveURL(path);
+  await expect(tab(page)).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("link", { name: "AI agents", exact: true })).toHaveAttribute(
+    "aria-current",
+    "location",
+  );
+  await expect(rows).toHaveCount(4);
+  await expect(rows.nth(0)).toContainText(/Error reported.*OpenCode.*Revoked.*Outcome unknown/);
+  await expect(rows.nth(0)).toContainText(retired.id.slice(0, 8));
+  await expect(rows.nth(1)).toContainText(/Finished turn.*Unassigned.*Codex.*Aurora/);
+  await expect(rows.nth(2)).toContainText(/Input requested.*Atlas.*Aurora.*Resolved/);
+  await expect(rows.nth(2).locator("time")).toHaveCount(2);
+  await expect(rows.nth(3)).toContainText(/Claude Code.*North station.*Current/);
+  await expect(rows.nth(3)).toContainText(blocked!.agentSessionId.slice(0, 8));
+  await expect(rows.getByText("Unread")).toHaveCount(4);
+  await expect(
+    page.getByText(/Notifications are off for Finished turn.*unread count excludes them/),
+  ).toBeVisible();
+  async function views(state: string) {
+    for (const width of [1440, 360]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const colorScheme of ["dark", "light"] as const) {
+        await page.emulateMedia({ colorScheme });
+        await expectNoHorizontalScroll(page);
+        expect(await scanAccessibility(page)).toEqual([]);
+        await page.screenshot({
+          path: info.outputPath(state + "-" + width + "-" + colorScheme + ".png"),
+          fullPage: true,
+        });
+      }
+    }
+  }
+  await views("list");
+  await page.goto(path + "?from=2020-01-01&to=2020-01-02");
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("Current");
+  await page.goto(path);
+  await page.getByRole("combobox", { name: "Profile", exact: true }).selectOption(profile.id);
+  const apply = page.getByRole("button", { name: "Apply filters" });
+  await apply.press("Enter");
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("Atlas");
+  await page.getByRole("combobox", { name: "Kind", exact: true }).selectOption("finished");
+  await apply.press("Enter");
+  await expect(page.getByText("No alerts match these filters.")).toBeVisible();
+  await views("empty");
+  await page.getByRole("link", { name: "AI agent notifications" }).click();
+  await expect(page.getByRole("switch", { name: "Finished turns" })).toBeVisible();
+});
+
+test("keeps filters and the first read boundary across paging, a later arrival and a lost reply", async ({
+  page,
+}) => {
+  const { path, api, device, summary } = await setup(page, E2E_USERS.alertPaging);
+  await seedAlertEvents(device.id, new Date(Date.now() - 10000), 101);
+  await seedAlertEvents(device.id, new Date(), 1, randomUUID(), "finished");
+  const { newestId } = await summary();
+  const search = "?state=historical&kind=error&deviceId=" + device.id + "&period=last7";
+  await page.goto(path + search);
+  await expect(tab(page)).toContainText("100+");
+  await expect(tab(page)).toHaveAccessibleName("Alerts More than 100 unread");
+  await expect(eventRows(page)).toHaveCount(50);
+  await expect(page.getByRole("radio", { name: "Outcome unknown" })).toBeChecked();
+  await expect(page.getByLabel("History range")).toHaveValue("last7");
+  await page.getByRole("link", { name: "Next page" }).press("Enter");
+  await expect(page).toHaveURL(new RegExp("cursor="));
+  expect(page.url()).toContain(search + "&cursor=");
+  await expect(page.getByRole("link", { name: "First page" })).toHaveAttribute(
+    "href",
+    path + search,
+  );
+  await expect(eventRows(page)).toHaveCount(50);
+  const puts: string[] = [];
+  await page.route("**/herdr-alerts/read", async (route) => {
+    puts.push(route.request().postDataJSON().through);
+    if (puts.length === 1) {
+      await seedAlertEvents(device.id, new Date());
+      const saved = await route.fetch();
+      expect(saved.status()).toBe(200);
+      await route.abort();
+    } else await route.continue();
+  });
+  const button = mark(page);
+  await button.press("Enter");
+  await expect(page.getByRole("status").filter({ hasText: "did not confirm" })).toBeVisible();
+  await expect(eventRows(page).getByText("Unread")).toHaveCount(50);
+  await button.press("Space");
+  await expect(button).toHaveAttribute("aria-disabled", "true");
+  await expect(page.getByText("Alerts changed")).toBeVisible();
+  await expect(button).toBeFocused();
+  await expect(eventRows(page).getByText("Unread")).toHaveCount(0);
+  await button.press("Enter");
+  await expect(tab(page)).toHaveAccessibleName("Alerts 1 unread");
+  expect(puts).toEqual([newestId, newestId]);
+  expect((await summary()).unread).toBe(1);
+  const list = await (await page.request.get(api + "/herdr-alerts")).json();
+  expect(list.data.slice(0, 2)).toMatchObject([
+    { read: false },
+    { id: newestId, kind: "finished", read: true },
+  ]);
+  await page.getByRole("button", { name: "Show latest" }).click();
+  await expect(page).toHaveURL(path + search);
+  await expect(eventRows(page).first().getByText("Unread")).toBeVisible();
+});
+
+test("uses local midnight, a custom period, UTC fallback and strict addresses", async ({
+  page,
+}) => {
+  const user = E2E_USERS.alertFilters;
+  const { path, device, summary, api } = await setup(page, user);
+  await setE2eTimeZone(user.email, "Pacific/Honolulu");
+  const midnight = new Date(Date.now() - 3 * 86400000);
+  midnight.setUTCHours(10, 0, 0, 0);
+  const day = midnight.toISOString().slice(0, 10);
+  for (const ms of [-1, 0, 86399999, 86400000])
+    await seedAlertEvents(device.id, new Date(midnight.getTime() + ms));
+  const name = "N".repeat(60);
+  expect(
+    (
+      await page.request.patch(api + "/herdr-devices/" + device.id, { headers, data: { name } })
+    ).ok(),
+  ).toBe(true);
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.goto(path);
+  const rows = eventRows(page);
+  await expect(rows).toHaveCount(4);
+  await expectNoHorizontalScroll(page);
+  const range = page.getByLabel("History range");
+  await expect(range).toHaveValue("last30");
+  await range.selectOption("custom");
+  await page.getByLabel("From", { exact: true }).fill(day);
+  await page.getByLabel("To", { exact: true }).fill(day);
+  await page.getByRole("button", { name: "Apply filters" }).press("Enter");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toContainText("23:59:59");
+  await expect(rows.last()).toContainText("00:00:00");
+  await expect(rows.last()).toContainText(name);
+  await expectNoHorizontalScroll(page);
+  await range.selectOption("today");
+  await page.getByRole("button", { name: "Apply filters" }).press("Enter");
+  await expect(page.getByText("No alerts match these filters.")).toBeVisible();
+  expect(page.url()).toBe(BASE_URL + path + "?period=today");
+  const { newestId } = await summary();
+  for (const query of [
+    "kind=all",
+    "state=active",
+    "profileId=" + randomUUID(),
+    "deviceId=" + randomUUID(),
+    "period=week",
+    "state=current&state=resolved",
+    "to=" + day,
+    "from=2020-02-31&to=2020-03-01",
+    "cursor=" + midnight.toISOString() + "~" + newestId,
+    "other=x",
+  ]) {
+    await page.goto(path + "?" + query);
+    await expect(page.getByText("Invalid alert filters or page.")).toBeVisible();
+    await expect(page.locator("body")).not.toContainText(name);
+    await expect(rows).toHaveCount(0);
+  }
+  await setE2eTimeZone(user.email, "Unknown/Zone");
+  await page.getByRole("link", { name: "Clear filters" }).press("Enter");
+  await expect(page.getByText(/time zone is unavailable.*UTC/)).toBeVisible();
+  await expect(rows.last()).toContainText("09:59:59");
+});
+
+test("checks only visible summaries, keeps focus and list, and clears private history", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const { path, device, summary } = await setup(page, E2E_USERS.alertChanges);
+  await seedAlertEvents(device.id, new Date());
+  const first = await summary();
+  await page.goto(path);
+  const calls: string[] = [];
+  let current = 0;
+  let fail = false;
+  await page.route("**/herdr-alerts/summary", async (route) => {
+    if (fail) return route.fulfill({ status: 503 });
+    const response = await route.fetch();
+    const json = await response.json();
+    if (current) json.data.current = current;
+    await route.fulfill({ response, json });
+  });
+  const visibility = (hidden: boolean) =>
+    page.evaluate((value) => {
+      Object.defineProperty(document, "hidden", { value, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, hidden);
+  const tick = () => page.clock.fastForward(60001);
+  const changed = page.getByText("Alerts changed", { exact: true });
+  const latest = page.getByRole("button", { name: "Show latest" });
+  const stale = page.getByText(/Data are old/);
+  const field = page.getByLabel("History range");
+  await field.selectOption("today");
+  await field.focus();
+  page.on("request", (r) => {
+    if (r.resourceType() === "fetch") calls.push(new URL(r.url()).pathname.split("/").pop()!);
+  });
+  await visibility(true);
+  await tick();
+  expect(calls).toEqual([]);
+  current = 1;
+  await visibility(false);
+  await expect(changed).toBeVisible();
+  expect(calls).toEqual(["summary"]);
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue("today");
+  await latest.focus();
+  current = 0;
+  await tick();
+  await expect(changed).toHaveCount(0);
+  await expect(latest).toBeFocused();
+  await expect(latest).toBeDisabled();
+  await field.focus();
+  await expect(latest).toHaveCount(0);
+  fail = true;
+  await tick();
+  await expect(stale).toBeVisible();
+  fail = false;
+  await seedAlertEvents(device.id, new Date());
+  await tick();
+  await expect(changed).toBeVisible();
+  await expect(stale).toHaveCount(0);
+  await expect(eventRows(page)).toHaveCount(1);
+  await expect(tab(page)).toHaveAccessibleName("Alerts 2 unread");
+  await expect(field).toBeFocused();
+  expect(calls).toEqual(Array(4).fill("summary"));
+  const write = page.waitForRequest("**/herdr-alerts/read");
+  await mark(page).press("Enter");
+  expect((await write).postDataJSON()).toEqual({ through: first.newestId });
+  await expect(tab(page)).toHaveAccessibleName("Alerts 1 unread");
+  await latest.press("Enter");
+  await expect(eventRows(page)).toHaveCount(2);
+  await page.getByRole("link", { name: "Live", exact: true }).click();
+  await tab(page).click();
+  await expect(page).toHaveURL(path);
+  await page.goBack();
+  await expect(page.getByRole("link", { name: "Live", exact: true })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  expect((await page.request.post("/api/auth/sign-out", { headers, data: {} })).ok()).toBe(true);
+  await page.goForward();
+  await expect(page).toHaveURL(/sign-in/);
+  await expect(page.locator("body")).not.toContainText("North station");
+});
+
+test("Refresh reads the live badge, automatic observations do not, and an expired boundary reloads", async ({
+  page,
+  request,
+}) => {
+  await page.clock.install();
+  const { path, live, device } = await setup(page, E2E_USERS.alertExpired);
+  const base = herdrBaseline([randomUUID()]);
+  for (const data of [base, herdrSignal(base, 1)])
+    expect(
+      (
+        await request.post("/api/v1/herdr/intake", {
+          headers: { authorization: "Bearer " + device.credential },
+          data,
+        })
+      ).status(),
+    ).toBe(204);
+  await page.goto(live);
+  await expect(tab(page)).toHaveAccessibleName("Alerts");
+  await seedAlertEvents(device.id, new Date());
+  let calls = 0;
+  await page.route("**/herdr-alerts/summary", (route) =>
+    ++calls === 1 ? route.fulfill({ status: 503 }) : route.continue(),
+  );
+  const refresh = page.getByRole("button", { name: "Refresh observations" });
+  await refresh.click();
+  const old = page.getByText(/Data are old/);
+  await expect(old).toBeVisible();
+  const automatic = page.waitForResponse("**/herdr-monitoring?profiles=true");
+  await page.clock.fastForward(60001);
+  await automatic;
+  await expect(old).toBeVisible();
+  await expect(tab(page)).toHaveAccessibleName("Alerts");
+  expect(calls).toBe(1);
+  await refresh.click();
+  await expect(tab(page)).toHaveAccessibleName("Alerts 1 unread");
+  await expect(old).toHaveCount(0);
+  await tab(page).click();
+  await page.route("**/herdr-alerts/read", (route) =>
+    route.fulfill({ status: 404, json: { error: { code: "NOT_FOUND" } } }),
+  );
+  await seedAlertEvents(device.id, new Date());
+  const reload = page.waitForRequest((r) => r.isNavigationRequest() && r.url().endsWith(path));
+  await mark(page).click();
+  await reload;
+  await expect(eventRows(page).getByText("Unread")).toHaveCount(2);
+  expect((await page.request.post("/api/auth/sign-out", { headers, data: {} })).ok()).toBe(true);
+  await page.clock.fastForward(60001);
+  await expect(page).toHaveURL(/sign-in/);
+  await expect(page.locator("body")).not.toContainText("North station");
+});

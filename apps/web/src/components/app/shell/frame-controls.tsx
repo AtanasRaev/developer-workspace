@@ -17,6 +17,7 @@ const titles: Record<string, string> = {
   "development-cost-report": "Development cost report",
   "herdr-devices": "Herdr devices",
   "herdr-monitoring": "AI agents",
+  alerts: "AI agents",
   members: "Team members",
   presence: "Online presence",
   projects: "Projects",

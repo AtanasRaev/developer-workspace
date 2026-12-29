@@ -53,6 +53,7 @@ describe("the (app) segment", () => {
   it.each([
     "app/workspaces/[workspaceId]/layout.tsx",
     "app/workspaces/[workspaceId]/herdr-monitoring/page.tsx",
+    "app/workspaces/[workspaceId]/herdr-monitoring/alerts/page.tsx",
     "app/workspaces/[workspaceId]/herdr-devices/page.tsx",
   ])("checks the session without repair in %s", (path) => {
     expect(source(path)).toMatch(/await requirePageSession\(\{ readOnly: true \}\)/);

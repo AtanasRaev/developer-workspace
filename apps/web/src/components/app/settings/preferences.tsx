@@ -183,12 +183,14 @@ export function Preferences({
         <Panel title="Onboarding" icon="report">
           {toggle("hidden", "Show checklist", "Show setup steps on Overview.")}
         </Panel>
-        <Panel title="AI agent notifications" icon="activity">
-          {notifications.map(([key, title, hint]) => toggle(key, title, hint))}
-          <p className="px-5 py-4 text-muted-foreground">
-            Notifications appear only inside DevAxis.
-          </p>
-        </Panel>
+        <div id="agent-notifications">
+          <Panel title="AI agent notifications" icon="activity">
+            {notifications.map(([key, title, hint]) => toggle(key, title, hint))}
+            <p className="px-5 py-4 text-muted-foreground">
+              Notifications appear only inside DevAxis.
+            </p>
+          </Panel>
+        </div>
       </div>
     </div>
   );
