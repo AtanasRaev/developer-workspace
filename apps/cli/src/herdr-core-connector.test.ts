@@ -91,7 +91,10 @@ async function setup(t: TestContext, intervalMs = 10) {
       assert.equal(req.method, "POST");
       assert.equal(req.url, "/api/v1/herdr/intake");
       assert.equal(req.headers.authorization, `Bearer ${credential}`);
-      assert.doesNotMatch(JSON.stringify(req.headers) + body, /PLANTED_SECRET|t7k|2026-01-02/);
+      assert.doesNotMatch(
+        (JSON.stringify(req.headers) + body).replaceAll(core.runtime, "/"),
+        /PLANTED_SECRET|t7k|2026-01-02/,
+      );
       bodies.push(body);
       requests.push(HerdrSubmissionInput.parse(JSON.parse(body)));
       if (intake.minimum && requests.length === 1) {
@@ -258,7 +261,7 @@ test(
     assert.equal(await replace(terminal("t7k", { state: "finished" })), undefined);
     await connector.close();
     assert.doesNotMatch(
-      JSON.stringify([messages, await files(state), bodies]),
+      JSON.stringify([messages, await files(state), bodies]).replaceAll(core.runtime, "/"),
       /PLANTED_SECRET|t7k|remote|2026-01-02/,
     );
     assert.ok(!bodies.join("").includes(sinceText));
@@ -427,12 +430,16 @@ test(
 );
 
 test("a saved queue reopens with a new session and no old readings", options, async (t) => {
-  const { open, expectUploads, expectBaseline, intake, baselines, state, clock } = await setup(t);
+  const { core, open, expectUploads, expectBaseline, intake, baselines, state, clock } =
+    await setup(t);
   intake.status = -1;
   const first = await open();
   await expectUploads("baseline");
   await first.close();
-  assert.doesNotMatch((await files(state)).join(""), /PLANTED_SECRET|t7k|2026-01-02/);
+  assert.doesNotMatch(
+    (await files(state)).join("").replaceAll(core.runtime, "/"),
+    /PLANTED_SECRET|t7k|2026-01-02/,
+  );
   assert.match(await readFile(join(state, "queue.json"), "utf8"), /herdr-core/);
   clock.advance(1000);
   intake.status = 204;
@@ -772,7 +779,10 @@ for (const fault of ["generation", "unknown state", "shape", "overflow"] as cons
     );
     assert.equal(await cli.ended, 1);
     assert.match(cli.stderr, new RegExp(fault === "overflow" ? "256 agents" : fault));
-    assert.doesNotMatch(cli.stdout + cli.stderr, /PLANTED_SECRET|t7k|herdr1\./);
+    assert.doesNotMatch(
+      (cli.stdout + cli.stderr).replaceAll(core.runtime, "/"),
+      /PLANTED_SECRET|t7k|herdr1\./,
+    );
     assert.equal(requests.length, 0);
   });
 }
@@ -805,7 +815,7 @@ for (const phase of [
     assert.equal(await run.ended, 0);
     assert.equal(run.stderr, "");
     assert.match(run.stdout, /herdr-core collection stopped/);
-    assert.doesNotMatch(run.stdout, /PLANTED_SECRET|t7k|herdr1\.|\//);
+    assert.doesNotMatch(run.stdout.replaceAll(core.runtime, "/"), /PLANTED_SECRET|t7k|herdr1\.|\//);
     assert.ok(!(await readdir(state)).includes("queue.json"));
     assert.deepEqual(JSON.parse(await readFile(join(state, "consent.json"), "utf8")), {
       provider: "herdr-core",
@@ -891,7 +901,10 @@ test(
     const duplicate = startCoreCli(t, core.runtime, server, { id, credential });
     assert.equal(await duplicate.ended, 1);
     assert.match(duplicate.stderr, /already uses this endpoint/);
-    assert.doesNotMatch(duplicate.stderr + run.stdout, /PLANTED_SECRET|herdr1\.|t7k/);
+    assert.doesNotMatch(
+      (duplicate.stderr + run.stdout).replaceAll(core.runtime, "/"),
+      /PLANTED_SECRET|herdr1\.|t7k/,
+    );
     run.child.kill("SIGINT");
     assert.equal(await run.ended, 0);
   },

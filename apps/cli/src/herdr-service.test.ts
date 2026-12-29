@@ -61,7 +61,7 @@ async function setup(t: TestContext, fallback = false) {
     req.on("end", () => {
       assert.equal(req.url, "/api/v1/herdr/intake");
       assert.equal(req.headers.authorization, `Bearer ${credential}`);
-      assert.doesNotMatch(body, /PLANTED_SECRET|herdr1\.|t7k/);
+      assert.doesNotMatch(body.replaceAll(home, "/"), /PLANTED_SECRET|herdr1\.|t7k/);
       requests.push(HerdrSubmissionInput.parse(JSON.parse(body)));
       if (intake.status === -1) return;
       if (!intake.status) {
@@ -138,7 +138,7 @@ async function setup(t: TestContext, fallback = false) {
     const end = async (expected = 0) => {
       assert.equal(await done, expected, text);
       assert.ok(!messages.includes("unsafe"));
-      assert.doesNotMatch(text, /PLANTED_SECRET|herdr1\.|t7k/);
+      assert.doesNotMatch(text.replaceAll(home, "/"), /PLANTED_SECRET|herdr1\.|t7k/);
       if (command[0] !== "service" || !command[1]) assert.doesNotMatch(text, /devws-core-/);
       return text;
     };
