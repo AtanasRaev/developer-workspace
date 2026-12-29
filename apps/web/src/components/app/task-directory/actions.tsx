@@ -3,7 +3,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type MouseEvent,
+  type MouseEvent as ReactMouseEvent,
   type DragEvent,
 } from "react";
 import type { TaskStatus } from "@devws/contracts/task-values";
@@ -12,7 +12,7 @@ import { Menu } from "../projects/menus";
 import { TASK_STATUS_LABELS } from "../tasks/task-labels";
 import { useHydrated } from "../use-hydrated";
 import { AccessDenied } from "../workspace-access";
-import { canCreate, permissions, writeTask, type Creation, type Write, type Saved } from "./change";
+import { canCreate, permissions, repeatMessage, writeTask, type Write, type Saved } from "./change";
 import { statuses, type Task, type Controls } from "./query";
 import type { Props, Result } from "./use-tasks";
 import { TaskRecovery } from "./recovery";
@@ -20,6 +20,13 @@ import { TaskRecovery } from "./recovery";
 type Target = Task | "create";
 type LoadedDialog = typeof import("./task-dialog").TaskDialog;
 const dragType = "application/x-task";
+
+function sameTabLink(event: MouseEvent) {
+  if (event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+  const link = (event.target as Element).closest<HTMLAnchorElement>("a[href]");
+  if (link && (!link.target || link.target === "_self") && !link.hasAttribute("download"))
+    return link;
+}
 
 type Notice = Saved & { failed?: boolean };
 export type Actions = ReturnType<typeof useActions>;
@@ -36,7 +43,6 @@ export function useActions(
   const [TaskDialog, setComponent] = useState<LoadedDialog>();
   const [opening, setOpening] = useState<Target>();
   const [failed, setFailed] = useState<Target>();
-  const [locked, setLocked] = useState<Creation>();
   const waiting = useRef<{ link: HTMLAnchorElement; href: string } | null>(null);
   const loadError = useRef<HTMLParagraphElement>(null);
 
@@ -86,21 +92,34 @@ export function useActions(
     if (!pending && !loading) shown?.();
   }, [shown, pending, loading]);
 
-  function waitForSave(event: MouseEvent) {
-    if (
-      !pending ||
-      event.defaultPrevented ||
-      event.button ||
-      event.metaKey ||
-      event.ctrlKey ||
-      event.altKey ||
-      event.shiftKey
-    )
-      return;
-    const link = (event.target as Element).closest<HTMLAnchorElement>("a[href]");
-    if (!link || (link.target && link.target !== "_self") || link.hasAttribute("download")) return;
-    event.preventDefault();
+  function clearWaiting() {
     waiting.current?.link.removeAttribute("aria-busy");
+    waiting.current = null;
+  }
+
+  useLayoutEffect(() => {
+    if (!pending) return;
+    // Clear the previous selection before a link handles its own click.
+    function cancel(event: MouseEvent) {
+      if (sameTabLink(event)) clearWaiting();
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    document.addEventListener("click", cancel, { capture: true, signal });
+    // The Navigation API also covers Back and Forward to another document.
+    if (window.navigation) window.navigation.addEventListener("navigate", clearWaiting, { signal });
+    else window.addEventListener("popstate", clearWaiting, { signal });
+    return () => {
+      controller.abort();
+      clearWaiting();
+    };
+  }, [pending]);
+
+  function waitForSave(event: ReactMouseEvent) {
+    if (!pending || event.defaultPrevented) return;
+    const link = sameTabLink(event.nativeEvent);
+    if (!link) return;
+    event.preventDefault();
     waiting.current = { link, href: link.href };
     link.setAttribute("aria-busy", "true");
   }
@@ -108,12 +127,11 @@ export function useActions(
   async function save(write: Write, retry = false) {
     setPending(write.kind === "create" ? "create" : write.task.id);
     setNotice(undefined);
-    const response = writeTask(write, retry);
-    access?.track(write, response);
+    const response = writeTask(write);
+    access?.track(write.kind, response, retry);
     const result = await response;
     const destination = waiting.current;
-    destination?.link.removeAttribute("aria-busy");
-    waiting.current = null;
+    clearWaiting();
     if (access?.denied.current) return;
     if (destination && result.kind === "confirmed") {
       setPending(undefined);
@@ -126,18 +144,10 @@ export function useActions(
     }
     reload();
     setPending(undefined);
-    if (write.kind === "create") {
-      if (result.kind === "unknown") setLocked(write);
-      else if (result.kind === "confirmed" || result.saved) setLocked(undefined);
-    }
-    if (result.kind !== "confirmed") {
-      if (write.kind === "create") {
-        if (result.kind !== "refused" || !result.saved) return result;
-        setNotice({ message: result.message, id: "" });
-      } else setNotice({ failed: true, message: result.message, id: write.task.id });
-    } else {
-      setNotice(result);
-    }
+    if (result.kind === "confirmed") setNotice(result);
+    else if (write.kind === "create") {
+      return retry ? { kind: result.kind, message: repeatMessage(result) } : result;
+    } else setNotice({ failed: true, message: result.message, id: write.task.id });
     setDialog(undefined);
   }
   function allowed(task: Task) {
@@ -185,7 +195,7 @@ export function useActions(
         )}
         {assign && (
           <button disabled={!!pending || !!opening} onClick={() => open(task)}>
-            {opening === task ? "Loading…" : "Assign task"}
+            Assign task
           </button>
         )}
       </Menu>
@@ -229,12 +239,17 @@ export function useActions(
     card,
     column,
     create: workspace && (
-      <Button disabled={!ready || !!pending || !!opening} onClick={() => open("create")}>
+      <Button
+        aria-live="polite"
+        disabled={!ready || !!pending || !!opening}
+        onClick={() => open("create")}
+      >
         {opening === "create" ? "Loading…" : "New task"}
       </Button>
     ),
     feedback: (
       <>
+        {opening && opening !== "create" && <p role="status">Loading…</p>}
         {failed && (
           <p ref={loadError} tabIndex={-1} role="alert">
             Could not load the task dialog.{" "}
@@ -273,14 +288,22 @@ export function useActions(
         {TaskDialog && dialog && workspace && (
           <TaskDialog
             task={assign}
-            locked={assign ? undefined : locked}
-            unlock={() => setLocked(undefined)}
             personal={scope.personal}
             workspaces={workspaces}
             initialWorkspace={assign?.workspace.id ?? workspace.id}
             initialProject={controls.project}
             save={save}
-            close={() => setDialog(undefined)}
+            close={(uncertain) => {
+              access?.shown();
+              setDialog(undefined);
+              if (uncertain)
+                setNotice({
+                  id: "",
+                  failed: true,
+                  message:
+                    "We could not confirm that the task was created. Check the list before you create it again.",
+                });
+            }}
           />
         )}
       </>

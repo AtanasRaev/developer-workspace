@@ -1,7 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
 import { MAX_TASK_REVISION } from "@devws/contracts/task-values";
-import { canCreate, permissions, writeTask } from "@/components/app/task-directory/change";
+import {
+  canCreate,
+  permissions,
+  repeatMessage,
+  writeTask,
+} from "@/components/app/task-directory/change";
 import type { Task } from "@/components/app/task-directory/query";
 
 const userId = randomUUID();
@@ -145,4 +150,19 @@ it("reports a possible departure if the Owner cannot check all member pages", as
   });
   expect(fetch.mock.calls[4]?.[0]).toContain("cursor=next");
   expect(fetch.mock.calls[4]?.[1].signal).toBe(fetch.mock.calls[0]?.[1].signal);
+});
+
+it("keeps the first result uncertain for every unconfirmed repeat", () => {
+  const warning = "The first request may already have created the task. ";
+  expect(repeatMessage({ kind: "expired" })).toBe(warning + "You are signed out.");
+  expect(repeatMessage({ kind: "denied" })).toBe(warning + "Your workspace access changed.");
+  expect(repeatMessage({ kind: "unknown", message: "Try again." })).toBe(
+    warning + "We could not confirm the repeat request.",
+  );
+  for (const message of ["This project is archived.", "Request limit reached. Try again later."]) {
+    expect(repeatMessage({ kind: "refused", message })).toBe(warning + message);
+  }
+  expect(repeatMessage({ kind: "confirmed", message: "Task created.", id: task.id })).toBe(
+    "Task created.",
+  );
 });

@@ -42,16 +42,11 @@ export function taskPath(workspace: string, project: string) {
 }
 
 // Conflict responses have no reason code. Only report facts we can still verify.
-async function conflict(
-  write: Write,
-  path: string,
-  signal: AbortSignal,
-  retry: boolean,
-): Promise<Outcome<Saved>> {
+async function conflict(write: Write, path: string, signal: AbortSignal): Promise<Outcome<Saved>> {
   const assignment = write.kind === "assign" && write.userId;
   const fallback =
     write.kind === "create"
-      ? "The project was archived or this request was already saved. Check the tasks."
+      ? "The server reported a conflict."
       : "The task or its assignment changed elsewhere, or the task or project was archived." +
         (assignment ? " This person may no longer be a member of the Team." : "");
   const refused = (message: string) => ({ kind: "refused", message }) as const;
@@ -65,7 +60,6 @@ async function conflict(
       const { data } = await response.json();
       if (data.archivedAt)
         return refused(url === project ? "This project is archived." : "This task is archived.");
-      if (write.kind === "create" && data.archivedAt !== null) return refused(fallback);
       if (write.kind === "take" && data.assignee && data.assignee.userId !== write.userId)
         return refused("Another person took this task.");
     }
@@ -90,12 +84,6 @@ async function conflict(
   } catch {
     return refused(fallback);
   }
-  if (write.kind === "create" && retry)
-    return {
-      kind: "refused",
-      saved: true,
-      message: "The first request was saved. Check the task list.",
-    };
   return refused(
     write.kind === "create"
       ? fallback
@@ -103,7 +91,20 @@ async function conflict(
   );
 }
 
-export function writeTask(write: Write, retry = false) {
+export function repeatMessage(result: Outcome<Saved>) {
+  if (result.kind === "confirmed") return result.message;
+  const reason =
+    result.kind === "expired"
+      ? "You are signed out."
+      : result.kind === "denied"
+        ? "Your workspace access changed."
+        : result.kind === "unknown"
+          ? "We could not confirm the repeat request."
+          : result.message;
+  return "The first request may already have created the task. " + reason;
+}
+
+export function writeTask(write: Write) {
   const collection =
     write.kind === "create"
       ? taskPath(write.workspaceId, write.projectId)
@@ -134,7 +135,7 @@ export function writeTask(write: Write, retry = false) {
       ? "We could not confirm that the task was created. Try again to send the same request."
       : "We could not confirm the change. Reload the tasks to see the result.",
     async (response, signal) => {
-      if (response.status === 409) return conflict(write, api, signal, retry);
+      if (response.status === 409) return conflict(write, api, signal);
       // A Member can lose an assignment without losing workspace access.
       if (response.status === 403)
         return { kind: "refused", message: "You do not have permission to make this change." };

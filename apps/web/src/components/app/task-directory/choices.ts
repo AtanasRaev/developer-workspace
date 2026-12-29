@@ -32,3 +32,8 @@ export function distinctNames(items: Choice[]): Option[] {
     return { id, name: label + " · " + id.slice(-length) };
   });
 }
+
+export function teamChoices(personal: string, teams: Option[]) {
+  // The dialog adds Personal first and always uses its original label.
+  return distinctNames([{ id: personal, name: "Personal" }, ...teams]).slice(1);
+}

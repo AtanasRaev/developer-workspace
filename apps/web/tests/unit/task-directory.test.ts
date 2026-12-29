@@ -1,4 +1,4 @@
-import { distinctNames } from "@/components/app/task-directory/choices";
+import { distinctNames, teamChoices } from "@/components/app/task-directory/choices";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { TaskDirectory } from "@/components/app/task-directory/task-directory";
@@ -285,4 +285,10 @@ it("uses UTC dates, roles and distinct ID suffixes only for duplicate names", ()
       { ...second, role: "MEMBER" },
     ]),
   ).toEqual(["Atlas · Member · 100000001", "Atlas · Member · 200000001"]);
+});
+
+it("distinguishes a Team called Personal from the Personal workspace", () => {
+  expect(teamChoices(scope.personal, [{ id: team, name: "Personal" }])).toEqual([
+    { id: team, name: "Personal · " + team.slice(-8) },
+  ]);
 });

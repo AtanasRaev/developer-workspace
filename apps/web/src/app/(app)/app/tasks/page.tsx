@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { distinctNames } from "@/components/app/task-directory/choices";
+import { distinctNames, teamChoices } from "@/components/app/task-directory/choices";
 import { TaskDirectory } from "@/components/app/task-directory/task-directory";
 import {
   address,
@@ -58,7 +58,8 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
     if (!personal) throw new Error("Missing Personal workspace");
     const scope: Scope = {
       personal: personal.id,
-      teams: distinctNames(
+      teams: teamChoices(
+        personal.id,
         spaces.filter((item) => item.type === "TEAM").map(({ id, name }) => ({ id, name })),
       ),
     };

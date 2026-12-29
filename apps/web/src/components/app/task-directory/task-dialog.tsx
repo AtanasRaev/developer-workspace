@@ -12,14 +12,15 @@ import type { Creation, Write } from "./change";
 type Issue = { field?: string; message: string };
 type Props = {
   task?: Task;
-  locked?: Creation;
-  unlock: () => void;
   workspaces: Option[];
   personal: string;
   initialWorkspace: string;
   initialProject?: string;
-  close: () => void;
-  save: (write: Write, retry: boolean) => Promise<Issue | undefined>;
+  close: (uncertain: boolean) => void;
+  save: (
+    write: Write,
+    retry: boolean,
+  ) => Promise<(Issue & { kind: "unknown" | "refused" }) | undefined>;
 };
 
 async function loadOptions(
@@ -62,8 +63,6 @@ async function loadOptions(
 const selectClass = "h-9 w-full min-w-0 rounded-lg border bg-background px-2";
 export function TaskDialog({
   task,
-  locked,
-  unlock,
   workspaces,
   personal,
   initialWorkspace,
@@ -73,14 +72,12 @@ export function TaskDialog({
 }: Props) {
   const modal = useRef<HTMLDialogElement>(null);
   const deny = useContext(AccessDenied);
-  const [original] = useState(locked);
-  const [workspace, setWorkspace] = useState(locked?.workspaceId ?? initialWorkspace);
+  const [locked, setLocked] = useState<Creation>();
+  const [workspace, setWorkspace] = useState(initialWorkspace);
   const [options, setOptions] = useState<Option[] | null>();
   const [retry, setRetry] = useState(0);
   const [pending, setPending] = useState(false);
-  const [issue, setIssue] = useState<Issue | undefined>(
-    locked ? { message: "We could not confirm that the task was created." } : undefined,
-  );
+  const [issue, setIssue] = useState<Issue>();
   const [warning, setWarning] = useState(false);
   const warningText = useRef<HTMLParagraphElement>(null);
   useLayoutEffect(() => {
@@ -134,6 +131,7 @@ export function TaskDialog({
     const error = await save(write, !!locked);
     if (error) {
       setPending(false);
+      if (write.kind === "create" && error.kind === "unknown") setLocked(write);
       const field = error.field;
       if (field && Object.hasOwn(INVALID_MESSAGES, field))
         setIssue({ field, message: INVALID_MESSAGES[field as keyof typeof INVALID_MESSAGES] });
@@ -152,7 +150,7 @@ export function TaskDialog({
     <ChangeDialog
       modal={modal}
       title={task ? "Assign task" : "New task"}
-      dismiss={close}
+      dismiss={() => close(!!locked)}
       submit={submit}
       label={task ? "Save assignment" : locked ? "Try again" : "Create task"}
       pending={pending}
@@ -198,14 +196,9 @@ export function TaskDialog({
             name="choice"
             className={selectClass}
             disabled={!options?.length}
-            defaultValue={task ? undefined : (locked?.projectId ?? initialProject)}
+            defaultValue={task ? undefined : initialProject}
           >
-            {locked && !options?.some((item) => item.id === locked.projectId) && (
-              <option value={locked.projectId}>
-                Original project · {locked.projectId.slice(-8)}
-              </option>
-            )}
-            {!locked && !options?.length && (
+            {!options?.length && (
               <option>
                 {options === undefined
                   ? "Loading…"
@@ -224,7 +217,7 @@ export function TaskDialog({
             ))}
           </select>
         </label>
-        {!locked && options === null && (
+        {options === null && (
           <Button
             variant="outline"
             onClick={() => {
@@ -249,20 +242,13 @@ export function TaskDialog({
           </p>
         )}
       </fieldset>
-      {!task && (
-        <TaskInputs
-          task={original?.body}
-          disabled={disabled}
-          invalidField={issue?.field}
-          error={error}
-        />
-      )}
+      {!task && <TaskInputs disabled={disabled} invalidField={issue?.field} error={error} />}
       {!issue?.field && error}
       {locked && !pending && (
         <Button
           variant="outline"
           onClick={() => {
-            unlock();
+            setLocked(undefined);
             setIssue(undefined);
             setWarning(true);
           }}

@@ -121,14 +121,16 @@ Open **Tasks** below **Overview**. **My tasks** shows your active Personal tasks
 
 - Select a title or a card to open the task in its project.
 - Select **New task**. Select a workspace and an active project. Enter a title of up to 200 characters. Select the type, priority and status. You can also enter a description. Personal tasks are private. All members of the Team can see new Team tasks. These tasks start unassigned.
-- The app loads the dialog and its validators when you first select **New task** or **Assign task**. If the download fails, select **Try again**.
-- After creation, select **Open task** to see the task even if the filters hide it. If the app cannot confirm creation, it locks the fields. **Try again** sends the same workspace, project, entries and creation key. If the key is in use, the app reports that the first request was saved. It reads the list again.
-- The first task can already exist. Check the list before you create another task. Select **Start a new task** to edit the entries and use a new key.
-- If names are the same, check the project creation date in UTC or the Team role. For equal dates, equal roles or equal Team names, compare the last characters of the IDs.
+- On first use, the page shows **Loading…** while it gets the dialog for **New task** or **Assign task**. If the download fails, select **Try again**.
+- After creation, select **Open task** to see the task even if the filters hide it.
+- If the app cannot confirm creation, it locks the fields. **Try again** sends the same workspace, project, entries and creation key. Only a confirmation gives the message **Task created.** A refusal or a conflict cannot tell you if the first request created the task. The fields stay locked.
+- Check the list before you create another task. **Start a new task** lets you edit the entries in the open dialog. The next request uses a new key.
+- **Cancel** and Escape discard the entries and the key. If the result is still unknown, the page tells you to check the list. **New task** always opens with an empty title and description.
+- If names are the same, check the project creation date in UTC or the Team role. For equal dates, equal roles or equal Team names, compare the last characters of the IDs. If a Team has the name **Personal**, only the Team label includes part of its ID.
 - Use the task menu to change the status of a Personal task. On a Team, the Owner and the assigned Member can change the status. You can also drag a card to another column. The card stays in its column while the app shows **Saving…**.
 - Select **Take task** for an unassigned Team task. Select **Give back** to remove your assignment. The Owner can use **Assign task** to change the assignment. Archived tasks and tasks in archived projects have no menu.
 - Each write has one 30-second limit. The app shows the saved value or the reason for a refusal. If an assignment fails, the app can check whether the person is still a Team member. The app never sends a write again automatically.
-- If you select a link in the task area that loads a page in the same tab, the link waits for the write. Only the last selection applies. After confirmation, the app opens that page. If the server refuses the change or the result is unknown, the app stays on **Tasks**. Links to new tabs or windows and the side menu do not wait.
+- A link in the task area that loads a page in the same tab waits for confirmation of the write. A refusal or an unknown result cancels the link. A different link in the same tab, **Back** or **Forward** also cancels it. The side menu works immediately. A link to another tab or window does not cancel the waiting link.
 - When you stay on **Tasks** and still have access, the app clears the results and counts after a write. It reads the list or all three columns again. A new search cancels a card drag.
 - Enter 2 to 100 characters in **Search by title**. The browser sends the text in the search request body. The text stays out of the address and page title. Reload clears the text.
 - Filter by type or priority. In **Personal** and **Team**, you can also select a project. In **Team**, select **Me** or **Unassigned**. The Owner can also select a member.
@@ -140,7 +142,7 @@ Open **Tasks** below **Overview**. **My tasks** shows your active Personal tasks
 - If two columns return the same task or different counts by status, the Board reads all three columns again once. If the conflict continues, the Board shows only the newer revision. The tab shows no total.
 - Each browser search also gets all pages of your workspace list. The requests start together and have one 30-second limit. Board searches that start together share one workspace check. If the check fails, the search fails. Select **Try again**.
 - The browser checks workspace IDs, types and roles against the list from the server before it shows new results. A name change alone has no effect on this check. If a membership or role changes, access is lost or the session ends, the app clears the workspace data.
-- If you entered text in the dialog or a write still needs a result message, the page stays open. Copy the title and description from the panel. Read the result before you select **Reload page**. The app keeps this text only in memory. It does not put the text in the address or in browser storage. Without text or a pending result, the app can reload automatically once per history entry. If the session ends, sign in again.
+- If the open dialog contains your text or a write still needs a result message, the page shows a panel. This also applies if the initial session check ends late. Copy the title and description from the panel. Read the result before you select **Reload page**. The app keeps the text only in memory. Without text or a pending result, the app can reload once per history entry. If the session check fails because you are signed out, the app opens the sign-in page.
 
 ## Tasks in Projects (Implemented, v0.1 second slice)
 
