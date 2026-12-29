@@ -8,6 +8,12 @@ The suite covers registration, sign-in, email verification, password recovery, a
 
 By default, the pages use the browser color scheme. The tests scan both schemes and check the reduced-motion preference.
 
+## Timer on Time overview (Implemented)
+
+Use Tab to go to **Your timer**. Select a project with the arrow keys. Press Enter on **Select task** to open the task search. Tab to a result and press Enter. Focus returns to the task button.
+
+**Edit details** moves focus to the description. **Cancel** returns focus to the edit button if the timer is still active. A message explains why **Stop** is unavailable during an edit. You can still use **Pause** or **Resume**. After a timer action, focus goes to the result message. The clock has the accessible name **Elapsed work**. Screen readers do not announce each second.
+
 ## Work history (Implemented)
 
 **Time overview** has a **Sessions** link. Owners also have a **Week** link. The current link has `aria-current="page"`. In **Sessions**, use Tab to go to the period controls, search field and filters. Use the arrow keys to select a period. After you apply valid custom dates, focus returns to **Period**. An invalid range moves focus to the error message.

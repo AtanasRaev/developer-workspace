@@ -4,6 +4,11 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Timer on Time overview (Implemented)
+
+- Start your workspace timer from **Sessions** or **Week**. You can select a task and enter a description.
+- Change the details during work or a pause. Save or cancel changes before you stop. The page updates the list and totals after a confirmed stop.
+
 ### Work history (Implemented)
 
 - Open **Time overview** to search completed sessions and separate time entries. Filter by period or project. The totals cover the selected work in the period.

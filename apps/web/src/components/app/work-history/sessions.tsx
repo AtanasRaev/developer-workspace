@@ -1,5 +1,6 @@
 "use client";
-import { useLayoutEffect, useRef, useState } from "react";
+import { TimeTimer, type TimerProps } from "./time-timer";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import type { WorkHistory } from "@devws/contracts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -22,6 +23,8 @@ import { Rows, Totals } from "./results";
 import { useHistory } from "./use-history";
 
 type Props = {
+  timer: TimerProps;
+  tabs: ReactNode;
   workspaceId: string;
   owner: boolean;
   projects: { id: string; name: string }[];
@@ -145,7 +148,16 @@ function Period({
   );
 }
 
-export function Sessions({ workspaceId, owner, projects, timeZone, initial, first }: Props) {
+export function Sessions({
+  timer,
+  tabs,
+  workspaceId,
+  owner,
+  projects,
+  timeZone,
+  initial,
+  first,
+}: Props) {
   const path = "/app/workspaces/" + workspaceId + "/time";
   const ready = useHydrated();
   const [selection, setControls] = useState(initial);
@@ -173,6 +185,8 @@ export function Sessions({ workspaceId, owner, projects, timeZone, initial, firs
   }, [path, today, owner]);
   return (
     <>
+      <TimeTimer {...timer} refresh={result.retry} />
+      {tabs}
       <div className="grid min-w-0 gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
           <Period

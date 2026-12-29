@@ -1,3 +1,5 @@
+import { getProjectTimer } from "@/modules/time-tracking/timer";
+import { TimeTimer } from "@/components/app/work-history/time-timer";
 import { Tabs } from "@/components/ui/surfaces";
 import { getPageMe } from "@/modules/identity/me";
 import { localCalendar } from "@/lib/calendar-range";
@@ -151,6 +153,36 @@ export default async function TimeOverviewPage({ params, searchParams }: TimeOve
       projectCursor !== undefined ||
       entryCursor !== undefined);
   const path = `/app/workspaces/${workspaceId}/time`;
+  const [choices, initialTimer] = await loadProjectPage(() =>
+    Promise.all([
+      projectChoices(principal, workspaceId, "include"),
+      getProjectTimer(principal, workspaceId),
+    ]),
+  );
+  const projects = distinctNames(choices);
+  const timer = {
+    userId: principal.userId,
+    workspaceId,
+    owner,
+    role: workspace.role,
+    team: workspace.type === "TEAM",
+    initial: initialTimer,
+    projects: choices.flatMap(({ archived, name, color, icon }, i) =>
+      archived ? [] : [{ ...projects[i]!, projectName: name, color, icon }],
+    ),
+  };
+  const tabs = (
+    <Tabs label="Time views">
+      <a href={path} aria-current={showWeek ? undefined : "page"}>
+        Sessions
+      </a>
+      {owner && (
+        <a href={path + "?view=week"} aria-current={showWeek ? "page" : undefined}>
+          Week
+        </a>
+      )}
+    </Tabs>
+  );
   return (
     <main id="main-content" tabIndex={-1} className="grid min-w-0 gap-6">
       <OverviewLink className="w-fit text-sm underline underline-offset-4">
@@ -165,39 +197,41 @@ export default async function TimeOverviewPage({ params, searchParams }: TimeOve
           </p>
         )}
       </header>
-      <Tabs label="Time views">
-        <a href={path} aria-current={showWeek ? undefined : "page"}>
-          Sessions
-        </a>
-        {owner && (
-          <a href={path + "?view=week"} aria-current={showWeek ? "page" : undefined}>
-            Week
-          </a>
-        )}
-      </Tabs>
       {showWeek ? (
-        <Week principal={principal} workspaceId={workspaceId} path={path} filters={paramsForPage} />
+        <>
+          <TimeTimer key={principal.userId + workspaceId + owner} {...timer} />
+          {tabs}
+          <Week
+            principal={principal}
+            workspaceId={workspaceId}
+            path={path}
+            filters={paramsForPage}
+          />
+        </>
       ) : (
         await loadProjectPage(async () => {
           const { preferences } = await getPageMe(principal);
           const { local } = localCalendar(new Date(), preferences.timezone);
           const today = local.toPlainDate().toString();
           const initial = parse(paramsForPage, today, owner);
-          const [projects, first] = await Promise.all([
-            projectChoices(principal, workspaceId, "include").then(distinctNames),
-            searchWorkHistory(principal, workspaceId, historyQuery(initial)).catch((error) => {
-              if (
-                error instanceof ApiError &&
-                ["UNAUTHENTICATED", "WORKSPACE_NOT_FOUND", "FORBIDDEN"].includes(error.code)
-              )
-                throw error;
-              return null;
-            }),
-          ]);
+          const first = await searchWorkHistory(
+            principal,
+            workspaceId,
+            historyQuery(initial),
+          ).catch((error) => {
+            if (
+              error instanceof ApiError &&
+              ["UNAUTHENTICATED", "WORKSPACE_NOT_FOUND", "FORBIDDEN"].includes(error.code)
+            )
+              throw error;
+            return null;
+          });
           if (first && !matchesRole(first, owner)) throw new ApiError("FORBIDDEN");
           return (
             <Sessions
-              key={workspaceId}
+              key={principal.userId + workspaceId + owner}
+              timer={timer}
+              tabs={tabs}
               workspaceId={workspaceId}
               owner={owner}
               projects={projects}

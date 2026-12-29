@@ -359,6 +359,10 @@ vi.mock("@/modules/workspaces/queries", () => ({
   getWorkspaceSummary: async () => ({ role: "MEMBER", type: "TEAM", ownerId: "owner" }),
 }));
 vi.mock("@/components/app/project-choices", () => ({ projectChoices: async () => [] }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({}) }));
+vi.mock("@/modules/time-tracking/timer", () => ({
+  getProjectTimer: async () => ({ state: "idle", revision: 0, projectId: null }),
+}));
 vi.mock("@/modules/time-tracking/summary", () => ({ getTimeSummary: vi.fn() }));
 vi.mock("@/modules/time-tracking/work-history", () => ({ searchWorkHistory: vi.fn() }));
 
@@ -372,6 +376,9 @@ it.each([{ view: "week" }, { date: today }, { projectCursor: "next" }, { entryCu
     });
     const html = renderToStaticMarkup(page);
     expect(html).toContain("Only your own work.");
+    expect(html).toContain("No timer");
+    expect(html).toContain("Open <a");
+    expect(html).not.toContain("Start timer");
     expect(html).toContain("Map (archived)");
     expect(html).not.toMatch(/Timesheet|billable|invoice|Week total/i);
     expect(searchWorkHistory).toHaveBeenLastCalledWith(

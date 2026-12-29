@@ -19,8 +19,8 @@
     "/app/workspaces/[workspaceId]/herdr-monitoring": 653925,
     "/app/workspaces/[workspaceId]/members": 647058,
     "/app/workspaces/[workspaceId]/presence": 645272,
-    "/app/workspaces/[workspaceId]/projects": 786823,
-    "/app/workspaces/[workspaceId]/projects/[projectId]": 788401,
+    "/app/workspaces/[workspaceId]/projects": 786885,
+    "/app/workspaces/[workspaceId]/projects/[projectId]": 792665,
     "/app/workspaces/[workspaceId]/projects/[projectId]/github": 665890,
     "/app/workspaces/[workspaceId]/projects/[projectId]/invoices": 639193,
     "/app/workspaces/[workspaceId]/projects/[projectId]/invoices/[invoiceId]": 764301,
@@ -29,10 +29,10 @@
     "/app/workspaces/[workspaceId]/projects/[projectId]/reports": 639193,
     "/app/workspaces/[workspaceId]/projects/[projectId]/tasks": 761828,
     "/app/workspaces/[workspaceId]/projects/[projectId]/tasks/[taskId]": 777816,
-    "/app/workspaces/[workspaceId]/projects/[projectId]/time-entries": 934395,
+    "/app/workspaces/[workspaceId]/projects/[projectId]/time-entries": 937946,
     "/app/workspaces/[workspaceId]/projects/[projectId]/time-entries/[entryId]": 922013,
     "/app/workspaces/[workspaceId]/settings": 639193,
-    "/app/workspaces/[workspaceId]/time": 829141,
+    "/app/workspaces/[workspaceId]/time": 852386,
     "/app/workspaces/[workspaceId]/work-status": 643527,
     "/beta": 610238,
     "/check-your-email": 623795,
@@ -43,5 +43,5 @@
     "/sign-up": 623690,
     "/verify-email": 624346
   },
-  "total": 1534937
+  "total": 1542548
 }
