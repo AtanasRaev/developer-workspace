@@ -41,10 +41,7 @@ async function setup(
   };
   const root = live + "/agents/" + device.id + "/";
   async function start(previous?: string) {
-    const base = herdrBaseline(
-      [randomUUID(), randomUUID()],
-      new Date(Date.now() - 1000).toISOString(),
-    );
+    const base = herdrBaseline([randomUUID(), randomUUID()], new Date().toISOString());
     if (!legacy) {
       base.durableSessions = true;
       base.observations.forEach((row, i) => {
@@ -270,6 +267,7 @@ test("keeps typed text on stale data, rejects an archived profile and warns befo
   context,
 }) => {
   const { path, post, api } = await setup(page, request, E2E_USERS.agentStale);
+  await page.clock.install();
   const p = await post(profiles, { name: "West" });
   await post(profiles, { name: "East" });
   await page.goto(path);
@@ -280,6 +278,9 @@ test("keeps typed text on stale data, rejects an archived profile and warns befo
   await select(tab).selectOption({ label: "East · Unspecified" });
   await button(tab, "Assign name").click();
   await expect(title(tab)).toHaveText("East");
+  await page.clock.fastForward(60001);
+  await expect(button(page, "Show latest")).toBeVisible();
+  await expect(button(page, "Assign name")).toBeEnabled();
   await button(page, "Assign name").click();
   await expect(page.getByText(/data changed/)).toBeVisible();
   await expect(title(page)).toHaveText("East");
@@ -341,13 +342,13 @@ test("legacy run, fixed links, offline and revoked devices, missing IDs and Forw
   await page.getByLabel("Find target").fill("");
   await setDeviceOffline(device.id);
   await button(page, "Refresh").click();
-  await expect(page.getByText(/North station.*offline/)).toBeVisible();
+  await expect(page.getByText(/North station.*Offline/)).toBeVisible();
   await expect(page.getByText("Unknown", { exact: true }).first()).toBeVisible();
   expect(
     (await page.request.delete(api + "/herdr-devices/" + device.id, { headers, data: {} })).ok(),
   ).toBe(true);
   await button(page, "Refresh").click();
-  await expect(page.getByText(/North station.*revoked/)).toBeVisible();
+  await expect(page.getByText(/North station.*Revoked/)).toBeVisible();
   await expect(button(page, "Link agent session")).toHaveCount(0);
   const foreign = await browser.newPage({ baseURL: BASE_URL });
   try {
@@ -363,7 +364,7 @@ test("legacy run, fixed links, offline and revoked devices, missing IDs and Forw
   await page.goto(root + randomUUID());
   await expect(title(page)).toHaveText("Page not found");
   await page.goto(path);
-  await expect(page.getByText(/North station.*revoked/)).toBeVisible();
+  await expect(page.getByText(/North station.*Revoked/)).toBeVisible();
   await page.goBack();
   expect((await page.request.post("/api/auth/sign-out", { headers, data: {} })).ok()).toBe(true);
   await page.goForward();
@@ -371,13 +372,134 @@ test("legacy run, fixed links, offline and revoked devices, missing IDs and Forw
   await expect(page.locator("body")).not.toContainText("North station");
 });
 
+for (const failure of ["drop", "500"]) {
+  test(
+    "automatic read failure keeps the draft and question after " + failure,
+    async ({ page, request }) => {
+      const { path, api, session, post } = await setup(
+        page,
+        request,
+        failure === "drop" ? E2E_USERS.agentDrop : E2E_USERS.agentError,
+      );
+      const profile = await post(profiles, { name: "Orion" });
+      await post(assignments, { ...session, action: "assign", profileId: profile.id });
+      await page.clock.install();
+      await page.goto(path);
+      await expect(page.getByText("No active targets found.")).toBeVisible();
+      await button(page, "Remove name").click();
+      await expect(button(page, "Confirm removal")).toBeVisible();
+      await draft(page).fill("Nova");
+      const checked = page.locator("main time").first();
+      const before = await checked.getAttribute("datetime");
+      let failures = 0;
+      page.on("dialog", (dialog) => dialog.accept());
+      await page.route("**/*", (route) => {
+        const r = route.request();
+        if (
+          r.resourceType() !== "fetch" ||
+          ![path, api + "/herdr-monitoring"].includes(new URL(r.url()).pathname)
+        )
+          return route.continue();
+        failures++;
+        return failure === "drop"
+          ? route.abort("connectionreset")
+          : route.fulfill({ status: 500, json: { error: { code: "INTERNAL_ERROR" } } });
+      });
+      await page.clock.fastForward(60001);
+      await expect.soft(page.getByText("Data are old", { exact: true })).toBeVisible();
+      expect(failures).toBe(1);
+      await expect(draft(page)).toHaveValue("Nova");
+      await expect(draft(page)).toBeFocused();
+      await expect(button(page, "Confirm removal")).toBeVisible();
+      await expect(checked).toHaveAttribute("datetime", before!);
+      await page.unroute("**/*");
+      await setDeviceOffline(session.deviceId);
+      await page.clock.fastForward(60001);
+      await expect(page.getByText(/North station.*Offline/)).toBeVisible();
+      await expect(page.getByText("Unknown", { exact: true })).toBeVisible();
+      await expect(page.getByText("Data are old", { exact: true })).toHaveCount(0);
+      await expect(button(page, "Confirm removal")).toBeVisible();
+      await expect(draft(page)).toBeFocused();
+      await expect(draft(page)).toHaveValue("Nova");
+    },
+  );
+}
+
+function watchReads(page: Page) {
+  const calls: string[] = [];
+  page.on("request", (r) => {
+    const { pathname, search } = new URL(r.url());
+    if (r.resourceType() === "fetch") calls.push(r.method() + " " + pathname + search);
+  });
+  return calls;
+}
+
+test("updates only the head while visible and online and keeps the last observation", async ({
+  page,
+  request,
+}) => {
+  const { path, api, base, send, device, start, session } = await setup(
+    page,
+    request,
+    E2E_USERS.agentHead,
+  );
+  await page.clock.install();
+  await page.goto(path);
+  await expect(page.getByText("No active targets found.")).toBeVisible();
+  await expect(page.getByText(/North station.*Online/)).toBeVisible();
+  const checked = page.locator("main time").first();
+  const before = await checked.getAttribute("datetime");
+  const observed = page.locator("dl time").first();
+  const now = new Date().toISOString();
+  await send(herdrObservation(base, base.observations[0]!, 2, "blocked", now));
+  await draft(page).fill("Nova");
+  const calls = watchReads(page);
+  const get = "GET " + api + "/herdr-monitoring?profiles=true&deviceId=" + device.id;
+  const minute = () => page.clock.fastForward(60001);
+  const hide = (value: boolean) =>
+    page.evaluate((hidden) => {
+      Object.defineProperty(document, "hidden", { configurable: true, value: hidden });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, value);
+  await minute();
+  await expect(page.getByText("Needs attention", { exact: true })).toBeVisible();
+  await expect(checked).not.toHaveAttribute("datetime", before!);
+  await expect(observed).toHaveAttribute("datetime", now);
+  await expect(button(page, "Show latest")).toHaveCount(0);
+  await expect(page.getByText("No alerts in the last 30 days.")).toBeVisible();
+  await expect(draft(page)).toBeFocused();
+  await expect(draft(page)).toHaveValue("Nova");
+  expect(calls).toEqual([get]);
+  await hide(true);
+  await minute();
+  expect(calls).toEqual([get]);
+  await start(session.agentSessionId);
+  await hide(false);
+  await expect(page.getByText("Unknown", { exact: true })).toBeVisible();
+  await expect(observed).toHaveAttribute("datetime", now);
+  expect(calls).toEqual([get, get]);
+  await setDeviceOffline(device.id);
+  await minute();
+  await expect(page.getByText(/North station.*Offline/)).toBeVisible();
+  await minute();
+  await hide(true);
+  await hide(false);
+  expect(calls).toEqual([get, get, get]);
+  await expect(draft(page)).toBeFocused();
+  await expect(draft(page)).toHaveValue("Nova");
+});
+
 test("updates once a minute, queues Refresh and filters the last ten alerts by run", async ({
   page,
   request,
 }) => {
-  const { path, session, post, device, live } = await setup(page, request, E2E_USERS.agentRead);
+  const { path, session, post, device, live, api } = await setup(
+    page,
+    request,
+    E2E_USERS.agentRead,
+  );
   const name = "N".repeat(60);
-  const profile = await post(profiles, { name });
+  await post(profiles, { name });
   await seedAlertEvents(device.id, new Date(), 11, session.agentSessionId);
   await seedAlertEvents(device.id, new Date(), 1, randomUUID(), "finished");
   await page.clock.install();
@@ -385,15 +507,23 @@ test("updates once a minute, queues Refresh and filters the last ten alerts by r
   await page.goto(path);
   await expect(page.getByText("No active targets found.")).toBeVisible();
   await draft(page).fill("Keep this");
-  const calls: string[] = [];
-  page.on("request", (r) => {
-    if (r.resourceType() === "fetch") calls.push(new URL(r.url()).pathname);
-  });
-  await post(assignments, { ...session, action: "assign", profileId: profile.id });
+  const tab = await page.context().newPage();
+  await tab.goto(path);
+  await select(tab).selectOption({ label: name + " · Unspecified" });
+  await button(tab, "Assign name").click();
+  await expect(title(tab)).toHaveText(name);
+  await tab.close();
+  const calls = watchReads(page);
   await page.clock.fastForward(60001);
-  await expect(title(page)).toHaveText(name);
-  expect(calls).toEqual([path]);
+  await expect(page.getByText(/^This agent changed/)).toBeVisible();
+  await expect(title(page)).toHaveText("Unassigned");
+  expect(calls).toEqual(["GET " + api + "/herdr-monitoring?profiles=true&deviceId=" + device.id]);
   await expect(draft(page)).toBeFocused();
+  await expect(draft(page)).toHaveValue("Keep this");
+  await button(page, "Show latest").click();
+  await expect(title(page)).toHaveText(name);
+  await expect(button(page, "Show latest")).toHaveCount(0);
+  await expect(button(page, "Refresh")).toBeFocused();
   await expect(draft(page)).toHaveValue("Keep this");
   await expectNoHorizontalScroll(page);
   await draft(page).fill("");

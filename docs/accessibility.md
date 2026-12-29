@@ -94,7 +94,7 @@ Browser tests check keyboard operation, narrow screens at 360 CSS pixels, both c
 
 The device list has labels for the device ID, enrollment time, and state. Each revoke button includes the first eight characters of its device ID. Select **Revoke device** to open the confirmation controls. Focus moves to **Cancel**. Cancel returns focus to the revoke button. A successful revocation moves focus to the device heading.
 
-Select the agent name or **Unassigned** to open agent details. A suggestion has a separate question link. State labels include text. The name controls keep focus when an action becomes unavailable. After you confirm removal or answer a suggestion, focus returns to **Name and role**. Automatic updates do not announce the time. The browser asks before you leave with text in a name or search field.
+Select the agent name or **Unassigned** to open agent details. A suggestion has a separate question link. State labels include text. The name controls keep focus when an action becomes unavailable. After you confirm removal or answer a suggestion, focus returns to **Name and role**. Automatic checks keep focus on the current control. They do not announce changes. If **This agent changed** appears, select **Show latest** to read the new details. Focus moves to **Refresh**. The browser asks before you leave with text in a name or search field.
 
 The **Live** and **Alerts** links on **AI agents** identify the current page with `aria-current`. The **Alerts** link includes the unread count in its accessible name. Each unread event has a text label. On narrow screens each alert has a separate card with field labels.
 

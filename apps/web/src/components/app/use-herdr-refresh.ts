@@ -16,6 +16,41 @@ export type LiveProps = {
   userId: string;
 };
 
+export function readMonitoring(
+  workspaceId: string,
+  query: HerdrMonitoringQuery,
+  checked: string,
+  signal: AbortSignal,
+  deny: Parameters<typeof directoryReader>[1],
+) {
+  const params = new URLSearchParams({ profiles: "true" });
+  if (query.deviceId) params.set("deviceId", query.deviceId);
+  if (query.olderAlerts) params.set("olderAlerts", query.olderAlerts.join("~"));
+  if (query.newerAlerts) params.set("newerAlerts", query.newerAlerts.join("~"));
+  const read = directoryReader(signal, deny);
+  async function get<T>(path: string) {
+    const response = await read(`/api/v1/workspaces/${workspaceId}/${path}`, {
+      redirect: "error",
+    });
+    const body = await response.json();
+    if (response.status !== 200 || body.error !== undefined) throw new Error();
+    return body.data as T;
+  }
+  const observations = get<HerdrMonitoring>("herdr-monitoring?" + params).then((data) => {
+    if (
+      !Number.isFinite(Date.parse(data.checkedAt)) ||
+      data.checkedAt < checked ||
+      !Array.isArray(data.devices) ||
+      !Array.isArray(data.associations) ||
+      typeof data.associationsTruncated !== "boolean"
+    )
+      throw new Error();
+    return data;
+  });
+  const readNames = () => get<Pick<HerdrDeviceItem, "id" | "name">[]>("herdr-devices");
+  return { read, observations, readNames };
+}
+
 export function useHerdrRefresh({
   initial,
   workspaceId,
@@ -46,23 +81,15 @@ export function useHerdrRefresh({
 
   async function load(manual: boolean) {
     try {
-      const params = new URLSearchParams({ profiles: "true" });
-      if (query.deviceId) params.set("deviceId", query.deviceId);
-      if (query.olderAlerts) params.set("olderAlerts", query.olderAlerts.join("~"));
-      if (query.newerAlerts) params.set("newerAlerts", query.newerAlerts.join("~"));
-      const read = directoryReader(AbortSignal.timeout(30000), (notice) => {
-        if (mounted.current) deny?.(notice);
-      });
-      async function get<T>(path: string) {
-        const response = await read(`/api/v1/workspaces/${workspaceId}/${path}`, {
-          redirect: "error",
-        });
-        const body = await response.json();
-        if (response.status !== 200 || body.error !== undefined) throw new Error();
-        return body.data as T;
-      }
-      const observations = get<HerdrMonitoring>("herdr-monitoring?" + params);
-      const readNames = () => get<Pick<HerdrDeviceItem, "id" | "name">[]>("herdr-devices");
+      const { read, observations, readNames } = readMonitoring(
+        workspaceId,
+        query,
+        checked,
+        AbortSignal.timeout(30000),
+        (notice) => {
+          if (mounted.current) deny?.(notice);
+        },
+      );
       const names = manual
         ? readNames()
         : observations.then(({ devices }) => {
@@ -92,11 +119,6 @@ export function useHerdrRefresh({
       if (monitoring.status === "rejected" || devices.status === "rejected") throw new Error();
       const data = monitoring.value;
       if (
-        !Number.isFinite(Date.parse(data.checkedAt)) ||
-        data.checkedAt < checked ||
-        !Array.isArray(data.devices) ||
-        !Array.isArray(data.associations) ||
-        typeof data.associationsTruncated !== "boolean" ||
         !Array.isArray(devices.value) ||
         devices.value.some(
           ({ id, name }) => !isId(id) || (name !== null && typeof name !== "string"),

@@ -292,7 +292,11 @@ Select the name or **Unassigned** in **Live** or **Alerts**. The browser loads a
 
 Search the active profiles and select **Assign name**. Or enter a new name, select a role and select **Create and assign**. The browser sends separate requests to create the profile and assign it. If only creation succeeds, use **Assign name** to try the assignment again. If the server does not confirm creation, check the list before you try again. Older connectors without a durable session ID cannot keep names.
 
-The page requests confirmation before you move a name, replace released history, remove a name or dismiss a suggestion. The page reads the data after each change. **Refresh** also checks the target list. Each minute, the visible page requests the latest data in one GET if the device is online. **Checked at** gives the time of the check.
+The page requests confirmation before you move a name, replace released history, remove a name or dismiss a suggestion. After each change, the page reads all the details again. **Refresh** also checks the target list.
+
+Each minute, while the page is visible and the device is online, the browser sends one `GET …/herdr-monitoring?profiles=true&deviceId=…`. Only the header updates. It shows the connection, the state for the current observation coverage and the last observation time. **Checked at** gives the time of the last successful check. If the check fails, **Data are old** appears. Your text and open questions stay in place.
+
+If the assignment, profile, release time or suggestion changes, the page shows **This agent changed**. Select **Show latest** to read all the details again. Until then, the form keeps the previous assignment revision. The server refuses a change with an old revision.
 
 **Agent links** uses the target search from **Live** for this run. **Recent alerts** shows up to ten events. Select **All alerts of this agent** to filter **Alerts** by device and agent session. The address must include `deviceId` with `agentSessionId`. **Remove agent filter** keeps the device filter.
 

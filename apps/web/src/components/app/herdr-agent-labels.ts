@@ -24,6 +24,26 @@ export function removeLinkName(destination: string, targetId: string, source: st
 type Reading = Pick<HerdrProfileSession, "agentSessionId" | "agentType"> &
   Partial<Pick<HerdrProfileSession, "firstStreamId" | "profile" | "releasedAt">>;
 
+export function assignmentVersion(row?: Partial<HerdrProfileSession>) {
+  const suggestion = row?.suggestion;
+  const profile = row?.profile;
+  return JSON.stringify([
+    row?.firstStreamId,
+    row?.assignmentRevision,
+    row?.releasedAt,
+    profile?.id,
+    profile?.name,
+    profile?.role,
+    suggestion?.profile.id,
+    suggestion?.profile.name,
+    suggestion?.profile.role,
+    suggestion?.profileRevision,
+    suggestion?.previousSessionId,
+    suggestion?.previousAgentType,
+    suggestion?.agentType,
+  ]);
+}
+
 export function identity(row: Reading) {
   const profile = row.releasedAt ? null : row.profile;
   const role = profile?.role;
@@ -83,6 +103,8 @@ export const agentNames = {
   "herdr-core": "Herdr Core",
   herdr: "Herdr",
 };
+
+export const freshnessLabels = { online: "Online", offline: "Offline", revoked: "Revoked" };
 
 export const states = {
   blocked: "Needs attention",

@@ -9,20 +9,29 @@ import type {
 import type { getAgentDetails } from "@/modules/herdr/monitoring";
 import type { listProfiles } from "@/modules/herdr/profiles";
 import { useRouter } from "next/navigation";
-import { useLayoutEffect, useRef, useState, useTransition } from "react";
+import { useContext, useLayoutEffect, useRef, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Avatar } from "@/components/ui/surfaces";
 import { isId } from "./directory-read";
-import { agentNames, identity, observedState, states, tones } from "./herdr-agent-labels";
+import {
+  agentNames,
+  assignmentVersion,
+  freshnessLabels,
+  identity,
+  observedState,
+  states,
+  tones,
+} from "./herdr-agent-labels";
 import { formatHerdrTimestamp, shortHerdrId } from "./herdr-format";
 import { kinds } from "./herdr-alerts";
 import { AgentLinks, restoreSectionFocus } from "./herdr-monitoring";
 import { useHydrated } from "./use-hydrated";
+import { readMonitoring } from "./use-herdr-refresh";
 import { useHerdrVisibility } from "./use-herdr-visibility";
 import { useLeaveWarning } from "./work-history/use-leave-warning";
-import { useWorkspaceDenial } from "./workspace-access";
+import { AccessDenied, useWorkspaceDenial } from "./workspace-access";
 
 type Props = {
   alerts: Pick<HerdrAlert, "id" | "kind" | "observedAt">[];
@@ -51,25 +60,103 @@ function time(at: string) {
   return <time dateTime={at}>{formatHerdrTimestamp(at)}</time>;
 }
 
+type AgentHead = {
+  source: string;
+  checkedAt: string;
+  freshness: Props["detail"]["freshness"] | undefined;
+  state: keyof typeof states;
+  observedAt: string | null;
+  changed: boolean;
+  stale: boolean;
+};
+
+function useAgentHead({ detail, workspaceId, userId }: Props, busy: boolean) {
+  const { agent, reading, run } = detail;
+  const deny = useContext(AccessDenied);
+  const pending = useRef<AbortController | null>(null);
+  const initial: AgentHead = {
+    source: detail.checkedAt,
+    checkedAt: detail.checkedAt,
+    freshness: detail.freshness,
+    state: observedState(detail.coverage, reading.status),
+    observedAt: reading.observedAt,
+    changed: false,
+    stale: false,
+  };
+  const [latest, setLatest] = useState(initial);
+  const head = latest.source === detail.checkedAt ? latest : initial;
+  // A full read or a write takes precedence over an outstanding observation.
+  useLayoutEffect(
+    () => () => {
+      pending.current?.abort();
+      pending.current = null;
+    },
+    [busy, detail.checkedAt],
+  );
+  const online = head.freshness === "online";
+  useHerdrVisibility(userId, head.checkedAt, online, async () => {
+    if (!online || busy || pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    try {
+      const { deviceId, agentSessionId } = agent;
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]);
+      const { checkedAt, devices } = await readMonitoring(
+        workspaceId,
+        { deviceId },
+        head.checkedAt,
+        signal,
+        deny,
+      ).observations;
+      if (controller.signal.aborted) return;
+      const device = devices.find((d) => d.id === deviceId);
+      const current = device?.readings.find((r) => r.agentSessionId === agentSessionId);
+      const last =
+        current ??
+        device?.history.find(
+          (r) => r.kind === "observation" && r.agentSessionId === agentSessionId,
+        );
+      setLatest({
+        source: detail.checkedAt,
+        checkedAt,
+        freshness: device?.freshness,
+        state: observedState(device?.coverage ?? "stale", run?.ended ? undefined : current?.status),
+        observedAt: current?.observedAt ?? head.observedAt,
+        changed:
+          head.changed ||
+          (!!last &&
+            "agentSessionId" in last &&
+            assignmentVersion(last) !== assignmentVersion(run)),
+        stale: false,
+      });
+    } catch {
+      if (!controller.signal.aborted) setLatest({ ...head, stale: true });
+    } finally {
+      if (pending.current === controller) pending.current = null;
+    }
+  });
+  return head;
+}
+
 export function AgentDetails(props: Props) {
-  const { detail, workspaceId, userId } = props;
-  const { agent, reading, run, names, checkedAt, associations, freshness } = detail;
+  const { detail, workspaceId } = props;
+  const { agent, reading, run, names, associations, freshness } = detail;
   const { name, role } = identity(run ?? reading);
   const type = agentNames[reading.agentType];
-  const state = observedState(detail.coverage, reading.status);
+  const refreshButton = useRef<HTMLButtonElement>(null);
   const router = useRouter();
   const [readingPage, startRead] = useTransition();
   const [writing, setWriting] = useState(false);
   const [refreshCount, setCount] = useState(0);
   const queued = useRef(false);
   const [blocking, setBlocking] = useState(false);
-  // One page GET reads the run, profiles, device names and links together.
-  function refresh(manual = true) {
-    if (manual) setBlocking(true);
+  const head = useAgentHead(props, readingPage || writing || blocking);
+  function refresh() {
+    setBlocking(true);
     if (readingPage || writing) {
-      if (manual) queued.current = true;
+      queued.current = true;
     } else {
-      if (manual) setCount((n) => n + 1);
+      setCount((n) => n + 1);
       startRead(() => {
         router.refresh();
         setBlocking(false);
@@ -86,7 +173,6 @@ export function AgentDetails(props: Props) {
       });
     }
   }, [readingPage, writing, router]);
-  useHerdrVisibility(userId, checkedAt, freshness === "online", () => refresh(false));
   async function change(write: () => Promise<void>) {
     if (writing) return;
     setWriting(true);
@@ -107,11 +193,12 @@ export function AgentDetails(props: Props) {
             <bdi>{names.get(agent.deviceId)}</bdi> ·{" "}
           </>
         )}
-        {shortHerdrId(agent.deviceId)} · {freshness}
+        {shortHerdrId(agent.deviceId)} ·{" "}
+        {head.freshness ? freshnessLabels[head.freshness] : "Unknown"}
       </span>,
     ],
     ["Provider", agentNames[reading.provider]],
-    ["Last observed", reading.observedAt ? time(reading.observedAt) : "Unknown"],
+    ["Last observed", head.observedAt ? time(head.observedAt) : "Unknown"],
     ["Started", run ? time(run.startedAt) : "Unknown"],
     ["Ended", run ? (run.ended ? "Yes" : "No") : "Unknown"],
   ] as const;
@@ -129,12 +216,27 @@ export function AgentDetails(props: Props) {
           Back to AI agents
         </a>
         <div className="flex flex-wrap items-center gap-3 text-muted-foreground">
-          Checked at {time(checkedAt)}
-          <Button variant="outline" onClick={() => refresh()}>
+          {head.stale && <span>Data are old</span>}
+          <span>Checked at {time(head.checkedAt)}</span>
+          <Button ref={refreshButton} variant="outline" onClick={refresh}>
             Refresh
           </Button>
         </div>
       </div>
+      {head.changed && (
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          This agent changed
+          <Button
+            variant="outline"
+            onClick={() => {
+              refreshButton.current?.focus({ preventScroll: true });
+              refresh();
+            }}
+          >
+            Show latest
+          </Button>
+        </div>
+      )}
       <div className="grid gap-5 rounded-xl border bg-card p-5">
         <div className="flex flex-wrap items-center gap-3">
           <Avatar name={role ? name : type} />
@@ -147,9 +249,9 @@ export function AgentDetails(props: Props) {
               {role && " · " + role}
             </p>
           </div>
-          <span className={"inline-flex items-center gap-2 font-medium " + tones[state]}>
+          <span className={"inline-flex items-center gap-2 font-medium " + tones[head.state]}>
             <span className="size-2 rounded-full bg-current" />
-            {states[state]}
+            {states[head.state]}
           </span>
         </div>
         <dl className="grid gap-4 border-t pt-4 text-sm sm:grid-cols-2 xl:grid-cols-[2fr_1fr_1.5fr_1.5fr_auto]">
@@ -243,7 +345,7 @@ function NameForm({
   );
   const key = (p: Props["profiles"][number]) => p.id + "/" + p.revision;
   const selected = options.find((p) => key(p) === choice);
-  const version = JSON.stringify([assignmentRevision, profile, suggestion]);
+  const version = assignmentVersion(run);
   const active =
     question?.version === version && (!question.target || (selected && question.target === choice))
       ? question
@@ -382,8 +484,14 @@ function NameForm({
       }
     });
   }
-  const action = (label: string, click: () => void, disabled = false) => (
+  const action = (
+    label: string,
+    click: () => void,
+    disabled = false,
+    variant: "outline" | "default" = "default",
+  ) => (
     <Button
+      variant={variant}
       ref={restoreSectionFocus}
       aria-disabled={pending || disabled}
       className="w-fit aria-disabled:bg-muted aria-disabled:text-muted-foreground"
@@ -433,22 +541,30 @@ function NameForm({
                 ],
               }),
             )}
-            {action("No, different agent", () =>
-              confirm("Permanently dismiss this suggestion for this run?", "Dismiss suggestion", {
-                ...session,
-                action: "dismiss",
-              }),
+            {action(
+              "No, different agent",
+              () =>
+                confirm("Permanently dismiss this suggestion for this run?", "Dismiss suggestion", {
+                  ...session,
+                  action: "dismiss",
+                }),
+              false,
+              "outline",
             )}
           </div>
         </div>
       )}
       {profile &&
-        action("Remove name", () =>
-          confirm(
-            `Remove ${profile.name}? Earlier alerts and history of this run will also lose the name.`,
-            "Confirm removal",
-            { ...session, action: "remove" },
-          ),
+        action(
+          "Remove name",
+          () =>
+            confirm(
+              `Remove ${profile.name}? Earlier alerts and history of this run will also lose the name.`,
+              "Confirm removal",
+              { ...session, action: "remove" },
+            ),
+          false,
+          "outline",
         )}
       <div role="status" className="empty:hidden">
         {created && !pending && (
@@ -468,7 +584,12 @@ function NameForm({
         >
           <p>{active.text}</p>
           <div className="flex gap-2">
-            {action(active.button, () => save(active.input))}
+            {action(
+              active.button,
+              () => save(active.input),
+              false,
+              active.input.action === "assign" ? "default" : "outline",
+            )}
             <Button
               ref={restoreSectionFocus}
               variant="outline"
