@@ -22,6 +22,9 @@ export function DirectorySearch({
         placeholder={label}
         aria-label={label}
         value={text}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") event.preventDefault();
+        }}
         onChange={(event) => search(event.target.value)}
       />
     </label>

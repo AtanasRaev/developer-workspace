@@ -19,6 +19,7 @@ export const pageAuthorizationMatrix = {
   "(app)/app/workspaces/[workspaceId]/projects/[projectId]/invoices/[invoiceId]": "owner",
   "(app)/app/workspaces/[workspaceId]/projects/[projectId]/invoices/[invoiceId]/print": "owner",
   "(app)/app/workspaces/[workspaceId]/projects/[projectId]/reports": "member",
+  "(app)/app/workspaces/[workspaceId]/projects/[projectId]/sessions/[sessionId]": "ownerOrRecorder",
   "(app)/app/workspaces/[workspaceId]/projects/[projectId]/tasks": "member",
   "(app)/app/workspaces/[workspaceId]/projects/[projectId]/tasks/[taskId]": "member",
   "(app)/app/workspaces/[workspaceId]/projects/[projectId]/time-entries": "owner",

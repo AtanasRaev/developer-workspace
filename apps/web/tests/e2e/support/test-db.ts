@@ -308,6 +308,7 @@ export function seedSessionPullRequest(
   projectId: string,
   creationKey: string,
   number: number,
+  owner: "githubPullRequests" | "sessionPersonal" = "githubPullRequests",
 ): Promise<string> {
   return withTestDatabase(async (client) => {
     const { rows } = await client.query<{ id: string }>(
@@ -322,7 +323,7 @@ export function seedSessionPullRequest(
        ON CONFLICT ("workspaceId", "projectId", "sessionId", "creationKey")
        DO UPDATE SET "creationKey" = EXCLUDED."creationKey"
        RETURNING id`,
-      [sessionId, projectId, creationKey, number, E2E_USERS.githubPullRequests.email],
+      [sessionId, projectId, creationKey, number, E2E_USERS[owner].email],
     );
     if (!rows[0]) throw new Error("Missing synthetic completed timer session");
     return rows[0].id;
@@ -585,6 +586,7 @@ export async function seedBranchAttachment(
   parent: { taskId: string } | { sessionId: string },
   branch: string,
   sha: string,
+  owner: "githubPullRequests" | "sessionPersonal" = "githubPullRequests",
 ) {
   return withTestDatabase(async (client) => {
     const { rows } = await client.query<{ id: string }>(
@@ -598,7 +600,7 @@ export async function seedBranchAttachment(
         branch,
         sha,
         createHash("sha256").update(branch).digest("hex"),
-        E2E_USERS.githubPullRequests.email,
+        E2E_USERS[owner].email,
       ],
     );
     if (!rows[0]) throw new Error("Missing synthetic parent");
@@ -879,11 +881,15 @@ export function moveSurvey(projectId: string, title: string, status: "IN_PROGRES
   });
 }
 
-export function seedWorkHistory(workspace: string, mode: "team" | "personal" | "pages" | "timer") {
+export function seedWorkHistory(
+  workspace: string,
+  mode: "team" | "sessionTeam" | "personal" | "pages" | "timer",
+) {
   return withTestDatabase(async (db) => {
     const projectId = randomUUID(),
       taskId = randomUUID();
-    const team = mode === "team";
+    const detail = mode === "sessionTeam";
+    const team = mode === "team" || detail;
     await db.query("BEGIN");
     await db.query(
       `INSERT INTO "Project"(id,"workspaceId","creationKey",name,"updatedAt",color,icon)
@@ -949,9 +955,9 @@ export function seedWorkHistory(workspace: string, mode: "team" | "personal" | "
     };
     if (team) {
       for (const [index, account, title] of [
-        [0, E2E_USERS.historyOwner, "Owner design review"],
-        [1, E2E_USERS.historySecond, "Second release plan"],
-        [2, E2E_USERS.historyMember, "Update search results"],
+        [0, detail ? E2E_USERS.sessionOwner : E2E_USERS.historyOwner, "Owner design review"],
+        [1, detail ? E2E_USERS.sessionPeer : E2E_USERS.historySecond, "Second release plan"],
+        [2, detail ? E2E_USERS.sessionRecorder : E2E_USERS.historyMember, "Update search results"],
       ] as const) {
         const {
           rows: [user],
@@ -966,7 +972,7 @@ export function seedWorkHistory(workspace: string, mode: "team" | "personal" | "
           [
             new Date(Math.floor(start / 1000) * 1000).toISOString(),
             new Date(Math.floor(start / 1000) * 1000 + 1800000).toISOString(),
-            "EUR",
+            detail && index === 0 ? null : "EUR",
           ],
         ]);
       }
@@ -986,5 +992,29 @@ export function seedWorkHistory(workspace: string, mode: "team" | "personal" | "
       );
     await db.query("COMMIT");
     return { projectId, taskId };
+  });
+}
+
+export function seedLegacySession(workspaceId: string, projectId: string) {
+  return withTestDatabase(async (db) => {
+    const id = randomUUID();
+    await db.query(
+      `WITH request AS (
+INSERT INTO "ProjectTimerRequest" ("workspaceId","requestKey","projectId","inputRevision",action)
+VALUES ($1,gen_random_uuid(),$2,0,'start') RETURNING "requestKey")
+INSERT INTO "CompletedTimerSession"(id,"workspaceId","projectId","startRequestKey","stoppedAt")
+SELECT $3,$1,$2,"requestKey",'2024-03-30T12:00Z' FROM request`,
+      [workspaceId, projectId, id],
+    );
+    return id;
+  });
+}
+
+export function changeInvoicedInterval(entryId: string) {
+  return withTestDatabase(async (db) => {
+    const result = await db.query('UPDATE "TimeEntry" SET revision=revision+1 WHERE id=$1', [
+      entryId,
+    ]);
+    if (result.rowCount !== 1) throw new Error("Missing session interval");
   });
 }

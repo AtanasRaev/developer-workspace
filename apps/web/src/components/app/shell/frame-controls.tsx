@@ -32,7 +32,10 @@ const titles: Record<string, string> = {
   print: "Print invoice",
 };
 
+const sessionPath = /^(\/app\/workspaces\/[^/]+)\/projects\/[^/]+\/sessions\/[^/]+$/;
+
 function pageTitle(path: string) {
+  if (sessionPath.test(path)) return "Work session";
   if (path.startsWith("/admin/feedback/")) return "Feedback details";
   if (path === "/admin/feedback") return "Feedback";
   if (path.startsWith("/admin/users/")) return "User details";
@@ -64,7 +67,8 @@ export function HeaderTitle() {
 
 export function NavigationLink({ href, children }: { href: string; children: ReactNode }) {
   const path = usePathname();
-  const current = path === href || (href !== "/app" && path.startsWith(href + "/"));
+  const section = path.replace(sessionPath, "$1/time");
+  const current = section === href || (href !== "/app" && section.startsWith(href + "/"));
   return (
     <a
       href={href}

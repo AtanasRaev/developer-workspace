@@ -44,76 +44,31 @@ export function CompletedTimerSessions({
       </p>
       {items.length > 0 ? (
         <ul aria-label="Completed timer sessions" className="grid min-w-0 gap-3">
-          {items.map(({ id, stoppedAt, gitContext, pullRequest }) => {
+          {items.map((item) => {
+            const { id, stoppedAt } = item;
+            const projectPath = pagePath.slice(0, pagePath.lastIndexOf("/"));
             const local = toLocalTime(stoppedAt, timeZone);
-            const path = `${apiBase}/completed-timer-sessions/${id}/pull-request`;
-            const name = pullRequest ? `${pullRequest.repositoryName} #${pullRequest.number}` : "";
-            const mergedAt = pullRequest?.mergedAt ?? undefined;
-            const mergeTime = mergedAt ? toLocalTime(mergedAt, timeZone) : null;
             return (
               <li data-links key={id} className="grid min-w-0 gap-2 rounded-lg border p-3 text-sm">
                 <p data-heading tabIndex={-1}>
-                  Stopped{" "}
-                  <time dateTime={stoppedAt}>
-                    {local.value} UTC{local.offset}
-                  </time>
+                  <a
+                    href={projectPath + "/sessions/" + id}
+                    className="underline underline-offset-4"
+                  >
+                    Stopped{" "}
+                    <time dateTime={stoppedAt}>
+                      {local.value} UTC{local.offset}
+                    </time>
+                  </a>
                 </p>
-                {gitContext && (
-                  <p className="wrap-anywhere">
-                    {gitContext.state === "detached" ? (
-                      "Detached HEAD"
-                    ) : (
-                      <>
-                        Branch <bdi>{visibleBranch(gitContext.branch)}</bdi>
-                        {gitContext.state === "unborn" ? " (unborn)" : ""}
-                      </>
-                    )}
-                  </p>
-                )}
-                {pullRequest ? (
-                  <>
-                    {pullRequest.canOpen ? (
-                      <a
-                        target="_blank"
-                        href={`${path}/${pullRequest.id}`}
-                        rel="noreferrer"
-                        referrerPolicy="no-referrer"
-                        className="w-fit max-w-full wrap-anywhere underline underline-offset-4"
-                      >
-                        Open saved pull request ({name})
-                      </a>
-                    ) : (
-                      <p className="wrap-anywhere">{name} · Saved link destination unavailable</p>
-                    )}
-                    {pullRequest.mergeStatus === "pending" && <p>Merge marker pending</p>}
-                    {pullRequest.mergeStatus === "delayed" && <p>Merge marker delayed</p>}
-                    {mergeTime && (
-                      <p>
-                        Merged{" "}
-                        <time dateTime={mergedAt}>
-                          {mergeTime.value} UTC{mergeTime.offset}
-                        </time>
-                      </p>
-                    )}
-                    {!archived && (rights?.canRemove ?? true) && (
-                      <Remove
-                        path={path}
-                        body={{ associationId: pullRequest.id }}
-                        label="Remove pull request"
-                        description={name + " · " + stoppedAt}
-                        confirm
-                      />
-                    )}
-                  </>
-                ) : (
-                  <p className="text-muted-foreground">No pull request linked.</p>
-                )}
-                <Saved
-                  stoppedAt={stoppedAt}
-                  list={attachments.get(id)!}
-                  path={apiBase + "/completed-timer-sessions/" + id}
-                  github={pagePath.slice(0, pagePath.lastIndexOf("/")) + "/github"}
-                  active={!archived}
+                <SessionLinks
+                  item={item}
+                  timeZone={timeZone}
+                  apiBase={apiBase}
+                  projectPath={projectPath}
+                  archived={archived}
+                  attachments={attachments.get(id)!}
+                  rights={rights}
                 />
               </li>
             );
@@ -137,5 +92,94 @@ export function CompletedTimerSessions({
         </nav>
       )}
     </section>
+  );
+}
+
+export function SessionLinks({
+  documentLink,
+  item,
+  timeZone,
+  apiBase,
+  projectPath,
+  archived,
+  attachments,
+  rights,
+}: {
+  documentLink?: boolean;
+  item: CompletedTimerSessionItem;
+  timeZone: string;
+  apiBase: string;
+  projectPath: string;
+  archived: boolean;
+  attachments: Awaited<ReturnType<typeof attachmentPage>>;
+  rights?: { canRemove: boolean };
+}) {
+  const { id, stoppedAt, gitContext, pullRequest } = item;
+  const path = `${apiBase}/completed-timer-sessions/${id}/pull-request`;
+  const name = pullRequest ? `${pullRequest.repositoryName} #${pullRequest.number}` : "";
+  const mergedAt = pullRequest?.mergedAt ?? undefined;
+  const mergeTime = mergedAt ? toLocalTime(mergedAt, timeZone) : null;
+  return (
+    <>
+      {" "}
+      {gitContext && (
+        <p className="wrap-anywhere">
+          {gitContext.state === "detached" ? (
+            "Detached HEAD"
+          ) : (
+            <>
+              Branch <bdi>{visibleBranch(gitContext.branch)}</bdi>
+              {gitContext.state === "unborn" ? " (unborn)" : ""}
+            </>
+          )}
+        </p>
+      )}
+      {pullRequest ? (
+        <>
+          {pullRequest.canOpen ? (
+            <a
+              target="_blank"
+              href={`${path}/${pullRequest.id}`}
+              rel="noreferrer"
+              referrerPolicy="no-referrer"
+              className="w-fit max-w-full wrap-anywhere underline underline-offset-4"
+            >
+              Open saved pull request ({name})
+            </a>
+          ) : (
+            <p className="wrap-anywhere">{name} · Saved link destination unavailable</p>
+          )}
+          {pullRequest.mergeStatus === "pending" && <p>Merge marker pending</p>}
+          {pullRequest.mergeStatus === "delayed" && <p>Merge marker delayed</p>}
+          {mergeTime && (
+            <p>
+              Merged{" "}
+              <time dateTime={mergedAt}>
+                {mergeTime.value} UTC{mergeTime.offset}
+              </time>
+            </p>
+          )}
+          {!archived && (rights?.canRemove ?? true) && (
+            <Remove
+              path={path}
+              body={{ associationId: pullRequest.id }}
+              label="Remove pull request"
+              description={name + " · " + stoppedAt}
+              confirm
+            />
+          )}
+        </>
+      ) : (
+        <p className="text-muted-foreground">No pull request linked.</p>
+      )}
+      <Saved
+        documentLink={documentLink}
+        stoppedAt={stoppedAt}
+        list={attachments}
+        path={apiBase + "/completed-timer-sessions/" + id}
+        github={projectPath + "/github"}
+        active={!archived}
+      />
+    </>
   );
 }

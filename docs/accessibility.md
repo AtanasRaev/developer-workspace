@@ -22,6 +22,12 @@ Search leaves focus in the field. A status message gives the length limits or th
 
 The browser checks cover both color schemes at 360 and 1440 pixels. They include an Owner view with saved work, an empty view and a Team Member view.
 
+## Completed timer session (Implemented)
+
+Press Enter on a session title or its stop time to open the page. The ordered list identifies each work interval and pause in text. Each time includes the UTC offset. The Owner can use **Correct** in the applicable interval.
+
+**Edit details** moves focus to the description. Use Shift+Tab to reach the task controls. **Cancel** returns focus to **Edit details**. A new save message receives focus once. A conflict keeps your entries in the form. Compare them with the saved values before you use **Reload session**.
+
 ## Tasks across projects (Implemented)
 
 The task tabs, views and sort options are links. They work without JavaScript. Press Enter on the sort control to show the options. Use Tab to move to an option. Press Enter to select it.

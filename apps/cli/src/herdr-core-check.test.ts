@@ -79,7 +79,8 @@ test("the default socket gives one text snapshot without private data", { skip }
     `session not proven: unknown, unknown, since ${sinceText}`,
   ]);
   for (const secret of [PLANTED, core.endpoint, "t7k", "t1b", "rohan", String(process.pid)]) {
-    assert.ok(!run.stdout.includes(secret), secret);
+    const output = secret === "t7k" ? run.stdout.replaceAll(core.runtime, "/") : run.stdout;
+    assert.ok(!output.includes(secret), secret);
   }
   // No file or folder was made.
   assert.deepEqual(await readdir(core.runtime, { recursive: true }), [

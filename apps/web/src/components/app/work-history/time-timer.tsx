@@ -1,18 +1,18 @@
 "use client";
-import type { ProjectItem, TimerSnapshot, WorkspaceDetail, WorkspaceRole } from "@devws/contracts";
+import type { ProjectItem, TimerSnapshot, WorkspaceRole } from "@devws/contracts";
 import { useRouter } from "next/navigation";
-import { useContext, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
-import { Input } from "@/components/ui/input";
 import { ProjectMark } from "@/components/ui/project-mark";
-import { directoryReader } from "../directory-read";
-import { AccessDenied } from "../workspace-access";
+import { useWorkAccess } from "./work-access";
+export { matchesTimerAccess } from "./work-access";
 import { useHydrated } from "../use-hydrated";
 import { BillableCheckbox } from "../time-entries/billable-checkbox";
 import { useElapsed } from "../time-entries/use-elapsed";
 import { hasElapsed, sameDetails, useTimer } from "../time-entries/use-timer";
-import { TimerTask } from "./timer-task";
+import { useLeaveWarning } from "./use-leave-warning";
+import { TimerTask, WorkDescription } from "./timer-task";
 
 export type TimerProps = {
   workspaceId: string;
@@ -64,18 +64,6 @@ export function stoppedWithoutWork(before: TimerSnapshot, after: TimerSnapshot) 
   );
 }
 
-export function matchesTimerAccess(
-  page: Pick<TimerProps, "userId" | "role" | "owner">,
-  userId: string,
-  workspace: Pick<WorkspaceDetail, "role" | "ownerId">,
-) {
-  return (
-    page.userId === userId &&
-    page.role === workspace.role &&
-    (!page.owner || workspace.ownerId === userId)
-  );
-}
-
 export function TimeTimer({
   workspaceId,
   userId,
@@ -88,7 +76,7 @@ export function TimeTimer({
 }: TimerProps & { refresh?: () => void }) {
   const router = useRouter();
   const ready = useHydrated();
-  const deny = useContext(AccessDenied);
+  const checkAccess = useWorkAccess({ workspaceId, userId, role, owner });
   const [draft, setDraft] = useState<Draft>();
   const [notice, setNotice] = useState("");
   const region = useRef<HTMLElement>(null);
@@ -98,19 +86,6 @@ export function TimeTimer({
   const focus = useRef(false);
   const edit = useRef<HTMLButtonElement>(null);
   const description = useRef<HTMLInputElement>(null);
-
-  async function checkAccess(signal: AbortSignal) {
-    const read = directoryReader(signal, deny);
-    const [me, workspace] = await Promise.all([
-      read("/api/v1/me").then((response) => response.json()),
-      read("/api/v1/workspaces/" + workspaceId).then((response) => response.json()),
-    ]);
-    signal.throwIfAborted();
-    if (!matchesTimerAccess({ userId, role, owner }, me.data.user.id, workspace.data)) {
-      deny?.("Checking access…");
-      throw new Error("Workspace access changed.");
-    }
-  }
 
   function currentProject(snapshot: TimerSnapshot) {
     return projects.find(
@@ -210,15 +185,7 @@ export function TimeTimer({
         (draft.base.revision !== snapshot.revision || !sameDetails(draft.base, snapshot))));
   const locked = !ready || timer.disabled || !!retry;
   const feedback = issue?.message || notice;
-  useLayoutEffect(() => {
-    if (!edited) return;
-    function warn(event: BeforeUnloadEvent) {
-      event.preventDefault();
-      event.returnValue = true;
-    }
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [edited]);
+  useLeaveWarning(edited);
   useLayoutEffect(() => {
     if (target.current) {
       const field = target.current === "edit" ? edit.current : description.current;
@@ -275,22 +242,12 @@ export function TimeTimer({
           choose={(task) => update({ task })}
         />
       </div>
-      <label className="grid min-w-0 flex-1 basis-56 gap-1">
-        Description · Optional
-        <Input
-          aria-label="Description · Optional"
-          ref={description}
-          autoComplete="off"
-          placeholder="What did you work on?"
-          value={values.description}
-          aria-describedby="timer-description"
-          onChange={(event) => update({ description: event.target.value })}
-        />
-        <span id="timer-description" className="text-xs text-muted-foreground">
-          One line, up to 200 characters.{" "}
-          {team && <span>The Team Owner can read this after you stop the timer.</span>}
-        </span>
-      </label>
+      <WorkDescription
+        inputRef={description}
+        value={values.description}
+        change={(description) => update({ description })}
+        hint={team ? "The Team Owner can read this after you stop the timer." : undefined}
+      />
     </fieldset>
   );
   return (
@@ -346,7 +303,6 @@ export function TimeTimer({
             <Clock key={snapshot.serverNow + snapshot.revision} snapshot={snapshot} />
             <div className="flex flex-wrap items-center gap-2">
               <Button
-                className="transition-none"
                 disabled={locked}
                 onClick={() => act(() => change(snapshot.state === "running" ? "pause" : "resume"))}
               >
@@ -373,7 +329,6 @@ export function TimeTimer({
           <>
             {form}
             <Button
-              className="transition-none"
               disabled={locked || !selected || detached}
               onClick={() =>
                 act(() => change("start", { projectId: values.projectId, ...details }))
@@ -403,7 +358,6 @@ export function TimeTimer({
         <div className="flex flex-wrap items-center gap-2">
           {active && (
             <Button
-              className="transition-none"
               disabled={locked || detached || !dirty}
               onClick={() =>
                 act(
@@ -436,11 +390,7 @@ export function TimeTimer({
         </p>
       )}
       {retry && (
-        <Button
-          className="w-fit transition-none"
-          disabled={pending}
-          onClick={() => act(() => void execute(retry))}
-        >
+        <Button className="w-fit" disabled={pending} onClick={() => act(() => void execute(retry))}>
           Retry timer change
         </Button>
       )}

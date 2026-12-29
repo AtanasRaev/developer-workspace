@@ -84,11 +84,13 @@ export function Rows({
   workspaceId,
   owner,
   names,
+  filters,
 }: {
   data: WorkHistory;
   workspaceId: string;
   owner: boolean;
   names: Map<string, string>;
+  filters: string;
 }) {
   const ends = data.items.map((item) => toLocalTime(item.endedAt, data.timeZone));
   const grid = owner ? "lg:grid-cols-[1.4fr_1fr_1fr_1fr_1fr]" : "lg:grid-cols-[1.4fr_1fr_1fr_1fr]";
@@ -127,12 +129,10 @@ export function Rows({
               }
             >
               <div className="grid gap-1 font-medium">
-                {owner ? (
+                {owner || !manual ? (
                   <a
                     className="w-fit underline underline-offset-4"
-                    href={
-                      path + "/time-entries" + (manual ? "/" + id : "#completed-timer-sessions")
-                    }
+                    href={path + (manual ? "/time-entries/" + id : "/sessions/" + id + filters)}
                   >
                     {title}
                   </a>

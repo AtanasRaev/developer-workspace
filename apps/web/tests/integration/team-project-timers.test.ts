@@ -386,7 +386,9 @@ describe("Team project timers", () => {
     expect((await read(second.cookie)).status).toBe(404);
     const mine = (await (await read(member.cookie)).json()).data;
     expect(mine.linked).toBe(true);
+    expect(mine.canEditDetails).toBe(true);
     expect(Object.keys(mine).sort()).toEqual([
+      "canEditDetails",
       "description",
       "id",
       "intervals",
@@ -403,7 +405,10 @@ describe("Team project timers", () => {
     for (const interval of mine.intervals)
       expect(Object.keys(interval).sort()).toEqual(["durationSeconds", "endsAt", "startsAt"]);
     const owned = (await (await read(owner.cookie)).json()).data;
+    expect(owned.canEditDetails).toBe(false);
     expect(owned.intervals[0]).toMatchObject({
+      entryId: entries.find((e) => e.completedSessionId === sessionId && +e.startsAt === +since)!
+        .id,
       billable: false,
       amounts: [],
       hasMissingRate: false,
@@ -470,7 +475,8 @@ describe("Team project timers", () => {
     ]);
     const old = await db.completedTimerSession.findFirstOrThrow({ where: { workspaceId: team } });
     const own = (await (await detail(team, project.id, old.id, owner.cookie)).json()).data;
-    expect(JSON.stringify(own)).not.toMatch(/billable|amount|rate|invoice/i);
+    expect(own.canEditDetails).toBe(true);
+    expect(JSON.stringify(own)).not.toMatch(/entryId|billable|amount|rate|invoice/i);
     const newOwner = (await (await detail(team, project.id, old.id, member.cookie)).json()).data;
     expect(newOwner.description).toBe("Former owner");
     expect(newOwner.intervals[0]).toMatchObject({
@@ -495,6 +501,11 @@ describe("Team project timers", () => {
       where: { workspaceId: team, timerUserId: member.userId },
     });
     expect(saved.completedSessionId).toBeTruthy();
+    const recorded = await detail(team, project.id, saved.completedSessionId!, member.cookie);
+    expect((await recorded.json()).data).toMatchObject({
+      canEditDetails: true,
+      intervals: [{ entryId: saved.id }],
+    });
     expect((await detail(team, project.id, saved.completedSessionId!, owner.cookie)).status).toBe(
       404,
     );

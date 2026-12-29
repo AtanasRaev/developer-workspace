@@ -9,7 +9,10 @@ import {
 import { PATCH as timer } from "@/app/api/v1/workspaces/[id]/timer/route";
 import { PUT as details } from "@/app/api/v1/workspaces/[id]/timer/details/route";
 import { PATCH as archive } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/tasks/[taskId]/route";
-import { PATCH as edit } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/completed-timer-sessions/[sessionId]/route";
+import {
+  GET as readSession,
+  PATCH as edit,
+} from "@/app/api/v1/workspaces/[id]/projects/[projectId]/completed-timer-sessions/[sessionId]/route";
 import { GET as sessions } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/completed-timer-sessions/route";
 import {
   POST as create,
@@ -305,7 +308,15 @@ it("restricts Team edits to the recorder, serializes two tabs and filters saved 
   expect(tabs.map((r) => r.status).sort()).toEqual([200, 409]);
   const saved = await data(tabs.find((r) => r.ok)!);
   expect(saved).toMatchObject({ revision: 1, task: { id: task.id, archived: false } });
-  expect(JSON.stringify(saved)).not.toMatch(/billable|amounts|rateAmount/);
+  expect(saved.canEditDetails).toBe(true);
+  expect(JSON.stringify(saved)).not.toMatch(/entryId|billable|amounts|rateAmount/);
+  await db.project.update({ where: { id: session.projectId }, data: { archivedAt: new Date() } });
+  const archived = await call(readSession, endpoint + "/" + session.id, undefined, user.cookie, {
+    sessionId: session.id,
+  });
+  expect((await data(archived)).canEditDetails).toBe(false);
+  expect((await change(user.cookie, { revision: 1, description: "Archived" })).status).toBe(409);
+  await db.project.update({ where: { id: session.projectId }, data: { archivedAt: null } });
   expect(await data(await transition("start", 2, selected))).toMatchObject({
     task: { id: task.id, title: task.title },
     description: selected.description,

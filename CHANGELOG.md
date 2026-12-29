@@ -4,6 +4,14 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Completed session details (Implemented)
+
+- Open a completed session to see work, pauses and GitHub links. The recorder can change the task and description in an active project.
+- The Owner can check billing, open an invoice and go to the entry for a correction.
+- Open a session from **Time overview** or **Stopped** on the project **Time** page. In both cases, the server checks access again when you return with **Back** or **Forward**. The browser warns you before you leave with unsaved changes. Enter in the task search field does not save the form.
+- Buttons and input fields change color immediately to keep text readable when the theme changes.
+- GET and PATCH return `canEditDetails` for a completed session. Only the Owner receives the `entryId` for each interval.
+
 ### Timer on Time overview (Implemented)
 
 - Start your workspace timer from **Sessions** or **Week**. You can select a task and enter a description.

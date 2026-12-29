@@ -64,7 +64,7 @@ export function listCompletedTimerSessions(
   principal: Principal,
   workspaceId: string,
   projectId: string,
-  query: CompletedTimerSessionQuery,
+  query: CompletedTimerSessionQuery | { sessionId: string },
   includeAttachments = false,
 ) {
   return getDb().$transaction(
@@ -77,7 +77,9 @@ export function listCompletedTimerSessions(
         : scope;
 
       let boundary: Prisma.CompletedTimerSessionWhereInput = {};
-      if (query.cursor !== undefined) {
+      if ("sessionId" in query) {
+        boundary = { id: query.sessionId };
+      } else if (query.cursor !== undefined) {
         const id = decodeCursor(query.cursor);
         const after = await db.completedTimerSession.findUnique({
           where: { ...visible, id },

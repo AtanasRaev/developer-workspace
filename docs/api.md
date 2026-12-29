@@ -708,6 +708,7 @@ Use `GET /api/v1/workspaces/{id}/projects/{projectId}/completed-timer-sessions` 
 
 - Linked list rows and the detail include `startedAt`, `workedSeconds` and `pausedSeconds`. These values come from the current linked entries. The first entry gives the start time. Only gaps between entries count as pauses. A stop during a pause adds no final gap.
 - The detail includes `id`, `project` with `id` and `name`, the original `stoppedAt`, `linked`, `intervals` and `pauses`. Both arrays use `startsAt`, `endsAt` and `durationSeconds` in time order. With no linked entries, `linked` is false, both arrays are empty and the three calculated fields are null. The list omits these fields for unlinked rows.
+- GET and PATCH return `canEditDetails`. It is true for the recorder in an active project. Only the Owner receives the UUID `entryId` for each interval. Use it to open the time entry. The session list omits both fields.
 - Only Owner intervals include `billable`, `hasMissingRate` and `amounts`. Each amount has a currency and a decimal string. The server sums saved price segments by currency before rounding. Non-billable work has an empty amount list. The response omits person and rate data. Each Owner interval includes `invoice` (see [Invoice markers](#invoice-markers)).
 - A time correction can change the intervals and gaps. A billing change can change the amounts. Neither operation changes the link or the original stop time. Entry requests cannot supply a session ID.
 

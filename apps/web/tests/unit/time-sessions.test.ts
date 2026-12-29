@@ -325,14 +325,19 @@ it("corrects a relative period once and only when its dates differ", async () =>
   }
 });
 
-it("shows only confirmed invoice claims and keeps the Member row free of links", () => {
-  function markup(invoice: typeof row.invoice, owner = true) {
+it("shows only confirmed invoice claims and links Members only to their session", () => {
+  function markup(
+    invoice: typeof row.invoice,
+    owner = true,
+    kind: "entry" | "session" = "session",
+  ) {
     return renderToStaticMarkup(
       createElement(Rows, {
-        data: { ...first, items: [{ ...row, invoice, billable: false }] },
+        data: { ...first, items: [{ ...row, kind, invoice, billable: false }] },
         workspaceId: "workspace",
         owner,
         names: new Map(),
+        filters: "",
       }),
     );
   }
@@ -345,7 +350,11 @@ it("shows only confirmed invoice claims and keeps the Member row free of links",
   expect(markup(null)).not.toMatch(/invoice/i);
   expect(markup(null)).toContain("Non-billable");
   expect(markup(draft, false)).toContain("Map (archived)");
-  expect(markup(draft, false)).not.toMatch(/href=|billable|invoice|Manual|Paused|In period/i);
+  expect(markup(draft, false).match(/href="[^"]+"/g)).toEqual([
+    `href="/app/workspaces/workspace/projects/${projectId}/sessions/${id}"`,
+  ]);
+  expect(markup(draft, false, "entry")).not.toContain("href=");
+  expect(markup(draft, false)).not.toMatch(/billable|invoice|Manual|Paused|In period/i);
 });
 
 vi.mock("@/lib/page-session", () => ({ requirePageSession: async () => ({ userId: "member" }) }));
