@@ -18,6 +18,7 @@ export function TaskStatusForm({
   const [status, setStatus] = useState(currentStatus);
   return (
     <form
+      autoComplete="off"
       action={pagePath}
       method="post"
       className="grid gap-2"

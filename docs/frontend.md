@@ -117,7 +117,7 @@ The page shows an **Online** indicator next to the name of each online member wh
 
 ## Tasks across projects (Implemented)
 
-Open **Tasks** below **Overview**. **My tasks** shows your active Personal tasks and the active Team tasks assigned to you. Select **Personal**, **Team** or **All tasks** to change the scope. If you have more than one Team, select a Team name. **Archived** includes tasks in archived projects across your workspaces. The other tabs exclude archived tasks.
+Open **Tasks** below **Overview**. **My tasks** shows your active Personal tasks and the active Team tasks assigned to you. Select **Personal**, **Team** or **All tasks** to change the scope. If you have more than one Team, select a Team name. **Archived** includes tasks in archived projects across your workspaces. If you select a Team, **Archived** shows only tasks in that Team. The other tabs exclude archived tasks.
 
 - Select a title or a card to open the task in its project.
 - Select **New task**. Select a workspace and an active project. Enter a title of up to 200 characters. Select the type, priority and status. You can also enter a description. Personal tasks are private. All members of the Team can see new Team tasks. These tasks start unassigned.
@@ -155,7 +155,7 @@ The page shows the task, its project and who can see it. Creation and update tim
 
 - The Owner can change the title, description, type, priority and status in **Edit task**. **Save task** sends the revision and only the fields that changed. **Cancel** discards your entries, including after a refusal. Save or cancel your edits before you select **Archive task**.
 - If the server refuses a change or the result is unknown, the fields keep your entries. The app waits up to 30 seconds for a task change. It does not send the request again automatically.
-- After a conflict or an unknown result, you cannot save or cancel. Copy any text you need. Select **Reload task**. The app replaces all entries, including the status and assignee, with the saved values. If the read fails, the warning stays. Select **Reload task** again. The page discards unsaved entries when you leave.
+- After a conflict or an unknown result, you cannot save or cancel. Copy any text you need. Select **Reload task**. The browser reloads the page. You lose unsaved entries. The task page shows the saved values, including the status and assignee. If the connection fails, the browser can show an error page. When the connection is available, reload the page again.
 - Select **Archive task** to archive the task immediately. On an archived task, the Owner can select **Restore task** if the project is active. Tasks in archived projects are read-only.
 
 ## Tasks in Projects (Implemented, v0.1 second slice)

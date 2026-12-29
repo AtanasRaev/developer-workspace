@@ -34,9 +34,9 @@ Press Tab to move through the fields. Press Enter on **Save task** to save chang
 
 While you edit the task, **Archive task** is disabled. Its description tells you to save or cancel first.
 
-After a conflict or an unknown result, **Cancel** is disabled. Press Tab from the alert to reach **Reload task**. Press Enter. If the read fails, the alert stays. After a successful read, all fields show the saved values. These include the status and assignee. Focus moves to the task heading.
+After a conflict or an unknown result, **Cancel** is disabled. Press Tab from the alert to reach **Reload task**. Copy any text you need before you press Enter. The browser reloads the page and discards unsaved entries. When the task page opens, all fields show the saved values. These include the status and assignee.
 
-For an archived task or a task in an archived project, **Back to tasks** opens **Archived**. The project and Team stay selected. The **Project** list identifies archived projects with **(archived)**.
+For an archived task or a task in an archived project, **Back to tasks** opens **Archived**. The project and Team stay selected. If the selected Team has no archived tasks, the message refers only to that Team. The **Project** list identifies archived projects with **(archived)**.
 
 You can also archive or restore a task from the task menu in **List** or **Board**. When the task leaves the view, focus moves to the message.
 

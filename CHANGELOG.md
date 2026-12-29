@@ -7,8 +7,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 ### Tasks across projects (Implemented)
 
 - The task page shows who can see the task, its properties and its links. Owners can save changed fields together. Save or cancel edits before you archive a task.
-- After a refusal, you can correct or cancel edits. After a conflict or an unknown result, use **Reload task**. The warning stays until the app reads the saved values for all fields.
-- **Back to tasks** opens **Archived** if the task or its project is archived. It keeps the project and Team. The recovery panel shows the correct archive or restore message.
+- After a refusal, you can correct or cancel edits. After a conflict or an unknown result, use **Reload task**. The browser reloads the page and replaces unsaved entries with the saved values, including the status and assignee.
+- **Back to tasks** opens **Archived** if the task or its project is archived. It keeps the project and Team. The empty list message in **Archived** applies to the selected Team. The recovery panel shows the correct archive or restore message.
 - Team Members can take unassigned tasks and give them back on the task page. Owners can archive and restore tasks on the task page, in the list and on the board.
 - Open **Tasks** to search task titles across projects. Filter the list or board by type, priority, project or Team assignee. Use the list to filter by status.
 - Open a task from its title or card. Each board column has its own count, pages and retry control.

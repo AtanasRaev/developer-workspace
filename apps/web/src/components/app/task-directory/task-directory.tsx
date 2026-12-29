@@ -49,7 +49,9 @@ function Results({
     personal: "You have no active Personal tasks.",
     team: "This Team has no active tasks.",
     all: "There are no active tasks in your workspaces.",
-    archived: "There are no archived tasks in your workspaces.",
+    archived: controls.team
+      ? "There are no archived tasks in this Team."
+      : "There are no archived tasks in your workspaces.",
   };
   if (state === "loading") return <p role="status">Loading…</p>;
   if (state === "error")

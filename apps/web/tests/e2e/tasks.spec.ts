@@ -166,15 +166,31 @@ test("creates, edits, completes, reopens, and reads archived tasks at 320 px", a
   await expect(project.locator("option")).toHaveText(["Project"]);
 });
 
-test("reloads the winning task edit after a stale save", async ({ page }) => {
-  test.setTimeout(120000);
+async function reloadTask(page: Page) {
+  await Promise.all([
+    page.waitForEvent("load", { timeout: 10_000 }),
+    page.getByRole("button", { name: "Reload task" }).press("Enter"),
+  ]);
+  const navigation = await page.evaluate(
+    () => (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming).type,
+  );
+  expect(navigation).toBe("reload");
+}
+
+async function openConflictTask(page: Page) {
+  await deleteE2eUsers([E2E_USERS.taskConflict.email]);
   await createProject(page, E2E_USERS.taskConflict);
   await openTasks(page);
   await fillNewTask(page, "Original task");
   await page.getByRole("button", { name: "Create task" }).press("Enter");
   await expect(page.getByRole("heading", { level: 1, name: "Original task" })).toBeVisible();
 
-  const taskApi = new URL(page.url()).pathname.replace(/^\/app/, "/api/v1");
+  return new URL(page.url()).pathname.replace(/^\/app/, "/api/v1");
+}
+
+test("reloads the winning task edit after a stale save", async ({ page }) => {
+  test.setTimeout(120000);
+  const taskApi = await openConflictTask(page);
   const title = page.getByLabel("Title");
   const description = page.getByLabel("Description");
   const save = page.getByRole("button", { name: "Save task" });
@@ -246,8 +262,12 @@ test("reloads the winning task edit after a stale save", async ({ page }) => {
   });
   expect(winner.status()).toBe(200);
 
+  await expect(page.locator("form").filter({ has: title })).toHaveAttribute("autocomplete", "off");
   await title.fill("Stale edit");
   await description.fill("Keep this draft");
+  await page.getByLabel("Status", { exact: true }).selectOption("DONE");
+  await page.getByLabel("Priority").selectOption("HIGH");
+  await page.getByLabel("Type", { exact: true }).selectOption("BUG");
   await page.getByRole("button", { name: "Save task" }).press("Enter");
   await expect(alert).toHaveText(
     "The server reported a conflict. Reload task replaces your entries with the saved values.",
@@ -258,45 +278,14 @@ test("reloads the winning task edit after a stale save", async ({ page }) => {
   await expect(save).toBeDisabled();
   await expect(cancel).toBeDisabled();
   await captureTask(page, "conflict");
-  const reload = page.getByRole("button", { name: "Reload task" });
-  await expect(reload).toBeVisible();
-  const taskPage = new URL(page.url()).pathname;
-  const read = (url: URL) => url.pathname === taskPage;
-  await page.context().setOffline(true);
-  const failed = page.waitForEvent("requestfailed", (r) => r.url().endsWith(taskApi));
-  await reload.press("Enter");
-  await failed;
-  await expect(reload).toBeEnabled();
-  await expect(alert).toContainText("conflict");
-  await expect(cancel).toBeDisabled();
-  await expect(title).toHaveValue("Stale edit");
-  await page.context().setOffline(false);
-  let release!: () => void;
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  await page.route(
-    read,
-    async (route) => {
-      await held;
-      await route.continue();
-    },
-    { times: 1 },
-  );
-  const reading = page.waitForRequest((r) => read(new URL(r.url())));
-  await reload.press("Enter");
-  await reading;
-  try {
-    await expect(reload).toBeDisabled();
-    await expect(alert).toContainText("conflict");
-    await expect(title).toHaveValue("Stale edit");
-  } finally {
-    release();
-  }
+  await reloadTask(page);
   await expect(page.getByRole("heading", { level: 1, name: "Other tab edit" })).toBeVisible();
-  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
-  await expect(page.getByLabel("Title")).toHaveValue("Other tab edit");
-  await expect(page.getByLabel("Description")).toHaveValue("Winning description");
+  await expect(title).toHaveValue("Other tab edit");
+  await expect(alert).toHaveCount(0);
+  await expect(description).toHaveValue("Winning description");
+  await expect(page.getByLabel("Status", { exact: true })).toHaveValue("TODO");
+  await expect(page.getByLabel("Priority")).toHaveValue("NORMAL");
+  await expect(page.getByLabel("Type", { exact: true })).toHaveValue("FEATURE");
 
   await title.fill("Prepare the release notes");
   const sent = page.waitForRequest(taskApi);
@@ -343,7 +332,7 @@ test("reloads the winning task edit after a stale save", async ({ page }) => {
   await expect(description).toHaveValue("Check headings and links.");
   await expect(save).toBeDisabled();
   await expect(cancel).toBeDisabled();
-  await reload.press("Enter");
+  await reloadTask(page);
   await expect(save).toBeEnabled();
   await expect(description).toHaveValue("Check headings and links.");
   await title.fill("Newer entry");
@@ -444,6 +433,10 @@ test("task details show current Team rights, handle a competing claim and keep a
     );
     await owner.goto(page.url());
     const picker = owner.getByLabel("Assign to");
+    await expect(owner.locator("form").filter({ has: picker })).toHaveAttribute(
+      "autocomplete",
+      "off",
+    );
     const choices = await picker.locator("option").allTextContents();
     expect(choices).toHaveLength(3);
     expect(new Set(choices).size).toBe(3);
@@ -456,7 +449,7 @@ test("task details show current Team rights, handle a competing claim and keep a
     await button("Take task").press("Enter");
     await expect(main.getByRole("alert")).toBeFocused();
     await expect(main.getByRole("alert")).toContainText("conflict");
-    await button("Reload task").press("Enter");
+    await reloadTask(page);
     await expect(
       main.getByText("Only the assignee or the Owner can change the status."),
     ).toBeVisible();
@@ -466,7 +459,7 @@ test("task details show current Team rights, handle a competing claim and keep a
     await owner.route("**/tasks/*/assignee", (route) => route.abort(), { times: 1 });
     await assign.press("Enter");
     await expect(owner.getByRole("main").getByRole("alert")).toContainText("could not confirm");
-    await owner.getByRole("button", { name: "Reload task" }).press("Enter");
+    await reloadTask(owner);
     await expect(picker).toHaveValue(me.id);
     await expect(assign).toBeDisabled();
     await expect(owner.getByLabel("Title")).toHaveValue("Check sign-in");
@@ -480,11 +473,15 @@ test("task details show current Team rights, handle a competing claim and keep a
     await expect(button("Archive task")).toHaveCount(0);
     await expect(button("Save task")).toHaveCount(0);
     const status = page.getByLabel("Change status");
+    await expect(page.locator("form").filter({ has: status })).toHaveAttribute(
+      "autocomplete",
+      "off",
+    );
     await status.selectOption("DONE");
     await page.route("**/tasks/*/status", (route) => route.abort(), { times: 1 });
     await button("Save status").press("Enter");
     await expect(main.getByRole("alert")).toContainText("could not confirm");
-    await button("Reload task").press("Enter");
+    await reloadTask(page);
     await expect(status).toHaveValue("TODO");
     await expect(button("Save status")).toBeDisabled();
     await status.selectOption("DONE");
@@ -532,6 +529,61 @@ test("task details show current Team rights, handle a competing claim and keep a
   }
 });
 
+test("Reload task opens sign-in when the session ends after a conflict", async ({ page }) => {
+  const taskApi = await openConflictTask(page);
+  const winner = await page.request.patch(taskApi, {
+    headers: { origin: BASE_URL },
+    data: { revision: 0, title: "Other tab edit" },
+  });
+  expect(winner.ok()).toBe(true);
+  await page.getByLabel("Title").fill("Stale edit");
+  await page.getByRole("button", { name: "Save task" }).press("Enter");
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("conflict");
+  await page.context().clearCookies();
+  await page.getByRole("button", { name: "Reload task" }).press("Enter");
+  await expect(page).toHaveURL(/\/sign-in/);
+});
+
+test("Reload task hides Team data after the Owner removes the Member", async ({
+  page,
+  browser,
+}) => {
+  const owner = await browser.newPage({ baseURL: BASE_URL });
+  const accounts = [E2E_USERS.taskDraftOwner.email, E2E_USERS.taskDraft.email];
+  await deleteE2eUsers(accounts);
+  try {
+    await signUp(owner, E2E_USERS.taskDraftOwner);
+    await signUp(page, E2E_USERS.taskDraft);
+    const team = await seedTaskPages("taskDraft");
+    await page.goto("/app/tasks?tab=team&team=" + team.workspaceId);
+    await page.getByRole("link", { name: "Check sign-in" }).press("Enter");
+    await page.getByRole("button", { name: "Take task" }).press("Enter");
+    await expect(page.getByText("Assigned to Kim Park.")).toBeFocused();
+    await page.getByLabel("Change status").selectOption("DONE");
+    await page.route("**/tasks/*/status", (route) => route.abort(), { times: 1 });
+    await page.getByRole("button", { name: "Save status" }).press("Enter");
+    await expect(page.getByRole("main").getByRole("alert")).toContainText("could not confirm");
+
+    const members = "/api/v1/workspaces/" + team.workspaceId + "/members";
+    const { userId, membershipVersion } = (
+      await (await owner.request.get(members)).json()
+    ).data.find((item: { role: string }) => item.role === "MEMBER");
+    const removal = await owner.request.delete(members, {
+      headers: { origin: BASE_URL },
+      data: { userId, membershipVersion },
+    });
+    expect(removal.ok()).toBe(true);
+    await page.getByRole("button", { name: "Reload task" }).press("Enter");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Page not found");
+    expect(await page.content()).not.toMatch(
+      /Atlas Studio|Atlas mobile|Check sign-in|Design a route planner|Repair offline sync|Publish beta notes|Translate the guide/,
+    );
+  } finally {
+    await owner.close();
+    await deleteE2eUsers(accounts);
+  }
+});
+
 test("Back to tasks selects the Team and project in Archived", async ({ page, browser }) => {
   const owner = await browser.newPage({ baseURL: BASE_URL });
   const accounts = [E2E_USERS.taskDraftOwner.email, E2E_USERS.taskDraft.email];
@@ -553,8 +605,10 @@ test("Back to tasks selects the Team and project in Archived", async ({ page, br
       data: { title: "Other project", type: "BUG", creationKey: crypto.randomUUID() },
     });
     expect(created.status()).toBe(201);
-    await archiveSurvey(team.id, "Check sign-in");
     const archived = "/app/tasks?tab=archived&team=" + team.workspaceId;
+    await page.goto(archived);
+    await expect(page.getByText("There are no archived tasks in this Team.")).toBeVisible();
+    await archiveSurvey(team.id, "Check sign-in");
     const main = page.getByRole("main");
     const project = main.getByRole("combobox", { name: "Project" });
     for (const [id, title] of [

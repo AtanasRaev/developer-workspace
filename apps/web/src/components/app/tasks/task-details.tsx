@@ -7,7 +7,6 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  useTransition,
   type FormEvent,
   type ReactNode,
 } from "react";
@@ -71,14 +70,12 @@ export function TaskDetails({
   const message = useRef<HTMLParagraphElement>(null);
   const [invalid, setInvalid] = useState<keyof TaskFields>();
   const [draft, setDraft] = useState<TaskItem>();
-  const [formKey, setFormKey] = useState(0);
-  const [reloading, startReload] = useTransition();
   const form = useRef<HTMLFormElement>(null);
   const request = useRef<AbortController | null>(null);
   const active = !projectArchived && !task.archivedAt;
   const mine = memberId && task.assignee?.userId === memberId;
   const canEdit = task.revision < MAX_TASK_REVISION;
-  const disabled = pending || reloading || blocked || issue?.kind === "unknown";
+  const disabled = pending || blocked || issue?.kind === "unknown";
   const archiveBlocked = active && !!draft;
 
   const restore = useEffectEvent((event: PageTransitionEvent) => {
@@ -104,44 +101,10 @@ export function TaskDetails({
       window.removeEventListener("pageshow", restore);
       leave();
     };
-  }, [active, owner, formKey]);
-  useLayoutEffect(() => {
-    if (formKey) document.querySelector<HTMLElement>("#main-content h1")?.focus();
-  }, [formKey]);
+  }, [active, owner]);
   useLayoutEffect(() => {
     if (notice) message.current?.focus();
   }, [notice]);
-
-  function reload() {
-    startReload(async () => {
-      // Check the task before router.refresh(), which can navigate away on a network error.
-      const controller = new AbortController();
-      request.current = controller;
-      try {
-        const response = await fetch(apiPath, {
-          cache: "no-store",
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
-        });
-        if (
-          !response.ok ||
-          (await response.json()).data?.id !== task.id ||
-          controller.signal.aborted
-        )
-          return;
-      } catch {
-        return;
-      } finally {
-        if (request.current === controller) request.current = null;
-      }
-      // Commit the reset and the new server values together.
-      startReload(() => {
-        setDraft(undefined);
-        setInvalid(undefined);
-        setFormKey((value) => value + 1);
-        refresh();
-      });
-    });
-  }
 
   function save(path: string, body: object, confirm: (data: unknown) => string | undefined) {
     if (disabled) return;
@@ -224,15 +187,12 @@ export function TaskDetails({
       )}
       <MutationFeedback
         issue={issue}
-        pending={pending || reloading}
+        pending={pending}
         reloadLabel="Reload task"
         reloadOnUnknown
-        onReload={reload}
+        onReload={() => location.reload()}
       />
-      <div
-        key={formKey}
-        className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_19rem] lg:items-start"
-      >
+      <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_19rem] lg:items-start">
         {summary}
         <div className="grid min-w-0 gap-5 rounded-xl border bg-card p-5 text-sm lg:col-start-2 lg:row-span-2 lg:row-start-1">
           {properties}
@@ -316,6 +276,7 @@ export function TaskDetails({
             </h2>
             <form
               ref={form}
+              autoComplete="off"
               method="post"
               action={pagePath}
               noValidate
@@ -329,7 +290,7 @@ export function TaskDetails({
               <TaskInputs
                 key={(draft ?? task).revision}
                 task={draft ?? task}
-                disabled={pending || reloading}
+                disabled={pending}
                 invalidField={invalid}
               />
               <div className="flex flex-wrap justify-end gap-2">

@@ -24,6 +24,7 @@ export function TaskAssignmentForm({
   ]);
   return (
     <form
+      autoComplete="off"
       action={pagePath}
       method="post"
       className="grid gap-2"
