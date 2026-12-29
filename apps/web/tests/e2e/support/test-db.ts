@@ -744,7 +744,21 @@ export function seedDirectory(workspaceId: string, team = false) {
 }
 
 export function seedTaskPages(
-  user: "taskReader" | "taskNetwork" | "taskPaging" | "taskMove" | "taskRemoved",
+  user:
+    | "taskMember"
+    | "taskWriter"
+    | "taskCreate"
+    | "taskLost"
+    | "taskRepeat"
+    | "taskExpiry"
+    | "taskNavigate"
+    | "taskDelay"
+    | "taskDraft"
+    | "taskReader"
+    | "taskNetwork"
+    | "taskPaging"
+    | "taskMove"
+    | "taskRemoved",
 ) {
   return withTestDatabase(async (db) => {
     const email = E2E_USERS[user].email;
@@ -792,8 +806,23 @@ export function seedTaskPages(
       FROM "Task" CROSS JOIN generate_series(21,24) i WHERE "projectId"=$1 AND title='Fix map labels'`,
       [personal.id],
     );
-    if (user !== "taskReader" && user !== "taskRemoved") return personal;
-    const owner = E2E_USERS[user === "taskRemoved" ? "taskTransfer" : "taskLead"].email;
+    if (
+      user !== "taskDraft" &&
+      user !== "taskMember" &&
+      user !== "taskReader" &&
+      user !== "taskRemoved"
+    )
+      return personal;
+    const owner =
+      E2E_USERS[
+        user === "taskDraft"
+          ? "taskDraftOwner"
+          : user === "taskMember"
+            ? "taskManager"
+            : user === "taskRemoved"
+              ? "taskTransfer"
+              : "taskLead"
+      ].email;
     await tasks((await project(owner, "Private roadmap")).id, ["Private launch plans"]);
     await db.query(
       `WITH teams AS (

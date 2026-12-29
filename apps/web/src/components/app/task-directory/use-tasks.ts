@@ -1,6 +1,6 @@
 import { useContext, useLayoutEffect, useRef, useState } from "react";
 import type { Pagination, WorkspaceListItem, SearchTasksInput } from "@devws/contracts";
-import { workspaceDenied } from "../projects/workspace-denied";
+import { taskReader } from "./read";
 import { AccessDenied } from "../workspace-access";
 import {
   query,
@@ -14,6 +14,7 @@ import {
 
 type Membership = Pick<WorkspaceListItem, "id" | "type" | "role">;
 export type Props = {
+  userId: string;
   initial: Controls;
   scope: Scope;
   first: (Page | null)[];
@@ -53,15 +54,7 @@ function beginSearch(
   signal: AbortSignal,
   deny: ((notice: string) => void) | null,
 ) {
-  async function read(url: string, init?: RequestInit) {
-    const response = await fetch(url, { ...init, cache: "no-store", signal });
-    if (!response.ok) {
-      if ((await workspaceDenied(response)) && !signal.aborted)
-        deny?.(response.status === 401 ? "You are signed out. Sign in again." : "Checking access…");
-      throw new Error("Task search failed");
-    }
-    return response;
-  }
+  const read = taskReader(signal, deny);
   const access = checkMemberships(memberships, read).then((matches) => {
     signal.throwIfAborted();
     if (!matches) {
@@ -85,7 +78,12 @@ function beginSearch(
 // A later response can still contain an older revision of a moved task.
 function reconcile(columns: Column[], latest?: number) {
   const newest = new Map<string, Task>();
-  let conflict = false;
+  const counts = columns.find(({ page }) => page.countsByStatus)?.page.countsByStatus;
+  let conflict = columns.some(
+    ({ page }) =>
+      page.countsByStatus &&
+      statuses.some((status) => page.countsByStatus![status] !== counts?.[status]),
+  );
   columns.forEach(({ page }, index) => {
     for (const task of page.items) {
       const other = newest.get(task.id);
@@ -198,7 +196,12 @@ export function useTasks({
       if (more === undefined) targets.forEach((_, index) => void load(index));
       else void load(more);
     }
-    run.current = start;
+    run.current = (index) => {
+      if (!invalid) {
+        clearTimeout(timer);
+        start(index);
+      }
+    };
     function restore(event: PageTransitionEvent) {
       if (event.persisted && !invalid) start();
     }
@@ -209,6 +212,7 @@ export function useTasks({
         ? undefined
         : setTimeout(() => start(undefined, conflict ? 0 : undefined), search.text ? 250 : 0);
     return () => {
+      run.current = () => {};
       clearTimeout(timer);
       controller.abort();
       window.removeEventListener("pageshow", restore);
@@ -216,6 +220,7 @@ export function useTasks({
   }, [controls, search, first, scope, memberships, deny, seed]);
   return {
     conflict: result.conflict,
+    reload: () => run.current(),
     results: result.columns.map((column, index) => ({
       ...column,
       more: () => run.current(index),

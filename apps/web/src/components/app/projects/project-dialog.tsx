@@ -1,7 +1,7 @@
 import { ProjectName } from "@devws/contracts/project-values";
 import { useContext, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogWorking } from "@/components/ui/dialog";
+import { ChangeDialog } from "./change-dialog";
 import { Input } from "@/components/ui/input";
 import { AccessDenied } from "../workspace-access";
 import { MarkPicker } from "./mark-picker";
@@ -47,12 +47,6 @@ export function ProjectDialog({
   }, [issue]);
   const [attempt, saveKey] = useState<{ key: string; data: FormData }>();
   const deny = useContext(AccessDenied);
-  useLayoutEffect(() => {
-    const dialog = modal.current!;
-    dialog.showModal();
-    return () => dialog.close();
-  }, []);
-
   function close(mode: Exit) {
     modal.current?.close();
     onClose(mode);
@@ -116,73 +110,62 @@ export function ProjectDialog({
     close({ id: result.id, name: name.data!, message });
   }
   return (
-    <Dialog
-      ref={modal}
-      aria-labelledby="change-title"
-      onCancel={(e) => {
-        e.preventDefault();
-        if (!pending) dismiss();
-      }}
+    <ChangeDialog
+      modal={modal}
+      title={title}
+      pending={pending}
+      dismiss={dismiss}
+      submit={submit}
+      label={labels[kind]}
     >
-      <form className="grid gap-4 text-sm wrap-anywhere" method="post" onSubmit={submit}>
-        <h2 className="text-lg font-semibold" id="change-title">
-          {title}
-        </h2>
-        {project ? (
-          <div className="text-muted-foreground">
-            {form && (
-              <p>
-                <bdi>{project.name}</bdi>
-              </p>
-            )}
-            <p className="text-xs">
-              <bdi>{project.repository?.name ?? "No repository"}</bdi> · <bdi>{project.id}</bdi>
+      {project ? (
+        <div className="text-muted-foreground">
+          {form && (
+            <p>
+              <bdi>{project.name}</bdi>
             </p>
-          </div>
-        ) : (
-          <p className="text-muted-foreground">
-            {team ? "Visible to all current team members" : "Private to you"}
+          )}
+          <p className="text-xs">
+            <bdi>{project.repository?.name ?? "No repository"}</bdi> · <bdi>{project.id}</bdi>
           </p>
-        )}
-        {form ? (
-          <fieldset disabled={pending || !!attempt} className="grid min-w-0 gap-4">
-            <label className="grid gap-2 font-medium">
-              Project name
-              <Input
-                id="create-project-name"
-                name="name"
-                autoComplete="off"
-                defaultValue={project?.name}
-                required
-                maxLength={200}
-              />
-            </label>
-            <MarkPicker project={project} />
-          </fieldset>
-        ) : (
-          <p>
-            {kind === "archive"
-              ? "This project will move to Archived and become read-only. All tasks, time entries and repository history will be preserved. You can restore it later."
-              : "This project will return to Active with its full history. Restoring this archived project revokes its active tokens."}
-          </p>
-        )}
-        {issue && (
-          <div>
-            <p tabIndex={-1} role="alert" className="text-destructive" ref={alert}>
-              {issue.message}
-            </p>
-            <Button variant="outline" onClick={dismiss}>
-              Reload projects
-            </Button>
-          </div>
-        )}
-        <div className="flex flex-wrap justify-end gap-2">
-          <Button variant="outline" disabled={pending} onClick={dismiss}>
-            Cancel
-          </Button>
-          {pending ? <DialogWorking /> : <Button type="submit">{labels[kind]}</Button>}
         </div>
-      </form>
-    </Dialog>
+      ) : (
+        <p className="text-muted-foreground">
+          {team ? "Visible to all current team members" : "Private to you"}
+        </p>
+      )}
+      {form ? (
+        <fieldset disabled={pending || !!attempt} className="grid min-w-0 gap-4">
+          <label className="grid gap-2 font-medium">
+            Project name
+            <Input
+              id="create-project-name"
+              name="name"
+              autoComplete="off"
+              defaultValue={project?.name}
+              required
+              maxLength={200}
+            />
+          </label>
+          <MarkPicker project={project} />
+        </fieldset>
+      ) : (
+        <p>
+          {kind === "archive"
+            ? "This project will move to Archived and become read-only. All tasks, time entries and repository history will be preserved. You can restore it later."
+            : "This project will return to Active with its full history. Restoring this archived project revokes its active tokens."}
+        </p>
+      )}
+      {issue && (
+        <div>
+          <p tabIndex={-1} role="alert" className="text-destructive" ref={alert}>
+            {issue.message}
+          </p>
+          <Button variant="outline" onClick={dismiss}>
+            Reload projects
+          </Button>
+        </div>
+      )}
+    </ChangeDialog>
   );
 }

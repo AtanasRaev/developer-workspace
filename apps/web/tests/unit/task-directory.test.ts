@@ -1,3 +1,4 @@
+import { distinctNames, teamChoices } from "@/components/app/task-directory/choices";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { TaskDirectory } from "@/components/app/task-directory/task-directory";
@@ -5,6 +6,8 @@ import { expect, it } from "vitest";
 import { SearchTasksInput } from "@devws/contracts";
 import {
   address,
+  uncheckedFilters,
+  nextAddress,
   parse,
   query,
   taskPage,
@@ -130,6 +133,7 @@ function emptyDirectory(params: Record<string, string>, choices: Scope) {
       scope: choices,
       initial,
       memberships: [],
+      userId: member,
       first: initial.view === "board" ? [empty, empty, empty] : [empty],
     }),
   );
@@ -178,4 +182,113 @@ it.each([
   ["all", "There are no active tasks in your workspaces."],
 ])("describes only active tasks on %s when archived tasks can exist", (tab, message) => {
   expect(emptyDirectory({ tab }, scope)).toContain(message);
+});
+
+it.each(["personal", "team"] as const)(
+  "keeps pending %s IDs only in compatible addresses",
+  (tab) => {
+    const failed = { ...scope, projects: null, members: null };
+    const params = new URLSearchParams({ tab, team, project, assignee: member });
+    const current = parse(Object.fromEntries(params), failed);
+    for (const change of [{ view: "board" }, { sort: "priority" }] as const) {
+      const next = { ...current, ...change };
+      const url = nextAddress(current, next, failed, params);
+      expect(url).toContain("project=" + project);
+      expect(url.includes("assignee=" + member)).toBe(tab === "team");
+      expect(
+        query(
+          parse(Object.fromEntries(new URL(url, "https://example.test").searchParams), failed),
+          scope.personal,
+        ),
+      ).toMatchObject({ projectId: undefined, assignee: undefined });
+    }
+    for (const next of [
+      { ...current, tab: "all" as const },
+      { ...current, team: member },
+    ]) {
+      expect(nextAddress(current, next, failed, params)).toBe(address(next));
+    }
+    expect(nextAddress(current, { ...current, view: "board" }, scope, params)).not.toContain(
+      project,
+    );
+  },
+);
+
+it.each(["me", "none"])(
+  "does not restore a removed %s filter after a failed member lookup",
+  (assignee) => {
+    const failed = { ...scope, members: null };
+    const params = new URLSearchParams({ tab: "team", team, assignee });
+    const current = parse(Object.fromEntries(params), failed);
+    expect(current.assignee).toBe(assignee);
+    expect(nextAddress(current, { ...current, assignee: undefined }, failed, params)).toBe(
+      "/app/tasks?tab=team&team=" + team,
+    );
+    params.set("assignee", "invalid");
+    expect(
+      nextAddress(
+        parse(Object.fromEntries(params), failed),
+        { ...current, assignee: undefined },
+        failed,
+        params,
+      ),
+    ).not.toContain("assignee");
+  },
+);
+
+it.each(["list", "board"])(
+  "renders the same %s link as a normal click with unchecked filters",
+  (view) => {
+    const params = {
+      tab: "team",
+      team,
+      project,
+      assignee: member,
+      view: view === "board" ? "list" : "board",
+    };
+    const failed = { ...scope, projects: null, members: null };
+    const html = emptyDirectory(params, { ...failed, unchecked: uncheckedFilters(params, failed) });
+    const current = parse(params, failed);
+    const target = parse({ ...params, view }, failed);
+    const href = nextAddress(current, target, failed, new URLSearchParams(params));
+    expect(href).toContain("project=" + project);
+    expect(href).toContain("assignee=" + member);
+    const nav = html.match(/<nav aria-label="View"[^>]*>(.*?)<\/nav>/)?.[1];
+    expect(nav).toContain('href="' + href.replaceAll("&", "&amp;") + '"');
+    expect(query(current, scope.personal)).toMatchObject({
+      projectId: undefined,
+      assignee: undefined,
+    });
+  },
+);
+
+it("uses UTC dates, roles and distinct ID suffixes only for duplicate names", () => {
+  const names = (entries: Parameters<typeof distinctNames>[0]) =>
+    distinctNames(entries).map((item) => item.name);
+  const first = { id: "100000001", name: "Atlas" };
+  const second = { id: "200000001", name: "Atlas" };
+  const unique = { id: team, name: "River" };
+  expect(names([first, second, unique])).toEqual([
+    "Atlas · 100000001",
+    "Atlas · 200000001",
+    "River",
+  ]);
+  expect(
+    names([
+      { ...first, createdAt: "2026-04-01T23:59:59Z" },
+      { ...second, createdAt: "2026-04-02T00:00:00Z" },
+    ]),
+  ).toEqual(["Atlas · 2026-04-01 UTC", "Atlas · 2026-04-02 UTC"]);
+  expect(
+    names([
+      { ...first, role: "MEMBER" },
+      { ...second, role: "MEMBER" },
+    ]),
+  ).toEqual(["Atlas · Member · 100000001", "Atlas · Member · 200000001"]);
+});
+
+it("distinguishes a Team called Personal from the Personal workspace", () => {
+  expect(teamChoices(scope.personal, [{ id: team, name: "Personal" }])).toEqual([
+    { id: team, name: "Personal · " + team.slice(-8) },
+  ]);
 });

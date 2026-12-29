@@ -2,6 +2,8 @@ import type { TaskStatus } from "@devws/contracts/task-values";
 import { Icon } from "@/components/ui/icon";
 import { ProjectMark } from "@/components/ui/project-mark";
 import { TASK_PRIORITY_LABELS, TASK_STATUS_LABELS, TASK_TYPE_LABELS } from "../tasks/task-labels";
+import type { Actions } from "./actions";
+import { taskPath } from "./change";
 import type { Controls, Task } from "./query";
 
 export function Status({ value }: { value: TaskStatus }) {
@@ -20,7 +22,7 @@ export function Status({ value }: { value: TaskStatus }) {
 
 function fields(task: Task, tab: Controls["tab"], board = false) {
   const { workspace, project, assignee, priority, type, pullRequests, updatedAt } = task;
-  const href = "/app/workspaces/" + workspace.id + "/projects/" + project.id + "/tasks/" + task.id;
+  const href = "/app" + taskPath(workspace.id, project.id) + "/" + task.id;
   return {
     Title: (
       <a
@@ -28,6 +30,8 @@ function fields(task: Task, tab: Controls["tab"], board = false) {
           "font-semibold text-foreground hover:underline " +
           (board ? "text-sm after:absolute after:inset-0" : "")
         }
+        id={"task-" + task.id}
+        draggable={board ? false : undefined}
         href={href}
       >
         {task.title}
@@ -95,9 +99,21 @@ function fields(task: Task, tab: Controls["tab"], board = false) {
   };
 }
 
-export function TaskTable({ items, tab }: { items: Task[]; tab: Controls["tab"] }) {
+export function TaskTable({
+  items,
+  tab,
+  actions,
+}: {
+  items: Task[];
+  tab: Controls["tab"];
+  actions: Actions;
+}) {
   const rows = items.map((task) =>
-    Object.entries(fields(task, tab)).filter(([, value]) => value !== null),
+    Object.entries({
+      ...fields(task, tab),
+      Actions:
+        tab === "archived" ? null : <div className="flex justify-end">{actions.menu(task)}</div>,
+    }).filter(([, value]) => value !== null),
   );
   return (
     <table className="w-full border-separate border-spacing-0 rounded-xl border bg-card text-left text-xs wrap-anywhere text-muted-foreground max-xl:block">
@@ -141,7 +157,15 @@ export function TaskTable({ items, tab }: { items: Task[]; tab: Controls["tab"] 
   );
 }
 
-export function Cards({ items, tab }: { items: Task[]; tab: Controls["tab"] }) {
+export function Cards({
+  items,
+  tab,
+  actions,
+}: {
+  items: Task[];
+  tab: Controls["tab"];
+  actions: Actions;
+}) {
   return (
     <ul className="grid gap-3">
       {items.map((task) => {
@@ -149,9 +173,13 @@ export function Cards({ items, tab }: { items: Task[]; tab: Controls["tab"] }) {
         return (
           <li
             key={task.id}
-            className="relative grid gap-3 rounded-xl border bg-card p-4 text-xs wrap-anywhere text-muted-foreground shadow-sm focus-within:ring-2 focus-within:ring-ring hover:border-primary"
+            {...actions.card(task)}
+            className="relative grid grid-cols-1 gap-3 rounded-xl border bg-card p-4 text-xs wrap-anywhere text-muted-foreground shadow-sm focus-within:ring-2 focus-within:ring-ring hover:border-primary"
           >
-            {f.Title}
+            <div className="flex items-start justify-between gap-2">
+              {f.Title}
+              {actions.menu(task)}
+            </div>
             <div className="flex flex-wrap items-center gap-3">
               {f.Project}
               {f.Workspace}

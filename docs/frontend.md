@@ -119,17 +119,32 @@ The page shows an **Online** indicator next to the name of each online member wh
 
 Open **Tasks** below **Overview**. **My tasks** shows your active Personal tasks and the active Team tasks assigned to you. Select **Personal**, **Team** or **All tasks** to change the scope. If you have more than one Team, select a Team name. **Archived** includes tasks in archived projects across your workspaces. The other tabs exclude archived tasks.
 
-- Select a title or a card to open the task in its project. The search page has no edit controls.
+- Select a title or a card to open the task in its project.
+- Select **New task**. Select a workspace and an active project. Enter a title of up to 200 characters. Select the type, priority and status. You can also enter a description. Personal tasks are private. All members of the Team can see new Team tasks. These tasks start unassigned.
+- On first use, the page shows **Loading…** while it gets the dialog for **New task** or **Assign task**. If the download fails, select **Try again**.
+- After creation, select **Open task** to see the task even if the filters hide it.
+- If the app cannot confirm creation, it locks the fields. **Try again** sends the same workspace, project, entries and creation key. Only a confirmation gives the message **Task created.** A refusal or a conflict cannot tell you if the first request created the task. The fields stay locked.
+- Check the list before you create another task. **Start a new task** lets you edit the entries in the open dialog. The next request uses a new key.
+- **Cancel** and Escape discard the entries and the key. If the result is still unknown, the page tells you to check the list. **New task** always opens with an empty title and description.
+- If names are the same, check the project creation date in UTC or the Team role. For equal dates, equal roles or equal Team names, compare the last characters of the IDs. If a Team has the name **Personal**, only the Team label includes part of its ID.
+- Use the task menu to change the status of a Personal task. On a Team, the Owner and the assigned Member can change the status. You can also drag a card to another column. The card stays in its column while the app shows **Saving…**.
+- Select **Take task** for an unassigned Team task. Select **Give back** to remove your assignment. The Owner can use **Assign task** to change the assignment. Archived tasks and tasks in archived projects have no menu.
+- Each write has one 30-second limit. The app shows the saved value or the reason for a refusal. If an assignment fails, the app can check whether the person is still a Team member. The app never sends a write again automatically.
+- A link in the task area that loads a page in the same tab waits for confirmation of the write. A refusal or an unknown result cancels the link. A different link in the same tab, **Back** or **Forward** also cancels it. The side menu works immediately. A link to another tab or window does not cancel the waiting link.
+- When you stay on **Tasks** and still have access, the app clears the results and counts after a write. It reads the list or all three columns again. A new search cancels a card drag.
 - Enter 2 to 100 characters in **Search by title**. The browser sends the text in the search request body. The text stays out of the address and page title. Reload clears the text.
 - Filter by type or priority. In **Personal** and **Team**, you can also select a project. In **Team**, select **Me** or **Unassigned**. The Owner can also select a member.
 - **List** also has a status filter and status sort. The count on the selected tab includes all statuses. **Board** has one column for each status. Each column has a separate count and a separate search.
 - Select a filter chip to remove one filter. **Clear filters** also clears the search text. The address keeps the tab, Team, view, sort and filters. Back and Forward restore these choices.
-- If the server cannot get the project or member choices, select **Try again**. The server checks the filters in the current address again. The page uses only IDs that the server verified.
+- If the server cannot get the project or member choices, select **Try again**. The server checks the filters in the current address again. The view and sort links keep only unchecked IDs and your current selections. A filter that you remove stays out of the address. A change of tab or Team removes them. The page shows and uses only filters that the server verified.
 - The server sends the first 20 results for the list or for each column. Select **Show more** to get the next page of that list or column. If the final count changes, the list or the full Board starts again at the first page.
 - If a column search fails, the other columns stay available. **Try again** reads all three columns from the beginning. The tab shows no total until all three searches succeed.
-- If two columns return the same task, the Board reads all three columns again once. If the conflict continues, the Board shows only the newer revision. The tab shows no total.
+- If two columns return the same task or different counts by status, the Board reads all three columns again once. If the conflict continues, the Board shows only the newer revision. The tab shows no total.
 - Each browser search also gets all pages of your workspace list. The requests start together and have one 30-second limit. Board searches that start together share one workspace check. If the check fails, the search fails. Select **Try again**.
-- The browser checks workspace IDs, types and roles against the list from the server before it shows new results. A name change alone has no effect on this check. If a membership or role changes, the app clears the page and loads it again. The app also clears the page if a request reports loss of access. The app can reload automatically only once per history entry. If the session ends, sign in again.
+- The browser checks workspace IDs, types and roles against the list from the server before it shows new results. A name change alone has no effect on this check. If a membership or role changes, access is lost or the session ends, the app clears the workspace data.
+- If access changes, the panel shows only the text in the open dialog and any result that the page has not yet shown. For example, after **Task created.**, the panel cannot show the saved text or the confirmation again. This applies even while the list loads. The app keeps the draft only in memory.
+- The panel stays open if another request fails or the session ends again. A pending result appears in the same panel. Copy your text and read the result. Select **Reload page** to leave the panel.
+- Without text or a pending result, the app does not show the panel. It can reload once per history entry. If the session check shows that you are signed out, the app opens the sign-in page.
 
 ## Tasks in Projects (Implemented, v0.1 second slice)
 

@@ -8,13 +8,23 @@ The suite covers registration, sign-in, email verification, password recovery, a
 
 By default, the pages use the browser color scheme. The tests scan both schemes and check the reduced-motion preference.
 
-## Tasks across projects
+## Tasks across projects (Implemented)
 
 The task tabs, views and sort options are links. They work without JavaScript. Press Enter on the sort control to show the options. Use Tab to move to an option. Press Enter to select it.
 
 **List** has one table with column headers. On narrow screens each row shows the field labels. **Board** has three regions with status headings and counts. Below 1024 pixels the regions appear one below the other. Each card has a task link. Pull request links open separately.
 
 The filters have accessible names. Each filter chip is a button that removes one filter. A status message gives the search length limits. A failed column shows an alert and its own **Try again** button.
+
+Press Enter on **Actions for** the task. Use Tab to select an action. Press Enter to apply it or Escape to close the menu. Use the same menu to move a card with the keyboard or on a touch screen. After the results load, focus moves to the task link. If the task left the view, focus moves to the message.
+
+During a save, a link that must load a page in the same tab shows **Waiting…**. You can select a different link. A different link in the same tab, **Back** or **Forward** cancels the waiting link. A refusal or an unknown result also cancels it.
+
+On first use of **New task** or **Assign task**, a status message outside the menu shows **Loading…**. If the download fails, focus moves to an alert with **Try again**. The dialog keeps focus during a save. A validation error gets focus next to the field. After creation, focus moves to the message with the **Open task** link.
+
+If the app cannot confirm creation, the fields stay disabled. A conflict after **Try again** keeps the fields disabled. Select **Try again** to send the same request. Select **Start a new task** to edit the entries. Focus moves to a warning about a possible duplicate. Press Escape or select **Cancel** to discard the entries and the key. If the result is unknown, the page tells you to check the list. The workspace, project and member controls give different labels to choices with the same name.
+
+If access changes or the session ends, the app removes the workspace data. If the open dialog contains text or a result is pending, focus moves to the panel heading. The panel announces the result without private names or links. A late result does not move focus again. Select and copy the title and description before you select **Reload page**.
 
 ## Projects
 
