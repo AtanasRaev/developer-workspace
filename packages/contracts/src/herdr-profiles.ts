@@ -74,15 +74,17 @@ const confirmation = session.extend({
   profileRevision: revision,
   previousSessionId: HerdrId,
 });
-export const HerdrAssignmentInput = z.discriminatedUnion("action", [
+export const HerdrAssignmentInput = z.xor([
   session.extend({
     action: z.literal("assign"),
     profileId: HerdrId,
+    profileRevision: revision.optional(),
     moveFrom: identity.optional(),
     replaceHistory: z.literal(true).optional(),
   }),
   session.extend({ action: z.literal("remove") }),
   session.extend({ action: z.literal("dismiss") }),
+  confirmation.extend({ action: z.literal("dismiss") }),
   z.strictObject({ action: z.literal("confirm"), items: confirmation.array().min(1).max(10) }),
 ]);
 export type HerdrAssignmentInput = z.infer<typeof HerdrAssignmentInput>;

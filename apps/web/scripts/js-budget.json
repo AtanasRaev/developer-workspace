@@ -16,8 +16,9 @@
     "/app/workspaces/[workspaceId]/clients": 757575,
     "/app/workspaces/[workspaceId]/development-cost-report": 639193,
     "/app/workspaces/[workspaceId]/herdr-devices": 644827,
-    "/app/workspaces/[workspaceId]/herdr-monitoring": 676856,
-    "/app/workspaces/[workspaceId]/herdr-monitoring/alerts": 659419,
+    "/app/workspaces/[workspaceId]/herdr-monitoring": 679043,
+    "/app/workspaces/[workspaceId]/herdr-monitoring/agents/[deviceId]/[agentSessionId]": 701996,
+    "/app/workspaces/[workspaceId]/herdr-monitoring/alerts": 660903,
     "/app/workspaces/[workspaceId]/members": 647058,
     "/app/workspaces/[workspaceId]/presence": 645272,
     "/app/workspaces/[workspaceId]/projects": 786839,
@@ -46,5 +47,5 @@
     "/sign-up": 623690,
     "/verify-email": 624346
   },
-  "total": 1670473
+  "total": 1709160
 }

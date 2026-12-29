@@ -121,6 +121,49 @@ it("requires durable keys and an exact move or confirmation", () => {
     expect(HerdrAssignmentInput.safeParse(body).success).toBe(false);
 });
 
+it("accepts a profile revision on assign and all or none of the suggestion on dismiss", () => {
+  const session = {
+    deviceId: randomUUID(),
+    agentSessionId: randomUUID(),
+    firstStreamId: randomUUID(),
+    assignmentRevision: 0,
+  };
+  const profileId = randomUUID();
+  const previousSessionId = randomUUID();
+  const profileRevision = 1;
+  const assign = { action: "assign", ...session, profileId };
+  const dismiss = { action: "dismiss", ...session };
+  for (const body of [
+    assign,
+    { ...assign, profileRevision },
+    dismiss,
+    { ...dismiss, profileId, profileRevision, previousSessionId },
+  ])
+    expect(HerdrAssignmentInput.parse(body)).toEqual(body);
+  for (const fields of [
+    { profileId },
+    { profileRevision },
+    { previousSessionId },
+    { profileId, profileRevision },
+    { profileId, previousSessionId },
+    { profileRevision, previousSessionId },
+  ])
+    expect(HerdrAssignmentInput.safeParse({ ...dismiss, ...fields }).success).toBe(false);
+  for (const value of [0, -1, 1.1, 2 ** 31, null]) {
+    expect(HerdrAssignmentInput.safeParse({ ...assign, profileRevision: value }).success).toBe(
+      false,
+    );
+    expect(
+      HerdrAssignmentInput.safeParse({
+        ...dismiss,
+        profileId,
+        previousSessionId,
+        profileRevision: value,
+      }).success,
+    ).toBe(false);
+  }
+});
+
 it("keeps the monitor modes separate and accepts cursors only for session history", () => {
   expect(HerdrMonitoringQuery.parse({ profiles: "true" })).toEqual({ profiles: "true" });
   expect(HerdrMonitoringQuery.safeParse({ profiles: "true", deviceLimit: "1" }).success).toBe(

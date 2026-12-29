@@ -8,7 +8,15 @@ import { Input } from "@/components/ui/input";
 import { ProjectMark } from "@/components/ui/project-mark";
 import { Select } from "@/components/ui/select";
 import { Avatar, EmptyState } from "@/components/ui/surfaces";
-import { agentKey, identity, agentNames as labels } from "./herdr-agent-labels";
+import {
+  agentPath,
+  states,
+  tones,
+  observedState,
+  agentKey,
+  identity,
+  agentNames as labels,
+} from "./herdr-agent-labels";
 import {
   formatHerdrTimestamp,
   shortHerdrId,
@@ -16,20 +24,6 @@ import {
   workSessionText,
 } from "./herdr-format";
 
-const states = {
-  blocked: "Needs attention",
-  working: "Working",
-  done: "Finished turn",
-  idle: "Idle",
-  unknown: "Unknown",
-};
-const tones = {
-  blocked: "text-warning",
-  working: "text-success",
-  done: "text-info",
-  idle: "text-muted-foreground",
-  unknown: "text-muted-foreground",
-};
 const order = Object.keys(states);
 const fields = {
   state: "State",
@@ -73,7 +67,7 @@ function rowsFor(data: HerdrMonitoring, names: Names) {
           agentSessionId,
         });
         const deviceName = names.get(id) || shortHerdrId(id);
-        const state = coverage === "current" ? status : "unknown";
+        const state = observedState(coverage, status);
         const targets = links.get(key) ?? [];
         const session = shortHerdrId(agentSessionId);
         const search = [
@@ -91,6 +85,8 @@ function rowsFor(data: HerdrMonitoring, names: Names) {
           .toLowerCase();
         return {
           key,
+          agentSessionId,
+          suggested: "suggestion" in row && !!row.suggestion,
           name,
           role,
           type,
@@ -131,14 +127,28 @@ function rowsFor(data: HerdrMonitoring, names: Names) {
   return { rows, options };
 }
 
-function AgentRow({ row }: { row: ReturnType<typeof rowsFor>["rows"][number] }) {
+function AgentRow({
+  row,
+  workspaceId,
+}: {
+  workspaceId?: string;
+  row: ReturnType<typeof rowsFor>["rows"][number];
+}) {
+  const href = workspaceId && agentPath(workspaceId, row.device, row.agentSessionId);
   const time = <time dateTime={row.observedAt}>{formatHerdrTimestamp(row.observedAt)}</time>;
   const cells = {
     Agent: (
       <div className="flex items-center gap-2.5">
         <Avatar name={row.name === "Unassigned" ? labels[row.type] : row.name} />
         <div>
-          <bdi className="font-semibold text-foreground">{row.name}</bdi>
+          <a className="font-semibold text-foreground underline underline-offset-4" href={href}>
+            <bdi>{row.name}</bdi>
+          </a>
+          {row.suggested && (
+            <a className="block text-xs underline" href={href}>
+              Same agent as before?
+            </a>
+          )}
           <p className="text-xs">
             {labels[row.type]} · {row.session}
           </p>
@@ -204,7 +214,15 @@ function AgentRow({ row }: { row: ReturnType<typeof rowsFor>["rows"][number] }) 
 const metric =
   "flex flex-col items-start justify-between gap-2 rounded-xl sm:flex-row sm:flex-wrap sm:items-center border bg-card p-3 text-left font-medium sm:p-4";
 
-export function HerdrLive({ data, names }: { data: HerdrMonitoring; names: Names }) {
+export function HerdrLive({
+  data,
+  names,
+  workspaceId,
+}: {
+  workspaceId?: string;
+  data: HerdrMonitoring;
+  names: Names;
+}) {
   const [filters, set] = useState(empty);
   const { rows, options } = useMemo(() => rowsFor(data, names), [data, names]);
   const { state, device, project, role, type, search } = filters;
@@ -335,7 +353,7 @@ export function HerdrLive({ data, names }: { data: HerdrMonitoring; names: Names
               </thead>
               <tbody className="max-xl:block">
                 {shown.map((row) => (
-                  <AgentRow key={row.key} row={row} />
+                  <AgentRow workspaceId={workspaceId} key={row.key} row={row} />
                 ))}
               </tbody>
             </table>

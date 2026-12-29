@@ -6,6 +6,12 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### AI agents
 
+<!-- api-breaking-change-approved: sha256:53ac076a93c29702c9113c2d962ea00905bf5a821c02ab88ce14d015bbc7cfe0 Only optional profile checks for assign and dismiss were added. Existing requests need no changes. -->
+
+- Personal workspace Owners can open agent details from **Live** or from **Alerts** for an existing durable run. They can assign a name and role, answer a suggestion, manage links and see alerts for that run.
+- Agent details show the last observation for the same run if the current reading is missing. The page checks the selected profile before assignment and the suggestion before dismissal.
+- Agent details keep your text and open questions if an automatic check fails. Select **Show latest** to see a change to the agent name or suggestion.
+- Preset alert periods ignore dates from a previous custom range.
 - Personal workspace Owners can filter agent alerts by state, kind, device, profile and period. The unread count follows the notification settings. **Mark all as read** leaves later alerts unread.
 - Back, Forward and reload restore the applied alert filters. If you submit **Custom range** before the date fields appear, **Alerts** uses **Last 30 days**.
 - **Alerts** identifies the notification settings at page load. The unread count uses the latest settings. **Live** repeats a count request if a link change interrupts **Refresh**.

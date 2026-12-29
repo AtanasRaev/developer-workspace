@@ -1,12 +1,18 @@
 "use client";
 
-import type { HerdrTargetOptions, HerdrLinkInput } from "@devws/contracts/herdr-monitoring";
+import type {
+  HerdrMonitoring as HerdrMonitoringData,
+  HerdrTargetOptions,
+  HerdrLinkInput,
+} from "@devws/contracts/herdr-monitoring";
 import {
   herdrTargetIdSeparator,
   herdrTargetSearchMaxLength,
 } from "@devws/contracts/herdr-target-values";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { useHydrated } from "./use-hydrated";
+import { useLeaveWarning } from "./work-history/use-leave-warning";
 import { isId } from "./directory-read";
 import { useWorkspaceDenial } from "./workspace-access";
 import { HerdrObservations } from "./herdr-observations";
@@ -60,11 +66,13 @@ function TargetReference({ target, label }: { target: Target; label: string }) {
 
 function LinkForm({
   agents,
+  fixed,
   apiPath,
   refreshCount,
   pending,
   onSave,
 }: {
+  fixed?: Agent | null;
   agents: { agent: Agent; label: string }[];
   apiPath: string;
   refreshCount: number;
@@ -72,12 +80,14 @@ function LinkForm({
   onSave: (input: HerdrLinkInput) => void;
 }) {
   const denied = useWorkspaceDenial();
+  const ready = useHydrated();
   const [agentId, setAgentId] = useState("");
   const [type, setType] = useState<TargetType>("project");
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState({ search: "", page: 1, requested: false });
   const [result, setResult] = useState<{ refreshCount: number; options?: HerdrTargetOptions }>();
   const [selection, setSelection] = useState<{ id: string; label: string }>();
+  useLeaveWarning(fixed !== undefined && !!search);
   const selectedReferenceId = useId();
 
   useEffect(() => {
@@ -117,7 +127,8 @@ function LinkForm({
     setQuery({ search: nextSearch.trim(), page, requested: true });
   }
 
-  const agent = agents.find(({ agent }) => agentKey(agent) === agentId)?.agent;
+  const agent =
+    fixed === undefined ? agents.find(({ agent }) => agentKey(agent) === agentId)?.agent : fixed;
   const currentResult = !pending && result?.refreshCount === refreshCount ? result : undefined;
   const options = currentResult?.options;
   const error = currentResult && !options;
@@ -127,8 +138,12 @@ function LinkForm({
   const target = selected?.target;
 
   return (
-    <div className="grid min-w-0 gap-4 rounded-xl border bg-card p-4 text-sm">
+    <div
+      ref={restoreSectionFocus}
+      className="grid min-w-0 gap-4 rounded-xl border bg-card p-4 text-sm"
+    >
       <form
+        autoComplete="off"
         className="grid min-w-0 gap-3 sm:grid-cols-[1fr_1.5fr_auto] sm:items-end"
         onSubmit={(event) => {
           event.preventDefault();
@@ -138,6 +153,7 @@ function LinkForm({
         <label className="grid min-w-0 gap-1.5 font-medium">
           Target type
           <Select
+            disabled={!ready}
             value={type}
             onChange={(event) => {
               setType(event.currentTarget.value as TargetType);
@@ -155,6 +171,7 @@ function LinkForm({
         <label className="grid min-w-0 gap-1.5 font-medium">
           Find target
           <Input
+            disabled={!ready}
             type="search"
             aria-invalid={search.trim().length > herdrTargetSearchMaxLength}
             value={search}
@@ -198,24 +215,35 @@ function LinkForm({
         </div>
       )}
       <form
-        className="grid min-w-0 gap-3 sm:grid-cols-[1fr_1.5fr_auto] sm:items-end"
+        autoComplete="off"
+        className={
+          fixed
+            ? "grid min-w-0 gap-3 sm:grid-cols-[1fr_auto] sm:items-end"
+            : "grid min-w-0 gap-3 sm:grid-cols-[1fr_1.5fr_auto] sm:items-end"
+        }
         onSubmit={(event) => {
           event.preventDefault();
           if (!pending && agent && target) onSave({ agent, target });
         }}
       >
-        <label className="grid min-w-0 gap-1.5 font-medium">
-          Agent session
-          <Select value={agentId} onChange={(event) => setAgentId(event.currentTarget.value)}>
-            <option value="">Select an agent session</option>
-            {agentId && !agent && <option value={agentId}>Unavailable</option>}
-            {agents.map(({ agent, label }) => (
-              <option key={agentKey(agent)} value={agentKey(agent)}>
-                {label}
-              </option>
-            ))}
-          </Select>
-        </label>
+        {fixed === undefined && (
+          <label className="grid min-w-0 gap-1.5 font-medium">
+            Agent session
+            <Select
+              disabled={!ready}
+              value={agentId}
+              onChange={(event) => setAgentId(event.currentTarget.value)}
+            >
+              <option value="">Select an agent session</option>
+              {agentId && !agent && <option value={agentId}>Unavailable</option>}
+              {agents.map(({ agent, label }) => (
+                <option key={agentKey(agent)} value={agentKey(agent)}>
+                  {label}
+                </option>
+              ))}
+            </Select>
+          </label>
+        )}
         <label className="grid min-w-0 gap-1.5 font-medium">
           Target
           <Select
@@ -254,19 +282,78 @@ function LinkForm({
 
 export function HerdrMonitoring(props: LiveProps) {
   const { workspaceId, query: deviceFilter } = props;
-  const apiPath = `/api/v1/workspaces/${workspaceId}/herdr-monitoring`;
   const { page, unread, stale, pending, refresh, refreshCount, changeLink } =
     useHerdrRefresh(props);
-  const { data, linkAgentTypes } = page;
+  const { data } = page;
+  return (
+    <main id="main-content" tabIndex={-1} className="grid min-w-0 gap-6 [overflow-anchor:none]">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-title font-semibold tracking-tight">AI agents</h1>
+        <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+          <p className={stale ? "text-warning" : undefined}>
+            {stale && "Data are old. "}Checked at{" "}
+            <time dateTime={data.checkedAt}>{formatHerdrTimestamp(data.checkedAt)}</time>
+          </p>
+          <Button
+            variant="outline"
+            disabled={pending}
+            onClick={() => refresh()}
+            aria-label="Refresh observations"
+          >
+            Refresh
+          </Button>
+        </div>
+      </div>
+      <AgentTabs workspaceId={workspaceId} unread={unread} />
+      <HerdrObservations {...page} workspaceId={workspaceId} deviceFilter={deviceFilter} />
+      <AgentLinks
+        workspaceId={workspaceId}
+        {...page}
+        pending={pending}
+        changeLink={changeLink}
+        refreshCount={refreshCount}
+      />
+    </main>
+  );
+}
+
+export function restoreSectionFocus(node: HTMLElement | null) {
+  if (!node) return;
+  return () => {
+    if (node.contains(document.activeElement))
+      node.closest("section")?.querySelector("h2")?.focus({ preventScroll: true });
+  };
+}
+
+export function AgentLinks({
+  workspaceId,
+  data,
+  linkAgentTypes,
+  refreshCount,
+  pending,
+  changeLink,
+  fixed,
+}: {
+  workspaceId: string;
+  data: Pick<HerdrMonitoringData, "devices" | "associations" | "associationsTruncated">;
+  linkAgentTypes: Record<string, string>;
+  fixed?: Agent | null;
+} & Pick<ReturnType<typeof useHerdrRefresh>, "refreshCount" | "pending" | "changeLink">) {
+  const apiPath = `/api/v1/workspaces/${workspaceId}/herdr-monitoring`;
   const denied = useWorkspaceDenial();
   const [message, setMessage] = useState("");
+  const live = fixed === undefined;
   const notice = useRef<HTMLParagraphElement>(null);
   const agents = linkableAgents(data.devices);
   const [hasForm, setHasForm] = useState(!!agents.length);
   if (!hasForm && agents.length) setHasForm(true);
   useLayoutEffect(() => {
-    if (message) notice.current?.focus();
-  }, [message]);
+    if (message) {
+      if (!live && message === "Link removed.")
+        document.getElementById("herdr-associations")?.focus({ preventScroll: true });
+      else notice.current?.focus();
+    }
+  }, [message, live]);
 
   async function change(input: HerdrLinkInput | string) {
     if (pending) return;
@@ -297,85 +384,64 @@ export function HerdrMonitoring(props: LiveProps) {
   }
 
   return (
-    <main id="main-content" tabIndex={-1} className="grid min-w-0 gap-6 [overflow-anchor:none]">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-title font-semibold tracking-tight">AI agents</h1>
-        <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
-          <p className={stale ? "text-warning" : undefined}>
-            {stale && "Data are old. "}Checked at{" "}
-            <time dateTime={data.checkedAt}>{formatHerdrTimestamp(data.checkedAt)}</time>
-          </p>
-          <Button
-            variant="outline"
-            disabled={pending}
-            onClick={() => refresh()}
-            aria-label="Refresh observations"
-          >
-            Refresh
-          </Button>
-        </div>
-      </div>
-      <AgentTabs workspaceId={workspaceId} unread={unread} />
-      <HerdrObservations {...page} workspaceId={workspaceId} deviceFilter={deviceFilter} />
-      <section className="grid gap-3" aria-labelledby="herdr-associations" aria-busy={pending}>
-        <h2 id="herdr-associations" tabIndex={-1} className="text-xl font-semibold">
-          Agent links
-        </h2>
-        {hasForm && (
-          <LinkForm
-            agents={agents}
-            apiPath={apiPath}
-            refreshCount={refreshCount}
-            pending={pending}
-            onSave={(input) => void changeLink(() => change(input))}
-          />
-        )}
-        <p ref={notice} tabIndex={-1} className="empty:hidden">
-          {message}
-        </p>
-        {data.associationsTruncated && <p>Shows the first 50 links and their project activity.</p>}
-        {!data.associations.length && <p>No saved links.</p>}
-        <ul className="grid min-w-0 gap-3" aria-label="Saved agent links">
-          {data.associations.map(
-            ({ id, agent, target, label, archived, origin, firstStreamId }) => {
-              const source = agentLabel(
-                typeof firstStreamId === "string" ? { ...agent, streamId: firstStreamId } : agent,
-                linkAgentTypes[id],
-              );
-              const destination = `${targetLabels[target.type]} · ${target.type === "workSession" ? workSessionText(label) : label}`;
-              return (
-                <li
-                  key={id}
-                  className="grid min-w-0 gap-1 rounded-xl border bg-card p-4 text-sm wrap-anywhere sm:grid-cols-[1fr_1.5fr_auto] sm:items-center sm:gap-4"
+    <section className="grid gap-3" aria-labelledby="herdr-associations" aria-busy={pending}>
+      <h2 id="herdr-associations" tabIndex={-1} className="text-xl font-semibold">
+        Agent links
+      </h2>
+      {(fixed === undefined ? hasForm : !!fixed) && (
+        <LinkForm
+          fixed={fixed}
+          agents={agents}
+          apiPath={apiPath}
+          refreshCount={refreshCount}
+          pending={pending}
+          onSave={(input) => void changeLink(() => change(input))}
+        />
+      )}
+      <p ref={notice} tabIndex={-1} className="empty:hidden">
+        {message}
+      </p>
+      {data.associationsTruncated && <p>Shows the first 50 links and their project activity.</p>}
+      {!data.associations.length && <p>No saved links.</p>}
+      <ul className="grid min-w-0 gap-3" aria-label="Saved agent links">
+        {data.associations.map(({ id, agent, target, label, archived, origin, firstStreamId }) => {
+          const source = agentLabel(
+            typeof firstStreamId === "string" ? { ...agent, streamId: firstStreamId } : agent,
+            linkAgentTypes[id],
+          );
+          const destination = `${targetLabels[target.type]} · ${target.type === "workSession" ? workSessionText(label) : label}`;
+          return (
+            <li
+              key={id}
+              className="grid min-w-0 gap-1 rounded-xl border bg-card p-4 text-sm wrap-anywhere sm:grid-cols-[1fr_1.5fr_auto] sm:items-center sm:gap-4"
+            >
+              <span>
+                {source}
+                {typeof origin === "string" &&
+                  (origin === "automatic" ? " · Automatic" : " · Manual")}
+              </span>
+              <span>
+                {targetLabels[target.type]} · <TargetReference target={target} label={label} />
+                {archived ? " · Archived" : ""}
+              </span>
+              {!archived && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="w-fit"
+                  aria-disabled={pending}
+                  ref={fixed === undefined ? undefined : restoreSectionFocus}
+                  data-remove-link=""
+                  aria-label={removeLinkName(destination, targetId(target), source)}
+                  onClick={() => !pending && void changeLink(() => change(id))}
                 >
-                  <span>
-                    {source}
-                    {typeof origin === "string" &&
-                      (origin === "automatic" ? " · Automatic" : " · Manual")}
-                  </span>
-                  <span>
-                    {targetLabels[target.type]} · <TargetReference target={target} label={label} />
-                    {archived ? " · Archived" : ""}
-                  </span>
-                  {!archived && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="w-fit"
-                      disabled={pending}
-                      data-remove-link=""
-                      aria-label={removeLinkName(destination, targetId(target), source)}
-                      onClick={() => void changeLink(() => change(id))}
-                    >
-                      Remove link
-                    </Button>
-                  )}
-                </li>
-              );
-            },
-          )}
-        </ul>
-      </section>
-    </main>
+                  Remove link
+                </Button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }

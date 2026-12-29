@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { buildOpenApiDocument } from "@devws/contracts";
 import { HerdrSubmissionInput } from "@devws/contracts/herdr-values";
 import { expect, it } from "vitest";
-import { identity, linkableAgents } from "@/components/app/herdr-agent-labels";
+import { assignmentVersion, identity, linkableAgents } from "@/components/app/herdr-agent-labels";
 import { herdrBaseline, herdrObservation } from "../fixtures/herdr-monitoring";
 
 it("publishes the project UUID only on baseline readings and keeps older clients valid", () => {
@@ -50,6 +50,49 @@ it.each([
   base.durableSessions = true;
   Object.assign(base.observations[0]!, { slotId: "a".repeat(64) }, extra);
   expect(HerdrSubmissionInput.safeParse(base).success).toBe(false);
+});
+
+it("detects assignment changes independently of observation and profile field order", () => {
+  const profile = { id: randomUUID(), name: "Nova", role: "WORKER" } as const;
+  const session = { firstStreamId: randomUUID(), assignmentRevision: 1, profile };
+  const initial = assignmentVersion(session);
+  const { name, role, id } = profile;
+  expect(assignmentVersion({ ...session, profile: { name, role, id }, agentType: "pi" })).toBe(
+    initial,
+  );
+  expect(assignmentVersion({ ...session, assignmentRevision: 2 })).not.toBe(initial);
+  expect(assignmentVersion({ ...session, firstStreamId: randomUUID() })).not.toBe(initial);
+  expect(assignmentVersion({ ...session, releasedAt: new Date().toISOString() })).not.toBe(initial);
+  expect(assignmentVersion({ ...session, profile: { ...profile, name: "Star" } })).not.toBe(
+    initial,
+  );
+  expect(assignmentVersion({ ...session, profile: { ...profile, role: "REVIEWER" } })).not.toBe(
+    initial,
+  );
+  expect(assignmentVersion({ ...session, profile: { ...profile, id: randomUUID() } })).not.toBe(
+    initial,
+  );
+  const suggestion = {
+    profile,
+    profileRevision: 1,
+    previousSessionId: randomUUID(),
+    previousAgentType: "pi",
+    agentType: "codex",
+  } as const;
+  const suggested = assignmentVersion({ suggestion });
+  expect(assignmentVersion({ suggestion: null })).not.toBe(suggested);
+  for (const change of [
+    { profileRevision: 2 },
+    { previousSessionId: randomUUID() },
+    { previousAgentType: "codex" },
+    { agentType: "pi" },
+    { profile: { ...profile, name: "Star" } },
+    { profile: { ...profile, role: "REVIEWER" } },
+    { profile: { ...profile, id: randomUUID() } },
+  ] as const) {
+    expect(assignmentVersion({ suggestion: { ...suggestion, ...change } })).not.toBe(suggested);
+  }
+  expect(assignmentVersion({})).toBe(assignmentVersion(undefined));
 });
 
 it("offers stored sessions once across streams and never transfers a choice to a legacy reading", () => {

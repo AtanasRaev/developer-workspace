@@ -535,6 +535,23 @@ test("applies a kind or Custom range before scripts load", async ({ page }) => {
   await expect(eventRows(page)).toHaveCount(1);
   await expect(eventRows(page)).toContainText("Finished turn");
 
+  await page.goto(path + "?period=last7&from=2025-01-01");
+  await expect(period.locator("option:checked")).toHaveText("Last 7 days");
+  await expect(from).toHaveCount(0);
+  await expect(to).toHaveCount(0);
+  await expect(eventRows(page)).toHaveCount(1);
+  await expect(eventRows(page)).not.toContainText("Finished turn");
+
+  await page.goto(path + "?period=custom&from=2025-01-01&to=2025-01-01");
+  await expect(eventRows(page)).toHaveCount(0);
+  await period.selectOption("today");
+  await apply.press("Enter");
+  await expect(period).toHaveValue("today");
+  await expect(from).toHaveCount(0);
+  await expect(to).toHaveCount(0);
+  await expect(eventRows(page)).toHaveCount(1);
+  await expect(eventRows(page)).not.toContainText("Finished turn");
+
   await page.unroute("**/*.js*");
   let resume!: () => void;
   const scripts = new Promise<void>((resolve) => {
@@ -571,7 +588,6 @@ test("applies a kind or Custom range before scripts load", async ({ page }) => {
     "period=custom&from=2025-01-01",
     "period=custom&from=&to=2025-01-01",
     "period=custom&from=2025-02-30&to=2025-03-01",
-    "period=last7&from=2025-01-01",
     "state=&state=current",
     "kind=%20",
     "period=",

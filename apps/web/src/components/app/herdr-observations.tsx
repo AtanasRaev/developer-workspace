@@ -2,11 +2,11 @@ import type {
   HerdrMonitoring as MonitoringData,
   HerdrMonitoringQuery,
 } from "@devws/contracts/herdr-monitoring";
+import { freshnessLabels } from "./herdr-agent-labels";
 import { HerdrLive } from "./herdr-live";
 import { ProjectMark } from "@/components/ui/project-mark";
 import { formatHerdrDuration, formatHerdrTimestamp, shortHerdrId } from "./herdr-format";
 
-const freshnessLabels = { online: "Online", offline: "Offline", revoked: "Revoked" };
 const coverageLabels = {
   current: "Current stream",
   stale: "Stale observations",
@@ -150,7 +150,7 @@ type ObservationProps = {
 export function HerdrObservations(props: ObservationProps) {
   return (
     <>
-      <HerdrLive data={props.data} names={props.names} />
+      <HerdrLive workspaceId={props.workspaceId} data={props.data} names={props.names} />
       <DeviceObservations {...props} />
     </>
   );

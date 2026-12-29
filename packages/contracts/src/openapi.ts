@@ -3306,6 +3306,8 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           summary: "Assign, move or remove a profile, dismiss a suggestion or confirm suggestions.",
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter, originParameter],
+          description:
+            "For assign, send the optional profileRevision of the selected name. For dismiss, send profileId, profileRevision and previousSessionId together or omit all three. A mismatch gives HTTP 409 with stale_profile for assign or stale_suggestion for dismiss. The server saves no changes.",
           requestBody: writeBody("HerdrAssignmentInput"),
           responses: {
             "200": successResponse(

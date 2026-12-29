@@ -9,7 +9,7 @@ type MonitoringPage = {
 };
 
 // Both callers own these response objects. Keep only the names in scope and
-// remove tentative and released identities before the page stores the data.
+// keep suggestions separate from the confirmed name.
 export function monitoringSnapshot(
   page: MonitoringPage,
   devices: Pick<HerdrDeviceItem, "id" | "name">[],
@@ -17,7 +17,7 @@ export function monitoringSnapshot(
   const visible = new Set(page.data.devices.map(({ id }) => id));
   for (const device of page.data.devices) {
     for (const row of [...device.readings, ...device.history]) {
-      if ("suggestion" in row) delete row.suggestion;
+      if ("suggestion" in row && "kind" in row) delete row.suggestion;
       if ("releasedAt" in row && row.releasedAt) Object.assign(row, { profile: null });
     }
   }

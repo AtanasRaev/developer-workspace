@@ -1358,11 +1358,19 @@ test("live agents show confirmed profiles, scoped links and lost coverage", asyn
     /\/ 1/,
   );
   await inspect("lost-coverage");
+  const initialSession = page.waitForResponse("/api/v1/me");
   await page.goto("/app");
+  expect((await initialSession).ok()).toBe(true);
   const navigation = page.waitForRequest((r) => r.isNavigationRequest() && r.url().endsWith(path));
+  const liveSession = page.waitForResponse("/api/v1/me");
   await link.click();
   await navigation;
+  expect((await liveSession).ok()).toBe(true);
+  // Finish the dashboard session check before sign-out can redirect it during Forward.
+  const dashboardSession = page.waitForResponse("/api/v1/me");
   await page.goBack();
+  expect((await dashboardSession).ok()).toBe(true);
+  await expect(link).toHaveAttribute("href", path);
   expect((await page.request.post("/api/auth/sign-out", { headers, data: {} })).ok()).toBe(true);
   await page.goForward();
   await expect(page).toHaveURL(/sign-in/);

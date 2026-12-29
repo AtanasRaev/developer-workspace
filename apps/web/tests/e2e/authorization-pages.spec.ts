@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { APIRequestContext } from "@playwright/test";
+import { herdrBaseline } from "../fixtures/herdr-monitoring";
 import { pageAuthorizationMatrix } from "../setup/page-authorization-matrix";
 import { BASE_URL, E2E_USERS } from "./support/env";
 import { capturedMail, expect, signUp, test } from "./support/fixtures";
@@ -102,7 +103,16 @@ async function createProjectFixture(
   expect(invoice.status()).toBe(201);
   const invoiceId = (await invoice.json()).data.id as string;
   const sessionId = await seedLegacySession(workspaceId, projectId);
-  return { workspaceId, projectId, taskId, entryId, invoiceId, sessionId };
+  return {
+    workspaceId,
+    projectId,
+    taskId,
+    entryId,
+    invoiceId,
+    sessionId,
+    deviceId: randomUUID(),
+    agentSessionId: randomUUID(),
+  };
 }
 
 function workspacePagePath(
@@ -145,6 +155,18 @@ test("app and admin pages enforce the session boundary", async ({ browser, page 
       clientName,
       taskTitle,
     });
+    const enrolled = await page.request.post(
+      "/api/v1/workspaces/" + workspaceId + "/herdr-devices",
+      { headers, data: { enroll: true } },
+    );
+    expect(enrolled.status()).toBe(201);
+    const device = (await enrolled.json()).data;
+    personalFixture.deviceId = device.id;
+    const intake = await anonymous.request.post("/api/v1/herdr/intake", {
+      headers: { authorization: "Bearer " + device.credential },
+      data: herdrBaseline([personalFixture.agentSessionId]),
+    });
+    expect(intake.status()).toBe(204);
     const { projectId, taskId, entryId, invoiceId, sessionId } = personalFixture;
     const teamFixture = await createProjectFixture(page.request, teamId, {
       projectName: teamProjectName,
@@ -171,6 +193,8 @@ test("app and admin pages enforce the session boundary", async ({ browser, page 
         .replace("[projectId]", projectId)
         .replace("[taskId]", taskId)
         .replace("[entryId]", entryId)
+        .replace("[deviceId]", personalFixture.deviceId)
+        .replace("[agentSessionId]", personalFixture.agentSessionId)
         .replace("[sessionId]", sessionId)
         .replace("[invoiceId]", invoiceId)
         .replace("[feedbackId]", feedbackId)
