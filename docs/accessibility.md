@@ -26,6 +26,14 @@ If the app cannot confirm creation, the fields stay disabled. A conflict after *
 
 If access changes or the session ends, the app removes the workspace data. If the open dialog contains text or a result is pending, focus moves to the panel heading. The panel announces the result without private names or links. A late result does not move focus again. Select and copy the title and description before you select **Reload page**.
 
+## Task details
+
+The task title is the main heading. On narrow screens the properties follow the description. The page shows the task status and priority as text. The **Assign to** list gives different labels to people with the same name.
+
+Press Tab to move through the fields. Press Enter on **Save task** to save changes. Focus moves to the result message. A validation error marks the field as invalid. After a conflict or an unknown result, press Tab from the alert to reach **Reload task**. This action replaces your entries and moves focus to the task heading.
+
+You can also archive or restore a task from the task menu in **List** or **Board**. When the task leaves the view, focus moves to the message.
+
 ## Projects
 
 Use Tab to move through the project controls. Press Enter to open a menu. Press Escape to close it. The selected tab, view and sort order have `aria-current="page"`. The task counts and saved repository status have text labels.

@@ -6,6 +6,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Tasks across projects
 
+- The task page shows who can see the task, its properties and its links. Owners can save changed fields together. The form keeps entries after a refusal, a conflict or an unknown result.
+- Team Members can take unassigned tasks and give them back on the task page. Owners can archive and restore tasks on the task page, in the list and on the board.
 - Open **Tasks** to search task titles across projects. Filter the list or board by type, priority, project or Team assignee. Use the list to filter by status.
 - Open a task from its title or card. Each board column has its own count, pages and retry control.
 - Create Personal or Team tasks from **Tasks**. Use the task menu to change status or assignment. Drag a card to change its status on the Board. The page checks the results and counts again after each change.

@@ -53,11 +53,20 @@ export async function readIssueCode(response: Response): Promise<string | undefi
   }
 }
 
-export function useResourceMutation(id: Parser<string>, revision: Parser<number>) {
-  return useApiMutation((data) => readMutationResult(data, id, revision));
+type Options = { unknownMessage?: string; timeout?: number };
+
+export function useResourceMutation(
+  id: Parser<string>,
+  revision: Parser<number>,
+  options?: Options,
+) {
+  return useApiMutation((data) => readMutationResult(data, id, revision), options);
 }
 
-export function useApiMutation<Result>(parseData: (data: unknown) => Result) {
+export function useApiMutation<Result>(
+  parseData: (data: unknown) => Result,
+  { unknownMessage = UNKNOWN_RESULT, timeout }: Options = {},
+) {
   const router = useRouter();
   const running = useRef(false);
   const [saving, setSaving] = useState(false);
@@ -92,19 +101,21 @@ export function useApiMutation<Result>(parseData: (data: unknown) => Result) {
 
     let outcome: MutationIssue;
     try {
+      const deadline = timeout && AbortSignal.timeout(timeout);
       const response = await fetch(path, {
-        signal,
+        signal: deadline ? (signal ? AbortSignal.any([signal, deadline]) : deadline) : signal,
         method,
         credentials: "same-origin",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
       });
+      if (signal?.aborted) return;
       if (response.ok) {
         const envelope: unknown = await response.json();
         if (typeof envelope !== "object" || envelope === null || !("data" in envelope)) {
           throw new Error("Missing response data.");
         }
-        onSuccess(parseData(envelope.data));
+        if (!signal?.aborted) onSuccess(parseData(envelope.data));
         return;
       }
 
@@ -126,11 +137,11 @@ export function useApiMutation<Result>(parseData: (data: unknown) => Result) {
       } else if (response.status === 403 || response.status === 404) {
         outcome = { kind: "rejected", message: "You cannot make this change." };
       } else {
-        outcome = { kind: "unknown", message: UNKNOWN_RESULT };
+        outcome = { kind: "unknown", message: unknownMessage };
       }
     } catch {
       if (signal?.aborted) return;
-      outcome = { kind: "unknown", message: UNKNOWN_RESULT };
+      outcome = { kind: "unknown", message: unknownMessage };
     } finally {
       running.current = false;
       setSaving(false);

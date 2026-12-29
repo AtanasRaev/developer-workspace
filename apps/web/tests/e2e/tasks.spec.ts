@@ -1,7 +1,17 @@
+import { controlDeadline } from "./support/deadline";
+import { scanAccessibility } from "./support/scan-accessibility";
+import { seedTaskPages, deleteE2eUsers } from "./support/test-db";
 import { newProject, openCreatedProject } from "./support/new-project";
 import type { Page } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
-import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
+import {
+  expect,
+  expectNoHorizontalScroll,
+  expectPageCsp,
+  signIn,
+  signUp,
+  test,
+} from "./support/fixtures";
 
 test.use({ viewport: { width: 320, height: 640 } });
 
@@ -77,7 +87,8 @@ test("creates, edits, completes, reopens, and reads archived tasks at 320 px", a
   await expect(page.getByRole("heading", { level: 1, name: "Rename task" })).toBeVisible();
   await page.getByRole("link", { name: "Back to tasks" }).press("Enter");
   const taskLink = page.getByRole("link", { name: "Rename task", exact: true });
-  const taskRow = page.getByRole("listitem").filter({ has: taskLink });
+  await expect(page).toHaveURL("/app/tasks?tab=personal&project=" + projectPath.split("/").at(-1));
+  const taskRow = page.getByRole("row").filter({ has: taskLink });
   await expect(taskRow).toContainText("Bug");
   await expect(taskRow).toContainText("High");
   await expect(taskRow).toContainText("Done");
@@ -96,13 +107,25 @@ test("creates, edits, completes, reopens, and reads archived tasks at 320 px", a
   await page.getByRole("button", { name: "Archive task" }).press("Enter");
   await expect(page.getByText("Archived task", { exact: true })).toBeVisible();
   await expect(edit).toHaveCount(0);
+  await expect(page.getByText("Archived. Find this task in Archived.")).toBeFocused();
+  await expect(page.getByRole("main").getByRole("button")).toHaveText(["Restore task"]);
+  await expect(page.getByRole("link", { name: "Link work on GitHub page" })).toHaveCount(0);
   await page.getByRole("link", { name: "Back to tasks" }).press("Enter");
-  await expect(taskRow.getByText("Archived", { exact: true })).toBeVisible();
+  await expect(taskLink).toHaveCount(0);
+  await page.getByRole("main").getByRole("link", { name: "Archived", exact: true }).press("Enter");
+  await expect(taskRow).toBeVisible();
+  await page.goto(projectPath + "/tasks");
+  await expect(
+    page.getByRole("listitem").filter({ has: taskLink }).getByText("Archived", { exact: true }),
+  ).toBeVisible();
   await taskLink.press("Enter");
   await page.getByRole("button", { name: "Restore task" }).press("Enter");
   await expect(status).toHaveValue("IN_PROGRESS");
+  await expect(page.getByText("Restored.")).toBeFocused();
   await page.getByRole("link", { name: "Back to tasks" }).press("Enter");
-  await expect(taskRow).not.toContainText("Archived");
+  await expect(taskRow).toContainText("In progress");
+  await page.goto(projectPath + "/tasks");
+  await expect(page.getByRole("listitem").filter({ has: taskLink })).not.toContainText("Archived");
   await page.getByRole("link", { name: "Back to project" }).press("Enter");
   await expect(page).toHaveURL(projectPath);
   await expect(history.getByText("20.0000 EUR", { exact: true })).toBeVisible();
@@ -120,13 +143,18 @@ test("creates, edits, completes, reopens, and reads archived tasks at 320 px", a
   await taskLink.press("Enter");
   await expect(page).toHaveURL(taskPath);
   await expect(page.getByRole("button", { name: "Save task" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Archive task" })).toHaveCount(0);
+  await expect(page.getByRole("main").getByRole("button")).toHaveCount(0);
+  await page.goto("/app/tasks?tab=archived");
+  await expect(taskRow).toBeVisible();
+  await expect(taskRow.locator("summary")).toHaveCount(0);
+  await taskLink.press("Enter");
   await expect(displayedDescription).toBeVisible();
   expect(await displayedDescription.textContent()).toBe(description);
   await expectNoHorizontalScroll(page);
 });
 
 test("reloads the winning task edit after a stale save", async ({ page }) => {
+  test.setTimeout(120000);
   await createProject(page, E2E_USERS.taskConflict);
   await openTasks(page);
   await fillNewTask(page, "Original task");
@@ -134,21 +162,146 @@ test("reloads the winning task edit after a stale save", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1, name: "Original task" })).toBeVisible();
 
   const taskApi = new URL(page.url()).pathname.replace(/^\/app/, "/api/v1");
+  const title = page.getByLabel("Title");
+  const description = page.getByLabel("Description");
+  const save = page.getByRole("button", { name: "Save task" });
+  const alert = page.getByRole("main").getByRole("alert");
+  await expect(page.getByText("Private. Only you can see this task.")).toBeVisible();
+  await expect(page.getByText("No description.")).toBeVisible();
+  await expect(page.getByRole("main").locator("time")).toHaveCount(2);
+  await title.fill("   ");
+  await description.fill("Keep these notes");
+  await save.press("Enter");
+  await expect(alert).toHaveText("Enter a valid title.");
+  await expect(alert).toBeFocused();
+  await expect(title).toHaveValue("   ");
+  await expect(description).toHaveValue("Keep these notes");
+  await title.fill("Prepare the release notes");
+  await page.route(
+    taskApi,
+    (route) => route.fulfill({ status: 400, json: { error: { code: "VALIDATION_ERROR" } } }),
+    { times: 1 },
+  );
+  await save.press("Enter");
+  await expect(alert).toHaveText("Check the values and try again.");
+  await expect(alert).toBeFocused();
+  await expect(title).toHaveValue("Prepare the release notes");
+  await expect(description).toHaveValue("Keep these notes");
+  await page
+    .getByRole("region", { name: "Edit task" })
+    .getByRole("button", { name: "Cancel" })
+    .press("Enter");
+  await expect(title).toHaveValue("Original task");
+  await expect(description).toHaveValue("");
+  await expect(page.getByText("Edits canceled.")).toBeFocused();
+
+  await title.fill("Discard this too");
+  await page
+    .getByRole("region", { name: "Edit task" })
+    .getByRole("button", { name: "Cancel" })
+    .press("Enter");
+  await expect(page.getByText("Edits canceled.")).toBeFocused();
+  await expect(title).toHaveValue("Original task");
+
+  await title.fill("Discard on leave");
+  await description.fill("Private draft");
+  const origin = await page.evaluate(() => {
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    return performance.timeOrigin;
+  });
+  await expect(title).toHaveValue("Original task");
+  await expect(description).toHaveValue("");
+  await expect(save).toBeEnabled();
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(origin);
+
   const winner = await page.request.patch(taskApi, {
     headers: { origin: BASE_URL },
     data: { revision: 0, title: "Other tab edit", description: "Winning description" },
   });
   expect(winner.status()).toBe(200);
 
-  await page.getByLabel("Title").fill("Stale edit");
+  await title.fill("Stale edit");
+  await description.fill("Keep this draft");
   await page.getByRole("button", { name: "Save task" }).press("Enter");
-  await expect(page.getByRole("main").getByRole("alert")).toContainText("Reload the task");
+  await expect(alert).toHaveText(
+    "The server reported a conflict. Reload task replaces your entries with the saved values.",
+  );
+  await expect(alert).toBeFocused();
+  await expect(title).toHaveValue("Stale edit");
+  await expect(description).toHaveValue("Keep this draft");
+  await expect(save).toBeDisabled();
+  await captureTask(page, "conflict");
   const reload = page.getByRole("button", { name: "Reload task" });
   await expect(reload).toBeVisible();
   await reload.press("Enter");
   await expect(page.getByRole("heading", { level: 1, name: "Other tab edit" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
   await expect(page.getByLabel("Title")).toHaveValue("Other tab edit");
   await expect(page.getByLabel("Description")).toHaveValue("Winning description");
+
+  await title.fill("Prepare the release notes");
+  const sent = page.waitForRequest(taskApi);
+  await save.press("Enter");
+  expect((await sent).postDataJSON()).toEqual({ revision: 1, title: "Prepare the release notes" });
+  await expect(page.getByText("Task saved.")).toBeFocused();
+  await expect(save).toBeEnabled();
+  await description.fill("Check headings and links.");
+  const expire = await controlDeadline(page);
+  let attempts = 0;
+  let accepted = false;
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === taskApi && request.method() === "PATCH") attempts++;
+  });
+  let finish!: () => void;
+  let released!: () => void;
+  const settled = new Promise<void>((resolve) => {
+    released = resolve;
+  });
+  const wait = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  await page.route(
+    taskApi,
+    async (route) => {
+      const response = await route.fetch();
+      expect(response.status()).toBe(200);
+      accepted = true;
+      await wait;
+      await route.fulfill({ response }).catch(() => {});
+      released();
+    },
+    { times: 1 },
+  );
+  await save.press("Enter");
+  await expect.poll(() => accepted).toBe(true);
+  await expect(page.getByRole("button", { name: "Archive task" })).toBeDisabled();
+  await expire();
+  await expect(alert).toHaveText(
+    "We could not confirm the change. Reload the task to see the result.",
+  );
+  await expect(alert).toBeFocused();
+  await expect(description).toHaveValue("Check headings and links.");
+  await expect(save).toBeDisabled();
+  await reload.press("Enter");
+  await expect(save).toBeEnabled();
+  await expect(description).toHaveValue("Check headings and links.");
+  await title.fill("Newer entry");
+  finish();
+  await settled;
+  await expect(title).toBeFocused();
+  await expect(title).toHaveValue("Newer entry");
+  await expect(alert).toHaveCount(0);
+  expect(attempts).toBe(1);
+
+  await page.route(taskApi, (route) => route.abort(), { times: 1 });
+  await save.press("Enter");
+  await expect(alert).toBeFocused();
+  await expect(title).toHaveValue("Newer entry");
+  await page.getByRole("link", { name: "Back to tasks" }).press("Enter");
+  await expect(page.getByRole("link", { name: "Prepare the release notes" })).toBeVisible();
+  await page.goBack();
+  await expect(title).toHaveValue("Prepare the release notes");
 });
 
 test("keeps the original create key and creates one task when the response is lost", async ({
@@ -185,4 +338,119 @@ test("keeps the original create key and creates one task when the response is lo
 
   await page.getByRole("button", { name: "Reload tasks" }).press("Enter");
   await expect(page.getByRole("link", { name: title, exact: true })).toHaveCount(1);
+});
+
+async function captureTask(page: Page, name: string) {
+  for (const colorScheme of ["dark", "light"] as const) {
+    await page.emulateMedia({ colorScheme });
+    for (const width of [360, 1440]) {
+      await page.setViewportSize({ width, height: width === 360 ? 800 : 960 });
+      await expectNoHorizontalScroll(page);
+      await page.screenshot({
+        path: test.info().outputPath(`detail-${name}-${width}-${colorScheme}.png`),
+        fullPage: true,
+        animations: "disabled",
+      });
+      expect.soft(await scanAccessibility(page)).toEqual([]);
+    }
+  }
+}
+
+test("task details show current Team rights, handle a competing claim and keep archived links", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(120000);
+  const owner = await browser.newPage({
+    baseURL: BASE_URL,
+    viewport: { width: 1440, height: 960 },
+  });
+  const accounts = [E2E_USERS.taskDraftOwner.email, E2E_USERS.taskDraft.email];
+  await deleteE2eUsers(accounts);
+  try {
+    await signUp(owner, E2E_USERS.taskDraftOwner);
+    await signUp(page, E2E_USERS.taskDraft);
+    const team = await seedTaskPages("taskDraft");
+    const directory = "/app/tasks?tab=team&team=" + team.workspaceId;
+    const main = page.getByRole("main");
+    const button = (name: string) => main.getByRole("button", { name, exact: true });
+    await page.goto(directory);
+    await main.getByRole("link", { name: "Check sign-in" }).press("Enter");
+    await expect(button("Take task")).toBeVisible();
+    await expect(main.getByRole("button")).toHaveText(["Take task"]);
+    await expect(main.getByRole("link", { name: "Back to tasks" })).toHaveAttribute(
+      "href",
+      directory + "&project=" + team.id,
+    );
+    await owner.goto(page.url());
+    const picker = owner.getByLabel("Assign to");
+    const choices = await picker.locator("option").allTextContents();
+    expect(choices).toHaveLength(3);
+    expect(new Set(choices).size).toBe(3);
+    const me = (await (await owner.request.get("/api/v1/me")).json()).data.user;
+    await picker.selectOption(me.id);
+    const assign = owner.getByRole("button", { name: "Save assignment" });
+    await assign.press("Enter");
+    await expect(owner.getByText("Assigned to Kim Park.")).toBeFocused();
+    await expect(picker).toHaveValue(me.id);
+    await button("Take task").press("Enter");
+    await expect(main.getByRole("alert")).toBeFocused();
+    await expect(main.getByRole("alert")).toContainText("conflict");
+    await button("Reload task").press("Enter");
+    await expect(
+      main.getByText("Only the assignee or the Owner can change the status."),
+    ).toBeVisible();
+    await expect(main.getByRole("button")).toHaveCount(0);
+    await picker.selectOption("");
+    await assign.press("Enter");
+    await expect(owner.getByText("Task is unassigned.")).toBeFocused();
+    await page.reload();
+    await button("Take task").press("Enter");
+    await expect(main.getByText("Assigned to Kim Park.")).toBeFocused();
+    await expect(main.getByText("Shared with everyone in Atlas Studio.")).toBeVisible();
+    await expect(button("Archive task")).toHaveCount(0);
+    await expect(button("Save task")).toHaveCount(0);
+    await page.getByLabel("Change status").selectOption("DONE");
+    await button("Save status").press("Enter");
+    await expect(main.getByText("Status saved.")).toBeFocused();
+    await expect(main.getByRole("definition").filter({ hasText: "Done" })).toBeVisible();
+    await captureTask(page, "member");
+    await button("Give back").press("Enter");
+    await expect(main.getByText("Task is unassigned.")).toBeFocused();
+    await expect(button("Take task")).toBeVisible();
+    await owner.getByLabel("Description").fill("Private pending text");
+    await owner.getByRole("button", { name: "Sign out" }).click();
+    await expect(owner).toHaveURL("/sign-in");
+    await signIn(owner, E2E_USERS.taskDraft.email);
+    await expect(owner).toHaveURL("/app");
+    await owner.goto(page.url());
+    await expect(owner.getByRole("button", { name: "Take task" })).toBeVisible();
+    await expect(owner.getByLabel("Description")).toHaveCount(0);
+    await expect(owner.getByText("Private pending text")).toHaveCount(0);
+
+    await page.goto("/app/tasks?tab=personal");
+    await main.getByRole("link", { name: "Fix map labels" }).press("Enter");
+    await expect(main.getByRole("region", { name: "Pull requests" }).getByRole("link")).toHaveCount(
+      4,
+    );
+    await captureTask(page, "personal");
+    await button("Archive task").press("Enter");
+    await expect(button("Restore task")).toBeEnabled();
+    await expect(main.getByRole("link", { name: /github.com/ })).toHaveCount(4);
+    await expect(main.getByRole("button")).toHaveText(["Restore task"]);
+    await captureTask(page, "archived");
+    await button("Restore task").press("Enter");
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.getByLabel("Title").fill("W".repeat(200));
+    await page.getByLabel("Description").fill("Word".repeat(1000));
+    await button("Save task").press("Enter");
+    await expect(main.getByRole("heading", { level: 1 })).toHaveText("W".repeat(200));
+    await expect(main.getByRole("region", { name: "Pull requests" }).getByRole("link")).toHaveCount(
+      4,
+    );
+    await expectNoHorizontalScroll(page);
+  } finally {
+    await owner.close();
+    await deleteE2eUsers(accounts);
+  }
 });

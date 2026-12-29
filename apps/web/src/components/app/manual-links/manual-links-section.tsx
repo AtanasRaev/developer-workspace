@@ -54,12 +54,14 @@ export function ManualLinksSection({
   kind,
   links,
   archived,
+  taskArchived,
   pagePath,
   apiPath,
 }: {
   kind: keyof typeof COPY;
   links: ManualLinkItem[];
   archived: boolean;
+  taskArchived?: boolean;
   pagePath: string;
   apiPath: string;
 }) {
@@ -76,6 +78,7 @@ export function ManualLinksSection({
   const { issue, setIssue, pending, blocked, refresh, submit } = useResourceMutation(
     ManualLinkId,
     ManualLinkRevision,
+    kind === "pullRequest" ? { timeout: 30_000 } : undefined,
   );
   const router = useRouter();
   const writing = useRef<AbortController | null>(null);
@@ -334,7 +337,11 @@ export function ManualLinksSection({
         {notice}
       </p>
       {archived ? (
-        <p className="text-sm text-muted-foreground">Links in an archived project are read-only.</p>
+        <p className="text-sm text-muted-foreground">
+          {taskArchived
+            ? "Links on an archived task are read-only."
+            : "Links in an archived project are read-only."}
+        </p>
       ) : (
         <>
           <noscript>

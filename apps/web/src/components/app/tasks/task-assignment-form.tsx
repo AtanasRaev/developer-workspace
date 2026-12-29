@@ -1,91 +1,63 @@
-"use client";
-
 import type { TaskAssignee } from "@devws/contracts";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { MutationFeedback, SAVE_NO_SCRIPT, useApiMutation } from "../resource-mutation";
+import { SAVE_NO_SCRIPT } from "../resource-mutation";
+import { distinctNames } from "../task-directory/choices";
 
 export function TaskAssignmentForm({
-  apiPath,
   pagePath,
-  assignee,
+  current,
   members,
+  disabled,
+  save,
 }: {
-  apiPath: string;
   pagePath: string;
-  assignee: TaskAssignee | null;
+  current: string;
   members: TaskAssignee[];
+  disabled: boolean;
+  save: (userId: string | null) => void;
 }) {
-  const [userId, setUserId] = useState(assignee?.userId ?? "");
-  const { issue, pending, blocked, refresh, submit } = useApiMutation((data) => {
-    if (typeof data !== "object" || data === null || !("assignee" in data)) {
-      throw new Error("Missing assignee.");
-    }
-    const saved = data.assignee;
-    if (userId === "" && saved === null) return;
-    if (
-      typeof saved !== "object" ||
-      saved === null ||
-      !("userId" in saved) ||
-      saved.userId !== userId
-    ) {
-      throw new Error("Unexpected assignee.");
-    }
-  });
-
+  const [userId, setUserId] = useState(current);
+  const choices = distinctNames([
+    { id: "", name: "Unassigned" },
+    ...members.map(({ userId: id, name }) => ({ id, name })),
+  ]);
   return (
     <form
       action={pagePath}
       method="post"
-      className="grid max-w-md gap-3"
+      className="grid gap-2"
       onSubmit={(event) => {
         event.preventDefault();
-        void submit(
-          "PATCH",
-          apiPath,
-          { userId: userId || null },
-          "The project or Team membership has changed. Reload the task.",
-          () => refresh(),
-        );
+        save(userId || null);
       }}
     >
-      <label htmlFor="task-assignee" className="text-sm font-medium">
+      <label htmlFor="task-assignee" className="font-medium">
         Assign to
       </label>
       <select
         id="task-assignee"
         value={userId}
         onChange={(event) => setUserId(event.target.value)}
-        disabled={pending || blocked}
-        className="min-w-0 rounded-md border border-input bg-background px-3 py-2 text-sm"
-        aria-describedby={issue ? "task-assignment-issue" : undefined}
+        disabled={disabled}
+        className="min-w-0 rounded-lg border border-input bg-background px-3 py-2"
       >
-        <option value="">Unassigned</option>
-        {members.map((member) => (
-          <option key={member.userId} value={member.userId}>
-            {member.name}
+        {choices.map(({ id, name }) => (
+          <option key={id} value={id}>
+            {id ? name : "Unassigned"}
           </option>
         ))}
       </select>
       <noscript>
         <p>{SAVE_NO_SCRIPT}</p>
       </noscript>
-      <MutationFeedback
-        issue={issue}
-        pending={pending}
-        reloadLabel="Reload task"
-        onReload={() => {
-          setUserId(assignee?.userId ?? "");
-          refresh();
-        }}
-        alertId="task-assignment-issue"
-      />
       <Button
         type="submit"
+        variant="outline"
         className="w-fit"
-        disabled={pending || blocked || userId === (assignee?.userId ?? "")}
+        disabled={disabled || userId === current}
       >
-        {pending ? "Saving…" : "Save assignment"}
+        Save assignment
       </Button>
     </form>
   );

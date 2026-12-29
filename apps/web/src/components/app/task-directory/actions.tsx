@@ -162,8 +162,8 @@ export function useActions(
           Saving…
         </span>
       );
-    const { move, take, release, assign } = allowed(task);
-    if (!move && !take && !release && !assign) return null;
+    const { move, take, release, assign, archive } = allowed(task);
+    if (!move && !take && !release && !assign && !archive) return null;
     return (
       <Menu title={"Actions for " + task.title} button={<span aria-hidden="true">•••</span>}>
         {move &&
@@ -197,6 +197,11 @@ export function useActions(
         {assign && (
           <button disabled={!!pending || !!opening} onClick={() => open(task)}>
             Assign task
+          </button>
+        )}
+        {archive && (
+          <button disabled={!!pending || !!opening} onClick={() => save({ kind: "archive", task })}>
+            {task.archivedAt ? "Restore" : "Archive"}
           </button>
         )}
       </Menu>
