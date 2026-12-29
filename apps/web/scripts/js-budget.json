@@ -8,15 +8,15 @@
     "/admin/feedback": 638163,
     "/admin/feedback/[feedbackId]": 648321,
     "/admin/users/[userId]": 641088,
-    "/app": 753352,
+    "/app": 753522,
     "/app/invitations": 646434,
     "/app/settings": 676062,
     "/app/settings/feedback": 638290,
     "/app/tasks": 685418,
     "/app/workspaces/[workspaceId]/clients": 757575,
     "/app/workspaces/[workspaceId]/development-cost-report": 639193,
-    "/app/workspaces/[workspaceId]/herdr-devices": 644289,
-    "/app/workspaces/[workspaceId]/herdr-monitoring": 653925,
+    "/app/workspaces/[workspaceId]/herdr-devices": 644827,
+    "/app/workspaces/[workspaceId]/herdr-monitoring": 671752,
     "/app/workspaces/[workspaceId]/members": 647058,
     "/app/workspaces/[workspaceId]/presence": 645272,
     "/app/workspaces/[workspaceId]/projects": 786839,
@@ -45,5 +45,5 @@
     "/sign-up": 623690,
     "/verify-email": 624346
   },
-  "total": 1614459
+  "total": 1632499
 }

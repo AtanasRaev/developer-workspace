@@ -3,20 +3,30 @@
 import type {
   HerdrTargetOptions,
   HerdrLinkInput,
-  HerdrMonitoring as MonitoringData,
+  HerdrMonitoringQuery,
 } from "@devws/contracts/herdr-monitoring";
 import {
   herdrTargetIdSeparator,
   herdrTargetSearchMaxLength,
 } from "@devws/contracts/herdr-target-values";
-import { useRouter } from "next/navigation";
-import { type ReactNode, useEffect, useId, useState } from "react";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { isId } from "./directory-read";
+import { useWorkspaceDenial } from "./workspace-access";
+import { HerdrObservations } from "./herdr-observations";
+import { useHerdrRefresh, type LiveProps } from "./use-herdr-refresh";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { agentKey, agentLabel, removeLinkName, shortTargetId } from "./herdr-agent-labels";
-import { formatHerdrTimestamp } from "./herdr-format";
+import {
+  agentKey,
+  agentLabel,
+  linkableAgents,
+  removeLinkName,
+  shortTargetId,
+} from "./herdr-agent-labels";
+import { formatHerdrTimestamp, workSessionLabel, workSessionText } from "./herdr-format";
 
 const targetLabels = { project: "Project", task: "Task", workSession: "Work session" };
-const fieldClass = "w-full min-w-0 rounded-md border border-input bg-background px-2 py-1";
 
 type Agent = HerdrLinkInput["agent"];
 type Target = HerdrLinkInput["target"];
@@ -31,18 +41,6 @@ function targetId(target: Target) {
     case "workSession":
       return target.workSessionId;
   }
-}
-
-function workSessionLabel(label: string) {
-  // The target API returns the project name followed by the ISO stop time.
-  const separator = label.lastIndexOf(" / ");
-  const timestamp = label.slice(separator + 3);
-  return { project: label.slice(0, separator), timestamp };
-}
-
-function workSessionText(label: string) {
-  const { project, timestamp } = workSessionLabel(label);
-  return `${project} / ${formatHerdrTimestamp(timestamp)}`;
 }
 
 function targetLabel(target: Target, label: string) {
@@ -76,10 +74,11 @@ function LinkForm({
   pending: boolean;
   onSave: (input: HerdrLinkInput) => void;
 }) {
+  const denied = useWorkspaceDenial();
   const [agentId, setAgentId] = useState("");
   const [type, setType] = useState<TargetType>("project");
   const [search, setSearch] = useState("");
-  const [query, setQuery] = useState({ search: "", page: 1 });
+  const [query, setQuery] = useState({ search: "", page: 1, requested: false });
   const [result, setResult] = useState<{ refreshCount: number; options?: HerdrTargetOptions }>();
   const [selection, setSelection] = useState<{ id: string; label: string }>();
   const selectedReferenceId = useId();
@@ -93,6 +92,7 @@ function LinkForm({
           cache: "no-store",
           signal: controller.signal,
         });
+        if (await denied(response, controller.signal)) return;
         if (!response.ok) throw new Error();
         const { data } = (await response.json()) as { data: HerdrTargetOptions };
         if (controller.signal.aborted) return;
@@ -111,12 +111,13 @@ function LinkForm({
     }
     void load();
     return () => controller.abort();
-  }, [apiPath, type, query, refreshCount]);
+  }, [apiPath, type, query, refreshCount, denied]);
 
   function searchPage(nextSearch: string, page: number) {
+    if (nextSearch.trim().length > herdrTargetSearchMaxLength || page > 10000) return;
     setResult(undefined);
     setSelection(undefined);
-    setQuery({ search: nextSearch, page });
+    setQuery({ search: nextSearch.trim(), page, requested: true });
   }
 
   const agent = agents.find(({ agent }) => agentKey(agent) === agentId)?.agent;
@@ -129,18 +130,17 @@ function LinkForm({
   const target = selected?.target;
 
   return (
-    <div className="grid gap-3 rounded-lg border p-3">
+    <div className="grid min-w-0 gap-4 rounded-xl border bg-card p-4 text-sm">
       <form
-        className="grid gap-2"
+        className="grid min-w-0 gap-3 sm:grid-cols-[1fr_1.5fr_auto] sm:items-end"
         onSubmit={(event) => {
           event.preventDefault();
           searchPage(search, 1);
         }}
       >
-        <label className="grid gap-1">
+        <label className="grid min-w-0 gap-1.5 font-medium">
           Target type
-          <select
-            className={fieldClass}
+          <Select
             value={type}
             onChange={(event) => {
               setType(event.currentTarget.value as TargetType);
@@ -153,25 +153,33 @@ function LinkForm({
                 {label}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
-        <label className="grid gap-1">
+        <label className="grid min-w-0 gap-1.5 font-medium">
           Find target
-          <input
-            className={fieldClass}
+          <Input
             type="search"
-            maxLength={herdrTargetSearchMaxLength}
+            aria-invalid={search.trim().length > herdrTargetSearchMaxLength}
             value={search}
             onChange={(event) => setSearch(event.currentTarget.value)}
           />
+          {search.trim().length > herdrTargetSearchMaxLength && (
+            <span role="alert">Use up to {herdrTargetSearchMaxLength} characters.</span>
+          )}
         </label>
         <Button type="submit" variant="outline" className="w-fit">
           Search
         </Button>
       </form>
-      {error && <p role="alert">Could not load targets. Select Search to try again.</p>}
-      {!error && !options && <p role="status">Loading targets…</p>}
-      {options && !options.items.length && <p role="status">No active targets found.</p>}
+      {error && (
+        <p role={query.requested ? "alert" : undefined}>
+          Could not load targets. Select Search to try again.
+        </p>
+      )}
+      {!error && !options && <p role={query.requested ? "status" : undefined}>Loading targets…</p>}
+      {options && !options.items.length && (
+        <p role={query.requested ? "status" : undefined}>No active targets found.</p>
+      )}
       {options && (query.page > 1 || options.hasMore) && (
         <div className="flex flex-wrap gap-2">
           <Button
@@ -185,7 +193,7 @@ function LinkForm({
           <Button
             type="button"
             variant="outline"
-            disabled={!options.hasMore}
+            disabled={!options.hasMore || query.page >= 10000}
             onClick={() => searchPage(query.search, query.page + 1)}
           >
             Next targets
@@ -193,32 +201,28 @@ function LinkForm({
         </div>
       )}
       <form
-        className="grid gap-2"
+        className="grid min-w-0 gap-3 sm:grid-cols-[1fr_1.5fr_auto] sm:items-end"
         onSubmit={(event) => {
           event.preventDefault();
           if (agent && target) onSave({ agent, target });
         }}
       >
-        <label className="grid gap-1">
+        <label className="grid min-w-0 gap-1.5 font-medium">
           Agent session
-          <select
-            className={fieldClass}
-            value={agent ? agentId : ""}
-            onChange={(event) => setAgentId(event.currentTarget.value)}
-          >
+          <Select value={agentId} onChange={(event) => setAgentId(event.currentTarget.value)}>
             <option value="">Select an agent session</option>
+            {agentId && !agent && <option value={agentId}>Unavailable</option>}
             {agents.map(({ agent, label }) => (
               <option key={agentKey(agent)} value={agentKey(agent)}>
                 {label}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
-        <label className="grid gap-1">
+        <label className="grid min-w-0 gap-1.5 font-medium">
           Target
-          <select
+          <Select
             aria-describedby={selected ? selectedReferenceId : undefined}
-            className={fieldClass}
             value={target ? targetId(target) : ""}
             onChange={(event) => {
               const id = event.currentTarget.value;
@@ -232,10 +236,10 @@ function LinkForm({
                 {targetLabel(target, label)}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         {selected && (
-          <p id={selectedReferenceId} className="wrap-anywhere">
+          <p id={selectedReferenceId} className="wrap-anywhere sm:order-last sm:col-span-full">
             <TargetReference target={selected.target} label={selected.label} />
           </p>
         )}
@@ -247,35 +251,31 @@ function LinkForm({
   );
 }
 
-export function HerdrMonitoring({
-  data,
-  apiPath,
-  linkAgentTypes,
-  children,
-}: {
-  data: Pick<MonitoringData, "associations" | "associationsTruncated"> & {
-    agents: { agent: Agent; label: string }[];
-  };
-  apiPath: string;
-  linkAgentTypes: Record<string, string>;
-  children: ReactNode;
-}) {
-  const router = useRouter();
-  const [pending, setPending] = useState(false);
+export function HerdrMonitoring(
+  props: LiveProps & {
+    workspaceId: string;
+    deviceFilter: Pick<HerdrMonitoringQuery, "deviceId" | "deviceLimit">;
+  },
+) {
+  const { workspaceId, deviceFilter } = props;
+  const apiPath = `/api/v1/workspaces/${workspaceId}/herdr-monitoring`;
+  const { page, stale, pending, refresh, refreshCount, changeLink } = useHerdrRefresh(props);
+  const { data, linkAgentTypes } = page;
+  const denied = useWorkspaceDenial();
   const [message, setMessage] = useState("");
-  const [refreshCount, setRefreshCount] = useState(0);
-  const { agents } = data;
-
-  function refresh() {
-    setRefreshCount((count) => count + 1);
-    router.refresh();
-  }
+  const notice = useRef<HTMLParagraphElement>(null);
+  const agents = linkableAgents(data.devices);
+  const [hasForm, setHasForm] = useState(!!agents.length);
+  if (!hasForm && agents.length) setHasForm(true);
+  useLayoutEffect(() => {
+    if (message) notice.current?.focus();
+  }, [message]);
 
   async function change(input: HerdrLinkInput | string) {
     if (pending) return;
     const removing = typeof input === "string";
     const path = `${apiPath}/associations${removing ? `/${input}` : ""}`;
-    setPending(true);
+    const signal = AbortSignal.timeout(30000);
     setMessage("");
     try {
       const response = await fetch(path, {
@@ -283,43 +283,61 @@ export function HerdrMonitoring({
         headers: { "Content-Type": "application/json" },
         cache: "no-store",
         redirect: "error",
+        signal,
         body: JSON.stringify(removing ? {} : input),
       });
-      if (!response.ok) throw new Error();
+      if (await denied(response, signal)) return;
+      if (response.status !== (removing ? 200 : 201)) throw new Error();
+      const result = await response.json();
+      if (result.error || !isId(result.data?.id) || (removing && input !== result.data.id))
+        throw new Error();
       setMessage(removing ? "Link removed." : "Link saved.");
     } catch {
       setMessage(
         "The server did not confirm the change. Check the current observations and links.",
       );
-    } finally {
-      refresh();
-      setPending(false);
     }
   }
 
   return (
-    <>
-      <Button type="button" variant="outline" className="w-fit" onClick={refresh}>
-        Refresh observations
-      </Button>
-      {children}
+    <main id="main-content" tabIndex={-1} className="grid min-w-0 gap-6 [overflow-anchor:none]">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-title font-semibold tracking-tight">AI agents</h1>
+        <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+          <p className={stale ? "text-warning" : undefined}>
+            {stale && "Data are old. "}Checked at{" "}
+            <time dateTime={data.checkedAt}>{formatHerdrTimestamp(data.checkedAt)}</time>
+          </p>
+          <Button
+            variant="outline"
+            disabled={pending}
+            onClick={() => refresh()}
+            aria-label="Refresh observations"
+          >
+            Refresh
+          </Button>
+        </div>
+      </div>
+      <HerdrObservations {...page} workspaceId={workspaceId} deviceFilter={deviceFilter} />
       <section className="grid gap-3" aria-labelledby="herdr-associations" aria-busy={pending}>
         <h2 id="herdr-associations" className="text-xl font-semibold">
           Agent links
         </h2>
-        {!!agents.length && (
+        {hasForm && (
           <LinkForm
             agents={agents}
             apiPath={apiPath}
             refreshCount={refreshCount}
             pending={pending}
-            onSave={(input) => void change(input)}
+            onSave={(input) => void changeLink(() => change(input))}
           />
         )}
-        <p role="status">{message}</p>
+        <p ref={notice} tabIndex={-1} className="empty:hidden">
+          {message}
+        </p>
         {data.associationsTruncated && <p>Shows the first 50 links and their project activity.</p>}
         {!data.associations.length && <p>No saved links.</p>}
-        <ul className="grid gap-2" aria-label="Saved agent links">
+        <ul className="grid min-w-0 gap-3" aria-label="Saved agent links">
           {data.associations.map(
             ({ id, agent, target, label, archived, origin, firstStreamId }) => {
               const source = agentLabel(
@@ -328,7 +346,10 @@ export function HerdrMonitoring({
               );
               const destination = `${targetLabels[target.type]} · ${target.type === "workSession" ? workSessionText(label) : label}`;
               return (
-                <li key={id} className="grid min-w-0 gap-1 rounded-lg border p-3 wrap-anywhere">
+                <li
+                  key={id}
+                  className="grid min-w-0 gap-1 rounded-xl border bg-card p-4 text-sm wrap-anywhere sm:grid-cols-[1fr_1.5fr_auto] sm:items-center sm:gap-4"
+                >
                   <span>
                     {source}
                     {typeof origin === "string" &&
@@ -345,7 +366,7 @@ export function HerdrMonitoring({
                       className="w-fit"
                       disabled={pending}
                       aria-label={removeLinkName(destination, targetId(target), source)}
-                      onClick={() => void change(id)}
+                      onClick={() => void changeLink(() => change(id))}
                     >
                       Remove link
                     </Button>
@@ -356,6 +377,6 @@ export function HerdrMonitoring({
           )}
         </ul>
       </section>
-    </>
+    </main>
   );
 }

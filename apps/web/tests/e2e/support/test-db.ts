@@ -287,7 +287,11 @@ export function addE2eTimerInterval(startsAt: string, endsAt: string): Promise<v
 export function ageGitHubE2eTimer(
   projectId: string,
   owner:
-    "githubPullRequests" | "githubOwner" | "terminalStart" | "manualErrors" = "githubPullRequests",
+    | "githubPullRequests"
+    | "githubOwner"
+    | "terminalStart"
+    | "manualErrors"
+    | "herdrLive" = "githubPullRequests",
 ): Promise<void> {
   return withTestDatabase(async (client) => {
     const { rowCount } = await client.query(

@@ -21,7 +21,7 @@ export default async function HerdrDevicesPage({
         href={`/app/workspaces/${workspaceId}/herdr-monitoring`}
         className="w-fit underline underline-offset-4"
       >
-        Back to Herdr monitoring
+        Back to AI agents
       </a>
       <HerdrDevices devices={devices} apiPath={`/api/v1/workspaces/${workspaceId}/herdr-devices`}>
         {!devices.length && (

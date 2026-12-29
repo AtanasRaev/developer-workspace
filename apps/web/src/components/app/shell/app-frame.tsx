@@ -83,7 +83,7 @@ export async function AppFrame({
       );
     } else {
       destinations.push(
-        ["herdr-monitoring", "Herdr monitoring", "activity"],
+        ["herdr-monitoring", "AI agents", "activity"],
         ["herdr-devices", "Herdr devices", "device"],
       );
     }

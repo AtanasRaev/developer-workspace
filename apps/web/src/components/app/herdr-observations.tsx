@@ -2,7 +2,7 @@ import type {
   HerdrMonitoring as MonitoringData,
   HerdrMonitoringQuery,
 } from "@devws/contracts/herdr-monitoring";
-import Link from "next/link";
+import { HerdrLive } from "./herdr-live";
 import { ProjectMark } from "@/components/ui/project-mark";
 import { formatHerdrDuration, formatHerdrTimestamp, shortHerdrId } from "./herdr-format";
 
@@ -81,6 +81,14 @@ function historyGroups(history: HistoryItem[]) {
 
 type DeviceFilter = Pick<HerdrMonitoringQuery, "deviceId" | "deviceLimit">;
 
+function alertUrl(filter: DeviceFilter, key: string, value: string) {
+  const params = new URLSearchParams();
+  if (filter.deviceId) params.set("deviceId", filter.deviceId);
+  if (filter.deviceLimit !== undefined) params.set("deviceLimit", String(filter.deviceLimit));
+  params.set(key, value);
+  return "?" + params;
+}
+
 function DeviceAlerts({
   device,
   deviceFilter,
@@ -91,9 +99,12 @@ function DeviceAlerts({
   return (
     <>
       {!!device.attention.length && (
-        <ul aria-label="Herdr notifications" className="grid gap-2">
+        <ul aria-label="Herdr notifications" className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
           {device.attention.map(({ receiptId, agentSessionId, agentType, observedAt }) => (
-            <li key={`${receiptId}/${agentSessionId}`} className="rounded-md border p-2">
+            <li
+              key={`${receiptId}/${agentSessionId}`}
+              className="rounded-lg border bg-warning/5 p-3 text-warning"
+            >
               <strong>Needs attention</strong>
               <p>
                 {agentType} {agentSessionId.slice(0, 8)} · Observed Blocked
@@ -107,22 +118,20 @@ function DeviceAlerts({
       {(device.newerAlertCursor || device.olderAlertCursor) && (
         <div className="flex flex-wrap gap-3">
           {device.newerAlertCursor && (
-            <Link
-              prefetch={false}
-              href={{ query: { ...deviceFilter, newerAlerts: device.newerAlertCursor } }}
+            <a
+              href={alertUrl(deviceFilter, "newerAlerts", device.newerAlertCursor)}
               className="underline"
             >
               Newer alerts
-            </Link>
+            </a>
           )}
           {device.olderAlertCursor && (
-            <Link
-              prefetch={false}
-              href={{ query: { ...deviceFilter, olderAlerts: device.olderAlertCursor } }}
+            <a
+              href={alertUrl(deviceFilter, "olderAlerts", device.olderAlertCursor)}
               className="underline"
             >
               Older alerts
-            </Link>
+            </a>
           )}
         </div>
       )}
@@ -130,17 +139,30 @@ function DeviceAlerts({
   );
 }
 
-export function HerdrObservations({
-  data,
-  names,
-  restartedAlerts,
-  deviceFilter,
-}: {
+type ObservationProps = {
+  workspaceId?: string;
   data: MonitoringData;
   restartedAlerts?: string;
   names: ReadonlyMap<string, string | null>;
   deviceFilter: DeviceFilter;
-}) {
+};
+
+export function HerdrObservations(props: ObservationProps) {
+  return (
+    <>
+      <HerdrLive data={props.data} names={props.names} />
+      <DeviceObservations {...props} />
+    </>
+  );
+}
+
+function DeviceObservations({
+  data,
+  names,
+  restartedAlerts,
+  deviceFilter,
+  workspaceId,
+}: ObservationProps) {
   const links = new Map<string, MonitoringData["associations"]>();
   for (const link of data.associations) {
     if (!link.firstStreamId) continue;
@@ -165,22 +187,32 @@ export function HerdrObservations({
       ));
   }
   return (
-    <section className="grid gap-3" aria-labelledby="herdr-observations">
+    <section className="grid min-w-0 gap-3 text-sm" aria-labelledby="herdr-observations">
       <h2 id="herdr-observations" className="text-xl font-semibold">
         Device observations
       </h2>
-      <p>
-        Checked at <time dateTime={data.checkedAt}>{formatHerdrTimestamp(data.checkedAt)}</time>
-      </p>
       {!data.devices.length && (
-        <p>
-          {deviceFilter.deviceId !== undefined || deviceFilter.deviceLimit !== undefined
-            ? "No matching device."
-            : "No enrolled devices."}
-        </p>
+        <div className="grid justify-items-start gap-2 rounded-xl border bg-card p-5">
+          <p>
+            {deviceFilter.deviceId !== undefined || deviceFilter.deviceLimit !== undefined
+              ? "No matching device."
+              : "No enrolled devices."}
+          </p>
+          {workspaceId && (
+            <a
+              className="text-accent-foreground underline"
+              href={`/app/workspaces/${workspaceId}/herdr-devices`}
+            >
+              Open Herdr devices
+            </a>
+          )}
+        </div>
       )}
       {data.devices.map((device) => (
-        <article key={device.id} className="grid min-w-0 gap-2 rounded-lg border p-3 wrap-anywhere">
+        <article
+          key={device.id}
+          className="grid min-w-0 gap-3 rounded-xl border bg-card p-4 wrap-anywhere [&_summary]:cursor-pointer [&_summary]:border-t [&_summary]:pt-3 [&_summary]:font-medium"
+        >
           <h3 className="font-semibold">
             Device {device.id}
             {names.get(device.id) && (
@@ -190,34 +222,23 @@ export function HerdrObservations({
               </>
             )}
           </h3>
-          <p>
-            Device freshness <strong>{freshnessLabels[device.freshness]}</strong>
-          </p>
-          <p>
-            Observation coverage <strong>{coverageLabels[device.coverage]}</strong>
-          </p>
-          {device.lastHeartbeatAt && (
+          <div className="flex flex-wrap gap-x-6 gap-y-1 text-muted-foreground">
             <p>
-              Accepted heartbeat{" "}
-              <time dateTime={device.lastHeartbeatAt}>
-                {formatHerdrTimestamp(device.lastHeartbeatAt)}
-              </time>
+              Device freshness <strong>{freshnessLabels[device.freshness]}</strong>
             </p>
-          )}
-          {device.readings.length ? (
-            <ul className="grid gap-1">
-              {device.readings.map((reading) => (
-                <li key={reading.agentSessionId}>
-                  {reading.agentType} {reading.agentSessionId.slice(0, 8)} · Last observed{" "}
-                  {statusLabels[reading.status]} ·{" "}
-                  <time dateTime={reading.observedAt}>
-                    {formatHerdrTimestamp(reading.observedAt)}
-                  </time>
-                  {sessionLinks(device.id, reading)}
-                </li>
-              ))}
-            </ul>
-          ) : (
+            <p>
+              Observation coverage <strong>{coverageLabels[device.coverage]}</strong>
+            </p>
+            {device.lastHeartbeatAt && (
+              <p>
+                Accepted heartbeat{" "}
+                <time dateTime={device.lastHeartbeatAt}>
+                  {formatHerdrTimestamp(device.lastHeartbeatAt)}
+                </time>
+              </p>
+            )}
+          </div>
+          {!device.readings.length && (
             <p>
               {device.coverage === "current"
                 ? "No agents observed in this stream."
@@ -226,7 +247,7 @@ export function HerdrObservations({
           )}
           {device.readingsTruncated && <p>Shows the first 256 observed agents.</p>}
           {restartedAlerts === device.id && (
-            <p role="status">The alert list starts again at the newest alerts.</p>
+            <p>The alert list starts again at the newest alerts.</p>
           )}
           <DeviceAlerts device={device} deviceFilter={deviceFilter} />
           <details>

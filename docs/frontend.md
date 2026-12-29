@@ -270,9 +270,15 @@ Open **Time overview**. Select **Week**. In **Timesheet export**, enter **Start 
 - The timer state is shown separately from the totals. Select the timer's project name to open its **Time** page.
 - The dashboard loads current data when you open it or return to it. Select **Refresh** to update the snapshot in an open tab.
 
-## Herdr monitor and enrollment (Implemented, v0.9 slice 3)
+## AI agents and Herdr devices
 
-Open **Herdr devices** to read the consent statement and enroll a device. Select **Back to Herdr monitoring** to return to the monitor. The device list has a heading for each device and labels for its ID, enrollment time, and state. Select **Revoke device**, then **Confirm revoke device** to stop new uploads. Select **Cancel** to keep the device active.
+Only the Owner of a Personal workspace can open **AI agents**. The page shows observations from all devices in the selected scope. It cannot send commands to agents. An agent has its confirmed profile name and role or the label **Unassigned**. A suggested profile does not change this label.
+
+Select **Working**, **Needs attention**, or **Idle** to set the state filter. Counts use the full list before filters. The list includes up to 256 agents per device. The device count excludes revoked devices. Search and filters use the data in the browser. They do not change the address. Select **Clear filters** to see all loaded agents.
+
+**Checked at** shows the time of the last successful read. Select **Refresh** to read the data again. The page reads the data each minute while it is visible and a device is online. When you return to the window, the page checks data that are at least a minute old. If a read fails, the page marks the previous data as old.
+
+Open **Herdr devices** to read the consent statement and enroll a device. Select **Back to AI agents** to return to the monitor. The device list has a heading for each device and labels for its ID, enrollment time, and state. Select **Revoke device**, then **Confirm revoke device** to stop new uploads. Select **Cancel** to keep the device active.
 
 The Herdr pages display times in UTC with the full ISO time in the `datetime` attribute. The target selector displays readable work session stop times. Durations use days, hours, minutes, and seconds. Positive intervals below one second show `< 1 s`. The monitor groups up to 50 history entries per device by stream in the saved order. When the server creates a link, it saves the agent type from the current reading or saves a null type if there is no current reading. Saved links show the current agent type when available. If there is no current reading, they show the saved type or the generic Agent label. Remove buttons use the last eight characters of target IDs and the first eight characters of agent, device, and stream IDs. The displayed project and task references keep the full IDs for search and selection.
 

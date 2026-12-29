@@ -114,7 +114,7 @@ export default async function OverviewPage({
                         href={`/app/workspaces/${workspace.id}/herdr-monitoring`}
                         className={buttonVariants({ variant: "outline" })}
                       >
-                        Herdr monitoring
+                        AI agents
                       </a>
                     </nav>
                   </>

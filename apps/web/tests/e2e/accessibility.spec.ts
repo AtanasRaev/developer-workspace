@@ -303,7 +303,7 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
         "Development cost report",
       ],
       [`${workspace}/herdr-devices`, "Herdr devices"],
-      [monitor, "Herdr monitoring", populated ? /Last observed/ : undefined],
+      [monitor, "AI agents"],
       ["/getting-started", "Get started"],
     ];
     if (populated) {
@@ -328,6 +328,7 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
             await expect(page.getByRole("main").getByText(evidence, { exact: true })).toBeVisible();
           }
           if (populated && path === monitor) {
+            await expect(page.getByRole("columnheader", { name: "Last observed" })).toBeVisible();
             await expect(
               page.getByRole("combobox", { name: "Agent session", exact: true }),
             ).toBeVisible();

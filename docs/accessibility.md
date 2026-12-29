@@ -94,7 +94,9 @@ Browser tests check keyboard operation, narrow screens at 360 CSS pixels, both c
 
 The device list has labels for the device ID, enrollment time, and state. Each revoke button includes the first eight characters of its device ID. Select **Revoke device** to open the confirmation controls. Focus moves to **Cancel**. Cancel returns focus to the revoke button. A successful revocation moves focus to the device heading.
 
-The monitor uses headings for each group of history and activity. The tests open the groups and scan the monitor and device pages with axe. They also scan the open revoke confirmation and check the keyboard flow.
+On **AI agents**, use Tab to move to a state count. Press Enter to select that state. Each state has a text label. On narrow screens the table shows one card for each agent. Select **Clear filters** to reset the search and all filters. Automatic reads keep the current focus and do not announce changes.
+
+Open **Recent observed activity** or **Recent history** with Enter. The page uses headings for each group of history and activity. The tests open the groups and scan the monitor and device pages with axe. They also scan the open revoke confirmation and check the keyboard flow.
 
 ## Coverage limits (Implemented, v0.8)
 

@@ -4,6 +4,10 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### AI agents
+
+- Personal workspace Owners can check agent states, profiles, and links across devices. The list supports search and filters. It labels the state as **Unknown** when coverage is lost. Device alerts, activity, history, and link controls stay on the same page.
+
 ### Manual time (Implemented)
 
 - Workspace Owners can add time from **Time overview**. The form keeps the project after a save. The first change to the next entry clears the save message and link.
