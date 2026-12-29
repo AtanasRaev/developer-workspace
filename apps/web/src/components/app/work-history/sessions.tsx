@@ -148,10 +148,10 @@ function Period({
 export function Sessions({ workspaceId, owner, projects, timeZone, initial, first }: Props) {
   const path = "/app/workspaces/" + workspaceId + "/time";
   const ready = useHydrated();
-  const [c, setControls] = useState(initial);
+  const [selection, setControls] = useState(initial);
   const [text, setText] = useState("");
-  const result = useHistory(workspaceId, owner, initial, first, c, text, timeZone);
-  const { state, data, today } = result;
+  const result = useHistory(workspaceId, owner, initial, first, selection, text, timeZone);
+  const { controls: c, state, data, today } = result;
   const notice = useRef<HTMLParagraphElement>(null);
   const paging = useRef<HTMLParagraphElement>(null);
   const names = new Map(projects.map(({ id, name }) => [id, name]));
@@ -176,7 +176,7 @@ export function Sessions({ workspaceId, owner, projects, timeZone, initial, firs
       <div className="grid min-w-0 gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
           <Period
-            range={data ? { ...c, from: data.from, to: data.to } : c}
+            range={c}
             today={today}
             change={(range) => select({ ...c, period: undefined, ...range })}
           />

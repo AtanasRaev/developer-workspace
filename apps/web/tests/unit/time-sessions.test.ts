@@ -104,6 +104,7 @@ it("keeps the first totals and distinguishes an entry and session with the same 
     nextCursor: null,
   };
   expect(append(first, next)).toEqual({ ...next, totals: first.totals });
+  expect(append(first, { ...next, items: [row] }).items).toEqual([row]);
   expect(() => append(first, { ...next, timeZone: "Europe/Sofia" })).toThrow();
   expect(() => append(first, { ...next, from: "2024-03-30" })).toThrow();
   expect(matchesRole(next, false)).toBe(true);
@@ -134,39 +135,122 @@ it.each([
   { to: "2024-04-01" },
   { timeZone: "Europe/Sofia" },
   { timeZoneFallback: true },
-  { items: [] },
 ])("restarts at page one with the same filters when a page changes %o", async (change) => {
   const read = vi
     .fn()
     .mockResolvedValueOnce({ ...last, ...change })
-    .mockResolvedValueOnce(newest)
-    .mockResolvedValueOnce(last);
+    .mockResolvedValueOnce(first)
+    .mockResolvedValueOnce(last)
+    .mockResolvedValueOnce(first);
   const list = await readHistory(read, controls, "map", "UTC", previous);
   expect(read.mock.calls).toEqual(
-    ["after", undefined, "new"].map((cursor) => [query(controls, "map", cursor)]),
+    ["after", undefined, "after", undefined].map((cursor) => [query(controls, "map", cursor)]),
   );
   expect(list).toEqual({
-    data: { ...newest, items: [...newest.items, ...last.items], nextCursor: null },
+    data: { ...first, items: [...first.items, ...last.items], nextCursor: null },
     pages: 2,
   });
 });
 
-it.each(["count", "cursor"])(
-  "keeps the newest first page if the %s changes again",
+const eur = { currency: "EUR", amount: "12.00" } as const;
+const usd = { currency: "USD", amount: "10.00" } as const;
+const billed = {
+  ...first,
+  totals: { ...first.totals!, amounts: [eur, usd], hasMissingRate: false },
+};
+
+it.each([
+  { rows: 3 },
+  { inRangeSeconds: 2400 },
+  { amounts: [eur, { ...usd, amount: "20.00" }] },
+  { amounts: [eur, { ...usd, currency: "GBP" }] },
+  { amounts: [eur, usd, { ...usd, currency: "GBP" }] },
+  { hasMissingRate: true },
+])("rebuilds when the first page totals change by %o", async (change) => {
+  const updated = { ...newest, totals: { ...billed.totals, ...change } };
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce(last)
+    .mockResolvedValueOnce(updated)
+    .mockResolvedValueOnce(last)
+    .mockResolvedValueOnce(updated);
+  const list = await readHistory(read, controls, "map", "UTC", { data: billed, pages: 1 });
+  expect(read.mock.calls).toEqual(
+    ["after", undefined, "new", undefined].map((cursor) => [query(controls, "map", cursor)]),
+  );
+  expect(list).toEqual({
+    data: { ...updated, items: [...updated.items, ...last.items], nextCursor: null },
+    pages: 2,
+  });
+});
+
+it("checks totals before the end of the list and ignores currency order", async () => {
+  const next = { ...last, nextCursor: "third" };
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce(next)
+    .mockResolvedValueOnce({ ...billed, totals: { ...billed.totals, amounts: [usd, eur] } });
+  const list = await readHistory(read, controls, "", "UTC", { data: billed, pages: 1 });
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(list.data).toEqual({
+    ...billed,
+    items: [...billed.items, ...last.items],
+    nextCursor: "third",
+  });
+});
+
+it.each(["totals", "cursor", "zone"])(
+  "stops at the latest first page after repeated changes to %s",
   async (reason) => {
-    const read = vi
-      .fn()
-      .mockRejectedValueOnce(new DirectoryError(400))
-      .mockResolvedValueOnce(newest);
-    if (reason === "count") read.mockResolvedValueOnce({ ...last, items: [] });
-    else read.mockRejectedValueOnce(new DirectoryError(400));
+    const latest = { ...first, nextCursor: "latest", totals: { rows: 2, inRangeSeconds: 4800 } };
+    const read = vi.fn();
+    if (reason === "cursor") read.mockRejectedValueOnce(new DirectoryError(400));
+    else read.mockResolvedValueOnce(last);
+    read.mockResolvedValueOnce(newest);
+    if (reason === "cursor") read.mockRejectedValueOnce(new DirectoryError(400));
+    else
+      read.mockResolvedValueOnce({
+        ...last,
+        items: [{ ...row, kind: "entry", inRangeSeconds: 600 }],
+      });
+    const final = reason === "zone" ? { ...newest, timeZone: "Europe/Sofia" } : latest;
+    read.mockResolvedValueOnce(final);
     expect(await readHistory(read, controls, "", "UTC", previous)).toEqual({
-      data: newest,
+      data: final,
       pages: 1,
     });
-    expect(read).toHaveBeenCalledTimes(3);
+    expect(read).toHaveBeenCalledTimes(4);
   },
 );
+
+it("checks the rebuilt dates again if the account zone changes back", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date("2024-03-31T22:00:00Z"));
+    const sofia = { ...first, timeZone: "Europe/Sofia" };
+    const tomorrow = { from: "2024-04-01", to: "2024-04-01" };
+    const read = vi
+      .fn()
+      .mockResolvedValueOnce(last)
+      .mockResolvedValueOnce(sofia)
+      .mockResolvedValueOnce({ ...sofia, ...tomorrow })
+      .mockResolvedValueOnce({ ...last, ...tomorrow, timeZone: "Europe/Sofia" })
+      .mockResolvedValueOnce({ ...first, ...tomorrow })
+      .mockResolvedValueOnce(first);
+    const list = await readHistory(read, preset("today", today), "", "UTC", previous);
+    expect(list).toEqual(previous);
+    expect(read.mock.calls.map(([input]) => input.from)).toEqual([
+      today,
+      today,
+      tomorrow.from,
+      tomorrow.from,
+      tomorrow.from,
+      today,
+    ]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 it("keeps the original dates and rebuilds only through the requested page", async () => {
   const relative = preset("today", today);
@@ -178,13 +262,16 @@ it("keeps the original dates and rebuilds only through the requested page", asyn
     .mockRejectedValueOnce(new DirectoryError(400))
     .mockResolvedValueOnce(start)
     .mockResolvedValueOnce(second)
-    .mockResolvedValueOnce(third);
+    .mockResolvedValueOnce(third)
+    .mockResolvedValueOnce(start);
   const list = await readHistory(read, relative, "", "UTC", {
     data: { ...first, nextCursor: "old-third" },
     pages: 2,
   });
   expect(read.mock.calls).toEqual(
-    ["old-third", undefined, "new", "third"].map((cursor) => [query(relative, "", cursor)]),
+    ["old-third", undefined, "new", "third", undefined].map((cursor) => [
+      query(relative, "", cursor),
+    ]),
   );
   expect(list).toEqual({
     data: {

@@ -122,18 +122,34 @@ export function rowKey(item: WorkHistory["items"][number]) {
 }
 export class HistoryChanged extends Error {}
 
+function samePeriod(a: WorkHistory, b: WorkHistory) {
+  return (
+    a.from === b.from &&
+    a.to === b.to &&
+    a.timeZone === b.timeZone &&
+    a.timeZoneFallback === b.timeZoneFallback
+  );
+}
+
+export function sameTotals(previous: WorkHistory, first: WorkHistory) {
+  const a = previous.totals!,
+    b = first.totals!;
+  return (
+    samePeriod(previous, first) &&
+    a.rows === b.rows &&
+    a.inRangeSeconds === b.inRangeSeconds &&
+    a.hasMissingRate === b.hasMissingRate &&
+    a.amounts?.length === b.amounts?.length &&
+    (a.amounts ?? []).every(({ currency, amount }) =>
+      b.amounts?.some((item) => item.currency === currency && item.amount === amount),
+    )
+  );
+}
+
 export function append(previous: WorkHistory, next: WorkHistory): WorkHistory {
-  if (
-    previous.from !== next.from ||
-    previous.to !== next.to ||
-    previous.timeZone !== next.timeZone ||
-    previous.timeZoneFallback !== next.timeZoneFallback
-  )
-    throw new HistoryChanged("Period changed");
+  if (!samePeriod(previous, next)) throw new HistoryChanged("Period changed");
   const items = new Map(previous.items.map((item) => [rowKey(item), item]));
   for (const item of next.items) items.set(rowKey(item), item);
-  if (!next.nextCursor && items.size !== previous.totals?.rows)
-    throw new HistoryChanged("Row count changed");
   return { ...previous, items: [...items.values()], nextCursor: next.nextCursor };
 }
 

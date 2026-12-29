@@ -9,6 +9,13 @@ import { readHistory, type HistoryList } from "./read-history";
 type Result = { list?: HistoryList; state: "ready" | "loading" | "more" | "error" | "invalid" };
 const seen = new WeakSet<Controls>();
 
+function confirmed(controls: Controls, data: WorkHistory | null) {
+  return {
+    selection: controls,
+    range: data ? { ...controls, from: data.from, to: data.to } : controls,
+  };
+}
+
 export function useHistory(
   workspaceId: string,
   owner: boolean,
@@ -23,6 +30,8 @@ export function useHistory(
   const deny = useContext(AccessDenied);
   // A new input immediately hides the old results, including during the debounce.
   const input = useMemo(() => (invalidSearch(text) ? null : { controls, text }), [controls, text]);
+  // A response updates the dates without triggering another search.
+  const [dates, setDates] = useState(() => confirmed(controls, first));
   const [seed] = useState(() => ({ input, restored: seen.has(initial) }));
   const [snapshot, publish] = useState<{ input: typeof input; result: Result }>(() => ({
     input,
@@ -75,6 +84,7 @@ export function useHistory(
         }
         const list = await readHistory(page, filters, search, zone.current, previous);
         signal.throwIfAborted();
+        setDates(confirmed(filters, list.data));
         setResult({ list, state: "ready" });
       } catch {
         if (!lifetime.aborted) setResult({ state: "error" });
@@ -95,6 +105,7 @@ export function useHistory(
     };
   }, [input, workspaceId, owner, initial, seed, deny]);
   return {
+    controls: dates.selection === controls ? dates.range : controls,
     state: result.state,
     data: result.list?.data,
     today,

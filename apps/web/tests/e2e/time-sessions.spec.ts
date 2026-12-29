@@ -328,29 +328,62 @@ test("paging preserves totals, cancels old searches and recovers from timeout an
   await expect(rows).toHaveCount(0);
 });
 
-test("Show more reads a changed count and duration with the same filters", async ({ page }) => {
+test("Show more updates the totals after an addition, a time correction and a billing change", async ({
+  page,
+}) => {
   const { id, path } = await personal(page, E2E_USERS.historyCount);
   const { projectId } = await seedWorkHistory(id, "pages");
   await page.goto(path + day + "&projectId=" + projectId);
   await search(page).fill("route");
   await expect(totals(page)).toContainText("Total tracked51 minRows51");
-  const entry = await page.request.post(
-    `/api/v1/workspaces/${id}/projects/${projectId}/time-entries`,
-    {
-      headers: { origin: BASE_URL },
-      data: {
-        creationKey: randomUUID(),
-        description: "New route",
-        startsAt: "2024-03-31T08:00:00Z",
-        endsAt: "2024-03-31T09:00:00Z",
-      },
+  const entries = `/api/v1/workspaces/${id}/projects/${projectId}/time-entries`;
+  const entry = await page.request.post(entries, {
+    headers: { origin: BASE_URL },
+    data: {
+      creationKey: randomUUID(),
+      description: "New route",
+      startsAt: "2024-03-31T08:00:00Z",
+      endsAt: "2024-03-31T09:00:00Z",
     },
-  );
+  });
   expect(entry.status()).toBe(201);
+  const created = (await entry.json()).data;
   await button(page, "Show more").click();
   await expect(page.getByRole("article")).toHaveCount(52);
   await expect(totals(page)).toContainText("Total tracked1 h 51 minRows52");
   await expect(page.getByRole("article").last()).toContainText("New route");
+  await expect(page.getByText("End of results.")).toBeVisible();
+
+  await page.reload();
+  await search(page).fill("route");
+  await expect(totals(page)).toContainText("Total tracked1 h 51 minRows52");
+  const url = entries + "/" + created.id;
+  const corrected = { startsAt: "2024-03-31T07:00:00Z", endsAt: "2024-03-31T09:00:00Z" };
+  const change = await page.request.patch(url, {
+    headers: { origin: BASE_URL },
+    data: { ...corrected, revision: created.revision },
+  });
+  expect(change.ok()).toBeTruthy();
+  await button(page, "Show more").click();
+  await expect(page.getByRole("article")).toHaveCount(52);
+  await expect(page.getByRole("article").last()).toContainText("2 h");
+  await expect(totals(page)).toContainText("Total tracked2 h 51 minRows52");
+  await expect(page.getByText("End of results.")).toBeVisible();
+
+  await page.reload();
+  await search(page).fill("route");
+  await expect(totals(page)).toContainText("Total tracked2 h 51 minRows52");
+  await expect(totals(page).getByRole("link", { name: "Missing rate" })).toHaveCount(0);
+  const billing = await page.request.patch(url, {
+    headers: { origin: BASE_URL },
+    data: { ...corrected, revision: (await change.json()).data.revision, billable: true },
+  });
+  expect(billing.ok()).toBeTruthy();
+  await button(page, "Show more").click();
+  await expect(page.getByRole("article")).toHaveCount(52);
+  await expect(page.getByRole("article").last()).toContainText("Billable");
+  await expect(totals(page)).toContainText("Total tracked2 h 51 minRows52");
+  await expect(totals(page).getByRole("link", { name: "Missing rate" })).toBeVisible();
   await expect(page.getByText("End of results.")).toBeVisible();
 });
 
@@ -386,6 +419,51 @@ test("relative periods use the account clock at local midnight and on restore", 
   await dates("2024-04-03", "2024-05-02");
   await button(page, "Previous period").click();
   await dates("2024-03-04", "2024-04-02");
+
+  await setE2eTimeZone(E2E_USERS.historyMidnight.email, "Pacific/Honolulu");
+  for (const state of ["pending", "one character", "error"]) {
+    await test.step(`Previous period keeps the confirmed date during search (${state})`, async () => {
+      await page.clock.setFixedTime(new Date("2024-04-01T09:59:59Z"));
+      await page.goto(path);
+      await select(page, "Period").selectOption("today");
+      await expect(page.getByText("2024-03-31 to 2024-03-31 · Pacific/Honolulu")).toBeVisible();
+      await page.clock.setFixedTime(new Date("2024-04-01T10:00:00Z"));
+      await search(page).fill("route");
+      await expect(page.getByText("2024-04-01 to 2024-04-01 · Pacific/Honolulu")).toBeVisible();
+      const held = gate();
+      try {
+        if (state === "one character") {
+          await search(page).fill("s");
+          await expect(page.getByText("Enter 2 to 100 characters to search.")).toBeVisible();
+        } else {
+          await page.route(
+            api,
+            async (route) => {
+              if (state === "error") return route.fulfill({ status: 500 });
+              const response = await route.fetch();
+              await held.promise;
+              await route.fulfill({ response });
+            },
+            { times: 1 },
+          );
+          const request = page.waitForRequest(api);
+          await search(page).fill("survey");
+          expect((await request).postDataJSON().from).toBe("2024-04-01");
+          if (state === "error") await expect(button(page, "Try again")).toBeVisible();
+          else await expect(page.getByText("Loading…", { exact: true })).toBeVisible();
+        }
+        await select(page, "Period").selectOption("custom");
+        for (const name of ["From", "To"])
+          await expect(page.getByLabel(name, { exact: true })).toHaveValue("2024-04-01");
+        await button(page, "Previous period").click();
+        await expect(page).toHaveURL(path + day);
+      } finally {
+        held.resolve();
+      }
+      await search(page).fill("route");
+      await expect(page.getByText("2024-03-31 to 2024-03-31 · Pacific/Honolulu")).toBeVisible();
+    });
+  }
 });
 
 test("a new account zone corrects relative dates and preserves explicit dates", async ({
