@@ -742,3 +742,88 @@ export function seedDirectory(workspaceId: string, team = false) {
     return project.id;
   });
 }
+
+export function seedTaskPages(user: "taskReader" | "taskNetwork" | "taskPaging") {
+  return withTestDatabase(async (db) => {
+    const email = E2E_USERS[user].email;
+    async function project(owner: string, name: string, team = false) {
+      const { rows } = await db.query<{ id: string; workspaceId: string }>(
+        `INSERT INTO "Project" (id,"workspaceId","creationKey",name,"updatedAt",color,icon)
+         SELECT gen_random_uuid(),w.id,gen_random_uuid(),$2,now(),'mint','orbit'
+         FROM "Workspace" w JOIN "User" u ON u.id=w."ownerId"
+         WHERE u.email=$1 AND w.type::text=$3 AND ($3='PERSONAL' OR w.name='Atlas Studio') RETURNING id,"workspaceId"`,
+        [owner, name, team ? "TEAM" : "PERSONAL"],
+      );
+      return rows[0]!;
+    }
+    async function tasks(projectId: string, titles: string[]) {
+      await db.query(
+        `INSERT INTO "Task" (id,"workspaceId","projectId","creationKey",title,type,priority,status,"updatedAt","createdAt","archivedAt")
+         SELECT gen_random_uuid(),p."workspaceId",p.id,gen_random_uuid(),title,
+         (CASE WHEN i%2=0 THEN 'BUG' ELSE 'FEATURE' END)::"TaskType",
+         (CASE WHEN i=2 THEN 'HIGH' WHEN i=3 THEN 'LOW' ELSE 'NORMAL' END)::"TaskPriority",
+         (CASE WHEN i=2 THEN 'IN_PROGRESS' WHEN i=3 THEN 'DONE' ELSE 'TODO' END)::"TaskStatus",
+         now()-i*interval '1 hour',now()-(100-i)*interval '1 day',
+         CASE WHEN title='Archive old colors' THEN now() END
+         FROM "Project" p CROSS JOIN unnest($2::text[]) WITH ORDINALITY AS sample(title,i)
+         WHERE p.id=$1`,
+        [projectId, titles],
+      );
+    }
+    const personal = await project(email, "Field notes");
+    await tasks(personal.id, [
+      "Plan field research",
+      "Fix map labels",
+      "Review notes",
+      "Archive old colors",
+      ...Array.from({ length: user === "taskPaging" ? 21 : 0 }, (_, i) => "Survey " + (i + 1)),
+    ]);
+    await db.query(
+      `INSERT INTO "TaskPullRequestLink" (id,"workspaceId","projectId","taskId","creationKey","creationFingerprint",url,"updatedAt")
+      SELECT gen_random_uuid(),"workspaceId","projectId",id,gen_random_uuid(),repeat('a',64),'https://github.com/synthetic/maps/pull/'||i,now()
+      FROM "Task" CROSS JOIN generate_series(21,24) i WHERE "projectId"=$1 AND title='Fix map labels'`,
+      [personal.id],
+    );
+    if (user !== "taskReader") return personal;
+    const owner = E2E_USERS.taskLead.email;
+    await tasks((await project(owner, "Private roadmap")).id, ["Private launch plans"]);
+    await db.query(
+      `WITH teams AS (
+      INSERT INTO "Workspace" (id,name,slug,type,"ownerId","updatedAt")
+      SELECT gen_random_uuid(),n,'t-'||gen_random_uuid(),'TEAM',u.id,now() FROM "User" u,
+      unnest(ARRAY['Atlas Studio','River Studio']) n WHERE u.email=$1 RETURNING id,"ownerId")
+      INSERT INTO "WorkspaceMember" ("workspaceId","userId",role,"updatedAt")
+      SELECT id,"ownerId",'OWNER',now() FROM teams`,
+      [owner],
+    );
+    const team = await project(owner, "Atlas mobile", true);
+    await db.query(
+      `INSERT INTO "WorkspaceMember" ("workspaceId","userId",role,"updatedAt")
+      SELECT $1,id,'MEMBER',now() FROM "User" WHERE email=$2`,
+      [team.workspaceId, email],
+    );
+    await tasks(team.id, [
+      "Design a route planner",
+      "Repair offline sync",
+      "Publish beta notes",
+      "Check sign-in",
+      "Translate the guide",
+    ]);
+    await db.query(
+      `INSERT INTO "TeamTaskAssignment" ("workspaceId","projectId","taskId","userId")
+      SELECT t."workspaceId",t."projectId",t.id,u.id FROM "Task" t,"User" u
+      WHERE t."projectId"=$1 AND u.email=$2 AND title IN ('Design a route planner','Repair offline sync','Publish beta notes')`,
+      [team.id, email],
+    );
+    return team;
+  });
+}
+export function archiveSurvey(projectId: string, title: string) {
+  return withTestDatabase(async (db) => {
+    const { rowCount } = await db.query(
+      'UPDATE "Task" SET "archivedAt"=now() WHERE "projectId"=$1 AND title=$2',
+      [projectId, title],
+    );
+    if (rowCount !== 1) throw new Error("Missing survey task");
+  });
+}
