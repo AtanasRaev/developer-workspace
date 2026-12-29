@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Tabs, EmptyState } from "@/components/ui/surfaces";
+import { useDirectory } from "../use-directory";
 import { OverviewLink } from "../overview-link";
 import { useHydrated } from "../use-hydrated";
 import { AccessDenied, useWorkspaceDenial } from "../workspace-access";
@@ -37,12 +38,6 @@ import { workspaceDenied } from "./workspace-denied";
 import { ProjectDialog, type Created } from "./project-dialog";
 
 type Page = { items: Project[]; nextCursor: string | null; total: number; other: number };
-type Result = {
-  request: { first: Page; archived: boolean; sort: Controls["sort"]; search: { text: string } };
-  page: Page;
-  state: "ready" | "changed" | "details" | "loading" | "more" | "error" | "invalid";
-};
-const seen = new WeakSet<Page>();
 type Props = {
   workspace: { id: string; team: boolean; owner: boolean; name: string };
   initial: Controls;
@@ -65,22 +60,14 @@ export function ProjectDirectory({ workspace: { id, team, owner, name }, initial
     [first, archived, sort, search],
   );
 
-  // A restored page can reuse the same server response. Later responses can
-  // predate a write, so only a fresh mount may display the server rows.
-  const [result, setResult] = useState<Result>(() => ({
-    request,
-    page: first,
-    state: seen.has(first) ? "loading" : "ready",
-  }));
-  if (result.request !== request) {
-    const length = [...text.trim()].length;
-    setResult({
-      request,
-      page: first,
-      state: length === 1 || length > 100 ? "invalid" : "loading",
-    });
-  }
-  const { page, state } = result;
+  const api = "/api/v1/workspaces/" + id + "/";
+  const {
+    page,
+    state,
+    more,
+    retry,
+    clearNotice: clearChange,
+  } = useDirectory(request, findPage, loadDetails);
 
   const notice = useRef<HTMLParagraphElement>(null);
   useLayoutEffect(() => {
@@ -89,13 +76,14 @@ export function ProjectDirectory({ workspace: { id, team, owner, name }, initial
 
   function clearNotice() {
     setCreated(undefined);
-    setResult((value) => (value.state === "changed" ? { ...value, state: "ready" } : value));
+    clearChange();
   }
+  const clearOnRestore = useEffectEvent(clearNotice);
 
   useLayoutEffect(() => {
     function fromAddress() {
       if (location.pathname !== path) return;
-      clearNotice();
+      clearOnRestore();
       setControls(
         directoryControls(Object.fromEntries(new URLSearchParams(location.search)), owner),
       );
@@ -109,14 +97,6 @@ export function ProjectDirectory({ workspace: { id, team, owner, name }, initial
     history.replaceState(null, "", address(path, next));
     setControls(next);
   }
-
-  useEffect(() => {
-    function restore(event: PageTransitionEvent) {
-      if (event.persisted) setSearch((value) => ({ ...value }));
-    }
-    window.addEventListener("pageshow", restore);
-    return () => window.removeEventListener("pageshow", restore);
-  }, []);
 
   useEffect(() => {
     function checklist() {
@@ -133,10 +113,7 @@ export function ProjectDirectory({ workspace: { id, team, owner, name }, initial
     };
   }, [owner, archived]);
 
-  const read = useEffectEvent(async (controller: AbortController) => {
-    let append = state === "more" ? page : undefined;
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]);
-    const api = "/api/v1/workspaces/" + id + "/";
+  async function findPage(signal: AbortSignal, previous?: Page): Promise<Page> {
     async function find(body: SearchProjectsInput): Promise<ProjectSearch> {
       const response = await fetch(api + "projects/search", {
         method: "POST",
@@ -150,89 +127,63 @@ export function ProjectDirectory({ workspace: { id, team, owner, name }, initial
       }
       return (await response.json()).data;
     }
-    try {
-      const results = (cursor?: string) =>
-        Promise.all([
-          find(query(controls, text, cursor)),
-          cursor
-            ? undefined
-            : find({ ...query({ ...controls, archived: !archived }, text), limit: 1 }),
-        ]);
-      let [active, other] = await results(append?.nextCursor ?? undefined);
-      signal.throwIfAborted();
-      const restart =
-        append &&
-        !active.nextCursor &&
-        new Set([...append.items, ...active.items].map((p) => p.id)).size !== append.total;
-      if (restart) {
-        append = undefined;
-        [active, other] = await results();
-        signal.throwIfAborted();
-      }
-      const found = {
-        items: active.items,
-        total: active.total ?? page.total,
-        other: other?.total ?? page.other,
-        nextCursor: active.nextCursor,
-      };
-      const ids = active.items.map((p) => p.id);
-      const previous = append?.items.filter((p) => !ids.includes(p.id)) ?? [];
-      const reports: Reports = {
-        ...(!owner && { figures: null, budgets: null }),
-        ...(!team && { statuses: null }),
-      };
-      function publish() {
-        if (controller.signal.aborted) return;
-        const extra = projectDetails(ids, reports);
-        const items = [...previous, ...found.items.map((p) => ({ ...p, ...extra[p.id] }))];
-        const waiting =
-          reports.budgets === undefined ||
-          (ids.length > 0 && (reports.figures === undefined || reports.statuses === undefined));
-        setResult({
-          request,
-          page: { ...found, items },
-          state: waiting ? "details" : restart ? "changed" : "ready",
-        });
-      }
+    const cursor = previous?.nextCursor ?? undefined;
+    const [active, other] = await Promise.all([
+      find(query(controls, text, cursor)),
+      cursor ? undefined : find({ ...query({ ...controls, archived: !archived }, text), limit: 1 }),
+    ]);
+    return {
+      items: active.items,
+      total: active.total ?? previous!.total,
+      other: other?.total ?? previous!.other,
+      nextCursor: active.nextCursor,
+    };
+  }
 
-      async function report(key: keyof Reports, route: string) {
-        const deadline = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]);
-        try {
-          const response = await fetch(api + route, { signal: deadline, cache: "no-store" });
-          if (!response.ok && (await workspaceDenied(response)) && !deadline.aborted) {
-            accessDenied?.("Checking access…");
-            return;
-          }
-          reports[key] = response.ok ? ((await response.json()).data ?? null) : null;
-        } catch {
-          reports[key] = null;
+  function loadDetails(
+    found: Page,
+    signal: AbortSignal,
+    update: (page: Page, waiting: boolean) => void,
+  ) {
+    const ids = found.items.map((p) => p.id);
+    const reports: Reports = {
+      ...(!owner && { figures: null, budgets: null }),
+      ...(!team && { statuses: null }),
+    };
+    function publish() {
+      if (signal.aborted) return;
+      const extra = projectDetails(ids, reports);
+      const items = found.items.map((p) => ({ ...p, ...extra[p.id] }));
+      const waiting =
+        reports.budgets === undefined ||
+        (ids.length > 0 && (reports.figures === undefined || reports.statuses === undefined));
+      update({ ...found, items }, waiting);
+    }
+
+    async function report(key: keyof Reports, route: string) {
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
+      try {
+        const response = await fetch(api + route, { signal: deadline, cache: "no-store" });
+        if (!response.ok && (await workspaceDenied(response)) && !deadline.aborted) {
+          accessDenied?.("Checking access…");
+          return;
         }
-        publish();
+        reports[key] = response.ok ? ((await response.json()).data ?? null) : null;
+      } catch {
+        reports[key] = null;
       }
       publish();
-      if (owner) void report("budgets", "project-budgets");
-      if (ids.length) {
-        if (owner) {
-          const params = new URLSearchParams(ids.map((id) => ["projectId", id]));
-          void report("figures", "project-figures?" + params);
-        }
-        if (team) void report("statuses", "work-status/shared");
-      }
-    } catch {
-      if (!controller.signal.aborted) setResult({ request, page, state: "error" });
     }
-  });
-  const pending = state === "loading" || state === "more" || state === "details";
-  useLayoutEffect(() => {
-    seen.add(first);
-    if (!pending) return;
-    const controller = new AbortController();
-    const delay = setTimeout(() => void read(controller), request.search.text ? 250 : 0);
-    return () => {
-      clearTimeout(delay);
-      controller.abort();
-    };
-  }, [first, request, pending]);
+    publish();
+    if (owner) void report("budgets", "project-budgets");
+    if (ids.length) {
+      if (owner) {
+        const params = new URLSearchParams(ids.map((id) => ["projectId", id]));
+        void report("figures", "project-figures?" + params);
+      }
+      if (team) void report("statuses", "work-status/shared");
+    }
+  }
 
   function link(
     change: Partial<Controls>,
@@ -412,7 +363,7 @@ export function ProjectDirectory({ workspace: { id, team, owner, name }, initial
         <p role="status">Enter 2 to 100 characters to search.</p>
       ) : state === "error" ? (
         <div role="alert">
-          Projects unavailable. <Button onClick={() => setSearch({ text })}>Try again</Button>
+          Projects unavailable. <Button onClick={retry}>Try again</Button>
         </div>
       ) : state === "loading" ? (
         <p role="status">Loading…</p>
@@ -424,7 +375,7 @@ export function ProjectDirectory({ workspace: { id, team, owner, name }, initial
               className="justify-self-center"
               variant="outline"
               disabled={!ready || state === "more" || state === "details"}
-              onClick={() => setResult({ ...result, state: "more" })}
+              onClick={more}
             >
               {state === "more" ? "Loading…" : "Show more"}
             </Button>
