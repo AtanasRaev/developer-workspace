@@ -188,6 +188,16 @@ Each Team member can control their own timer. Only the Team Owner can open the p
 
 Stop all unfinished timers in a project before you archive it. An archived project is read-only. When a member leaves or the Owner removes them, the app closes their timer and saves the worked intervals as non-billable time.
 
+## Timer on Time overview (Implemented)
+
+**Sessions** and **Week** show your timer for this workspace. The project page uses the same timer. The clock uses the time from the server. It excludes pauses.
+
+- Select an active project. To add a task, select **Select task**. The search sends the project and text in the body of the request. You can keep or remove a task that was archived after you selected it.
+- You can enter a description on one line. The server removes spaces at both ends before it checks the limit of 200 characters. The Team Owner can read the description after you stop the timer.
+- Select **Start timer**. To change the task or description, select **Edit details**. You can pause or resume during an edit. Select **Save details** or **Cancel** before you stop. **Save details** sends a separate request. **Stop** uses the details on the server.
+- An Owner can select **Billable** before **Stop**. The page reads the current view and totals again after the server confirms the stop. The period and filters still apply. The server saves no session for zero seconds of work.
+- When the tab becomes visible, the page reads the timer again. **Reload timer** also reads the current state. If another client changed the timer, check your entries against the current details. If the result is unknown, **Retry timer change** sends the same request again. The page never repeats a change automatically.
+
 ## Work history (Implemented)
 
 Open **Time overview** in the workspace menu. **Sessions** shows saved work in this workspace for the last 30 days. The running timer is excluded. The Team Owner sees all saved work in the Team. Other Team members see only their own work. The rows have no recorder names.

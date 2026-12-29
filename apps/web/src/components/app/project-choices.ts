@@ -23,10 +23,13 @@ export function projectChoices(principal: Principal, id: string, archived: "incl
       cursor,
     });
     return {
-      items: items.map(({ id, name, createdAt, archivedAt }) => ({
+      items: items.map(({ id, name, createdAt, archivedAt, color, icon }) => ({
         id,
         name: archivedAt ? name + " (archived)" : name,
         createdAt,
+        color,
+        icon,
+        archived: !!archivedAt,
       })),
       nextCursor,
     };

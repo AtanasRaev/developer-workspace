@@ -746,6 +746,7 @@ export function seedDirectory(workspaceId: string, team = false) {
 export function seedTaskPages(
   user:
     | "taskMember"
+    | "timeMember"
     | "taskWriter"
     | "taskCreate"
     | "taskLost"
@@ -809,19 +810,22 @@ export function seedTaskPages(
     if (
       user !== "taskDraft" &&
       user !== "taskMember" &&
+      user !== "timeMember" &&
       user !== "taskReader" &&
       user !== "taskRemoved"
     )
       return personal;
     const owner =
       E2E_USERS[
-        user === "taskDraft"
-          ? "taskDraftOwner"
-          : user === "taskMember"
-            ? "taskManager"
-            : user === "taskRemoved"
-              ? "taskTransfer"
-              : "taskLead"
+        user === "timeMember"
+          ? "timeOwner"
+          : user === "taskDraft"
+            ? "taskDraftOwner"
+            : user === "taskMember"
+              ? "taskManager"
+              : user === "taskRemoved"
+                ? "taskTransfer"
+                : "taskLead"
       ].email;
     await tasks((await project(owner, "Private roadmap")).id, ["Private launch plans"]);
     await db.query(
@@ -875,7 +879,7 @@ export function moveSurvey(projectId: string, title: string, status: "IN_PROGRES
   });
 }
 
-export function seedWorkHistory(workspace: string, mode: "team" | "personal" | "pages") {
+export function seedWorkHistory(workspace: string, mode: "team" | "personal" | "pages" | "timer") {
   return withTestDatabase(async (db) => {
     const projectId = randomUUID(),
       taskId = randomUUID();
@@ -966,7 +970,7 @@ export function seedWorkHistory(workspace: string, mode: "team" | "personal" | "
           ],
         ]);
       }
-    } else {
+    } else if (mode !== "timer") {
       await work(null, "Night survey", [
         ["2024-03-30T21:30Z", "2024-03-30T22:30Z", "EUR"],
         ["2024-03-31T00:30Z", "2024-03-31T01:30Z", "USD"],
