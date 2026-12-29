@@ -1,3 +1,4 @@
+import type { HerdrProfileSession } from "@devws/contracts/herdr-profiles";
 import type { HerdrLinkInput, HerdrMonitoring } from "@devws/contracts/herdr-monitoring";
 import { shortHerdrId } from "./herdr-format";
 
@@ -20,8 +21,17 @@ export function removeLinkName(destination: string, targetId: string, source: st
   return `Remove link to ${destination} · ID ${shortTargetId(targetId)} for ${source}`;
 }
 
-function firstStream({ firstStreamId }: { agentSessionId: string; firstStreamId?: string }) {
-  return firstStreamId;
+type Reading = Pick<HerdrProfileSession, "agentSessionId" | "agentType"> &
+  Partial<Pick<HerdrProfileSession, "firstStreamId" | "profile" | "releasedAt">>;
+
+export function identity(row: Reading) {
+  const profile = row.releasedAt ? null : row.profile;
+  const role = profile?.role;
+  return {
+    firstStreamId: row.firstStreamId,
+    name: profile?.name ?? "Unassigned",
+    role: role ? role[0] + role.slice(1).toLowerCase() : "",
+  };
 }
 
 export function linkableAgents(
@@ -33,25 +43,32 @@ export function linkableAgents(
   return devices.flatMap(({ id, streamId, coverage, freshness, readings, history, attention }) => {
     if (freshness === "revoked") return [];
     const choices = new Map<string, { agent: Agent; label: string }>();
-    function add(streamId: string, agentSessionId: string, agentType: string) {
+    function add(streamId: string, row: Reading) {
+      const { name, role } = identity(row);
+      const { agentSessionId, agentType } = row;
       const agent = { deviceId: id, streamId, agentSessionId };
-      choices.set(agentKey(agent), { agent, label: agentLabel(agent, agentType) });
+      const key = agentKey(agent);
+      if (!choices.has(key))
+        choices.set(key, {
+          agent,
+          label: [name, role, agentLabel(agent, agentType)].filter(Boolean).join(" · "),
+        });
     }
     const current = coverage === "current" && streamId;
     for (const reading of readings) {
-      const stream = firstStream(reading) ?? current;
-      if (stream) add(stream, reading.agentSessionId, reading.agentType);
+      const stream = identity(reading).firstStreamId ?? current;
+      if (stream) add(stream, reading);
     }
     if (current) {
       const listed = new Set(readings.map((row) => row.agentSessionId));
       for (const alert of attention) {
-        if (!listed.has(alert.agentSessionId)) add(current, alert.agentSessionId, alert.agentType);
+        if (!listed.has(alert.agentSessionId)) add(current, alert);
       }
     }
     for (const row of history) {
       if (row.kind !== "observation") continue;
-      const stream = firstStream(row);
-      if (stream) add(stream, row.agentSessionId, row.agentType);
+      const stream = identity(row).firstStreamId;
+      if (stream) add(stream, row);
     }
     return [...choices.values()];
   });

@@ -13,7 +13,7 @@ test("enrolls and revokes a Herdr device without exposing the credential in raw 
   await page.getByRole("link", { name: "Herdr devices" }).press("Enter");
   await expect(page.getByRole("heading", { name: "Herdr devices" })).toBeVisible();
   expect(await page.getByRole("textbox").count()).toBe(0);
-  await expect(page.getByRole("link", { name: "Back to Herdr monitoring" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Back to AI agents" })).toBeVisible();
   const consent = page.locator("#herdr-consent");
   await expect(consent).toContainText(
     "discards queued observations aged 24 hours or more at its next queue check",

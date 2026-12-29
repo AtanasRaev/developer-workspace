@@ -37,7 +37,7 @@ test("keyboard navigation, long names and a second page of Teams", async ({ page
     "Time overview",
     "Clients",
     "Development cost report",
-    "Herdr monitoring",
+    "AI agents",
     "Herdr devices",
     "Workspace settings",
   ]);
@@ -193,6 +193,12 @@ test("the frame follows current membership and preserves the page policy", async
         await page.request.post("/api/v1/team-invitations", { headers, data: { invitationId } })
       ).ok(),
     ).toBe(true);
+    for (const viewer of [owner, page]) {
+      await viewer.goto(teamPath + "/herdr-monitoring");
+      await expect(viewer.getByRole("heading", { name: "Page not found" })).toBeVisible();
+      await expect(viewer.getByRole("link", { name: "AI agents" })).toHaveCount(0);
+      await viewer.goto("/app");
+    }
     await createProject(owner, teamPath, "Atlas website");
     await workspaceSwitch(page).press("Enter");
     await page.getByRole("link", { name: "Atlas Studio Team · Member" }).press("Enter");

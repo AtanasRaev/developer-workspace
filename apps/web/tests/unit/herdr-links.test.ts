@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { buildOpenApiDocument } from "@devws/contracts";
 import { HerdrSubmissionInput } from "@devws/contracts/herdr-values";
 import { expect, it } from "vitest";
-import { linkableAgents } from "@/components/app/herdr-agent-labels";
+import { identity, linkableAgents } from "@/components/app/herdr-agent-labels";
 import { herdrBaseline, herdrObservation } from "../fixtures/herdr-monitoring";
 
 it("publishes the project UUID only on baseline readings and keeps older clients valid", () => {
@@ -73,4 +73,14 @@ it("offers stored sessions once across streams and never transfers a choice to a
     ended.firstStreamId,
   ]);
   expect(linkableAgents([{ ...device, freshness: "revoked" }])).toEqual([]);
+});
+
+it("removes the previous name and role when a profile is released", () => {
+  const profile = { id: randomUUID(), name: "Orion", role: "WORKER" as const };
+  const row = { ...herdrBaseline().observations[0]!, profile };
+  expect(identity(row)).toMatchObject({ name: "Orion", role: "Worker" });
+  expect(identity({ ...row, releasedAt: new Date().toISOString() })).toMatchObject({
+    name: "Unassigned",
+    role: "",
+  });
 });

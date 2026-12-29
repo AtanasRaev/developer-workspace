@@ -1,3 +1,4 @@
+import { herdrTargetSearchMaxLength } from "@devws/contracts/herdr-target-values";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -15,13 +16,13 @@ import { E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
 import { scanAccessibility } from "./support/scan-accessibility";
 import { SERVER_LOG_KEY } from "./support/start-server";
-import { seedHerdrAlertFixtureLinks } from "./support/test-db";
+import { ageGitHubE2eTimer, seedHerdrAlertFixtureLinks } from "./support/test-db";
 
 test.use({ viewport: { width: 320, height: 640 } });
 
 test("shows the empty device message for each filter", async ({ page }) => {
   await signUp(page, E2E_USERS.herdrEmptyDevices);
-  const path = (await page.getByRole("link", { name: "Herdr monitoring" }).getAttribute("href"))!;
+  const path = (await page.getByRole("link", { name: "AI agents" }).getAttribute("href"))!;
   const origin = new URL(page.url()).origin;
 
   await page.goto(path);
@@ -43,7 +44,7 @@ test("MCP reports history truncation only when the server omits entries", async 
   request,
 }) => {
   await signUp(page, E2E_USERS.herdrHistory);
-  const path = (await page.getByRole("link", { name: "Herdr monitoring" }).getAttribute("href"))!;
+  const path = (await page.getByRole("link", { name: "AI agents" }).getAttribute("href"))!;
   const workspaceId = path.split("/").at(-2)!;
   const origin = new URL(page.url()).origin;
   const enrolled = await page.request.post(`/api/v1/workspaces/${workspaceId}/herdr-devices`, {
@@ -143,7 +144,7 @@ test("monitors a private device and manages exact links with the keyboard", asyn
   playwright,
 }) => {
   await signUp(page, E2E_USERS.herdrMonitoring);
-  const monitoring = page.getByRole("link", { name: "Herdr monitoring" });
+  const monitoring = page.getByRole("link", { name: "AI agents" });
   const path = (await monitoring.getAttribute("href"))!;
   const api = path.replace("/app/", "/api/v1/");
   const projectName = "Fixture <b>target</b>";
@@ -161,7 +162,7 @@ test("monitors a private device and manages exact links with the keyboard", asyn
   const digest = createHash("sha256").update(secret!).digest("hex");
   await page.goBack();
   await monitoring.press("Enter");
-  await expect(page.getByRole("heading", { name: "Herdr monitoring" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "AI agents" })).toBeVisible();
   await expect(page.getByText("Awaiting baseline", { exact: true })).toBeVisible();
   await expect(page.getByText("Agent state unknown.", { exact: true })).toBeVisible();
   const connector = await playwright.request.newContext({ baseURL: new URL(page.url()).origin });
@@ -213,6 +214,7 @@ test("monitors a private device and manages exact links with the keyboard", asyn
       links.getByText(`Project · ${projectName} · ID ${projectId}`, { exact: true }),
     ).toBeVisible();
     await expect(links.locator("b")).toHaveCount(0);
+    await expect(links.getByRole("button")).toHaveAccessibleName(/for codex /);
 
     await agent.press("End");
     await expect(save).toBeEnabled();
@@ -271,7 +273,9 @@ test("monitors a private device and manages exact links with the keyboard", asyn
     ).toBe(204);
     await refresh.press("Enter");
     await expect(page.getByText("Stale observations", { exact: true })).toBeVisible();
-    await expect(page.getByText("Needs attention")).toHaveCount(0);
+    await expect(
+      page.getByRole("list", { name: "Herdr notifications" }).getByText("Needs attention"),
+    ).toHaveCount(0);
     await page.locator("summary").filter({ hasText: "Recent history" }).press("Enter");
     await expect(page.getByText(/Observation gap/)).toBeVisible();
     const reconnect = herdrBaseline(
@@ -330,7 +334,7 @@ test("monitors a private device and manages exact links with the keyboard", asyn
         return response.text();
       }),
     );
-    expect(bodies[0]).toContain("Herdr monitoring");
+    expect(bodies[0]).toContain("AI agents");
     expect(bodies[1]).toContain(deviceId);
     expect(bodies[2]).toContain(deviceId);
     for (const body of bodies.slice(0, 3)) {
@@ -357,7 +361,7 @@ async function openLinkPicker(
   provider: "herdr" | "herdr-core" = "herdr",
 ) {
   await signUp(page, user);
-  const path = (await page.getByRole("link", { name: "Herdr monitoring" }).getAttribute("href"))!;
+  const path = (await page.getByRole("link", { name: "AI agents" }).getAttribute("href"))!;
   const workspaceApi = path.replace("/app/", "/api/v1/").replace(/\/herdr-monitoring$/, "");
   const projects = `${workspaceApi}/projects`;
   const origin = new URL(page.url()).origin;
@@ -367,13 +371,16 @@ async function openLinkPicker(
     data: { enroll: true },
   });
   expect(enrolled.status()).toBe(201);
-  const { credential } = (await enrolled.json()).data as { credential: string };
+  const { credential, id: deviceId } = (await enrolled.json()).data as {
+    credential: string;
+    id: string;
+  };
   const connector = await request.newContext({
     baseURL: origin,
     extraHTTPHeaders: { authorization: `Bearer ${credential}` },
   });
+  const baseline = herdrBaseline([randomUUID()]);
   try {
-    const baseline = herdrBaseline([randomUUID()]);
     baseline.observations[0]!.provider = provider;
     for (const data of [baseline, herdrSignal(baseline, 1)]) {
       expect((await connector.post("/api/v1/herdr/intake", { data })).status()).toBe(204);
@@ -385,6 +392,9 @@ async function openLinkPicker(
   await page.getByRole("combobox", { name: "Agent session", exact: true }).press("ArrowDown");
   return {
     target: page.getByRole("combobox", { name: "Target", exact: true }),
+    deviceId,
+    baseline,
+    credential,
     save: page.getByRole("button", { name: "Link agent session" }),
     projects,
     headers,
@@ -400,9 +410,35 @@ async function openLinkPicker(
 }
 
 test("the monitor shows a herdr-core agent after refresh", async ({ page, playwright }) => {
-  await openLinkPicker(page, playwright.request, E2E_USERS.herdrCore, "herdr-core");
+  const { projects, createProject, headers, deviceId, baseline } = await openLinkPicker(
+    page,
+    playwright.request,
+    E2E_USERS.herdrCore,
+    "herdr-core",
+  );
+  const project = await createProject("Beacon");
+  const agentSessionId = baseline.observations[0]!.agentSessionId;
+  const response = await page.request.post(
+    projects.replace("/projects", "/herdr-monitoring/associations"),
+    {
+      headers,
+      data: {
+        agent: { deviceId, streamId: baseline.streamId, agentSessionId },
+        target: { type: "project", projectId: project.id },
+      },
+    },
+  );
+  expect(response.status()).toBe(201);
+  await expect(page.getByText("No saved links.")).toBeVisible();
   await page.getByRole("button", { name: "Refresh observations" }).click();
-  await expect(page.getByText(/Last observed Working/)).toBeVisible();
+  const links = page.getByRole("list", { name: "Saved agent links" });
+  await expect(links).toContainText("codex " + agentSessionId.slice(0, 8));
+  await expect(links.getByRole("button")).toHaveAccessibleName(
+    /Remove link to Project · Beacon .*for codex /,
+  );
+  await expect(
+    page.getByRole("table", { name: "Agents" }).getByText("Working", { exact: true }),
+  ).toBeVisible();
   await expect(
     page
       .getByRole("combobox", { name: "Agent session", exact: true })
@@ -458,6 +494,124 @@ test("refresh clears a renamed or archived target and keeps a target with the sa
   await expect(save).toBeDisabled();
 });
 
+test("a failed device read cannot preserve a renamed project as a link target", async ({
+  page,
+  playwright,
+}) => {
+  await page.clock.install();
+  const { target, save, projects, headers, createProject, deviceId } = await openLinkPicker(
+    page,
+    playwright.request,
+    E2E_USERS.herdrStaleTarget,
+  );
+  const refresh = page.getByRole("button", { name: "Refresh observations" });
+  const first = await createProject("Atlas");
+  await refresh.click();
+  await target.selectOption(first.id);
+  await expect(save).toBeEnabled();
+  expect(
+    (
+      await page.request.patch(projects + "/" + first.id, {
+        headers,
+        data: { name: "NewScope", revision: first.revision },
+      })
+    ).status(),
+  ).toBe(200);
+  const second = await createProject("Atlas");
+  let failDevices!: () => void;
+  let releaseTargets!: () => void;
+  const devices = new Promise<void>((resolve) => {
+    failDevices = resolve;
+  });
+  const targets = new Promise<void>((resolve) => {
+    releaseTargets = resolve;
+  });
+  await page.route(
+    "**/herdr-devices",
+    async (route) => {
+      await devices;
+      await route.fulfill({ status: 503 });
+    },
+    { times: 1 },
+  );
+  await page.route("**/herdr-monitoring/targets?*", async (route) => {
+    await targets;
+    await route.continue();
+  });
+  const requested = page.waitForRequest("**/herdr-monitoring/targets?*");
+  await refresh.click();
+  await expect(save).toBeDisabled();
+  await expect(target).toHaveValue("");
+  failDevices();
+  await requested;
+  const stale = page.getByText(/Data are old/);
+  await expect(stale).toBeVisible();
+  await expect(save).toBeDisabled();
+  await expect(target).toHaveValue("");
+  releaseTargets();
+  await expect(target.getByRole("option", { name: "NewScope · ID " + first.id })).toHaveCount(1);
+  await expect(target.getByRole("option", { name: "Atlas · ID " + second.id })).toHaveCount(1);
+  const device = projects.replace("/projects", "/herdr-devices/") + deviceId;
+  expect(
+    (await page.request.patch(device, { headers, data: { name: "West desk" } })).status(),
+  ).toBe(200);
+  const renamed = page.getByRole("heading", { name: /West desk/ });
+  await page.clock.fastForward(60001);
+  await expect(stale).toHaveCount(0);
+  await expect(target).toHaveValue("");
+  await expect(save).toBeDisabled();
+  await expect(renamed).toHaveCount(0);
+  await refresh.click();
+  await expect(renamed).toBeVisible();
+});
+
+test("automatic updates keep focus when a link action becomes unavailable or disappears", async ({
+  page,
+  playwright,
+  request,
+}) => {
+  await page.clock.install();
+  const { target, save, projects, headers, createProject, baseline, credential } =
+    await openLinkPicker(page, playwright.request, E2E_USERS.herdrFocus);
+  const project = await createProject("Harbor");
+  await page.getByRole("button", { name: "Refresh observations" }).click();
+  await target.selectOption(project.id);
+  const saved = page.waitForResponse("**/herdr-monitoring/associations");
+  await save.click();
+  const { id } = (await (await saved).json()).data;
+  const remove = page.getByRole("button", { name: /^Remove link/ });
+  await expect(remove).toBeEnabled();
+  await expect(save).toBeEnabled();
+  await remove.focus();
+  const path = projects.replace("/projects", "/herdr-monitoring/associations/") + id;
+  expect((await page.request.delete(path, { headers, data: {} })).status()).toBe(200);
+  await page.clock.fastForward(60001);
+  await expect(remove).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Agent links" })).toBeFocused();
+
+  await save.focus();
+  expect(
+    (
+      await request.post("/api/v1/herdr/intake", {
+        headers: { authorization: "Bearer " + credential },
+        data: herdrSignal(baseline, 2, "gap"),
+      })
+    ).status(),
+  ).toBe(204);
+  await page.clock.fastForward(60001);
+  await expect(save).toBeDisabled();
+  await expect(save).toBeFocused();
+  await expect(save).toHaveAttribute("aria-disabled", "true");
+  const writes: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST") writes.push(r.url());
+  });
+  await page.keyboard.press("Enter");
+  await expect(save).toBeFocused();
+  await expect(page.getByText("No saved links.")).toBeVisible();
+  expect(writes).toEqual([]);
+});
+
 test("refreshes target options after a save, removal, or rejected write", async ({
   page,
   playwright,
@@ -501,7 +655,9 @@ test("refreshes target options after a save, removal, or rejected write", async 
       response.url().endsWith("/herdr-monitoring/associations") &&
       response.request().method() === "POST",
   );
+  await page.route("**/herdr-devices", (route) => route.fulfill({ status: 503 }), { times: 1 });
   await save.click();
+  await expect(page.getByText(/Data are old/)).toBeVisible();
   expect((await rejected).status()).toBe(409);
   await expect(
     page.getByText("The server did not confirm the change.", { exact: false }),
@@ -644,7 +800,7 @@ for (const [count, owner, clearNewer] of [
     : `returns to the correct page after the oldest of ${count} alerts clears`;
   test(title, async ({ page, playwright }) => {
     await signUp(page, owner);
-    const path = (await page.getByRole("link", { name: "Herdr monitoring" }).getAttribute("href"))!;
+    const path = (await page.getByRole("link", { name: "AI agents" }).getAttribute("href"))!;
     const origin = new URL(page.url()).origin;
     const enrolled = await page.request.post(
       path.replace("/app/", "/api/v1/").replace("/herdr-monitoring", "/herdr-devices"),
@@ -740,7 +896,7 @@ test("keeps monitoring data in scope when paging alerts or rejecting invalid que
   request,
 }) => {
   await signUp(page, E2E_USERS.herdrFilteredAlerts);
-  const path = (await page.getByRole("link", { name: "Herdr monitoring" }).getAttribute("href"))!;
+  const path = (await page.getByRole("link", { name: "AI agents" }).getAttribute("href"))!;
   const api = path.replace("/app/", "/api/v1/");
   const origin = new URL(page.url()).origin;
   const headers = { origin };
@@ -815,6 +971,14 @@ test("keeps monitoring data in scope when paging alerts or rejecting invalid que
       expect(searchParams.get(filter)).toBe(value);
       expect(searchParams.get(cursor)).toBeTruthy();
       expect([...searchParams.keys()].sort()).toEqual([filter, cursor].sort());
+      const reading = page.waitForRequest((r) => new URL(r.url()).pathname === api);
+      await page.getByRole("button", { name: "Refresh observations" }).click();
+      const query = new URL((await reading).url()).searchParams;
+      expect(Object.fromEntries(query)).toEqual({
+        profiles: "true",
+        [cursor]: searchParams.get(cursor),
+        ...(filter === "deviceId" ? { deviceId: value } : {}),
+      });
     }
 
     for (const invalid of ["olderAlerts=invalid", "utm_source=bookmark"]) {
@@ -839,7 +1003,7 @@ test("shows both limits and links an alerting agent outside the agent list", asy
   playwright,
 }) => {
   await signUp(page, E2E_USERS.herdrAlerts);
-  const path = (await page.getByRole("link", { name: "Herdr monitoring" }).getAttribute("href"))!;
+  const path = (await page.getByRole("link", { name: "AI agents" }).getAttribute("href"))!;
   const api = path.replace("/app/", "/api/v1/");
   const origin = new URL(page.url()).origin;
   const enrolled = await page.request.post(api.replace("/herdr-monitoring", "/herdr-devices"), {
@@ -896,6 +1060,9 @@ test("shows both limits and links an alerting agent outside the agent list", asy
   const alerts = page.getByRole("list", { name: "Herdr notifications" });
   const agent = page.getByRole("combobox", { name: "Agent session", exact: true });
   const overflowKey = `${deviceId}/${base.streamId}/${overflow.agentSessionId}`;
+  await expect(page.getByRole("button", { name: "Needs attention 256" })).toBeVisible();
+  await expect(page.locator("tbody tr")).toHaveCount(256);
+  await expect(page.getByText(/Counts and list include only the first 256/)).toBeVisible();
   await expect(page.getByText("Shows the first 256 observed agents.")).toBeVisible();
   await expect(page.getByText("More attention alerts are available.")).toBeVisible();
   await expect(alerts.getByRole("listitem")).toHaveCount(20);
@@ -915,4 +1082,440 @@ test("shows both limits and links an alerting agent outside the agent list", asy
     page.getByRole("list", { name: "Saved agent links" }).getByRole("listitem"),
   ).toContainText(overflow.agentSessionId.slice(0, 8));
   await expectNoHorizontalScroll(page);
+});
+
+test("live agents show confirmed profiles, scoped links and lost coverage", async ({
+  page,
+  request,
+}) => {
+  await signUp(page, E2E_USERS.herdrLive);
+  const link = page.getByRole("link", { name: "AI agents", exact: true });
+  const path = (await link.getAttribute("href"))!;
+  const api = path.replace("/app/", "/api/v1/").replace("/herdr-monitoring", "");
+  const headers = { origin: new URL(page.url()).origin };
+  async function post(suffix: string, data: object) {
+    const r = await page.request.post(api + suffix, { headers, data });
+    expect(r.ok(), suffix + " " + r.status()).toBe(true);
+    return (await r.json()).data;
+  }
+  async function inspect(label: string) {
+    for (const width of [1440, 360]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const colorScheme of ["dark", "light"] as const) {
+        await page.emulateMedia({ colorScheme });
+        await expectNoHorizontalScroll(page);
+        await page.screenshot({
+          fullPage: true,
+          animations: "disabled",
+          path: test.info().outputPath(label + "-" + width + "-" + colorScheme + ".png"),
+        });
+        expect(await scanAccessibility(page)).toEqual([]);
+      }
+    }
+  }
+  await expectPageCsp(page, await page.goto(path));
+  await expect(page.getByRole("link", { name: "Open Herdr devices" })).toHaveAttribute(
+    "href",
+    path.replace("monitoring", "devices"),
+  );
+  const project = await post("/projects", { name: "Aurora", creationKey: randomUUID() });
+  const projectId = project.id;
+  const timer = api + "/timer";
+  expect(
+    (
+      await page.request.patch(timer, {
+        headers,
+        data: { action: "start", projectId, revision: 0, requestKey: randomUUID() },
+      })
+    ).ok(),
+  ).toBe(true);
+  await inspect("empty");
+  await ageGitHubE2eTimer(projectId, "herdrLive");
+  expect(
+    (
+      await page.request.patch(timer, {
+        headers,
+        data: { action: "stop", billable: false, revision: 1, requestKey: randomUUID() },
+      })
+    ).ok(),
+  ).toBe(true);
+  const legacy = await post("/herdr-devices", { enroll: true, name: "Studio" });
+  const core = await post("/herdr-devices", {
+    enroll: true,
+    name: "Engineering workstation in the north office",
+  });
+  await page.reload();
+  await expect(page.getByText("Awaiting baseline", { exact: true })).toHaveCount(2);
+  await expect(page.getByText("All active devices are offline.")).toBeVisible();
+  await expect(page.getByText("No agent observations.")).toBeVisible();
+  const task = await post("/projects/" + projectId + "/tasks", {
+    title: "Draft",
+    type: "FEATURE",
+    creationKey: randomUUID(),
+  });
+  const sessions = await page.request.get(api + "/herdr-monitoring/targets?type=workSession");
+  async function send(credential: string, data: unknown) {
+    expect(
+      (
+        await request.post("/api/v1/herdr/intake", {
+          headers: { authorization: "Bearer " + credential },
+          data,
+        })
+      ).status(),
+    ).toBe(204);
+  }
+  const base = herdrBaseline();
+  await send(legacy.credential, base);
+  await send(legacy.credential, herdrSignal(base, 1));
+  for (const [i, target] of [
+    { type: "task", projectId, taskId: task.id },
+    (await sessions.json()).data.items[0].target,
+  ].entries()) {
+    await post("/herdr-monitoring/associations", {
+      agent: {
+        deviceId: legacy.id,
+        streamId: base.streamId,
+        agentSessionId: base.observations[i]!.agentSessionId,
+      },
+      target,
+    });
+  }
+  const states = ["working", "blocked", "done", "idle", "unknown"] as const;
+  async function assign(batch: typeof base, name: string, index: number) {
+    const profile = await post("/herdr-profiles", { name, role: "REVIEWER" });
+    await post("/herdr-profiles/assignments", {
+      action: "assign",
+      deviceId: core.id,
+      firstStreamId: batch.streamId,
+      agentSessionId: batch.observations[index]!.agentSessionId,
+      assignmentRevision: 0,
+      profileId: profile.id,
+    });
+  }
+  const prior = herdrBaseline([randomUUID()]);
+  const current = herdrBaseline(
+    states.map(() => randomUUID()),
+    new Date().toISOString(),
+  );
+  for (const batch of [prior, current]) {
+    batch.durableSessions = true;
+    batch.observations.forEach((row, i) => {
+      row.provider = "herdr-core";
+      row.slotId = String(i).repeat(64);
+      row.agentType = "claude";
+      row.status = states[i]!;
+    });
+  }
+  await send(core.credential, prior);
+  await assign(prior, "Earlier", 0);
+  current.endedSessionIds = [prior.observations[0]!.agentSessionId];
+  current.observations[1]!.projectId = projectId;
+  await send(core.credential, current);
+  await send(core.credential, herdrSignal(current, 1));
+  await assign(current, "Orion", 1);
+  const detail = await page.request.get(api + "/herdr-monitoring?profiles=true");
+  expect(
+    JSON.stringify(
+      (await detail.json()).data.devices.flatMap((d: { readings: unknown[] }) => d.readings),
+    ),
+  ).toContain("Earlier");
+  expect(
+    (
+      await page.request.patch(api + "/projects/" + projectId, {
+        headers,
+        data: { archive: true, revision: project.revision },
+      })
+    ).ok(),
+  ).toBe(true);
+  await page.goto(path + "?deviceLimit=1");
+  const table = page.getByRole("table", { name: "Agents" });
+  await expect(table).toContainText("Orion");
+  const name = "Engineering workstation in the north office · Desk";
+  expect(
+    (await page.request.patch(api + "/herdr-devices/" + core.id, { headers, data: { name } })).ok(),
+  ).toBe(true);
+  await page.getByRole("button", { name: "Refresh observations" }).click();
+  await expect(table).toContainText(name);
+  await expect(table.locator("tbody tr")).toHaveCount(5);
+  await expect(table).not.toContainText("Studio");
+  await expect(table).not.toContainText("Earlier");
+  await expect(table.locator("tbody tr").first()).toContainText("Orion");
+  await expect(table.locator("tbody tr").first()).toContainText("Reviewer");
+  await expect(
+    page.getByRole("list", { name: "Saved agent links" }).getByRole("listitem"),
+  ).toHaveCount(1);
+  await page.getByRole("link", { name: "Show all devices" }).click();
+  const rows = table.locator("tbody tr");
+  await expect(rows).toHaveCount(7);
+  await expect(rows.locator("td:nth-child(2) > div")).toHaveText([
+    "Needs attention",
+    "Needs attention",
+    "Working",
+    "Working",
+    "Finished turn",
+    "Idle",
+    "Unknown",
+  ]);
+  await expect(rows.first()).toContainText("Orion");
+  await expect(rows.first()).toContainText("Automatic link to Aurora");
+  await expect(table.getByText(/· Archived/)).toHaveCount(3);
+  await expect(table).toContainText("Draft");
+  await expect(table).toContainText("Work session");
+  await expect(rows.nth(2)).toContainText("Unassigned");
+  await expect(table).not.toContainText("Earlier");
+  const choice = page.getByRole("combobox", { name: "Agent session" });
+  await expect(
+    choice
+      .locator("option")
+      .filter({ hasText: current.observations[0]!.agentSessionId.slice(0, 8) }),
+  ).toContainText("Unassigned");
+  await expect(choice).toContainText("Orion · Reviewer");
+  await expect(page.getByText("Online devices").locator("..").getByRole("strong")).toHaveText(
+    "2 / 2",
+  );
+  await expect(table.getByText(/^Claude Code · /)).toHaveCount(5);
+  await expect(table.getByText(/^Codex · /)).toHaveCount(2);
+  await expect(table.getByText("Herdr Core", { exact: true })).toHaveCount(5);
+  await expect(table.getByText("Herdr", { exact: true })).toHaveCount(2);
+  await inspect("full-list");
+  const live = page.getByRole("region", { name: "Live agents" });
+  const search = live.getByRole("searchbox");
+  for (const [term, n] of [
+    ["orion", 1],
+    ["CLAUDE", 5],
+    ["Claude Code", 5],
+    ["herdr-core", 5],
+    ["Herdr Core", 5],
+    ["codex", 2],
+    ["reviewer", 1],
+    ["studio", 2],
+    ["aurora", 3],
+  ] as const) {
+    await search.fill(term);
+    await search.press("Enter");
+    await expect(rows).toHaveCount(n);
+  }
+  await expect(live.getByRole("combobox", { name: "Agent type" }).locator("option")).toHaveText([
+    "Agent type",
+    "Claude Code",
+    "Codex",
+  ]);
+  const attention = live.getByRole("button", { name: "Needs attention 2" });
+  await attention.press("Enter");
+  await expect(rows).toHaveCount(2);
+  await expect(attention).toHaveAttribute("aria-pressed", "true");
+  await attention.press("Enter");
+  await expect(attention).toHaveAttribute("aria-pressed", "false");
+  await expect(rows).toHaveCount(3);
+  await expect(search).toHaveValue("aurora");
+  await attention.press("Enter");
+  await expect(rows).toHaveCount(2);
+  for (const [name, value] of Object.entries({
+    Device: core.id,
+    Project: projectId,
+    Role: "Reviewer",
+    "Agent type": "claude",
+    State: "blocked",
+  })) {
+    await live.getByRole("combobox", { name, exact: true }).selectOption(value);
+    await expect(live.getByText("1 of 7 agents")).toBeVisible();
+  }
+  await search.fill("Earlier");
+  await expect(live.getByText("No matching agents.")).toBeVisible();
+  await live.getByRole("button", { name: "Clear filters" }).click();
+  await expect(rows).toHaveCount(7);
+  expect(new URL(page.url()).search).toBe("");
+  await send(
+    legacy.credential,
+    herdrObservationBatch(
+      base,
+      base.observations.map((row, i) => ({ ...row, agentType: i === 0 ? "pi" : "opencode" })),
+      2,
+      "working",
+    ),
+  );
+  await page.getByRole("button", { name: "Refresh observations" }).click();
+  for (const label of ["OpenCode", "Pi"]) {
+    await expect(table.getByText(new RegExp("^" + label + " · "))).toBeVisible();
+    await expect(
+      live
+        .getByRole("combobox", { name: "Agent type" })
+        .getByRole("option", { name: label, exact: true }),
+    ).toHaveCount(1);
+  }
+  await send(core.credential, herdrSignal(current, 2, "gap"));
+  expect(
+    (await page.request.delete(api + "/herdr-devices/" + legacy.id, { headers, data: {} })).ok(),
+  ).toBe(true);
+  await page.goto(path);
+  await expect(rows.locator("td:nth-child(2) > div")).toHaveText(Array(7).fill("Unknown"));
+  for (const label of ["Working", "Idle", "Needs attention", "Finished turn", "Unknown"])
+    await expect(table).toContainText(new RegExp("Last observed " + label + " · .*UTC"));
+  await expect(live.getByRole("button", { name: "Working 0" })).toBeVisible();
+  await expect(page.getByText("Revoked", { exact: true })).toBeVisible();
+  await expect(page.getByText("Stale observations", { exact: true })).toHaveCount(2);
+  await expect(page.getByText("Online devices").locator("..").getByRole("strong")).toHaveText(
+    /\/ 1/,
+  );
+  await inspect("lost-coverage");
+  await page.goto("/app");
+  const navigation = page.waitForRequest((r) => r.isNavigationRequest() && r.url().endsWith(path));
+  await link.click();
+  await navigation;
+  await page.goBack();
+  expect((await page.request.post("/api/auth/sign-out", { headers, data: {} })).ok()).toBe(true);
+  await page.goForward();
+  await expect(page).toHaveURL(/sign-in/);
+  await expect(page.locator("body")).not.toContainText("Orion");
+});
+
+test("automatic reads preserve edits, stop when hidden or offline and report old data", async ({
+  page,
+  playwright,
+  request,
+}) => {
+  await page.clock.install();
+  const { deviceId, baseline, credential, projects, headers, target, save, createProject } =
+    await openLinkPicker(page, playwright.request, E2E_USERS.herdrAuto);
+  const project = await createProject("Polar");
+  await page.getByRole("button", { name: "Refresh observations" }).click();
+  await target.selectOption(project.id);
+  const field = page.getByRole("searchbox", { name: "Find target" });
+  const filter = page.getByRole("searchbox", { name: "Search agents" });
+  await filter.fill("codex");
+  await field.fill("x".repeat(herdrTargetSearchMaxLength + 1));
+  await field.press("Enter");
+  await expect(field).toHaveAttribute("aria-invalid", "true");
+  await expect(target).toHaveValue(project.id);
+  await field.fill("draft");
+  const y = await page.evaluate(() => scrollY);
+  const reads: string[] = [];
+  let linkChange = false;
+  const devices = projects.replace("/projects", "/herdr-devices");
+  const monitoring = projects.replace("/projects", "/herdr-monitoring");
+  page.on("request", (r) => {
+    const { pathname, search } = new URL(r.url());
+    if (
+      linkChange &&
+      (pathname === monitoring + "/associations" || pathname === monitoring + "/targets")
+    )
+      return;
+    if (r.resourceType() === "fetch" || pathname.endsWith("/herdr-monitoring"))
+      reads.push(r.method() + " " + pathname + search);
+  });
+  const expectReads = (updates: number, names: number) =>
+    expect([...reads].sort()).toEqual([
+      ...Array(names).fill("GET " + devices),
+      ...Array(updates).fill("GET " + monitoring + "?profiles=true"),
+    ]);
+  let fail = false;
+  await page.route("**/herdr-devices", (route) =>
+    fail ? route.fulfill({ status: 503 }) : route.continue(),
+  );
+  const observation = herdrObservation(
+    baseline,
+    baseline.observations[0]!,
+    2,
+    "idle",
+    new Date().toISOString(),
+  );
+  expect(
+    (
+      await request.post("/api/v1/herdr/intake", {
+        headers: { authorization: "Bearer " + credential },
+        data: observation,
+      })
+    ).status(),
+  ).toBe(204);
+  const minute = () => page.clock.fastForward(60001);
+  await minute();
+  await expect(page.getByRole("button", { name: "Idle 1" })).toBeAttached();
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue("draft");
+  await expect(filter).toHaveValue("codex");
+  await expect(target).toHaveValue(project.id);
+  await expect(save).toBeEnabled();
+  expect(await page.evaluate(() => scrollY)).toBe(y);
+  const hide = (value: boolean) =>
+    page.evaluate((hidden) => {
+      Object.defineProperty(document, "hidden", { configurable: true, value: hidden });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, value);
+  await hide(true);
+  await minute();
+  expectReads(1, 0);
+  const time = page.locator("main p time").first();
+  const checked = await time.getAttribute("datetime");
+  expect(
+    (
+      await request.post("/api/v1/herdr/intake", {
+        headers: { authorization: "Bearer " + credential },
+        data: herdrObservation(
+          baseline,
+          baseline.observations[0]!,
+          3,
+          "working",
+          new Date().toISOString(),
+        ),
+      })
+    ).status(),
+  ).toBe(204);
+  expect(
+    (
+      await page.request.post(devices, { headers, data: { enroll: true, name: "Second desk" } })
+    ).status(),
+  ).toBe(201);
+  const desk = page.getByRole("heading", { name: /Second desk/ });
+  fail = true;
+  await hide(false);
+  await expect(page.getByText(/Data are old. Checked at/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Idle 1" })).toBeAttached();
+  expect(await time.getAttribute("datetime")).toBe(checked);
+  await expect(desk).toHaveCount(0);
+  expectReads(2, 1);
+  await expect(field).toBeFocused();
+  fail = false;
+  await minute();
+  await expect(desk).toBeVisible();
+  await expect(page.getByText(/Data are old/)).toHaveCount(0);
+  expectReads(3, 2);
+  // Start the write just before the next tick. Its timeout is 30 seconds.
+  await page.clock.fastForward(50000);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/herdr-monitoring/associations", async (route) => {
+    await gate;
+    await route.fulfill({ status: 201, json: { data: {} } });
+  });
+  linkChange = true;
+  const changing = page.waitForRequest("**/herdr-monitoring/associations");
+  await save.press("Enter");
+  await changing;
+  await page.clock.fastForward(15000);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(save).toBeDisabled();
+  await expect(target).toHaveValue("");
+  expectReads(3, 2);
+  release();
+  const notice = page.getByText(/The server did not confirm the change/);
+  await expect(notice).toBeFocused();
+  await expect(save).toBeEnabled();
+  expectReads(4, 3);
+  await expect(page.getByRole("button", { name: "Working 1" })).toBeAttached();
+  await field.focus();
+  const path = projects.replace("/projects", "/herdr-devices/") + deviceId;
+  expect((await page.request.delete(path, { headers, data: {} })).ok()).toBe(true);
+  await minute();
+  await expect(page.getByText("Revoked", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Data are old/)).toHaveCount(0);
+  await expect(field).toHaveValue("draft");
+  await expect(save).toBeDisabled();
+  await minute();
+  expectReads(5, 3);
+  await expect(field).toBeFocused();
+  expect((await page.request.post("/api/auth/sign-out", { headers, data: {} })).ok()).toBe(true);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page).toHaveURL(/sign-in/);
 });

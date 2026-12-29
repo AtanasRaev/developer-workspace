@@ -36,3 +36,15 @@ export function shortHerdrId(id: string) {
 export function revokeDeviceName(deviceId: string) {
   return `Revoke device ${shortHerdrId(deviceId)}`;
 }
+
+export function workSessionLabel(label: string) {
+  // The target API returns the project name followed by the ISO stop time.
+  const separator = label.lastIndexOf(" / ");
+  const timestamp = label.slice(separator + 3);
+  return { project: label.slice(0, separator), timestamp };
+}
+
+export function workSessionText(label: string) {
+  const { project, timestamp } = workSessionLabel(label);
+  return `${project} / ${formatHerdrTimestamp(timestamp)}`;
+}
