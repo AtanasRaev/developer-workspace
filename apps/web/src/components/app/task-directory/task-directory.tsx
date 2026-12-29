@@ -6,6 +6,7 @@ import { useTasks, type Props, type Result } from "./use-tasks";
 import { useHydrated } from "../use-hydrated";
 import { Cards, Status, TaskTable } from "./results";
 import { address, nextAddress, parse, statuses, total, filters, type Controls } from "./query";
+import { useActions, type Actions } from "./actions";
 import { Toolbar } from "./toolbar";
 
 type Current = Props & {
@@ -20,10 +21,12 @@ function visible({ state }: Result) {
 }
 
 function Results({
+  actions,
   result,
   current,
   emptyTab,
 }: {
+  actions: Actions;
   result: Result;
   current: Current;
   emptyTab?: boolean;
@@ -63,7 +66,7 @@ function Results({
     <>
       {state === "changed" && <p role="status">The list changed. It starts from the beginning.</p>}
       {page.items.length ? (
-        <Display items={page.items} tab={tab} />
+        <Display actions={actions} items={page.items} tab={tab} />
       ) : (
         <EmptyState>
           {filtered
@@ -88,7 +91,8 @@ function Results({
 }
 
 function Directory(current: Current) {
-  const { results, conflict } = useTasks(current);
+  const { results, conflict, reload } = useTasks(current);
+  const actions = useActions(current, results, reload);
   const { controls, scope, search, changeText, select } = current;
   const counts = results[0]!.page.countsByStatus;
   const count =
@@ -107,12 +111,14 @@ function Directory(current: Current) {
         select={select}
         text={search.text}
         search={changeText}
+        create={actions.create}
         count={count}
       />
+      {actions.feedback}
       {results[0]!.state === "invalid" ? (
         <p role="status">Enter 2 to 100 characters to search.</p>
       ) : controls.view === "list" ? (
-        <Results current={current} result={results[0]!} />
+        <Results actions={actions} current={current} result={results[0]!} />
       ) : (
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-3">
           {results.map((result, index) => {
@@ -120,8 +126,9 @@ function Directory(current: Current) {
             return (
               <section
                 key={status}
+                {...actions.column(status)}
                 aria-labelledby={status}
-                className="grid min-w-0 grid-cols-1 gap-3 rounded-xl bg-muted/50 p-3"
+                className="grid min-w-0 grid-cols-1 gap-3 rounded-xl bg-muted/50 p-3 data-target:ring-2 data-target:ring-ring"
               >
                 <h2 id={status} className="flex items-center gap-2 text-sm font-semibold">
                   <Status value={status} />
@@ -131,7 +138,12 @@ function Directory(current: Current) {
                     </span>
                   )}
                 </h2>
-                <Results current={current} result={result} emptyTab={index === 0 && count === 0} />
+                <Results
+                  actions={actions}
+                  current={current}
+                  result={result}
+                  emptyTab={index === 0 && count === 0}
+                />
               </section>
             );
           })}

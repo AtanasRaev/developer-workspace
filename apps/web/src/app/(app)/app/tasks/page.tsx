@@ -101,7 +101,13 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
     );
     const memberships = spaces.map(({ id, type, role }) => ({ id, type, role }));
     return (
-      <TaskDirectory initial={initial} first={first} scope={scope} memberships={memberships} />
+      <TaskDirectory
+        userId={principal.userId}
+        initial={initial}
+        first={first}
+        scope={scope}
+        memberships={memberships}
+      />
     );
   });
 }

@@ -131,6 +131,7 @@ function emptyDirectory(params: Record<string, string>, choices: Scope) {
       scope: choices,
       initial,
       memberships: [],
+      userId: member,
       first: initial.view === "board" ? [empty, empty, empty] : [empty],
     }),
   );

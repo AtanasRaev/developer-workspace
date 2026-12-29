@@ -18,10 +18,11 @@ type Props = {
   controls: Controls;
   text: string;
   count?: number;
+  create: ReactNode;
   select: (next: Controls) => void;
   search: (text: string) => void;
 };
-export function Toolbar({ scope, controls: c, text, count, select, search }: Props) {
+export function Toolbar({ scope, controls: c, text, count, create, select, search }: Props) {
   const ready = useHydrated();
   const allowed = choices(c, scope);
   const fields = (Object.keys(filters) as (keyof typeof filters)[]).filter((key) => allowed[key]);
@@ -46,7 +47,10 @@ export function Toolbar({ scope, controls: c, text, count, select, search }: Pro
   }
   return (
     <>
-      <h1 className="text-title font-semibold tracking-tight">Tasks</h1>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-title font-semibold tracking-tight">Tasks</h1>
+        {create}
+      </div>
       <Tabs label="Task lists">
         {(Object.keys(tabs) as Controls["tab"][]).map((key) => {
           if (key === "team" && !scope.teams.length) return null;

@@ -16,6 +16,10 @@ The task tabs, views and sort options are links. They work without JavaScript. P
 
 The filters have accessible names. Each filter chip is a button that removes one filter. A status message gives the search length limits. A failed column shows an alert and its own **Try again** button.
 
+Press Enter on **Actions for** the task. Use Tab to select an action. Press Enter to apply it or Escape to close the menu. Use the same menu to move a card with the keyboard or on a touch screen. After the results load, focus moves to the task link. If the task left the view, focus moves to the message.
+
+**New task** and **Assign task** keep focus in the dialog while the app saves the change. A validation error gets focus next to the field. After creation, focus moves to the message with the **Open task** link.
+
 ## Projects
 
 Use Tab to move through the project controls. Press Enter to open a menu. Press Escape to close it. The selected tab, view and sort order have `aria-current="page"`. The task counts and saved repository status have text labels.
