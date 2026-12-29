@@ -142,7 +142,9 @@ Open **Tasks** below **Overview**. **My tasks** shows your active Personal tasks
 - If two columns return the same task or different counts by status, the Board reads all three columns again once. If the conflict continues, the Board shows only the newer revision. The tab shows no total.
 - Each browser search also gets all pages of your workspace list. The requests start together and have one 30-second limit. Board searches that start together share one workspace check. If the check fails, the search fails. Select **Try again**.
 - The browser checks workspace IDs, types and roles against the list from the server before it shows new results. A name change alone has no effect on this check. If a membership or role changes, access is lost or the session ends, the app clears the workspace data.
-- If the open dialog contains your text or a write still needs a result message, the page shows a panel. This also applies if the initial session check ends late. Copy the title and description from the panel. Read the result before you select **Reload page**. The app keeps the text only in memory. Without text or a pending result, the app can reload once per history entry. If the session check fails because you are signed out, the app opens the sign-in page.
+- If access changes, the panel shows only the text in the open dialog and any result that the page has not yet shown. For example, after **Task created.**, the panel cannot show the saved text or the confirmation again. This applies even while the list loads. The app keeps the draft only in memory.
+- The panel stays open if another request fails or the session ends again. A pending result appears in the same panel. Copy your text and read the result. Select **Reload page** to leave the panel.
+- Without text or a pending result, the app does not show the panel. It can reload once per history entry. If the session check shows that you are signed out, the app opens the sign-in page.
 
 ## Tasks in Projects (Implemented, v0.1 second slice)
 

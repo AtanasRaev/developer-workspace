@@ -6,6 +6,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -28,13 +29,25 @@ function draft() {
   };
 }
 
-type Attempt = { title?: string; description?: string; outcome: Promise<string> };
+function stayOnPanel(event: Event) {
+  event.preventDefault();
+}
+
 function Recovery({
   signedOut,
-  title,
-  description,
+  text,
   outcome,
-}: Partial<Attempt> & { signedOut: boolean }) {
+}: {
+  signedOut: boolean;
+  text: ReturnType<typeof draft>;
+  outcome?: Promise<string>;
+}) {
+  const { title, description } = text ?? {};
+  // The panel replaces TaskAccess and its session listener.
+  useLayoutEffect(() => {
+    window.addEventListener(SESSION_EXPIRED, stayOnPanel);
+    return () => window.removeEventListener(SESSION_EXPIRED, stayOnPanel);
+  }, []);
   const [message, setMessage] = useState(outcome ? "Saving…" : "");
   useEffect(() => {
     void outcome?.then(setMessage);
@@ -78,13 +91,13 @@ function Recovery({
 
 function useTaskAccess() {
   const clear = useContext(AccessDenied);
-  const attempt = useRef<Attempt | undefined>(undefined);
+  const attempt = useRef<Promise<string> | undefined>(undefined);
   const denied = useRef(false);
   const deny = useCallback(
     (source: string | Event) => {
       if (denied.current) return;
-      const text = draft() ?? attempt.current;
-      const outcome = attempt.current?.outcome;
+      const text = draft();
+      const outcome = attempt.current;
       const recover = text?.title || text?.description || outcome;
       if (typeof source !== "string") {
         if (!recover) return;
@@ -96,7 +109,7 @@ function useTaskAccess() {
         notice,
         recover ? (
           <Recovery
-            {...text}
+            text={text}
             outcome={outcome}
             signedOut={notice.startsWith("You are signed out")}
           />
@@ -112,15 +125,14 @@ function useTaskAccess() {
   }, [deny]);
 
   function track(kind: Write["kind"], response: ReturnType<typeof writeTask>, retry: boolean) {
-    // The frame can disappear before the write finishes. Keep only text and a safe result.
-    const outcome = response.then((result) => {
+    // The frame can disappear before the write finishes. Keep only a safe result.
+    attempt.current = response.then((result) => {
       if (retry) return repeatMessage(result);
       if (result.kind === "unknown") return "We could not confirm the change.";
       if (result.kind !== "confirmed") return "The change was refused.";
       if (kind === "create") return "The task was created.";
       return kind === "move" ? result.message : "The assignment was saved.";
     });
-    attempt.current = { ...draft(), outcome };
   }
   const shown = useCallback(() => {
     attempt.current = undefined;

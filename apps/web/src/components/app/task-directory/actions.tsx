@@ -47,6 +47,7 @@ export function useActions(
   const loadError = useRef<HTMLParagraphElement>(null);
 
   async function open(target: Target) {
+    shown?.();
     setFailed(undefined);
     if (!TaskDialog) {
       setOpening(target);
@@ -89,8 +90,8 @@ export function useActions(
   if (drag && !results.some(({ page }) => page.items.includes(drag))) setDrag(undefined);
 
   useLayoutEffect(() => {
-    if (!pending && !loading) shown?.();
-  }, [shown, pending, loading]);
+    if (!pending) shown?.();
+  }, [shown, pending]);
 
   function clearWaiting() {
     waiting.current?.link.removeAttribute("aria-busy");

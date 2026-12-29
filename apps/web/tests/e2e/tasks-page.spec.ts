@@ -754,6 +754,48 @@ test("New task keeps Personal text, focuses each error and links to a filtered r
   await expect(button(page, "New task")).toBeFocused();
   await link(page, "Open task").click();
   await expect(page.getByLabel("Title", { exact: true })).toHaveValue(title);
+
+  await page.unroute(path);
+  for (const secondDraft of [true, false]) {
+    await test.step(`session ends during refresh with ${secondDraft ? "a new draft" : "no dialog"}`, async () => {
+      const session = await holdSession(page);
+      await page.goto("/app/tasks?tab=personal");
+      await button(page, "New task").click();
+      await fillTask(page, "Private survey results");
+      const refresh = gate();
+      await page.route(
+        "**/tasks/search",
+        async (route) => {
+          await refresh.wait;
+          await route.continue();
+        },
+        { times: 1 },
+      );
+      try {
+        const started = page.waitForRequest(api);
+        await button(page, "Create task").click();
+        await started;
+        await expect(feedback(page)).toContainText("Task created.");
+        await expect(page.getByRole("dialog")).toHaveCount(0);
+        if (secondDraft) {
+          await button(page, "New task").click();
+          const dialog = page.getByRole("dialog");
+          await dialog.getByLabel("Title").fill("Next survey");
+          await dialog.getByLabel("Description").fill("New notes");
+          session.release();
+          await expect(main(page).locator("dd")).toHaveText(["Next survey", "New notes"]);
+          await expect(main(page).getByRole("status")).toHaveCount(0);
+        } else {
+          await page.context().clearCookies();
+          session.release();
+          await expect(page).toHaveURL(/\/sign-in/);
+        }
+      } finally {
+        session.release();
+        refresh.release();
+      }
+    });
+  }
 });
 
 test("Team Owner and Member move, create and assign tasks with current permissions", async ({
@@ -1084,6 +1126,15 @@ test("access changes during creation preserve only text and outcome, including a
       expect(page.url()).not.toContain("Survey");
     }
     await page.goto(path + "&type=bug");
+    // Let the Board detect the role change while the creation reply is still pending.
+    const membership = gate();
+    await page.route("**/api/v1/workspaces?*", async (route) => {
+      await membership.wait;
+      await route.continue();
+    });
+    const checking = page.waitForRequest("**/api/v1/workspaces?*");
+    await link(page, "Board").click();
+    await checking;
     await button(page, "New task").click();
     await fillTask(page, "Check survey answers");
     await page.route(
@@ -1092,6 +1143,9 @@ test("access changes during creation preserve only text and outcome, including a
         const response = await route.fetch();
         expect(response.status()).toBe(201);
         await change(owner, "PATCH");
+        membership.release();
+        await expect(button(page, "Reload page")).toBeVisible();
+        await expect(main(page).getByRole("status")).toHaveText("Saving…");
         await route.fulfill({ response });
       },
       { times: 1 },
@@ -1249,9 +1303,39 @@ function gate() {
   return { wait, release };
 }
 
-test("a signed-out retry cannot rule out creation after a lost reply", async ({ page }) => {
+async function holdSession(page: Page) {
+  await page.goto("/beta");
+  const session = gate();
+  await page.unroute("**/api/v1/me");
+  await page.route("**/api/v1/me", async (route) => {
+    await session.wait;
+    await route.fulfill({ status: 401 });
+  });
+  return session;
+}
+
+async function expireAgain(page: Page, session: ReturnType<typeof gate>) {
+  const check = await button(page, "Reload page").evaluateHandle((reload) => ({
+    reload,
+    prevented: new Promise<boolean>((resolve) => {
+      window.addEventListener(
+        "devaxis:session-expired",
+        (event) => resolve(event.defaultPrevented),
+        { once: true },
+      );
+    }),
+  }));
+  session.release();
+  expect(await check.evaluate(({ prevented }) => prevented)).toBe(true);
+  expect(await check.evaluate(({ reload }) => reload.isConnected)).toBe(true);
+}
+
+test("a signed-out retry cannot rule out creation after a lost reply or a late session check", async ({
+  page,
+}) => {
   await signUp(page, E2E_USERS.taskRepeat);
   await seedTaskPages("taskRepeat");
+  const session = await holdSession(page);
   await page.goto("/app/tasks");
   await page.route(
     "**/projects/*/tasks",
@@ -1271,6 +1355,7 @@ test("a signed-out retry cannot rule out creation after a lost reply", async ({ 
   await expect(main(page).getByRole("status")).toHaveText(
     "The first request may already have created the task. You are signed out.",
   );
+  await expireAgain(page, session);
   await expect(main(page).locator("dd")).toHaveText([
     "Check the field report",
     "Survey notes\nSecond line",
@@ -1336,31 +1421,35 @@ test("a late session check preserves open text and redirects after a locked draf
 }) => {
   await signUp(page, E2E_USERS.taskExpiry);
   await seedTaskPages("taskExpiry");
-  for (const state of ["draft", "saving", "closed"]) {
-    const session = gate();
-    await page.route(
-      "**/api/v1/me",
-      async (route) => {
-        await session.wait;
-        await route.fulfill({ status: 401 });
-      },
-      { times: 1 },
-    );
+  for (const state of ["draft", "saving", "repeated", "closed"]) {
+    const session = await holdSession(page);
     await page.goto("/app/tasks");
-    if (state === "saving") {
+    if (state === "saving" || state === "repeated") {
       const move = gate();
-      await page.route("**/projects/*/tasks/*", async (route) => {
-        await move.wait;
-        await route.continue();
-      });
+      await page.route(
+        "**/projects/*/tasks/*",
+        async (route) => {
+          await move.wait;
+          await route.continue();
+        },
+        { times: 1 },
+      );
       await action(page, "Plan field research").click();
-      await button(page, "Move to Done").click();
+      const target = state === "saving" ? "Done" : "To do";
+      await button(page, "Move to " + target).click();
       await expect(main(page).getByText("Saving…")).toBeVisible();
-      session.release();
+      if (state === "saving") session.release();
+      else {
+        await page.route("**/api/v1/workspaces?*", (route) => route.fulfill({ status: 401 }), {
+          times: 1,
+        });
+        await page.locator("summary[aria-label^='Switch workspace']").click();
+      }
       await expect(button(page, "Reload page")).toBeVisible();
       await expect(main(page).getByRole("status")).toHaveText("Saving…");
+      if (state === "repeated") await expireAgain(page, session);
       move.release();
-      await expect(main(page).getByRole("status")).toHaveText("Moved to Done.");
+      await expect(main(page).getByRole("status")).toHaveText("Moved to " + target + ".");
       continue;
     }
     await button(page, "New task").click();
