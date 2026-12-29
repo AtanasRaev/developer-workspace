@@ -85,7 +85,12 @@ function beginSearch(
 // A later response can still contain an older revision of a moved task.
 function reconcile(columns: Column[], latest?: number) {
   const newest = new Map<string, Task>();
-  let conflict = false;
+  const counts = columns.find(({ page }) => page.countsByStatus)?.page.countsByStatus;
+  let conflict = columns.some(
+    ({ page }) =>
+      page.countsByStatus &&
+      statuses.some((status) => page.countsByStatus![status] !== counts?.[status]),
+  );
   columns.forEach(({ page }, index) => {
     for (const task of page.items) {
       const other = newest.get(task.id);

@@ -496,3 +496,23 @@ test("a former Owner loses member choices and a removed Member loses Team rows a
     await owner.close();
   }
 });
+
+test("Board retries all columns once for different counts without duplicate rows", async ({
+  page,
+}) => {
+  await signUp(page, E2E_USERS.taskCounts);
+  await page.goto("/app/tasks");
+  const calls: string[] = [];
+  await page.route(api, async (route) => {
+    const status = route.request().postDataJSON().status[0];
+    calls.push(status);
+    const countsByStatus = { TODO: 0, IN_PROGRESS: 0, DONE: status === "TODO" ? 1 : 0 };
+    await route.fulfill({ json: { data: { items: [], nextCursor: null, countsByStatus } } });
+  });
+  await link(page, "Board").click();
+  await expect(main(page).getByText(/list changed/)).toBeVisible();
+  for (const name of ["To do", "In progress", "Done"])
+    await expect(board(page, name).getByRole("heading")).toHaveText(name + "0");
+  expect(calls.sort()).toEqual(["DONE", "DONE", "IN_PROGRESS", "IN_PROGRESS", "TODO", "TODO"]);
+  await expect(active(page)).toHaveText("My tasks");
+});

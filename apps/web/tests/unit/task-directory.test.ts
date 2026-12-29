@@ -5,6 +5,7 @@ import { expect, it } from "vitest";
 import { SearchTasksInput } from "@devws/contracts";
 import {
   address,
+  nextAddress,
   parse,
   query,
   taskPage,
@@ -179,3 +180,33 @@ it.each([
 ])("describes only active tasks on %s when archived tasks can exist", (tab, message) => {
   expect(emptyDirectory({ tab }, scope)).toContain(message);
 });
+
+it.each(["personal", "team"] as const)(
+  "keeps pending %s IDs only in compatible addresses",
+  (tab) => {
+    const failed = { ...scope, projects: null, members: null };
+    const params = new URLSearchParams({ tab, team, project, assignee: member });
+    const current = parse(Object.fromEntries(params), failed);
+    for (const change of [{ view: "board" }, { sort: "priority" }] as const) {
+      const next = { ...current, ...change };
+      const url = nextAddress(current, next, failed, params);
+      expect(url).toContain("project=" + project);
+      expect(url.includes("assignee=" + member)).toBe(tab === "team");
+      expect(
+        query(
+          parse(Object.fromEntries(new URL(url, "https://example.test").searchParams), failed),
+          scope.personal,
+        ),
+      ).toMatchObject({ projectId: undefined, assignee: undefined });
+    }
+    for (const next of [
+      { ...current, tab: "all" as const },
+      { ...current, team: member },
+    ]) {
+      expect(nextAddress(current, next, failed, params)).toBe(address(next));
+    }
+    expect(nextAddress(current, { ...current, view: "board" }, scope, params)).not.toContain(
+      project,
+    );
+  },
+);

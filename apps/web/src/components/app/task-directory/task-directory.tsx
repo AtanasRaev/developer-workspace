@@ -5,7 +5,7 @@ import { EmptyState } from "@/components/ui/surfaces";
 import { useTasks, type Props, type Result } from "./use-tasks";
 import { useHydrated } from "../use-hydrated";
 import { Cards, Status, TaskTable } from "./results";
-import { address, parse, statuses, total, filters, type Controls } from "./query";
+import { address, nextAddress, parse, statuses, total, filters, type Controls } from "./query";
 import { Toolbar } from "./toolbar";
 
 type Current = Props & {
@@ -159,7 +159,11 @@ export function TaskDirectory(props: Props) {
   }, [initial, scope]);
   function select(next: Controls) {
     if (address(next) === address(controls)) return;
-    history.pushState(null, "", address(next));
+    history.pushState(
+      null,
+      "",
+      nextAddress(controls, next, scope, new URLSearchParams(location.search)),
+    );
     setControls(next);
   }
 

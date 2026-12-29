@@ -88,6 +88,21 @@ export function address(controls: Controls) {
   }
   return "/app/tasks" + (params.size ? "?" + params : "");
 }
+// Keep unchecked filters in history only. The server verifies them on retry.
+export function nextAddress(
+  current: Controls,
+  next: Controls,
+  scope: Scope,
+  params: URLSearchParams,
+) {
+  if (current.tab !== next.tab || current.team !== next.team) return address(next);
+  const target = { ...next };
+  if (scope.projects === null && (next.tab === "personal" || next.tab === "team"))
+    target.project ??= params.get("project") ?? undefined;
+  if (scope.members === null && next.tab === "team")
+    target.assignee ??= params.get("assignee") ?? undefined;
+  return address(target);
+}
 export function query(
   c: Controls,
   personal: string,
