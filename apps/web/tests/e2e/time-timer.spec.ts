@@ -257,6 +257,25 @@ test("Team timers are private, exclude pauses and refresh the Member and Owner v
   }
 });
 
+async function returnDuringRequest(page: Page, id: string, action: string, signOut = false) {
+  await page.route(
+    timer(id),
+    async (route) => {
+      const response = await route.fetch();
+      expect(response.ok()).toBe(true);
+      if (signOut) await page.context().clearCookies();
+      await page.evaluate(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+        window.dispatchEvent(new FocusEvent("focus"));
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      });
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  await press(page, action);
+}
+
 test("project and task changes, tab restore, Week, and expired access", async ({ page }) => {
   const { id, projectId, taskId } = await personal(page, E2E_USERS.timeChanges);
   await page.goto(time(id) + "?view=week");
@@ -310,7 +329,22 @@ test("project and task changes, tab restore, Week, and expired access", async ({
   await press(page, "Save details");
   await expect(bar(page).getByRole("alert")).toContainText("200 characters");
   await description(page).fill("Two\twords");
-  await press(page, "Save details");
+  // Save reads before the write and after the rejection. The queued read comes last.
+  let detailReads = 0;
+  const checkedDetails = page.waitForResponse(
+    (response) => {
+      if (!response.url().endsWith(timer(id)) || response.request().method() !== "GET")
+        return false;
+      detailReads++;
+      return detailReads === 3;
+    },
+    { timeout: 5000 },
+  );
+  await returnDuringRequest(page, id, "Save details");
+  await (await checkedDetails).finished();
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
   await expect(bar(page).getByRole("alert")).toContainText(
     "Use one line of up to 200 characters without tabs or other control characters.",
   );
@@ -396,7 +430,32 @@ test("project and task changes, tab restore, Week, and expired access", async ({
   await expect(bar(tab)).not.toContainText(/Timer started|refused|saved/);
   expect(attempts).toBe(1);
   await description(tab).fill("Private draft");
-  await tab.context().clearCookies();
+
+  await project(page).selectOption(projectId);
+  await press(page, "Start timer");
+  await press(page, "Edit details");
+  await description(page).fill("Private draft");
+  const reads: string[] = [];
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (request.method() === "GET" && (path === "/api/v1/me" || path === timer(id)))
+      reads.push(path);
+  });
+  const checked = page.waitForResponse(
+    (response) => response.url().endsWith(timer(id)) && response.request().method() === "GET",
+  );
+  await returnDuringRequest(page, id, "Pause");
+  await expect(bar(page).getByText("Timer paused.")).toBeFocused();
+  await (await checked).finished();
+  expect(reads).toEqual(["/api/v1/me", "/api/v1/me", timer(id)]);
+  await expect(description(page)).toHaveValue("Private draft");
+  await expect(bar(page).getByText("Timer paused.")).toBeFocused();
+  await press(page, "Resume");
+  await expect(button(page, "Pause")).toBeEnabled();
+  await returnDuringRequest(page, id, "Pause", true);
+  await expect(page).toHaveURL(/sign-in/);
+  await expect(bar(page)).toHaveCount(0);
+
   await press(tab, "Reload timer");
   await expect(tab).toHaveURL(/sign-in/);
   await expect(bar(tab)).toHaveCount(0);
@@ -495,6 +554,22 @@ test("Week asks before leaving a timer draft and opens without a question after 
   await press(page, "Stop");
   await expect(bar(page)).toContainText("Timer stopped.");
   expect(await canLeave()).toBe(true);
+
+  await project(page).selectOption(projectId);
+  await press(page, "Start timer");
+  await press(page, "Edit details");
+  const stopped = await page.request.patch(timer(id), {
+    headers,
+    data: { action: "stop", revision: 3, requestKey: randomUUID(), billable: false },
+  });
+  expect(stopped.ok()).toBe(true);
+  await page.evaluate(() => window.dispatchEvent(new FocusEvent("focus")));
+  await expect(bar(page)).toContainText("Your entries are still here. The timer changed.");
+  await expect(description(page)).toHaveValue("");
+  expect(await canLeave()).toBe(true);
+  await page.getByRole("link", { name: "Sessions", exact: true }).click();
+  await expect(page).toHaveURL(time(id));
+  expect(dialogs).toHaveLength(2);
 });
 
 test("Stop retry shows replacement details and requires a new decision at the same revision", async ({
@@ -502,6 +577,17 @@ test("Stop retry shows replacement details and requires a new decision at the sa
 }) => {
   const { id, projectId } = await personal(page, E2E_USERS.timeStopRetry);
   await page.goto(time(id));
+  await stopRetry(page, id, projectId, 1, false);
+  await stopRetry(page, id, projectId, 3, true);
+});
+
+async function stopRetry(
+  page: Page,
+  id: string,
+  projectId: string,
+  revision: number,
+  restore: boolean,
+) {
   await project(page).selectOption(projectId);
   await description(page).fill("First version");
   await press(page, "Start timer");
@@ -517,10 +603,15 @@ test("Stop retry shows replacement details and requires a new decision at the sa
   await expect(button(page, "Retry timer change")).toBeEnabled();
   const replacement = await page.request.put(timer(id) + "/details", {
     headers,
-    data: { revision: 1, description: "Second version", taskId: null },
+    data: { revision, description: "Second version", taskId: null },
   });
   expect(replacement.ok()).toBe(true);
   await expect(bar(page)).toContainText("First version");
+  if (restore) {
+    await page.evaluate(() => window.dispatchEvent(new FocusEvent("focus")));
+    await expect(bar(page)).toContainText("Second version");
+    await expect(bar(page).getByRole("alert")).toContainText("Retry to check the result.");
+  }
   await press(page, "Retry timer change");
   await expect(bar(page).getByRole("alert")).toHaveText(
     "The timer is still active. The details changed. Check them before you stop.",
@@ -532,7 +623,8 @@ test("Stop retry shows replacement details and requires a new decision at the sa
   await expect(bar(page)).toContainText("Timer stopped.");
   expect(keys).toHaveLength(2);
   expect(keys[1]).not.toBe(keys[0]);
-});
+  await page.unroute(timer(id));
+}
 
 test("the bar distinguishes equal names and follows a rename from another client", async ({
   page,

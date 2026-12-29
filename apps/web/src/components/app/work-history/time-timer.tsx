@@ -194,12 +194,15 @@ export function TimeTimer({
   const editing = !!draft && values.base.state !== "idle";
   const detached =
     !!draft && (editing !== active || (active && values.projectId !== snapshot.projectId));
-  const dirty =
-    !!draft &&
-    (detached ||
-      values.projectId !== (snapshot.projectId ?? "") ||
-      values.task?.id !== snapshot.task?.id ||
-      values.description !== (snapshot.description ?? ""));
+  function differsFrom(base: TimerSnapshot) {
+    return (
+      values.projectId !== (base.projectId ?? "") ||
+      values.task?.id !== base.task?.id ||
+      values.description !== (base.description ?? "")
+    );
+  }
+  const dirty = !!draft && (detached || differsFrom(snapshot));
+  const edited = !!draft && differsFrom(draft.base);
   const stale =
     draft &&
     (detached ||
@@ -208,14 +211,14 @@ export function TimeTimer({
   const locked = !ready || timer.disabled || !!retry;
   const feedback = issue?.message || notice;
   useLayoutEffect(() => {
-    if (!dirty) return;
+    if (!edited) return;
     function warn(event: BeforeUnloadEvent) {
       event.preventDefault();
       event.returnValue = true;
     }
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+  }, [edited]);
   useLayoutEffect(() => {
     if (target.current) {
       const field = target.current === "edit" ? edit.current : description.current;

@@ -168,6 +168,7 @@ export function useTimer({ workspaceId, initial, canBill, team, time }: Options)
   const router = useRouter();
   const deny = useContext(AccessDenied);
   const busy = useRef(false);
+  const restorePending = useRef(false);
   const background = useRef<AbortController | null>(null);
   const [local, setLocal] = useState<TimerSnapshot | TeamState>();
   const [pending, setPending] = useState(false);
@@ -225,7 +226,12 @@ export function useTimer({ workspaceId, initial, canBill, team, time }: Options)
   }
 
   async function execute(input?: Change, automatic = false) {
-    if (busy.current) return;
+    if (busy.current) {
+      if (automatic) restorePending.current = true;
+      return;
+    }
+    const deferred = automatic && restorePending.current;
+    if (automatic) restorePending.current = false;
     // An automatic read must not disable the focused control or drop a user action.
     background.current?.abort();
     const controller = new AbortController();
@@ -244,11 +250,14 @@ export function useTimer({ workspaceId, initial, canBill, team, time }: Options)
         signal.throwIfAborted();
         publish(current);
         if (!automatic) setUnconfirmed(undefined);
-        if (!retry) setIssue(null);
+        const changed =
+          current.revision !== snapshot.revision ||
+          (hasElapsed(current) && hasElapsed(snapshot) && !sameDetails(current, snapshot));
+        if (!retry && (!deferred || changed)) setIssue(null);
         return;
       }
       // A replacement of the details does not increment the timer revision.
-      const before = input.action === "stop" ? snapshot : (unconfirmed?.before ?? snapshot);
+      const before = unconfirmed?.before ?? snapshot;
       if (time && (input.action === "details" || input.action === "stop") && hasElapsed(before)) {
         const current = await read(signal);
         if (!hasElapsed(current)) throw new Error("Missing timer sample.");
@@ -324,7 +333,7 @@ export function useTimer({ workspaceId, initial, canBill, team, time }: Options)
         }
       }
     } catch {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || deferred) return;
       if (input && sent) {
         setUnconfirmed(unconfirmed ?? { input, before: snapshot });
         setIssue({ kind: "unknown", message: unknown });
@@ -344,6 +353,10 @@ export function useTimer({ workspaceId, initial, canBill, team, time }: Options)
   }
 
   const restore = useEffectEvent(() => void execute(undefined, true));
+  // Wait for the action result to render before comparing the next sample.
+  useEffect(() => {
+    if (!pending && restorePending.current) restore();
+  }, [pending]);
   const watch = !!time;
   useEffect(() => {
     if (!watch) return;
@@ -351,7 +364,9 @@ export function useTimer({ workspaceId, initial, canBill, team, time }: Options)
     let frame = 0;
     function visible() {
       cancelAnimationFrame(frame);
-      if (document.visibilityState === "visible") frame = requestAnimationFrame(() => restore());
+      if (document.visibilityState !== "visible") return;
+      if (busy.current) restorePending.current = true;
+      else frame = requestAnimationFrame(() => restore());
     }
     function restored(event: PageTransitionEvent) {
       if (event.persisted) visible();
