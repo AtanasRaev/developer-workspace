@@ -77,7 +77,7 @@ const assign = (
   moveFrom?: Pick<Run, "deviceId" | "agentSessionId">,
 ) => ({ action: "assign", ...run, profileId, moveFrom });
 const identity = ({ deviceId, agentSessionId }: Run) => ({ deviceId, agentSessionId });
-const confirmation = (run: Run, profileId: string, previous: Run) => ({
+const confirmation = (run: Run, profileId: string, previous: Pick<Run, "agentSessionId">) => ({
   ...run,
   profileId,
   profileRevision: 1,
@@ -154,6 +154,29 @@ it.each([
   await expect(
     db.herdrAgentProfile.updateMany({ where: { id: p.id }, data: { archivedAt: null } }),
   ).rejects.toMatchObject({ code: "P2002" });
+});
+
+it("identifies missing fields in a batch and a partial dismissal", async () => {
+  const item = confirmation(
+    {
+      deviceId: randomUUID(),
+      agentSessionId: randomUUID(),
+      firstStreamId: randomUUID(),
+      assignmentRevision: 0,
+    },
+    randomUUID(),
+    { agentSessionId: randomUUID() },
+  );
+  const items = Array(10).fill(item);
+  items[6] = { ...item, previousSessionId: undefined };
+  expect(await change({ action: "confirm", items }, 400)).toEqual({
+    path: ["items", 6, "previousSessionId"],
+    code: "invalid_type",
+  });
+  expect(await change({ action: "dismiss", ...item, profileRevision: undefined }, 400)).toEqual({
+    path: ["profileRevision"],
+    code: "invalid_type",
+  });
 });
 
 it("keeps final sigma distinct and saves NFC on rename", async () => {

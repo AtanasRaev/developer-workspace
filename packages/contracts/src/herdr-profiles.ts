@@ -74,19 +74,39 @@ const confirmation = session.extend({
   profileRevision: revision,
   previousSessionId: HerdrId,
 });
-export const HerdrAssignmentInput = z.xor([
-  session.extend({
-    action: z.literal("assign"),
-    profileId: HerdrId,
-    profileRevision: revision.optional(),
-    moveFrom: identity.optional(),
-    replaceHistory: z.literal(true).optional(),
-  }),
-  session.extend({ action: z.literal("remove") }),
-  session.extend({ action: z.literal("dismiss") }),
-  confirmation.extend({ action: z.literal("dismiss") }),
-  z.strictObject({ action: z.literal("confirm"), items: confirmation.array().min(1).max(10) }),
-]);
+const dismiss = session.extend({ action: z.literal("dismiss") });
+const checkedDismiss = confirmation.extend(dismiss.shape);
+const assign = session.extend({
+  action: z.literal("assign"),
+  profileId: HerdrId,
+  profileRevision: revision.optional(),
+  moveFrom: identity.optional(),
+  replaceHistory: z.literal(true).optional(),
+});
+const remove = session.extend({ action: z.literal("remove") });
+const confirm = z.strictObject({
+  action: z.literal("confirm"),
+  items: confirmation.array().min(1).max(10),
+});
+
+// Publish both strict dismissal forms. At runtime select one before validation
+// so a partial check reports the missing fields instead of an invalid union.
+const assignmentForms = z.xor([assign, remove, dismiss, checkedDismiss, confirm]);
+export const HerdrAssignmentInput = z
+  .discriminatedUnion("action", [
+    assign,
+    remove,
+    z.looseObject({ action: z.literal("dismiss") }).transform((item, ctx) => {
+      const checked =
+        "profileId" in item || "profileRevision" in item || "previousSessionId" in item;
+      const result = (checked ? checkedDismiss : dismiss).safeParse(item);
+      if (result.success) return result.data;
+      for (const issue of result.error.issues) ctx.addIssue({ ...issue });
+      return z.NEVER;
+    }),
+    confirm,
+  ])
+  .meta({ oneOf: z.toJSONSchema(assignmentForms, { io: "input" }).oneOf });
 export type HerdrAssignmentInput = z.infer<typeof HerdrAssignmentInput>;
 export const HerdrAssignmentResults = z.object({
   items: session.extend({ profileId: HerdrId.nullable() }).array(),
