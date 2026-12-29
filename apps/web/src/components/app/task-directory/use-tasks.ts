@@ -1,6 +1,6 @@
 import { useContext, useLayoutEffect, useRef, useState } from "react";
 import type { Pagination, WorkspaceListItem, SearchTasksInput } from "@devws/contracts";
-import { taskReader } from "./read";
+import { directoryReader, invalidSearch } from "../directory-read";
 import { AccessDenied } from "../workspace-access";
 import {
   query,
@@ -54,7 +54,7 @@ function beginSearch(
   signal: AbortSignal,
   deny: ((notice: string) => void) | null,
 ) {
-  const read = taskReader(signal, deny);
+  const read = directoryReader(signal, deny);
   const access = checkMemberships(memberships, read).then((matches) => {
     signal.throwIfAborted();
     if (!matches) {
@@ -124,8 +124,7 @@ export function useTasks({
   useLayoutEffect(() => {
     seen.add(first);
     const targets = controls.view === "board" ? statuses : [undefined];
-    const length = [...search.text.trim()].length;
-    const invalid = length === 1 || length > 100;
+    const invalid = invalidSearch(search.text);
     const initial =
       seed.controls === controls &&
       seed.search === search &&

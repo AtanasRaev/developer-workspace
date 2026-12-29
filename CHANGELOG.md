@@ -4,6 +4,12 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Work history (Implemented)
+
+- Open **Time overview** to search completed sessions and separate time entries. Filter by period or project. The totals cover the selected work in the period.
+- Team Members see only their own work. Owners see all workspace work, billing filters, earnings by currency and invoice links.
+- Owners can select **Week** for the calendar, daily entries and CSV export. Existing date links still open the calendar for Owners.
+
 ### Tasks across projects (Implemented)
 
 - The task page shows who can see the task, its properties and its links. Owners can save changed fields together. Save or cancel edits before you archive a task.

@@ -14,25 +14,12 @@ import {
 import { ApiError } from "@/lib/api/errors";
 import { withPageErrors } from "@/lib/page-errors";
 import { requirePageSession } from "@/lib/page-session";
-import { searchProjects } from "@/modules/projects";
+import { collect, projectChoices } from "@/components/app/project-choices";
 import { searchTasks } from "@/modules/tasks/search";
 import { listTeamMembers } from "@/modules/workspaces/members";
 import { listWorkspacesForUser } from "@/modules/workspaces/queries";
 
 export const metadata = { title: "Tasks · DevAxis" };
-
-async function collect<T>(
-  read: (cursor?: string) => Promise<{ items: T[]; nextCursor: string | null }>,
-) {
-  const values: T[] = [];
-  let cursor: string | undefined;
-  do {
-    const page = await read(cursor);
-    values.push(...page.items);
-    cursor = page.nextCursor ?? undefined;
-  } while (cursor);
-  return values;
-}
 
 async function part<T>(request: Promise<T>) {
   try {
@@ -65,30 +52,15 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
     };
     const { tab, team } = parse(params, scope);
     const workspace = tab === "personal" ? personal : spaces.find((item) => item.id === team);
-    const projects = (id: string) =>
-      collect(async (cursor) => {
-        const { items, nextCursor } = await searchProjects(principal, id, {
-          archived: tab === "archived" ? "include" : "exclude",
-          sort: "name",
-          limit: 50,
-          cursor,
-        });
-        return {
-          items: items.map(({ id, name, createdAt, archivedAt }) => ({
-            id,
-            name: archivedAt ? name + " (archived)" : name,
-            createdAt,
-          })),
-          nextCursor,
-        };
-      });
     if (workspace || tab === "archived") {
       const sources = workspace ? [workspace] : spaces;
       [scope.projects, scope.members] = await Promise.all([
         part(
-          Promise.all(sources.map(({ id }) => projects(id))).then((lists) =>
-            distinctNames(lists.flat()),
-          ),
+          Promise.all(
+            sources.map(({ id }) =>
+              projectChoices(principal, id, tab === "archived" ? "include" : "exclude"),
+            ),
+          ).then((lists) => distinctNames(lists.flat())),
         ),
         tab === "team" && team && workspace?.role === "OWNER"
           ? part(

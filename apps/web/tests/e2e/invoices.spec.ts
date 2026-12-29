@@ -93,6 +93,7 @@ test("the owner prepares billing from saved time and reconciles the report", asy
     const { id: sourceId } = (await entry.json()).data;
 
     await page.goto(`/app/workspaces/${workspaceId}/time`);
+    await page.getByRole("link", { name: "Week", exact: true }).press("Enter");
     await page.getByLabel("Start date (UTC)").fill(workDate);
     await page.getByLabel("End date (UTC)").fill(workDate);
     const [download] = await Promise.all([

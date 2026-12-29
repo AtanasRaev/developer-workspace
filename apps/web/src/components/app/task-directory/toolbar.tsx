@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Icon, type IconName } from "@/components/ui/icon";
-import { Input } from "@/components/ui/input";
+import { DirectorySearch } from "../directory-search";
 import { Tabs } from "@/components/ui/surfaces";
 import { Menu } from "../projects/menus";
 import { useHydrated } from "../use-hydrated";
@@ -130,19 +130,7 @@ export function Toolbar({ scope, controls: c, text, count, create, select, searc
             ),
           )}
         </nav>
-        <label className="relative min-w-0 grow basis-60">
-          <Icon name="search" className="absolute top-2.5 left-3 size-4 text-muted-foreground" />
-          <Input
-            disabled={!ready}
-            type="search"
-            autoComplete="off"
-            className="pl-9"
-            placeholder="Search by title"
-            aria-label="Search by title"
-            value={text}
-            onChange={(event) => search(event.target.value)}
-          />
-        </label>
+        <DirectorySearch ready={ready} label="Search by title" text={text} search={search} />
         <div className="ml-auto">
           <Menu
             title={"Sort: " + sorts[sort]}

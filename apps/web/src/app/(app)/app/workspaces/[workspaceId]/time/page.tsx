@@ -1,3 +1,13 @@
+import { Tabs } from "@/components/ui/surfaces";
+import { getPageMe } from "@/modules/identity/me";
+import { localCalendar } from "@/lib/calendar-range";
+import { requireWorkspaceMember } from "@/modules/workspaces/authorization";
+import { getWorkspaceSummary } from "@/modules/workspaces/queries";
+import { searchWorkHistory } from "@/modules/time-tracking/work-history";
+import { projectChoices } from "@/components/app/project-choices";
+import { distinctNames } from "@/components/app/task-directory/choices";
+import { matchesRole, parse, query as historyQuery } from "@/components/app/work-history/query";
+import { Sessions, TodayAddress } from "@/components/app/work-history/sessions";
 import { ProjectMark } from "@/components/ui/project-mark";
 import {
   type FlatProjectDisplay,
@@ -128,10 +138,94 @@ interface TimeOverviewPageProps {
 
 export default async function TimeOverviewPage({ params, searchParams }: TimeOverviewPageProps) {
   const principal = await requirePageSession();
-  const [{ workspaceId }, { date, projectCursor, entryCursor }] = await Promise.all([
-    params,
-    searchParams,
-  ]);
+  const [{ workspaceId }, paramsForPage] = await Promise.all([params, searchParams]);
+  const { date, projectCursor, entryCursor, view } = paramsForPage;
+  const workspace = await loadProjectPage(async () =>
+    getWorkspaceSummary(await requireWorkspaceMember(principal, workspaceId)),
+  );
+  const owner = workspace.role === "OWNER" && workspace.ownerId === principal.userId;
+  const showWeek =
+    owner &&
+    (view === "week" ||
+      view === "today" ||
+      date !== undefined ||
+      projectCursor !== undefined ||
+      entryCursor !== undefined);
+  const path = `/app/workspaces/${workspaceId}/time`;
+  return (
+    <main id="main-content" tabIndex={-1} className="grid min-w-0 gap-6">
+      <OverviewLink className="w-fit text-sm underline underline-offset-4">
+        Back to overview
+      </OverviewLink>
+      <header className="grid gap-1">
+        <h1 className="text-2xl font-semibold tracking-tight">Time overview</h1>
+
+        {workspace.type === "TEAM" && (
+          <p className="text-sm text-muted-foreground">
+            {owner ? "All work in this Team." : "Only your own work."}
+          </p>
+        )}
+      </header>
+      <Tabs label="Time views">
+        <a href={path} aria-current={showWeek ? undefined : "page"}>
+          Sessions
+        </a>
+        {owner && (
+          <a href={path + "?view=week"} aria-current={showWeek ? "page" : undefined}>
+            Week
+          </a>
+        )}
+      </Tabs>
+      {showWeek ? (
+        <Week principal={principal} workspaceId={workspaceId} path={path} filters={paramsForPage} />
+      ) : (
+        await loadProjectPage(async () => {
+          const { preferences } = await getPageMe(principal);
+          const today = localCalendar(new Date(), preferences.timezone)
+            .local.toPlainDate()
+            .toString();
+          const initial = parse(paramsForPage, today, owner);
+          const [projects, first] = await Promise.all([
+            projectChoices(principal, workspaceId, "include").then(distinctNames),
+            searchWorkHistory(principal, workspaceId, historyQuery(initial)).catch((error) => {
+              if (
+                error instanceof ApiError &&
+                ["UNAUTHENTICATED", "WORKSPACE_NOT_FOUND", "FORBIDDEN"].includes(error.code)
+              )
+                throw error;
+              return null;
+            }),
+          ]);
+          if (first && !matchesRole(first, owner)) throw new ApiError("FORBIDDEN");
+          return (
+            <Sessions
+              key={workspaceId}
+              workspaceId={workspaceId}
+              owner={owner}
+              projects={projects}
+              today={today}
+              initial={initial}
+              first={first}
+            />
+          );
+        })
+      )}
+    </main>
+  );
+}
+
+async function Week({
+  principal,
+  workspaceId,
+  path,
+  filters,
+}: {
+  principal: Awaited<ReturnType<typeof requirePageSession>>;
+  workspaceId: string;
+  path: string;
+  filters: Awaited<TimeOverviewPageProps["searchParams"]>;
+}) {
+  const { date, projectCursor, entryCursor } = filters;
   const parsed = TimeSummaryQuery.safeParse({ date, projectCursor, entryCursor });
   const fallbackQuery: TimeSummaryQuery = { date: TimeSummaryQueryDate.safeParse(date).data };
   const { summary, query, notice } = await loadProjectPage(async () => {
@@ -166,19 +260,14 @@ export default async function TimeOverviewPage({ params, searchParams }: TimeOve
       };
     }
   });
-  const path = `/app/workspaces/${workspaceId}/time`;
   const { week, selectedDate, selectedDay, projects } = summary;
   const { entries } = selectedDay;
 
   return (
-    <main id="main-content" tabIndex={-1} className="grid min-w-0 gap-6">
-      <OverviewLink className="w-fit text-sm underline underline-offset-4">
-        Back to overview
-      </OverviewLink>
-      <header className="grid gap-1">
-        <h1 className="text-2xl font-semibold tracking-tight">Time overview</h1>
-        <TimeEntryZone timeZone={summary.timeZone} supported={!summary.timeZoneFallback} />
-      </header>
+    <>
+      {filters.view === "today" && <TodayAddress path={path} />}
+      <TimeEntryZone timeZone={summary.timeZone} supported={!summary.timeZoneFallback} />
+
       <section aria-labelledby="calendar-week" className="grid gap-3">
         <div>
           <h2 id="calendar-week" className="font-semibold">
@@ -215,7 +304,11 @@ export default async function TimeOverviewPage({ params, searchParams }: TimeOve
               Next week
             </Button>
           )}
-          <Link href={path} prefetch={false} className={buttonVariants({ variant: "outline" })}>
+          <Link
+            href={path + "?view=today"}
+            prefetch={false}
+            className={buttonVariants({ variant: "outline" })}
+          >
             Today
           </Link>
         </nav>
@@ -386,6 +479,6 @@ export default async function TimeOverviewPage({ params, searchParams }: TimeOve
           }
         />
       </section>
-    </main>
+    </>
   );
 }

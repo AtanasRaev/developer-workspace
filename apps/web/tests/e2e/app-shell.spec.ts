@@ -201,11 +201,12 @@ test("the frame follows current membership and preserves the page policy", async
       "Overview",
       "Tasks",
       "Projects",
+      "Time overview",
       "Work status",
       "Online presence",
     ]);
     await expect(
-      navigation(page).getByRole("link", { name: /time|finance|cost|clients|members|settings/i }),
+      navigation(page).getByRole("link", { name: /finance|cost|clients|members|settings/i }),
     ).toHaveCount(0);
     await expect(page.getByRole("link", { name: "Atlas website" })).toBeVisible();
     await page.goto(teamPath + "/clients");
@@ -214,6 +215,7 @@ test("the frame follows current membership and preserves the page policy", async
       "Overview",
       "Tasks",
       "Projects",
+      "Time overview",
       "Work status",
       "Online presence",
     ]);

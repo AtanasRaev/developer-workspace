@@ -54,6 +54,7 @@ test("classifies saved time, excludes unfinished work, and shows historical Earn
 
   await page.goto("/app");
   await page.getByRole("link", { name: "Time overview" }).press("Enter");
+  await page.getByRole("link", { name: "Week", exact: true }).press("Enter");
   const date = page.getByLabel("Date", { exact: true });
   await date.fill("2024-12-30");
   await date.press("Enter");

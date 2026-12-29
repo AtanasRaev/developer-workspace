@@ -16,6 +16,12 @@ export const BASE_URL = `http://localhost:${E2E_PORT}`;
 
 /** The E2E users. Only these emails are in the allowlist of the E2E server. */
 export const E2E_USERS = {
+  historyOwner: { name: "Morgan Reed", email: "history-owner@example.test" },
+  historyMember: { name: "Lee Kim", email: "history-member@example.test" },
+  historySecond: { name: "Alex Park", email: "history-second@example.test" },
+  historyPersonal: { name: "Taylor Lane", email: "history-personal@example.test" },
+  historySearch: { name: "Robin Bell", email: "history-search@example.test" },
+  historyPeriods: { name: "Arden West", email: "history-periods@example.test" },
   taskTransfer: { name: "Sam Jordan", email: "task-transfer@example.test" },
   taskRemoved: { name: "Taylor Vale", email: "task-removed@example.test" },
   taskMove: { name: "Jo Miles", email: "task-move@example.test" },

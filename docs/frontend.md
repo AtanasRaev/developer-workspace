@@ -184,19 +184,31 @@ The page shows the task, its project and who can see it. Creation and update tim
 
 Open an active Team project. Select **Start timer**. Use **Pause timer** and **Resume timer** to record separate intervals. Select **Stop timer** to save the intervals. Team members can use their timers at the same time.
 
-Each Team member can control their own timer. Only the Team Owner can open **Time** to read Team time entries and completed timer sessions. A Member's timer saves non-billable time. The Team Owner can correct the billing choice from the time entry.
+Each Team member can control their own timer. Only the Team Owner can open the project **Time** page to read Team entries and completed sessions. A Member's timer saves non-billable time. The Team Owner can correct the billing choice from the time entry.
 
 Stop all unfinished timers in a project before you archive it. An archived project is read-only. When a member leaves or the Owner removes them, the app closes their timer and saves the worked intervals as non-billable time.
 
+## Work history (Implemented)
+
+Open **Time overview** in the workspace menu. **Sessions** shows saved work in this workspace for the last 30 days. The running timer is excluded. The Team Owner sees all saved work in the Team. Other Team members see only their own work. The rows have no recorder names.
+
+- Select **Today**, **This week**, **This month** or **Last 30 days**. For **Custom dates**, enter **From** and **To**. Select **Apply dates**. The limit is 366 days, including both dates.
+- Use **Previous period** and **Next period** to move by one period. A month moves by one calendar month. The results show the dates and time zone from the server. If the time zone is unavailable, the server uses UTC.
+- Select a project or use a link with a task ID. The project list includes archived projects. For a text search, enter 2 to 100 characters from a task title or description. The address keeps the period and filters. Search text stays out of the address. **Clear filters** keeps the period.
+- Each heading gives the local date when the work ended. **Manual** identifies a separate entry. The duration includes only work. Pauses appear separately. **In period** gives the part of the duration that counts toward the total.
+- **Show more** adds rows. A day can continue on the next page. The row count and time come from the first response for the full period and filters.
+- Only the Owner sees billing filters, prices and invoice links. Row amounts cover the full row. Estimated earnings cover only work in the period. Each currency has its own total. Select **Missing rate** to find rows with billable work that has no saved rate.
+- The Owner can open a manual entry or the project's completed sessions. A session has an invoice link only when one invoice includes all intervals.
+
 ## Time summaries and calendar (Implemented, v0.1 fifth slice)
 
-- Open **Time overview** on the Personal workspace card. The calendar shows the current week in the owner's time zone and selects today.
-- Select a date in the week to see its saved entries. Use **Previous week**, **Next week**, **Today**, or **Go to date** to select a different week.
+- As Owner, open **Time overview**. Select **Week**. The calendar shows the current week in your time zone and selects today. Links with a date still open **Week** for the Owner.
+- Select a date in the week to see its saved entries. Use **Previous week**, **Next week**, **Today**, or **Go to date** to select a different week. **Today** returns to the base address. A reload at this address opens **Sessions**.
 - Open a saved entry to see its details or correct it. Select **Back to time overview** to return to the same date.
 
 ## Timesheet CSV export (Implemented, v0.6 first slice)
 
-On the workspace card, open **Time overview** for a Personal workspace or **Time summary** for a Team workspace. In **Timesheet export**, enter **Start date (UTC)** and **End date (UTC)**. Select **Download CSV**. Only the current workspace owner can export its saved entries. The export includes both dates in UTC. Refer to the [CSV columns and limits](api.md#timesheet-csv-export-implemented-v06-first-slice).
+Open **Time overview**. Select **Week**. In **Timesheet export**, enter **Start date (UTC)** and **End date (UTC)**. Select **Download CSV**. Only the current workspace owner can export its saved entries. The export includes both dates in UTC. Refer to the [CSV columns and limits](api.md#timesheet-csv-export-implemented-v06-first-slice).
 
 ## Clients and project assignment (Implemented, v0.6 second slice)
 
@@ -292,7 +304,7 @@ When the workspace switch is open, a press outside its list closes only the swit
 
 A tap can activate only the control that you touched first. When you select a workspace link with a pointer, the list stays above the page until navigation. A double tap follows the link once. A press on **Loading…** does nothing. If you use the keyboard to load more Teams, focus moves to the first new Team or to **All Teams shown**. If you use the keyboard to retry the first page and there are no Teams, focus moves to **Personal**. You can cancel this focus change with a key, a pointer, the scroll wheel or a change of focus.
 
-The server checks membership before it builds the workspace links. A Team Member sees **Projects**, **Work status**, and **Online presence**. The project page still has the timer, tasks, and received reports. The owner also has links to **Time overview**, clients, the cost report, members and workspace settings. A Team administrator has a link to workspace settings. Each page and API operation checks access separately.
+The server checks membership before it builds the workspace links. A Team Member sees **Projects**, **Time overview**, **Work status**, and **Online presence**. The project page still has the timer, tasks, and received reports. The owner also has links to clients, the cost report, members and workspace settings. A Team administrator has a link to workspace settings. Each page and API operation checks access separately.
 
 The header shows the page title, workspace name, **Beta**, and **Send feedback**. The bottom of the sidebar has **Account settings**, **Help / Get started**, your profile, and **Sign out**.
 

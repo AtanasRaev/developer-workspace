@@ -68,10 +68,9 @@ export async function AppFrame({
   const owner = workspace?.role === "OWNER" && workspace.ownerId === principal.userId;
   const destinations: [string, string, IconName][] = [];
   if (workspace) {
-    destinations.push(["projects", "Projects", "folders"]);
+    destinations.push(["projects", "Projects", "folders"], ["time", "Time overview", "time"]);
     if (owner) {
       destinations.push(
-        ["time", "Time overview", "time"],
         ["clients", "Clients", "clients"],
         ["development-cost-report", "Development cost report", "report"],
       );
