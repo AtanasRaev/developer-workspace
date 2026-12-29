@@ -174,9 +174,11 @@ Only the Personal or Team Owner can add or correct time. A manual entry has one 
 2. Select an active project. The form selects the project in the address or the only active project. If there are no active projects, open **Projects**.
 3. If necessary, select a task and enter a description. Use one line of up to 200 characters. A change of project clears the task. The description and times stay in the form.
 4. Enter **Start** and **End** in the account time zone. You can enter different dates. If a local time does not exist, enter a different time. If it occurs twice, select the UTC offset. An unsupported time zone prevents changes.
-5. Select **Billable** if applicable. Select **Create time entry**. After confirmation, the form keeps the project. The link shows the duration from the server and opens the entry.
+5. Select **Billable** if applicable. Select **Create time entry**. After confirmation, the form keeps the project. The link shows the duration from the server and opens the entry. The first change to the next entry removes the message and link.
 
 You can also open **Time** from a project. This form opens the new entry after you save it. The list shows the latest start first. Select an entry to correct it. An archived project permits reads only. For an interval of a completed session, use **Open work session** for the task and description. The entry shows its invoice link if applicable.
+
+The entry, timer and session forms check the description before they send a request. Use one line without tabs or other control characters. The forms count Unicode characters after they remove spaces at both ends. If the description exceeds 200 characters, the message shows the limit and the current count. The field keeps all your text. Shorten it and try again.
 
 If the server does not confirm creation, retry from the open form. The request keeps the same key and values. After a conflict, check the project time entries. If the interval overlaps an entry or an unfinished timer, change the times. Copy your text before you reload a stale entry or check an unconfirmed correction.
 
@@ -200,7 +202,7 @@ Stop all unfinished timers in a project before you archive it. An archived proje
 **Sessions** and **Week** show your timer for this workspace. The project page uses the same timer. The clock uses the time from the server. It excludes pauses.
 
 - Select an active project. To add a task, select **Select task**. The search sends the project and text in the body of the request. You can keep or remove a task that was archived after you selected it.
-- Enter the description on one line without tabs or other control characters. The server removes spaces at both ends before it checks the limit of 200 characters. The Team Owner can read the description after you stop the timer.
+- Enter the description on one line without tabs or other control characters. The form checks the limit of 200 characters before you start the timer or save an edit. The Team Owner can read the description after you stop the timer.
 - Select **Start timer**. To change the task or description, select **Edit details**. You can pause or resume during an edit. Select **Save details** or **Cancel** before you stop. **Save details** sends a separate request. **Stop** uses the details on the server.
 - An Owner can select **Billable** before **Stop**. The page reads the current view and totals again after the server confirms the stop. The period and filters still apply. The server saves no session for zero seconds of work.
 - The browser can ask before you leave a timer form with unsaved entries. This applies when you switch between **Sessions** and **Week**, reload the page or close the tab. Links that change the view without loading a new document can discard your entries without a warning. The page keeps the draft in memory only.
@@ -230,7 +232,7 @@ On **Time overview**, select a session title in **Sessions**. You can also selec
 - Only the Owner sees billing, amounts by currency, missing rates and invoice links for each interval. **Changed** means the entry revision differs from the invoice line. Select **Correct** to open the entry in an active project.
 - Each link from the session page that opens in the same tab loads a new document. When you return to the session with **Back** or **Forward**, the server checks access again. If the browser restores a saved page, the page hides its contents and reloads.
 - The GitHub section reads the saved pull request for this session directly. It uses the same permissions as the project **Time** page.
-- Only the person who recorded the session can select **Edit details**. Select or remove a task, or change the description. The Team Owner can read the description. Select **Save details** to send only the changes and the revision. Archived projects are read-only.
+- Only the person who recorded the session can select **Edit details**. Select or remove a task, or change the description. Use one line of up to 200 characters. The Team Owner can read the description. Select **Save details** to send only the changes and the revision. Archived projects are read-only.
 - Pressing Enter in **Search timer tasks** does not save the form. To select a task, move the focus to its button. Press Enter.
 - If you change the task or description, the browser asks before you leave the page. This applies to both ways of opening a session. If you cancel **Back**, the form keeps your changes. The warning also applies after a conflict. It stops when you undo your changes, save, cancel or lose access. **Reload session** discards your entries without a second question.
 - If the revision changed, compare your entries with the saved values above the form. If the result is unknown, the page does not repeat the request. Copy your text before you select **Reload session**. A reload discards the draft and reads the session again.

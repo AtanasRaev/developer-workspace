@@ -1,3 +1,4 @@
+import { shortenPaste } from "./support/work-description";
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
@@ -117,9 +118,17 @@ test("An Owner keeps filters, changes project, saves across midnight and correct
   await press(page, title);
   await page.getByLabel("Billable", { exact: true }).check();
   await inspect(page, "new");
+  const createdOnce = await shortenPaste(
+    page,
+    description(page),
+    button(page, create),
+    project + "/time-entries",
+    "Prepare the schedule",
+  );
   const post = page.waitForResponse(project + "/time-entries");
   await press(page, create);
   const response = await post;
+  createdOnce("POST");
   expect(response.status()).toBe(201);
   const { data } = await response.json();
   expect(data).toMatchObject({
@@ -149,7 +158,13 @@ test("An Owner keeps filters, changes project, saves across midnight and correct
     project.replace("/api/v1", "/app") + "/tasks/" + taskId,
   );
   await expect(page.getByText("(archived)", { exact: false })).toBeVisible();
-  await description(page).fill("Prepare the revised schedule");
+  const correctedOnce = await shortenPaste(
+    page,
+    description(page),
+    button(page, save),
+    api,
+    "Prepare the revised schedule",
+  );
   await cancelLeave(page, "Back to time entries");
   await expect(description(page)).toHaveValue("Prepare the revised schedule");
   await inspect(page, "correction");
@@ -162,6 +177,7 @@ test("An Owner keeps filters, changes project, saves across midnight and correct
     description: "Prepare the revised schedule",
   });
   await expect(page.getByText("Prepare the revised schedule", { exact: true })).toBeVisible();
+  correctedOnce("PATCH");
   await press(page, "Remove task");
   await description(page).fill("");
   const clear = page.waitForResponse(api);
@@ -380,6 +396,7 @@ test("Only the current Team Owner can add time or read the manual entry", async 
     await page.goto(time(id));
     await page.getByRole("link", { name: "Add time" }).click();
     await expect(button(page, "Atlas mobile")).toBeVisible();
+    await expect(page.getByText("The Team Owner can read this.")).toHaveCount(0);
     await fill(page);
     await press(page, "Select task");
     await press(page, "Publish beta notes");
@@ -398,6 +415,12 @@ test("Only the current Team Owner can add time or read the manual entry", async 
     await expect(saved).toContainText("1 min 13 s");
     const entry = await saved.getAttribute("href");
     expect(entry).toContain(list + "/");
+    await description(page).press("a");
+    await expect(page.getByText("Time entry saved.", { exact: false })).toHaveCount(0);
+    await expect(saved).toHaveCount(0);
+    await expect(description(page)).toBeFocused();
+    await description(page).press("Backspace");
+    await expect(saved).toHaveCount(0);
     async function denied(visitor: Page) {
       await visitor.goto(time(id));
       await expect(visitor.getByRole("link", { name: "Add time" })).toHaveCount(0);

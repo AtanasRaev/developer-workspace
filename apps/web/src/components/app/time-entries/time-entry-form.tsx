@@ -1,5 +1,6 @@
 "use client";
 
+import { WORK_DESCRIPTION_LIMIT } from "@devws/contracts/work-description-values";
 import type {
   CreateTimeEntryInput,
   UpdateTimeEntryInput,
@@ -14,7 +15,7 @@ import {
 import { AccessDenied } from "../workspace-access";
 import { useWorkPage } from "../work-history/work-page-access";
 import type { WorkAccess } from "../work-history/work-access";
-import { TimerTask, WorkDescription } from "../work-history/timer-task";
+import { TimerTask, WorkDescription, type DescriptionField } from "../work-history/timer-task";
 import { EntryProject, type ProjectChoice } from "./entry-project";
 import { formatDuration } from "./duration";
 import { type FormEvent, useRef, useState, useContext, useLayoutEffect } from "react";
@@ -157,7 +158,6 @@ const uncertain =
 
 export function TimeEntryForm({
   access,
-  team,
   projects,
   initialProject,
   pagePath,
@@ -165,7 +165,6 @@ export function TimeEntryForm({
   entry,
 }: {
   access: WorkAccess;
-  team: boolean;
   projects?: ProjectChoice[];
   initialProject: string;
   pagePath: string;
@@ -184,7 +183,8 @@ export function TimeEntryForm({
   });
   const attempt = useRef<CreateTimeEntryInput | null>(null);
   const [projectId, setProject] = useState(initialProject);
-  const [savedProject, setSavedProject] = useState(initialProject);
+  const [saved, setSaved] = useState({ projectId: initialProject, id: "" });
+  const descriptionRef = useRef<DescriptionField>(null);
   const [task, setTask] = useState<Task>(entry?.task ?? null);
   const [description, setDescription] = useState(entry?.description ?? "");
   const [start, setStart] = useState(entry?.start ?? EMPTY_TIME);
@@ -204,12 +204,13 @@ export function TimeEntryForm({
     "/app/workspaces/" + access.workspaceId + "/projects/" + projectId + "/time-entries";
   const apiPath = listPath.replace("/app/", "/api/v1/") + (entry ? "/" + entry.id : "");
   const dirty =
-    projectId !== savedProject ||
+    projectId !== saved.projectId ||
     changed(start, entry?.start) ||
     changed(end, entry?.end) ||
     task?.id !== entry?.task?.id ||
     description !== (entry?.description ?? "") ||
     billable !== (entry ? entry.billable : false);
+  if (dirty && notice?.href) setNotice(undefined);
   const { reload, checkAccess, request: requestRef } = useWorkPage(access, dirty);
   useLayoutEffect(() => {
     if (notice) message.current?.focus();
@@ -268,7 +269,7 @@ export function TimeEntryForm({
       return "End cannot be in the future.";
     }
     if (status === 400)
-      return "Check the times and enter a description of up to 200 characters on one line.";
+      return `Check the times and enter a description of up to ${WORK_DESCRIPTION_LIMIT} characters on one line.`;
   }
 
   async function saveEntry(event: FormEvent<HTMLFormElement>) {
@@ -290,6 +291,10 @@ export function TimeEntryForm({
       return;
     }
 
+    if (!entry?.sessionId && !attempt.current && !descriptionRef.current?.validate()) {
+      setIssue(null);
+      return;
+    }
     const text = description.trim() || null;
     const controller = new AbortController();
     requestRef.current = controller;
@@ -333,7 +338,7 @@ export function TimeEntryForm({
           const href = listPath + "/" + id;
           attempt.current = null;
           setRetryOnly(false);
-          setSavedProject(projectId);
+          setSaved({ projectId, id });
           setTask(null);
           setDescription("");
           setStart(EMPTY_TIME);
@@ -402,7 +407,7 @@ export function TimeEntryForm({
       <fieldset disabled={disabled || retryOnly} className="grid min-w-0 gap-4 text-sm">
         {projects && (
           <EntryProject
-            key={notice?.href}
+            key={saved.id}
             projects={projects}
             projectId={projectId}
             choose={(id) => {
@@ -416,19 +421,14 @@ export function TimeEntryForm({
         {!entry?.sessionId && (
           <div className="grid min-w-0 items-start gap-4 sm:grid-cols-2">
             <TimerTask
-              key={projectId + (notice?.href ?? "")}
+              key={projectId + saved.id}
               workspaceId={access.workspaceId}
               projectId={projectId}
               checkAccess={checkAccess}
               task={task}
               choose={setTask}
             />
-            <WorkDescription
-              inputRef={null}
-              value={description}
-              change={setDescription}
-              hint={team ? "The Team Owner can read this." : undefined}
-            />
+            <WorkDescription ref={descriptionRef} value={description} change={setDescription} />
           </div>
         )}
       </fieldset>

@@ -24,7 +24,7 @@ export default async function NewTimeEntryPage({
 }) {
   const principal = await requirePageSession();
   const { workspaceId: requested } = await params;
-  const { workspaceId, type, userId } = await loadProjectPage(() =>
+  const { workspaceId, userId } = await loadProjectPage(() =>
     requireWorkspaceOwner(getDb(), principal, requested),
   );
   const [choices, { preferences }, filters] = await loadProjectPage(() =>
@@ -69,7 +69,6 @@ export default async function NewTimeEntryPage({
       ) : supported ? (
         <TimeEntryForm
           access={access}
-          team={type === "TEAM"}
           projects={projects}
           initialProject={selected?.id ?? ""}
           pagePath={time + "/new"}

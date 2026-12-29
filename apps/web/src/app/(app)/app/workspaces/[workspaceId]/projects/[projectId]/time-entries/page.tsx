@@ -97,7 +97,6 @@ export default async function TimeEntriesPage({ params, searchParams }: TimeEntr
           <TimeEntryForm
             key={timeZone}
             access={access}
-            team={!personal}
             initialProject={project.id}
             pagePath={pagePath}
             timeZone={timeZone}

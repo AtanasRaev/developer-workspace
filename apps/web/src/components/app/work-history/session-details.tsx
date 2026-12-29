@@ -1,4 +1,5 @@
 "use client";
+import { WORK_DESCRIPTION_LIMIT } from "@devws/contracts/work-description-values";
 import type {
   CompletedTimerSessionDetail,
   TimerSnapshot,
@@ -10,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { MutationFeedback, SAVE_NO_SCRIPT, useApiMutation } from "../resource-mutation";
 import { useHydrated } from "../use-hydrated";
 import { useWorkPage } from "./work-page-access";
-import { TimerTask, WorkDescription } from "./timer-task";
+import { TimerTask, WorkDescription, type DescriptionField } from "./timer-task";
 import type { WorkAccess } from "./work-access";
 
 type Details = Pick<CompletedTimerSessionDetail, "id" | "revision" | "task" | "description">;
@@ -61,7 +62,7 @@ export function SessionDetails({
   const [draft, setDraft] = useState<Draft>();
   const [notice, setNotice] = useState("");
   const message = useRef<HTMLParagraphElement>(null);
-  const description = useRef<HTMLInputElement>(null);
+  const description = useRef<DescriptionField>(null);
   const edit = useRef<HTMLButtonElement>(null);
   const { issue, setIssue, blocked, pending, refresh, submit } = useApiMutation((data) => data, {
     timeout: 30000,
@@ -89,6 +90,10 @@ export function SessionDetails({
 
   function save() {
     if (!draft || !editable || pending || locked) return;
+    if (!description.current?.validate()) {
+      setIssue(null);
+      return;
+    }
     const body = changes(draft);
     if (body.description === undefined && body.taskId === undefined) return;
     const controller = new AbortController();
@@ -106,7 +111,7 @@ export function SessionDetails({
       },
       (status, code) =>
         status === 400
-          ? "Enter one line of up to 200 characters."
+          ? `Enter one line of up to ${WORK_DESCRIPTION_LIMIT} characters.`
           : code === "task_archived"
             ? "This task is archived. Select another task or remove the task."
             : undefined,
@@ -163,7 +168,7 @@ export function SessionDetails({
             )}
             <WorkDescription
               readOnly={readOnly}
-              inputRef={description}
+              ref={description}
               value={draft.description}
               change={(value) => setDraft({ ...draft, description: value })}
               hint={team ? "The Team Owner can read this." : undefined}

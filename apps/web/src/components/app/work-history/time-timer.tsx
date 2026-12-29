@@ -12,7 +12,7 @@ import { BillableCheckbox } from "../time-entries/billable-checkbox";
 import { useElapsed } from "../time-entries/use-elapsed";
 import { hasElapsed, sameDetails, useTimer } from "../time-entries/use-timer";
 import { useLeaveWarning } from "./use-leave-warning";
-import { TimerTask, WorkDescription } from "./timer-task";
+import { TimerTask, WorkDescription, type DescriptionField } from "./timer-task";
 
 export type TimerProps = {
   workspaceId: string;
@@ -85,7 +85,7 @@ export function TimeTimer({
   const message = useRef<HTMLParagraphElement>(null);
   const focus = useRef(false);
   const edit = useRef<HTMLButtonElement>(null);
-  const description = useRef<HTMLInputElement>(null);
+  const description = useRef<DescriptionField>(null);
 
   function currentProject(snapshot: TimerSnapshot) {
     return projects.find(
@@ -207,7 +207,16 @@ export function TimeTimer({
     setDraft({ ...values, ...partial });
     setNotice("");
   }
-  const details = { taskId: values.task?.id ?? null, description: values.description || null };
+  function saveDetails() {
+    if (!description.current?.validate()) return;
+    const details = {
+      taskId: values.task?.id ?? null,
+      description: values.description.trim() || null,
+    };
+    if (active)
+      act(() => void execute({ action: "details", revision: snapshot.revision, ...details }));
+    else act(() => change("start", { projectId: values.projectId, ...details }));
+  }
   const form = (
     <fieldset
       disabled={!ready || pending || !!retry || detached}
@@ -243,7 +252,7 @@ export function TimeTimer({
         />
       </div>
       <WorkDescription
-        inputRef={description}
+        ref={description}
         value={values.description}
         change={(description) => update({ description })}
         hint={team ? "The Team Owner can read this after you stop the timer." : undefined}
@@ -328,12 +337,7 @@ export function TimeTimer({
         ) : projects.length || draft ? (
           <>
             {form}
-            <Button
-              disabled={locked || !selected || detached}
-              onClick={() =>
-                act(() => change("start", { projectId: values.projectId, ...details }))
-              }
-            >
+            <Button disabled={locked || !selected || detached} onClick={saveDetails}>
               Start timer
             </Button>
           </>
@@ -357,15 +361,7 @@ export function TimeTimer({
       {(active || detached) && draft && (
         <div className="flex flex-wrap items-center gap-2">
           {active && (
-            <Button
-              disabled={locked || detached || !dirty}
-              onClick={() =>
-                act(
-                  () =>
-                    void execute({ action: "details", revision: snapshot.revision, ...details }),
-                )
-              }
-            >
+            <Button disabled={locked || detached || !dirty} onClick={saveDetails}>
               Save details
             </Button>
           )}

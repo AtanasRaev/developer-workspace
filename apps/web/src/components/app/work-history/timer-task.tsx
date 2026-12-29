@@ -1,6 +1,9 @@
 import { Input } from "@/components/ui/input";
-import type { Ref } from "react";
-import { useContext, useMemo, useRef, useState } from "react";
+import {
+  WORK_DESCRIPTION_LIMIT,
+  WORK_DESCRIPTION_LINE,
+} from "@devws/contracts/work-description-values";
+import { type Ref, useImperativeHandle, useContext, useMemo, useRef, useState } from "react";
 import type { TaskSearch, TimerSnapshot, SearchTasksInput } from "@devws/contracts";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -141,19 +144,44 @@ export function TimerTask(props: Props) {
   );
 }
 
+export type DescriptionField = { focus: () => void; validate: () => boolean };
+
+function descriptionError(value: string) {
+  const count = [...value.trim()].length;
+  if (count > WORK_DESCRIPTION_LIMIT)
+    return `Use up to ${WORK_DESCRIPTION_LIMIT} characters. Your description has ${count}.`;
+  if (!WORK_DESCRIPTION_LINE.test(value))
+    return "Use one line without tabs or other control characters.";
+}
+
 export function WorkDescription({
-  inputRef,
+  ref,
   value,
   change,
   hint,
   readOnly,
 }: {
-  inputRef: Ref<HTMLInputElement>;
+  ref: Ref<DescriptionField>;
   value: string;
   change: (value: string) => void;
   hint?: string;
   readOnly?: boolean;
 }) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [error, setError] = useState<string>();
+  useImperativeHandle(
+    ref,
+    () => ({
+      focus: () => inputRef.current?.focus(),
+      validate() {
+        const message = descriptionError(value);
+        setError(message);
+        if (message) inputRef.current?.focus();
+        return !message;
+      },
+    }),
+    [value],
+  );
   return (
     <label className="grid min-w-0 flex-1 basis-56 gap-1">
       Description · Optional
@@ -164,11 +192,20 @@ export function WorkDescription({
         autoComplete="off"
         placeholder="What did you work on?"
         value={value}
-        aria-describedby="timer-description"
-        onChange={(event) => change(event.target.value)}
+        aria-invalid={!!error || undefined}
+        aria-describedby={error ? "timer-description-error timer-description" : "timer-description"}
+        onChange={(event) => {
+          if (error) setError(descriptionError(event.target.value));
+          change(event.target.value);
+        }}
       />
+      {error && (
+        <span id="timer-description-error" role="alert" className="text-sm text-destructive">
+          {error}
+        </span>
+      )}
       <span id="timer-description" className="text-xs text-muted-foreground">
-        One line, up to 200 characters. {hint && <span>{hint}</span>}
+        One line, up to {WORK_DESCRIPTION_LIMIT} characters. {hint && <span>{hint}</span>}
       </span>
     </label>
   );

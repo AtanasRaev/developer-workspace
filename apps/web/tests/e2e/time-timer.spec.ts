@@ -1,3 +1,4 @@
+import { shortenPaste } from "./support/work-description";
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
@@ -336,13 +337,42 @@ test("project and task changes, tab restore, Week, and expired access", async ({
   await press(page, "Start timer");
   await expect(bar(page).getByRole("alert")).toContainText("This task is archived.");
   await press(page, "Remove task");
+  const startedOnce = await shortenPaste(
+    page,
+    description(page),
+    button(page, "Start timer"),
+    timer(id),
+    "Plan",
+  );
   await press(page, "Start timer");
   await expect(button(page, "Pause")).toBeEnabled();
+  startedOnce("PATCH");
   await press(page, "Edit details");
   await description(page).fill("🐬".repeat(201));
   await press(page, "Save details");
   await expect(bar(page).getByRole("alert")).toContainText("200 characters");
   await description(page).fill("Two\twords");
+  const invalidRequests: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes(timer(id))) invalidRequests.push(r.method());
+  });
+  await press(page, "Save details");
+  await expect(description(page)).toBeFocused();
+  await expect(bar(page).getByRole("alert")).toContainText("without tabs");
+  expect(invalidRequests).toEqual([]);
+  // Exercise a server refusal independently of the check in the field.
+  await description(page).fill("Two words");
+  await page.route(
+    timer(id) + "/details",
+    async (route) => {
+      const response = await route.fetch({
+        postData: { ...route.request().postDataJSON(), description: "Two\twords" },
+      });
+      expect(response.status()).toBe(400);
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
   // Save reads before the write and after the rejection. The queued read comes last.
   let detailReads = 0;
   const checkedDetails = page.waitForResponse(
@@ -362,9 +392,16 @@ test("project and task changes, tab restore, Week, and expired access", async ({
   await expect(bar(page).getByRole("alert")).toContainText(
     "Use one line of up to 200 characters without tabs or other control characters.",
   );
-  await description(page).fill("  " + "🐬".repeat(200) + "  ");
+  const editedOnce = await shortenPaste(
+    page,
+    description(page),
+    button(page, "Save details"),
+    timer(id),
+    "  " + "🐬".repeat(200) + "  ",
+  );
   await press(page, "Save details");
   await expect(bar(page)).toContainText("Details saved.");
+  editedOnce("PUT");
   await expect(bar(page)).toContainText("🐬".repeat(200));
   await press(page, "Edit details");
   await description(page).fill("Private draft");

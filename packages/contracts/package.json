@@ -22,6 +22,7 @@
     "./herdr-target-values": "./src/herdr-target-values.ts",
     "./task-values": "./src/task-values.ts",
     "./time-entry-values": "./src/time-entry-values.ts",
+    "./work-description-values": "./src/work-description-values.ts",
     "./workspace-values": "./src/workspace-values.ts"
   },
   "scripts": {
