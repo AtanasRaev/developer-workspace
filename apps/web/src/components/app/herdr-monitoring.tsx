@@ -117,7 +117,7 @@ function LinkForm({
   }
 
   const agent = agents.find(({ agent }) => agentKey(agent) === agentId)?.agent;
-  const currentResult = result?.refreshCount === refreshCount ? result : undefined;
+  const currentResult = !pending && result?.refreshCount === refreshCount ? result : undefined;
   const options = currentResult?.options;
   const error = currentResult && !options;
   const selected = options?.items.find(
@@ -200,7 +200,7 @@ function LinkForm({
         className="grid min-w-0 gap-3 sm:grid-cols-[1fr_1.5fr_auto] sm:items-end"
         onSubmit={(event) => {
           event.preventDefault();
-          if (agent && target) onSave({ agent, target });
+          if (!pending && agent && target) onSave({ agent, target });
         }}
       >
         <label className="grid min-w-0 gap-1.5 font-medium">
@@ -239,7 +239,11 @@ function LinkForm({
             <TargetReference target={selected.target} label={selected.label} />
           </p>
         )}
-        <Button type="submit" className="w-fit" disabled={!agent || !target || pending}>
+        <Button
+          type="submit"
+          className="w-fit aria-disabled:bg-muted aria-disabled:text-muted-foreground"
+          aria-disabled={!agent || !target || pending}
+        >
           Link agent session
         </Button>
       </form>
@@ -311,7 +315,7 @@ export function HerdrMonitoring(props: LiveProps) {
       </div>
       <HerdrObservations {...page} workspaceId={workspaceId} deviceFilter={deviceFilter} />
       <section className="grid gap-3" aria-labelledby="herdr-associations" aria-busy={pending}>
-        <h2 id="herdr-associations" className="text-xl font-semibold">
+        <h2 id="herdr-associations" tabIndex={-1} className="text-xl font-semibold">
           Agent links
         </h2>
         {hasForm && (
@@ -356,6 +360,7 @@ export function HerdrMonitoring(props: LiveProps) {
                       variant="outline"
                       className="w-fit"
                       disabled={pending}
+                      data-remove-link=""
                       aria-label={removeLinkName(destination, targetId(target), source)}
                       onClick={() => void changeLink(() => change(id))}
                     >

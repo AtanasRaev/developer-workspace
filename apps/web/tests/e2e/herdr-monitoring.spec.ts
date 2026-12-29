@@ -494,6 +494,124 @@ test("refresh clears a renamed or archived target and keeps a target with the sa
   await expect(save).toBeDisabled();
 });
 
+test("a failed device read cannot preserve a renamed project as a link target", async ({
+  page,
+  playwright,
+}) => {
+  await page.clock.install();
+  const { target, save, projects, headers, createProject, deviceId } = await openLinkPicker(
+    page,
+    playwright.request,
+    E2E_USERS.herdrStaleTarget,
+  );
+  const refresh = page.getByRole("button", { name: "Refresh observations" });
+  const first = await createProject("Atlas");
+  await refresh.click();
+  await target.selectOption(first.id);
+  await expect(save).toBeEnabled();
+  expect(
+    (
+      await page.request.patch(projects + "/" + first.id, {
+        headers,
+        data: { name: "NewScope", revision: first.revision },
+      })
+    ).status(),
+  ).toBe(200);
+  const second = await createProject("Atlas");
+  let failDevices!: () => void;
+  let releaseTargets!: () => void;
+  const devices = new Promise<void>((resolve) => {
+    failDevices = resolve;
+  });
+  const targets = new Promise<void>((resolve) => {
+    releaseTargets = resolve;
+  });
+  await page.route(
+    "**/herdr-devices",
+    async (route) => {
+      await devices;
+      await route.fulfill({ status: 503 });
+    },
+    { times: 1 },
+  );
+  await page.route("**/herdr-monitoring/targets?*", async (route) => {
+    await targets;
+    await route.continue();
+  });
+  const requested = page.waitForRequest("**/herdr-monitoring/targets?*");
+  await refresh.click();
+  await expect(save).toBeDisabled();
+  await expect(target).toHaveValue("");
+  failDevices();
+  await requested;
+  const stale = page.getByText(/Data are old/);
+  await expect(stale).toBeVisible();
+  await expect(save).toBeDisabled();
+  await expect(target).toHaveValue("");
+  releaseTargets();
+  await expect(target.getByRole("option", { name: "NewScope · ID " + first.id })).toHaveCount(1);
+  await expect(target.getByRole("option", { name: "Atlas · ID " + second.id })).toHaveCount(1);
+  const device = projects.replace("/projects", "/herdr-devices/") + deviceId;
+  expect(
+    (await page.request.patch(device, { headers, data: { name: "West desk" } })).status(),
+  ).toBe(200);
+  const renamed = page.getByRole("heading", { name: /West desk/ });
+  await page.clock.fastForward(60001);
+  await expect(stale).toHaveCount(0);
+  await expect(target).toHaveValue("");
+  await expect(save).toBeDisabled();
+  await expect(renamed).toHaveCount(0);
+  await refresh.click();
+  await expect(renamed).toBeVisible();
+});
+
+test("automatic updates keep focus when a link action becomes unavailable or disappears", async ({
+  page,
+  playwright,
+  request,
+}) => {
+  await page.clock.install();
+  const { target, save, projects, headers, createProject, baseline, credential } =
+    await openLinkPicker(page, playwright.request, E2E_USERS.herdrFocus);
+  const project = await createProject("Harbor");
+  await page.getByRole("button", { name: "Refresh observations" }).click();
+  await target.selectOption(project.id);
+  const saved = page.waitForResponse("**/herdr-monitoring/associations");
+  await save.click();
+  const { id } = (await (await saved).json()).data;
+  const remove = page.getByRole("button", { name: /^Remove link/ });
+  await expect(remove).toBeEnabled();
+  await expect(save).toBeEnabled();
+  await remove.focus();
+  const path = projects.replace("/projects", "/herdr-monitoring/associations/") + id;
+  expect((await page.request.delete(path, { headers, data: {} })).status()).toBe(200);
+  await page.clock.fastForward(60001);
+  await expect(remove).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Agent links" })).toBeFocused();
+
+  await save.focus();
+  expect(
+    (
+      await request.post("/api/v1/herdr/intake", {
+        headers: { authorization: "Bearer " + credential },
+        data: herdrSignal(baseline, 2, "gap"),
+      })
+    ).status(),
+  ).toBe(204);
+  await page.clock.fastForward(60001);
+  await expect(save).toBeDisabled();
+  await expect(save).toBeFocused();
+  await expect(save).toHaveAttribute("aria-disabled", "true");
+  const writes: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST") writes.push(r.url());
+  });
+  await page.keyboard.press("Enter");
+  await expect(save).toBeFocused();
+  await expect(page.getByText("No saved links.")).toBeVisible();
+  expect(writes).toEqual([]);
+});
+
 test("refreshes target options after a save, removal, or rejected write", async ({
   page,
   playwright,
@@ -537,7 +655,9 @@ test("refreshes target options after a save, removal, or rejected write", async 
       response.url().endsWith("/herdr-monitoring/associations") &&
       response.request().method() === "POST",
   );
+  await page.route("**/herdr-devices", (route) => route.fulfill({ status: 503 }), { times: 1 });
   await save.click();
+  await expect(page.getByText(/Data are old/)).toBeVisible();
   expect((await rejected).status()).toBe(409);
   await expect(
     page.getByText("The server did not confirm the change.", { exact: false }),
@@ -1273,7 +1393,6 @@ test("automatic reads preserve edits, stop when hidden or offline and report old
   let linkChange = false;
   const devices = projects.replace("/projects", "/herdr-devices");
   const monitoring = projects.replace("/projects", "/herdr-monitoring");
-  const pair = ["GET " + devices, "GET " + monitoring + "?profiles=true"];
   page.on("request", (r) => {
     const { pathname, search } = new URL(r.url());
     if (
@@ -1284,8 +1403,11 @@ test("automatic reads preserve edits, stop when hidden or offline and report old
     if (r.resourceType() === "fetch" || pathname.endsWith("/herdr-monitoring"))
       reads.push(r.method() + " " + pathname + search);
   });
-  const expectReads = (n: number) =>
-    expect([...reads].sort()).toEqual(Array(n).fill(pair).flat().sort());
+  const expectReads = (updates: number, names: number) =>
+    expect([...reads].sort()).toEqual([
+      ...Array(names).fill("GET " + devices),
+      ...Array(updates).fill("GET " + monitoring + "?profiles=true"),
+    ]);
   let fail = false;
   await page.route("**/herdr-devices", (route) =>
     fail ? route.fulfill({ status: 503 }) : route.continue(),
@@ -1321,7 +1443,7 @@ test("automatic reads preserve edits, stop when hidden or offline and report old
     }, value);
   await hide(true);
   await minute();
-  expectReads(1);
+  expectReads(1, 0);
   const time = page.locator("main p time").first();
   const checked = await time.getAttribute("datetime");
   expect(
@@ -1338,14 +1460,25 @@ test("automatic reads preserve edits, stop when hidden or offline and report old
       })
     ).status(),
   ).toBe(204);
+  expect(
+    (
+      await page.request.post(devices, { headers, data: { enroll: true, name: "Second desk" } })
+    ).status(),
+  ).toBe(201);
+  const desk = page.getByRole("heading", { name: /Second desk/ });
   fail = true;
   await hide(false);
   await expect(page.getByText(/Data are old. Checked at/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Idle 1" })).toBeAttached();
   expect(await time.getAttribute("datetime")).toBe(checked);
-  expectReads(2);
+  await expect(desk).toHaveCount(0);
+  expectReads(2, 1);
   await expect(field).toBeFocused();
   fail = false;
+  await minute();
+  await expect(desk).toBeVisible();
+  await expect(page.getByText(/Data are old/)).toHaveCount(0);
+  expectReads(3, 2);
   // Start the write just before the next tick. Its timeout is 30 seconds.
   await page.clock.fastForward(50000);
   let release!: () => void;
@@ -1363,12 +1496,13 @@ test("automatic reads preserve edits, stop when hidden or offline and report old
   await page.clock.fastForward(15000);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(save).toBeDisabled();
-  expectReads(2);
+  await expect(target).toHaveValue("");
+  expectReads(3, 2);
   release();
   const notice = page.getByText(/The server did not confirm the change/);
   await expect(notice).toBeFocused();
   await expect(save).toBeEnabled();
-  expectReads(3);
+  expectReads(4, 3);
   await expect(page.getByRole("button", { name: "Working 1" })).toBeAttached();
   await field.focus();
   const path = projects.replace("/projects", "/herdr-devices/") + deviceId;
@@ -1379,7 +1513,7 @@ test("automatic reads preserve edits, stop when hidden or offline and report old
   await expect(field).toHaveValue("draft");
   await expect(save).toBeDisabled();
   await minute();
-  expectReads(4);
+  expectReads(5, 3);
   await expect(field).toBeFocused();
   expect((await page.request.post("/api/auth/sign-out", { headers, data: {} })).ok()).toBe(true);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));

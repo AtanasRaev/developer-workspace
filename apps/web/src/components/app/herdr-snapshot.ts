@@ -34,7 +34,7 @@ export type Snapshot = ReturnType<typeof monitoringSnapshot> & {
 export function refreshedSnapshot(
   previous: Snapshot,
   data: HerdrMonitoring,
-  devices: HerdrDeviceItem[],
+  devices: Pick<HerdrDeviceItem, "id" | "name">[],
   limit?: number,
 ): Snapshot {
   if (limit !== undefined) {

@@ -22,6 +22,7 @@ export function useHerdrRefresh({ initial, workspaceId, query, userId }: LivePro
   const [pending, setPending] = useState(false);
   const deny = useContext(AccessDenied);
   const reading = useRef<Promise<void> | null>(null);
+  const manual = useRef(false);
   const changing = useRef(false);
   const mounted = useRef(true);
   useLayoutEffect(() => {
@@ -43,7 +44,7 @@ export function useHerdrRefresh({ initial, workspaceId, query, userId }: LivePro
     }
   }
 
-  async function load(manual: boolean) {
+  async function load() {
     try {
       const params = new URLSearchParams({ profiles: "true" });
       if (query.deviceId) params.set("deviceId", query.deviceId);
@@ -60,11 +61,20 @@ export function useHerdrRefresh({ initial, workspaceId, query, userId }: LivePro
         if (response.status !== 200 || body.error !== undefined) throw new Error();
         return body.data as T;
       }
-      // Wait for both, even if the first request fails. The other can report loss of access.
-      const [monitoring, devices] = await Promise.allSettled([
-        get<HerdrMonitoring>("herdr-monitoring?" + params),
-        get<HerdrDeviceItem[]>("herdr-devices"),
-      ]);
+      const observations = get<HerdrMonitoring>("herdr-monitoring?" + params);
+      const readNames = () => get<Pick<HerdrDeviceItem, "id" | "name">[]>("herdr-devices");
+      const names = manual.current
+        ? readNames()
+        : observations.then(({ devices }) => {
+            const unknown = devices
+              .slice(0, query.deviceLimit)
+              .some(({ id }) => !page.names.has(id));
+            // Refresh can also join an automatic read while observations are in flight.
+            if (manual.current || unknown) return readNames();
+            return Array.from(page.names, ([id, name]) => ({ id, name }));
+          });
+      // A second request can report loss of access even if the first one fails.
+      const [monitoring, devices] = await Promise.allSettled([observations, names]);
       if (!mounted.current || changing.current) return;
       if (monitoring.status === "rejected" || devices.status === "rejected") throw new Error();
       const data = monitoring.value;
@@ -82,22 +92,29 @@ export function useHerdrRefresh({ initial, workspaceId, query, userId }: LivePro
         throw new Error();
       const next = refreshedSnapshot(page, data, devices.value, query.deviceLimit);
       const { scrollX, scrollY } = window;
+      const focused = document.activeElement;
       flushSync(() => {
         setPage(next);
         setStale(false);
-        if (manual) setRefreshCount((n) => n + 1);
       });
-      if (!manual && (scrollX !== window.scrollX || scrollY !== window.scrollY))
+      if (!manual.current && focused?.matches("[data-remove-link]") && !focused.isConnected)
+        document.getElementById("herdr-associations")?.focus({ preventScroll: true });
+      if (!manual.current && (scrollX !== window.scrollX || scrollY !== window.scrollY))
         window.scrollTo({ left: scrollX, top: scrollY, behavior: "instant" });
     } catch {
       setStale(true);
     } finally {
+      manual.current = false;
       reading.current = null;
     }
   }
-  function refresh(manual = true) {
-    if (!mounted.current || changing.current || reading.current) return;
-    reading.current = load(manual);
+  function refresh(explicit = true) {
+    if (!mounted.current || changing.current) return;
+    if (explicit) {
+      manual.current = true;
+      setRefreshCount((n) => n + 1);
+    }
+    reading.current ??= load();
   }
   async function changeLink(write: () => Promise<void>) {
     if (changing.current) return;
