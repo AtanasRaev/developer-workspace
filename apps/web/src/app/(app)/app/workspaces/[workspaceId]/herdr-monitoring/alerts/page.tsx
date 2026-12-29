@@ -25,7 +25,6 @@ function filters({ period: value, from, to, agentSessionId, ...rest }: Params, z
   if (mode === "custom") {
     if (typeof from !== "string" || typeof to !== "string" || !validRange(from, to)) return null;
   } else {
-    if (from || to) return null;
     from = today.subtract({ days: { today: 0, last7: 6, last30: 29 }[mode] }).toString();
     to = today.toString();
   }
