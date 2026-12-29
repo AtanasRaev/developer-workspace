@@ -51,7 +51,7 @@ export function CompletedTimerSessions({
             return (
               <li data-links key={id} className="grid min-w-0 gap-2 rounded-lg border p-3 text-sm">
                 <p data-heading tabIndex={-1}>
-                  <Link
+                  <a
                     href={projectPath + "/sessions/" + id}
                     className="underline underline-offset-4"
                   >
@@ -59,7 +59,7 @@ export function CompletedTimerSessions({
                     <time dateTime={stoppedAt}>
                       {local.value} UTC{local.offset}
                     </time>
-                  </Link>
+                  </a>
                 </p>
                 <SessionLinks
                   item={item}

@@ -8,7 +8,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 - Open a completed session to see work, pauses and GitHub links. The recorder can change the task and description in an active project.
 - The Owner can check billing, open an invoice and go to the entry for a correction.
-- The browser checks access again when you return to a session. It warns you before you leave a changed form. Enter in the task search field does not save the form.
+- Open a session from **Time overview** or **Stopped** on the project **Time** page. In both cases, the server checks access again when you return with **Back** or **Forward**. The browser warns you before you leave with unsaved changes. Enter in the task search field does not save the form.
 - Buttons and input fields change color immediately to keep text readable when the theme changes.
 - GET and PATCH return `canEditDetails` for a completed session. Only the Owner receives the `entryId` for each interval.
 

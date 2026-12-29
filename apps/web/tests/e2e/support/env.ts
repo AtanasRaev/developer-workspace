@@ -29,6 +29,8 @@ export const E2E_USERS = {
   sessionRecorder: { name: "Lee Hill", email: "session-recorder@example.test" },
   sessionPeer: { name: "Sam Grant", email: "session-peer@example.test" },
   sessionPersonal: { name: "Maya Lake", email: "session-personal@example.test" },
+  sessionForward: { name: "Kit Stone", email: "session-forward@example.test" },
+  sessionBack: { name: "Lee Lane", email: "session-back@example.test" },
   sessionEdit: { name: "Alex Park", email: "session-edit@example.test" },
   historyOwner: { name: "Morgan Reed", email: "history-owner@example.test" },
   historyMember: { name: "Lee Kim", email: "history-member@example.test" },

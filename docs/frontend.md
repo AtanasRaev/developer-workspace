@@ -216,16 +216,16 @@ Open **Time overview** in the workspace menu. **Sessions** shows saved work in t
 
 ## Completed timer session (Implemented)
 
-Open a session from **Sessions** or select its stop time on the project **Time** page. The header shows **Work session**. The menu marks **Time overview**. **Back to Time** keeps the period and filters from **Sessions**. It excludes search text.
+On **Time overview**, select a session title in **Sessions**. You can also select **Stopped** on the project **Time** page. Both links load a new document. The header shows **Work session**. The menu marks **Time overview**. **Back to Time** keeps the period and filters from **Sessions**. It excludes search text.
 
 - The Owner can read all sessions in the workspace. Other Team members can read their own sessions. The page shows no recorder name.
 - The start, end, work and pauses cover the full session. The page lists intervals and pauses in time order. Each time includes the UTC offset for your account time zone. Older sessions without intervals show the stop time and **No recorded intervals**.
 - Only the Owner sees billing, amounts by currency, missing rates and invoice links for each interval. **Changed** means the entry revision differs from the invoice line. Select **Correct** to open the entry in an active project.
-- Each link that opens in the same tab loads a new document. When you select **Back** in the browser, the server checks access again. If the browser restores a saved page, the page hides its contents and reloads.
+- Each link from the session page that opens in the same tab loads a new document. When you return to the session with **Back** or **Forward**, the server checks access again. If the browser restores a saved page, the page hides its contents and reloads.
 - The GitHub section reads the saved pull request for this session directly. It uses the same permissions as the project **Time** page.
 - Only the person who recorded the session can select **Edit details**. Select or remove a task, or change the description. The Team Owner can read the description. Select **Save details** to send only the changes and the revision. Archived projects are read-only.
 - Pressing Enter in **Search timer tasks** does not save the form. To select a task, move the focus to its button. Press Enter.
-- If you change the task or description, the browser asks before you leave the page. The warning also applies after a conflict. It stops when you undo your changes, save, cancel or lose access. **Reload session** discards your entries without a second question.
+- If you change the task or description, the browser asks before you leave the page. This applies to both ways of opening a session. If you cancel **Back**, the form keeps your changes. The warning also applies after a conflict. It stops when you undo your changes, save, cancel or lose access. **Reload session** discards your entries without a second question.
 - If the revision changed, compare your entries with the saved values above the form. If the result is unknown, the page does not repeat the request. Copy your text before you select **Reload session**. A reload discards the draft and reads the session again.
 
 The session page renders the timeline on the server. Its JavaScript budget includes task search, editing and the existing GitHub controls.

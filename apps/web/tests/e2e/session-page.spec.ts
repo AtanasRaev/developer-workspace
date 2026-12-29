@@ -37,7 +37,10 @@ async function inspect(page: Page, label: string) {
     }
   }
 }
-async function personal(page: Page, user: "sessionPersonal" | "sessionEdit") {
+async function personal(
+  page: Page,
+  user: "sessionPersonal" | "sessionEdit" | "sessionForward" | "sessionBack",
+) {
   await signUp(page, E2E_USERS[user]);
   await setE2eTimeZone(E2E_USERS[user].email, "Europe/Sofia");
   const id = (await (await page.request.get("/api/v1/workspaces")).json()).data[0].id as string;
@@ -62,6 +65,51 @@ async function personal(page: Page, user: "sessionPersonal" | "sessionEdit") {
     url: path + "/sessions/" + sessionId,
   };
 }
+
+async function signOutInAnotherTab(page: Page) {
+  const tab = await page.context().newPage();
+  await tab.goto("/app");
+  await button(tab, "Sign out").click();
+  await expect(tab).toHaveURL("/sign-in");
+  await tab.close();
+}
+
+async function openFromProjectTime(page: Page, user: "sessionForward" | "sessionBack") {
+  const { path, url } = await personal(page, user);
+  const time = path + "/time-entries";
+  await page.goto(time);
+  await page.getByRole("link", { name: /^Stopped / }).click();
+  await expect(page).toHaveURL(url);
+  await expect(button(page, "Edit details")).toBeEnabled();
+  await expect(page.getByText("Night survey")).toBeVisible();
+  return { time, url };
+}
+
+test("Forward from project Time requires sign-in after sign-out in another tab", async ({
+  page,
+}) => {
+  const { time } = await openFromProjectTime(page, "sessionForward");
+  await page.goBack();
+  await expect(page).toHaveURL(time);
+  await signOutInAnotherTab(page);
+  await page.goForward();
+  await expect(page).toHaveURL(/\/sign-in/);
+  await expect(page.locator("body")).not.toContainText("Night survey");
+});
+
+test("Canceling Back to project Time keeps the session and its draft", async ({ page }) => {
+  const { url } = await openFromProjectTime(page, "sessionBack");
+  await button(page, "Edit details").click();
+  await description(page).fill("Keep this draft");
+  const question = page.waitForEvent("dialog", { timeout: 5000 });
+  await page.evaluate(() => history.back());
+  const dialog = await question;
+  await dialog.dismiss();
+  expect(dialog.type()).toBe("beforeunload");
+  await expect(page).toHaveURL(url);
+  await expect(description(page)).toHaveValue("Keep this draft");
+});
+
 test("The Owner opens a filtered session with local times, billing and saved GitHub links", async ({
   page,
 }) => {
@@ -189,11 +237,7 @@ test("The Owner opens a filtered session with local times, billing and saved Git
   await expect(page).toHaveURL(path);
   await expect(current).toHaveText("Projects");
   await expect(page.getByRole("banner").getByText("Project", { exact: true })).toBeVisible();
-  const tab = await page.context().newPage();
-  await tab.goto("/app");
-  await button(tab, "Sign out").click();
-  await expect(tab).toHaveURL("/sign-in");
-  await tab.close();
+  await signOutInAnotherTab(page);
   await page.goBack();
   await expect(page).toHaveURL(/\/sign-in/);
   await expect(page.locator("body")).not.toContainText("Night survey");
