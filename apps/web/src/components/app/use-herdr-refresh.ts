@@ -32,6 +32,7 @@ export function useHerdrRefresh({
   const deny = useContext(AccessDenied);
   const reading = useRef<Promise<void> | null>(null);
   const queued = useRef(false);
+  const summaryRequested = useRef(false);
   const changing = useRef(false);
   const mounted = useRef(true);
   useLayoutEffect(() => {
@@ -43,7 +44,7 @@ export function useHerdrRefresh({
   const online = page.data.devices.some((d) => d.freshness === "online");
   const checked = page.data.checkedAt;
 
-  async function load(manual: boolean, count = manual) {
+  async function load(manual: boolean) {
     try {
       const params = new URLSearchParams({ profiles: "true" });
       if (query.deviceId) params.set("deviceId", query.deviceId);
@@ -75,9 +76,11 @@ export function useHerdrRefresh({
       const [monitoring, devices, summary] = await Promise.allSettled([
         observations,
         names,
-        count ? readSummary(read, workspaceId) : undefined,
+        summaryRequested.current ? readSummary(read, workspaceId) : undefined,
       ]);
+      // Keep the summary request for the next read if a link change or Refresh interrupts this one.
       if (!mounted.current || changing.current || queued.current) return;
+      summaryRequested.current = false;
       if (summary.status === "rejected") {
         setSummaryFailed(true);
         throw new Error();
@@ -123,9 +126,10 @@ export function useHerdrRefresh({
   }
   function refresh(explicit = true, count = explicit) {
     if (!mounted.current || changing.current) return;
+    if (count) summaryRequested.current = true;
     if (explicit) setRefreshCount((n) => n + 1);
     // A request in flight can already have an old name response.
-    if (!reading.current) reading.current = load(explicit, count);
+    if (!reading.current) reading.current = load(explicit);
     else if (explicit) queued.current = true;
   }
   async function changeLink(write: () => Promise<void>) {

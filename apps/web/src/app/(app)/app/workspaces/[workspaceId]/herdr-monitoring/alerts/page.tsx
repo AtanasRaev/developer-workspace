@@ -24,11 +24,15 @@ function filters({ period: value, from, to, agentSessionId, ...rest }: Params, z
   if (mode === "custom") {
     if (typeof from !== "string" || typeof to !== "string" || !validRange(from, to)) return null;
   } else {
-    if (from !== undefined || to !== undefined) return null;
+    if (from || to) return null;
     from = today.subtract({ days: { today: 0, last7: 6, last30: 29 }[mode] }).toString();
     to = today.toString();
   }
   const { start, end } = calendarRange(now, zone, { from, to });
+  // Native GET forms send an empty string for each unselected filter.
+  for (const key of ["state", "kind", "deviceId", "profileId"]) {
+    if (rest[key] === "") delete rest[key];
+  }
   const result = HerdrAlertsQuery.safeParse({
     ...rest,
     from: start.toISOString(),

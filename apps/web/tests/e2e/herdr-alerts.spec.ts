@@ -128,7 +128,9 @@ test("lists observations in server order across release, archive and revocation"
   await expect(rows.nth(3)).toContainText(blocked!.agentSessionId.slice(0, 8));
   await expect(rows.getByText("Unread")).toHaveCount(4);
   await expect(
-    page.getByText(/Notifications are off for Finished turn.*unread count excludes them/),
+    page.getByText(
+      /Notifications were off for Finished turn when this page opened.*These alerts stay in the list.*unread count uses the latest settings/,
+    ),
   ).toBeVisible();
   async function views(state: string) {
     for (const width of [1440, 360]) {
@@ -409,4 +411,184 @@ test("Refresh reads the live badge, automatic observations do not, and an expire
   await page.clock.fastForward(60001);
   await expect(page).toHaveURL(/sign-in/);
   await expect(page.locator("body")).not.toContainText("North station");
+});
+
+test("restores applied alert controls on Back, Forward and reload", async ({ page }) => {
+  const { path, post, device } = await setup(page, E2E_USERS.alertHistory);
+  const profile = await post("/herdr-profiles", { name: "Atlas", role: "REVIEWER" });
+  await seedAlertEvents(device.id, new Date());
+  await page.goto(path);
+  const select = (name: string) => page.getByRole("combobox", { name, exact: true });
+  const state = (name: string) => page.getByRole("radio", { name, exact: true });
+  const from = page.getByLabel("From", { exact: true });
+  const to = page.getByLabel("To", { exact: true });
+  async function check(custom: boolean) {
+    await expect(select("History range")).toHaveValue(custom ? "custom" : "last30");
+    await expect(select("Kind")).toHaveValue(custom ? "finished" : "");
+    await expect(select("Device")).toHaveValue(custom ? device.id : "");
+    await expect(select("Profile")).toHaveValue(custom ? profile.id : "");
+    await expect(state(custom ? "Outcome unknown" : "All")).toBeChecked();
+    if (custom) {
+      await expect(from).toHaveValue("2025-01-03");
+      await expect(to).toHaveValue("2025-01-07");
+      await expect(page.getByText("No alerts match these filters.")).toBeVisible();
+    } else {
+      await expect(from).toHaveCount(0);
+      await expect(to).toHaveCount(0);
+      await expect(eventRows(page)).toHaveCount(1);
+    }
+  }
+  await select("History range").selectOption("custom");
+  await from.fill("2025-01-03");
+  await to.fill("2025-01-07");
+  await select("Kind").selectOption("finished");
+  await select("Device").selectOption(device.id);
+  await select("Profile").selectOption(profile.id);
+  await state("Outcome unknown").press("Space");
+  await page.getByRole("button", { name: "Apply filters" }).press("Enter");
+  await expect(page).toHaveURL(/period=custom/);
+  const applied = page.url();
+  await check(true);
+  await select("Kind").selectOption("attention");
+  await select("Device").selectOption("");
+  await select("Profile").selectOption("");
+  await state("Current").press("Space");
+  await select("History range").selectOption("today");
+  await page.goBack();
+  await expect(page).toHaveURL(path);
+  await check(false);
+  await page.goForward();
+  await expect(page).toHaveURL(applied);
+  await check(true);
+  await from.fill("2025-01-04");
+  await to.fill("2025-01-05");
+  await page.reload();
+  await check(true);
+});
+
+test("distinguishes settings at page load from the latest unread count", async ({ page }) => {
+  await page.clock.install();
+  const { path, device } = await setup(page, E2E_USERS.alertSettings);
+  await seedAlertEvents(device.id, new Date(), 1, randomUUID(), "finished");
+  await page.goto(path);
+  await expect(tab(page)).toHaveAccessibleName("Alerts");
+  const change = await page.request.patch("/api/v1/account/herdr-alerts", {
+    headers,
+    data: { finished: true },
+  });
+  expect(change.ok()).toBe(true);
+  const calls: string[] = [];
+  page.on("request", (r) => {
+    if (r.resourceType() === "fetch") calls.push(new URL(r.url()).pathname.split("/").pop()!);
+  });
+  await page.clock.fastForward(60001);
+  await expect(tab(page)).toHaveAccessibleName("Alerts 1 unread");
+  expect(calls).toEqual(["summary"]);
+  const notice = page.getByText(
+    /Notifications were off for Finished turn when this page opened.*unread count uses the latest settings/,
+  );
+  await expect(notice).toBeVisible();
+  await mark(page).click();
+  await expect(tab(page)).toHaveAccessibleName("Alerts");
+  await expect(notice).toBeVisible();
+});
+
+test("accepts empty optional alert filters without scripts", async ({ page, browser }) => {
+  const { path, device } = await setup(page, E2E_USERS.alertNative);
+  await seedAlertEvents(device.id, new Date());
+  await seedAlertEvents(device.id, new Date(), 1, randomUUID(), "finished");
+  // Keep the document scripts that display the streamed HTML, but delay hydration.
+  await page.route("**/*.js*", (route) => route.abort());
+  await page.goto(path);
+  const start = page.getByLabel("From", { exact: true });
+  await expect(start).toBeHidden();
+  await page.getByRole("combobox", { name: "Kind", exact: true }).selectOption("finished");
+  await page.getByRole("button", { name: "Apply filters" }).press("Enter");
+  await expect(eventRows(page)).toHaveCount(1);
+  await expect(eventRows(page)).toContainText("Finished turn");
+  await page.getByLabel("History range").selectOption("custom");
+  await expect(start).toBeVisible();
+  const end = page.getByLabel("To", { exact: true });
+  await start.fill("2025-01-03");
+  await end.fill("2025-01-07");
+  await page.getByRole("button", { name: "Apply filters" }).press("Enter");
+  await expect(page.getByText("No alerts match these filters.")).toBeVisible();
+  await page.getByLabel("History range").selectOption("last7");
+  await expect(start).toBeVisible();
+  await expect(page.getByText(/Leave both dates empty/)).toBeVisible();
+  await start.fill("");
+  await end.fill("");
+  await page.getByRole("button", { name: "Apply filters" }).press("Enter");
+  await expect(eventRows(page)).toHaveCount(1);
+
+  await page.unroute("**/*.js*");
+  let resume!: () => void;
+  const scripts = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  await page.route("**/*.js*", async (route) => {
+    await scripts;
+    await route.continue();
+  });
+  await page.goto(path, { waitUntil: "commit" });
+  try {
+    await page.getByLabel("History range").selectOption("custom");
+    await start.fill("2025-01-03");
+    await end.fill("2025-01-07");
+  } finally {
+    resume();
+  }
+  await expect(start).toHaveAttribute("required", "");
+  await expect(start).toHaveValue("2025-01-03");
+  await expect(end).toHaveValue("2025-01-07");
+
+  const off = await browser.newPage({
+    baseURL: BASE_URL,
+    javaScriptEnabled: false,
+    storageState: await page.context().storageState(),
+  });
+  try {
+    await off.goto(path);
+    const kind = off.getByRole("combobox", { name: "Kind", exact: true });
+    const apply = off.getByRole("button", { name: "Apply filters" });
+    await expect(kind).toBeVisible();
+    await kind.selectOption("finished");
+    await apply.press("Enter");
+    await expect(off).toHaveURL(
+      path + "?state=&kind=finished&deviceId=&profileId=&period=last30&from=&to=",
+    );
+    await expect(eventRows(off)).toHaveCount(1);
+    await expect(eventRows(off)).toContainText("Finished turn");
+    await kind.selectOption("");
+    await apply.press("Enter");
+    await expect(eventRows(off)).toHaveCount(2);
+    const period = off.getByLabel("History range");
+    const from = off.getByLabel("From", { exact: true });
+    const to = off.getByLabel("To", { exact: true });
+    await period.selectOption("custom");
+    await from.fill("2025-01-03");
+    await to.fill("2025-01-07");
+    await apply.press("Enter");
+    await expect(off.getByText("No alerts match these filters.")).toBeVisible();
+    await period.selectOption("last7");
+    await from.fill("");
+    await to.fill("");
+    await apply.press("Enter");
+    await expect(eventRows(off)).toHaveCount(2);
+    for (const query of [
+      "period=custom&from=&to=",
+      "period=last7&from=2025-01-01",
+      "state=&state=current",
+      "kind=%20",
+      "period=",
+      "cursor=",
+      "other=",
+    ]) {
+      await off.goto(path + "?" + query);
+      await expect(off.getByText("Invalid alert filters or page.")).toBeVisible();
+      await expect(eventRows(off)).toHaveCount(0);
+    }
+  } finally {
+    await off.close();
+  }
 });
