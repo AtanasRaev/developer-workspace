@@ -10,6 +10,7 @@ import { Select } from "@/components/ui/select";
 import { isId } from "./directory-read";
 import { useWorkspaceDenial } from "./workspace-access";
 import { HerdrObservations } from "./herdr-observations";
+import { AgentTabs } from "./herdr-navigation";
 import { useHerdrRefresh, type LiveProps } from "./use-herdr-refresh";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -254,7 +255,8 @@ function LinkForm({
 export function HerdrMonitoring(props: LiveProps) {
   const { workspaceId, query: deviceFilter } = props;
   const apiPath = `/api/v1/workspaces/${workspaceId}/herdr-monitoring`;
-  const { page, stale, pending, refresh, refreshCount, changeLink } = useHerdrRefresh(props);
+  const { page, unread, stale, pending, refresh, refreshCount, changeLink } =
+    useHerdrRefresh(props);
   const { data, linkAgentTypes } = page;
   const denied = useWorkspaceDenial();
   const [message, setMessage] = useState("");
@@ -313,6 +315,7 @@ export function HerdrMonitoring(props: LiveProps) {
           </Button>
         </div>
       </div>
+      <AgentTabs workspaceId={workspaceId} unread={unread} />
       <HerdrObservations {...page} workspaceId={workspaceId} deviceFilter={deviceFilter} />
       <section className="grid gap-3" aria-labelledby="herdr-associations" aria-busy={pending}>
         <h2 id="herdr-associations" tabIndex={-1} className="text-xl font-semibold">

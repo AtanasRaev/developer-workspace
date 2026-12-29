@@ -14,7 +14,7 @@ export function monitoringSnapshot(
   page: MonitoringPage,
   devices: Pick<HerdrDeviceItem, "id" | "name">[],
 ) {
-  const names = new Map(devices.map(({ id, name }) => [id, name]));
+  const visible = new Set(page.data.devices.map(({ id }) => id));
   for (const device of page.data.devices) {
     for (const row of [...device.readings, ...device.history]) {
       if ("suggestion" in row) delete row.suggestion;
@@ -23,7 +23,11 @@ export function monitoringSnapshot(
   }
   return {
     ...page,
-    names: new Map(page.data.devices.map(({ id }) => [id, names.get(id) ?? null])),
+    names: new Map(
+      devices
+        .filter(({ id, name }) => visible.has(id) && name !== undefined)
+        .map(({ id, name }) => [id, name ?? null]),
+    ),
   };
 }
 

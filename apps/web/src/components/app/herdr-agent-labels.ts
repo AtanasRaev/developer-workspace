@@ -73,3 +73,13 @@ export function linkableAgents(
     return [...choices.values()];
   });
 }
+
+export const agentNames = {
+  claude: "Claude Code",
+  codex: "Codex",
+  opencode: "OpenCode",
+  pi: "Pi",
+  unknown: "Unknown",
+  "herdr-core": "Herdr Core",
+  herdr: "Herdr",
+};

@@ -2,6 +2,7 @@ import { HerdrMonitoringQuery } from "@devws/contracts/herdr-monitoring";
 import { HerdrMonitoring } from "@/components/app/herdr-monitoring";
 import { monitoringSnapshot } from "@/components/app/herdr-snapshot";
 import { requirePageSession } from "@/lib/page-session";
+import { alertSummary } from "@/modules/herdr/alerts";
 import { listHerdrDevices } from "@/modules/herdr/devices";
 import { getHerdrMonitoringPageData } from "@/modules/herdr/monitoring";
 import { loadProjectPage } from "../projects/page-data";
@@ -40,10 +41,13 @@ export default async function HerdrMonitoringPage({
     );
   }
   const query = parsed.data;
-  const initial = await loadProjectPage(() => snapshot(principal, workspaceId, query));
+  const [initial, summary] = await loadProjectPage(() =>
+    Promise.all([snapshot(principal, workspaceId, query), alertSummary(principal, workspaceId)]),
+  );
   return (
     <HerdrMonitoring
       initial={initial}
+      unread={summary.unread}
       query={query}
       workspaceId={workspaceId}
       userId={principal.userId}

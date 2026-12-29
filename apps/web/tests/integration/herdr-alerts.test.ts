@@ -11,7 +11,7 @@ import { GET as summary } from "@/app/api/v1/workspaces/[id]/herdr-alerts/summar
 import { PUT as read } from "@/app/api/v1/workspaces/[id]/herdr-alerts/read/route";
 import { Prisma, type PrismaClient } from "@/generated/prisma/client";
 import * as database from "@/lib/db";
-import { listAlerts, alertSummary } from "@/modules/herdr/alerts";
+import { listAlerts, alertSummary, alertPage, alertTimeZone } from "@/modules/herdr/alerts";
 import { herdrBaseline, herdrObservation, herdrSignal } from "../fixtures/herdr-monitoring";
 import { apiRequest } from "../setup/api-request";
 import { BASE_URL } from "../setup/auth-request";
@@ -426,6 +426,28 @@ it("does not mark an alert that arrives while the update waits", async () => {
   });
   expect((await pending)?.status).toBe(200);
   expect((await page()).data).toMatchObject([{ read: false }, { read: true }]);
+});
+
+it("reads the filtered page and global boundary in one snapshot without repairing preferences", async () => {
+  const principal = { userId, authMethod: "session" as const, sessionId: randomUUID() };
+  await db.userPreferences.delete({ where: { userId } });
+  expect(await alertTimeZone(principal)).toBe("UTC");
+  const at = new Date();
+  const first = await db.herdrAlert.create({ data: sample(at) });
+  const last = await db.herdrAlert.create({ data: { ...sample(at), kind: "finished" } });
+  const transactions = vi.spyOn(db, "$transaction");
+  try {
+    const snapshot = await alertPage(principal, workspaceId, { kind: "attention" });
+    expect(transactions).toHaveBeenCalledTimes(1);
+    expect(transactions).toHaveBeenCalledWith(expect.any(Function), {
+      isolationLevel: "RepeatableRead",
+    });
+    expect(snapshot?.data.map((row) => row.id)).toEqual([String(first.id)]);
+    expect(snapshot?.summary).toEqual({ newestId: String(last.id), unread: 1, current: 0 });
+    expect(await db.userPreferences.findUnique({ where: { userId } })).toBeNull();
+  } finally {
+    transactions.mockRestore();
+  }
 });
 
 it("includes exactly 720 hours and rejects older boundaries", async () => {

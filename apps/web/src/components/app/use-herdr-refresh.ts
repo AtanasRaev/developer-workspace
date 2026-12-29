@@ -1,28 +1,38 @@
-import { useContext, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { HerdrDeviceItem } from "@devws/contracts/herdr-values";
 import { refreshedSnapshot, type Snapshot } from "./herdr-snapshot";
 import type { HerdrMonitoring, HerdrMonitoringQuery } from "@devws/contracts/herdr-monitoring";
 import { AccessDenied } from "./workspace-access";
 import { directoryReader, isId } from "./directory-read";
-import { SESSION_EXPIRED } from "./session-keep-alive";
+import { useHerdrVisibility } from "./use-herdr-visibility";
+import { readSummary, type Summary } from "./herdr-navigation";
 
 export type LiveProps = {
   initial: Snapshot;
+  unread: Summary["unread"];
   workspaceId: string;
   query: HerdrMonitoringQuery;
   userId: string;
 };
-const minute = 60_000;
 
-export function useHerdrRefresh({ initial, workspaceId, query, userId }: LiveProps) {
+export function useHerdrRefresh({
+  initial,
+  workspaceId,
+  query,
+  userId,
+  unread: initialUnread,
+}: LiveProps) {
+  const [unread, setUnread] = useState(initialUnread);
+  const [summaryFailed, setSummaryFailed] = useState(false);
   const [page, setPage] = useState(initial);
   const [stale, setStale] = useState(false);
   const [refreshCount, setRefreshCount] = useState(0);
   const [pending, setPending] = useState(false);
   const deny = useContext(AccessDenied);
   const reading = useRef<Promise<void> | null>(null);
-  const manual = useRef(false);
+  const queued = useRef(false);
+  const summaryRequested = useRef(false);
   const changing = useRef(false);
   const mounted = useRef(true);
   useLayoutEffect(() => {
@@ -34,17 +44,7 @@ export function useHerdrRefresh({ initial, workspaceId, query, userId }: LivePro
   const online = page.data.devices.some((d) => d.freshness === "online");
   const checked = page.data.checkedAt;
 
-  async function checkAccount(signal: AbortSignal) {
-    try {
-      const response = await directoryReader(signal, deny)("/api/v1/me");
-      const { data } = await response.json();
-      if (!signal.aborted && data.user.id !== userId) deny?.("Checking access…");
-    } catch {
-      // The workspace guard handles a confirmed loss of access.
-    }
-  }
-
-  async function load() {
+  async function load(manual: boolean) {
     try {
       const params = new URLSearchParams({ profiles: "true" });
       if (query.deviceId) params.set("deviceId", query.deviceId);
@@ -63,19 +63,32 @@ export function useHerdrRefresh({ initial, workspaceId, query, userId }: LivePro
       }
       const observations = get<HerdrMonitoring>("herdr-monitoring?" + params);
       const readNames = () => get<Pick<HerdrDeviceItem, "id" | "name">[]>("herdr-devices");
-      const names = manual.current
+      const names = manual
         ? readNames()
         : observations.then(({ devices }) => {
             const unknown = devices
               .slice(0, query.deviceLimit)
               .some(({ id }) => !page.names.has(id));
-            // Refresh can also join an automatic read while observations are in flight.
-            if (manual.current || unknown) return readNames();
+            if (unknown) return readNames();
             return Array.from(page.names, ([id, name]) => ({ id, name }));
           });
       // A second request can report loss of access even if the first one fails.
-      const [monitoring, devices] = await Promise.allSettled([observations, names]);
-      if (!mounted.current || changing.current) return;
+      const [monitoring, devices, summary] = await Promise.allSettled([
+        observations,
+        names,
+        summaryRequested.current ? readSummary(read, workspaceId) : undefined,
+      ]);
+      // Keep the summary request for the next read if a link change or Refresh interrupts this one.
+      if (!mounted.current || changing.current || queued.current) return;
+      summaryRequested.current = false;
+      if (summary.status === "rejected") {
+        setSummaryFailed(true);
+        throw new Error();
+      }
+      if (summary.value) {
+        setUnread(summary.value.unread);
+        setSummaryFailed(false);
+      }
       if (monitoring.status === "rejected" || devices.status === "rejected") throw new Error();
       const data = monitoring.value;
       if (
@@ -86,7 +99,7 @@ export function useHerdrRefresh({ initial, workspaceId, query, userId }: LivePro
         typeof data.associationsTruncated !== "boolean" ||
         !Array.isArray(devices.value) ||
         devices.value.some(
-          ({ id, name }) => !isId(id) || (name != null && typeof name !== "string"),
+          ({ id, name }) => !isId(id) || (name !== null && typeof name !== "string"),
         )
       )
         throw new Error();
@@ -97,24 +110,27 @@ export function useHerdrRefresh({ initial, workspaceId, query, userId }: LivePro
         setPage(next);
         setStale(false);
       });
-      if (!manual.current && focused?.matches("[data-remove-link]") && !focused.isConnected)
+      if (!manual && focused?.matches("[data-remove-link]") && !focused.isConnected)
         document.getElementById("herdr-associations")?.focus({ preventScroll: true });
-      if (!manual.current && (scrollX !== window.scrollX || scrollY !== window.scrollY))
+      if (!manual && (scrollX !== window.scrollX || scrollY !== window.scrollY))
         window.scrollTo({ left: scrollX, top: scrollY, behavior: "instant" });
     } catch {
       setStale(true);
     } finally {
-      manual.current = false;
       reading.current = null;
+      if (queued.current) {
+        queued.current = false;
+        if (mounted.current && !changing.current) reading.current = load(true);
+      }
     }
   }
-  function refresh(explicit = true) {
+  function refresh(explicit = true, count = explicit) {
     if (!mounted.current || changing.current) return;
-    if (explicit) {
-      manual.current = true;
-      setRefreshCount((n) => n + 1);
-    }
-    reading.current ??= load();
+    if (count) summaryRequested.current = true;
+    if (explicit) setRefreshCount((n) => n + 1);
+    // A request in flight can already have an old name response.
+    if (!reading.current) reading.current = load(explicit);
+    else if (explicit) queued.current = true;
   }
   async function changeLink(write: () => Promise<void>) {
     if (changing.current) return;
@@ -125,60 +141,19 @@ export function useHerdrRefresh({ initial, workspaceId, query, userId }: LivePro
       if (mounted.current) await write();
     } finally {
       changing.current = false;
-      refresh();
+      refresh(true, false);
       await reading.current;
       setPending(false);
     }
   }
-  const automatic = useEffectEvent(() => refresh(false));
-  const verify = useEffectEvent(checkAccount);
-  useLayoutEffect(() => {
-    const events = new AbortController();
-    const options = { signal: events.signal };
-    let check: AbortController | undefined;
-    function resume() {
-      if (document.hidden) return;
-      if (Date.now() - Date.parse(checked) >= minute) automatic();
-      else {
-        check?.abort();
-        check = new AbortController();
-        void verify(AbortSignal.any([check.signal, AbortSignal.timeout(10000)]));
-      }
-    }
-    const timer = online
-      ? window.setInterval(() => {
-          if (!document.hidden) automatic();
-        }, minute)
-      : undefined;
-    window.addEventListener("focus", resume, options);
-    document.addEventListener("visibilitychange", resume, options);
-    window.addEventListener(
-      "pagehide",
-      () => {
-        document.body.hidden = true;
-      },
-      options,
-    );
-    window.addEventListener(
-      "pageshow",
-      (event) => {
-        if (event.persisted) location.reload();
-      },
-      options,
-    );
-    window.addEventListener(
-      SESSION_EXPIRED,
-      (event) => {
-        event.preventDefault();
-        deny?.("You are signed out. Sign in again.");
-      },
-      options,
-    );
-    return () => {
-      events.abort();
-      check?.abort();
-      window.clearInterval(timer);
-    };
-  }, [online, checked, deny]);
-  return { page, stale, pending, refresh, refreshCount, changeLink };
+  useHerdrVisibility(userId, checked, online, () => refresh(false));
+  return {
+    page,
+    unread,
+    stale: stale || summaryFailed,
+    pending,
+    refresh,
+    refreshCount,
+    changeLink,
+  };
 }

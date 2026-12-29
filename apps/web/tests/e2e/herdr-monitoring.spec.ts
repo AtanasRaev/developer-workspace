@@ -16,7 +16,7 @@ import { E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
 import { scanAccessibility } from "./support/scan-accessibility";
 import { SERVER_LOG_KEY } from "./support/start-server";
-import { ageGitHubE2eTimer, seedHerdrAlertFixtureLinks } from "./support/test-db";
+import { ageGitHubE2eTimer, seedAlertEvents, seedHerdrAlertFixtureLinks } from "./support/test-db";
 
 test.use({ viewport: { width: 320, height: 640 } });
 
@@ -1518,4 +1518,96 @@ test("automatic reads preserve edits, stop when hidden or offline and report old
   expect((await page.request.post("/api/auth/sign-out", { headers, data: {} })).ok()).toBe(true);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(page).toHaveURL(/sign-in/);
+});
+
+test("Refresh queues one fresh read after delayed names or failed observations", async ({
+  page,
+  playwright,
+}) => {
+  await page.clock.install();
+  const { projects, deviceId, headers } = await openLinkPicker(
+    page,
+    playwright.request,
+    E2E_USERS.herdrQueue,
+  );
+  const devices = projects.replace("/projects", "/herdr-devices");
+  expect((await page.request.post(devices, { headers, data: { enroll: true } })).ok()).toBe(true);
+  const refresh = page.getByRole("button", { name: "Refresh observations" });
+  let names = 0;
+  page.on("request", (r) => {
+    if (r.url().endsWith(devices)) names++;
+  });
+  for (const [pattern, name] of [
+    ["**/herdr-devices", "Elm"],
+    ["**/herdr-monitoring?*", "Birch"],
+  ] as const) {
+    let start!: () => void, release!: () => void;
+    const started = new Promise<void>((resolve) => {
+      start = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(
+      pattern,
+      async (route) => {
+        const response = await route.fetch();
+        start();
+        await gate;
+        await route.fulfill(name === "Elm" ? { response } : { status: 503 });
+      },
+      { times: 1 },
+    );
+    await page.clock.fastForward(60001);
+    await started;
+    expect(
+      (await page.request.patch(devices + "/" + deviceId, { headers, data: { name } })).ok(),
+    ).toBe(true);
+    await refresh.click();
+    await refresh.click();
+    release();
+    await expect(page.getByRole("heading", { name: new RegExp(name) })).toBeVisible();
+    await expect(page.getByText(/Data are old/)).toHaveCount(0);
+    expect(names).toBe(name === "Elm" ? 2 : 3);
+  }
+});
+
+test("keeps the requested unread count when a link interrupts Refresh", async ({
+  page,
+  playwright,
+}) => {
+  const { target, save, createProject, deviceId } = await openLinkPicker(
+    page,
+    playwright.request,
+    E2E_USERS.herdrLinkCount,
+  );
+  const project = await createProject("North");
+  const alerts = page.getByRole("link", { name: /^Alerts/ });
+  await expect(alerts).toHaveAccessibleName("Alerts");
+  await seedAlertEvents(deviceId, new Date());
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let summaries = 0,
+    observations = 0;
+  page.on("request", (r) => {
+    if (r.url().includes("/herdr-monitoring?profiles=true")) observations++;
+  });
+  await page.route("**/herdr-alerts/summary", async (route) => {
+    const response = await route.fetch();
+    if (++summaries === 1) await gate;
+    await route.fulfill({ response });
+  });
+  await page.getByRole("button", { name: "Refresh observations" }).click();
+  await target.selectOption(project.id);
+  await expect.poll(() => summaries).toBe(1);
+  await expect(save).toBeEnabled();
+  await save.press("Enter");
+  await expect(save).toBeDisabled();
+  release();
+  await expect(page.getByRole("button", { name: /^Remove link to Project · North/ })).toBeVisible();
+  await expect(alerts).toHaveAccessibleName("Alerts 1 unread");
+  expect(summaries).toBe(2);
+  expect(observations).toBe(2);
 });

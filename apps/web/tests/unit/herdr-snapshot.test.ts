@@ -94,3 +94,15 @@ it("retains a known type and uses the newest matching history for new links only
   const next = refreshedSnapshot(initial, data, devices);
   expect(next.linkAgentTypes).toEqual({ [link.id]: "codex", [durable.id]: "opencode" });
 });
+
+it("retries missing device names but remembers an explicit null", () => {
+  const { data, device } = fixture();
+  const first = monitoringSnapshot({ data, linkAgentTypes: {} }, []);
+  expect(first.names.has(device.id)).toBe(false);
+  expect(
+    monitoringSnapshot({ data, linkAgentTypes: {} }, [{ id: device.id }]).names.has(device.id),
+  ).toBe(false);
+  const next = refreshedSnapshot(first, data, [{ id: device.id, name: null }]);
+  expect(next.names.get(device.id)).toBeNull();
+  expect(refreshedSnapshot(next, data, []).names.has(device.id)).toBe(false);
+});

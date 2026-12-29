@@ -57,7 +57,11 @@ type AlertRow = Omit<HerdrAlert, "receivedAt" | "observedAt" | "resolvedAt"> & {
 };
 
 export function listAlerts(principal: Principal, id: string, query: HerdrAlertsQuery) {
-  return withOwner(principal, id, async (db, access) => {
+  return withOwner(principal, id, rowsFor(query));
+}
+
+function rowsFor(query: HerdrAlertsQuery) {
+  return async (db: Prisma.TransactionClient, access: WorkspaceAccess) => {
     const { workspaceId, userId } = access;
     const { state, kind, deviceId, agentSessionId, profileId, from, to, cursor } = query;
     const rows = await db.$queryRaw<AlertRow[]>`
@@ -109,15 +113,16 @@ export function listAlerts(principal: Principal, id: string, query: HerdrAlertsQ
         nextCursor: rows.length > pageSize && last ? last.receivedAt + "~" + last.id : null,
       },
     };
-  });
+  };
 }
 
 export function alertSummary(principal: Principal, id: string) {
-  return withOwner(principal, id, async (db, access) => {
-    const { workspaceId, userId } = access;
-    const [row] = await db.$queryRaw<
-      { unread: number; current: number; newestId: string | null }[]
-    >`
+  return withOwner(principal, id, summaryFor);
+}
+
+async function summaryFor(db: Prisma.TransactionClient, access: WorkspaceAccess) {
+  const { workspaceId, userId } = access;
+  const [row] = await db.$queryRaw<{ unread: number; current: number; newestId: string | null }[]>`
       SELECT (SELECT count(*)::int FROM (
         SELECT FROM (VALUES (${userId}::uuid)) AS owner(id)
         LEFT JOIN "UserPreferences" u ON u."userId"=owner.id
@@ -137,7 +142,22 @@ export function alertSummary(principal: Principal, id: string) {
       (SELECT h.id::text FROM "HerdrAlert" h WHERE h."workspaceId"=${workspaceId}::uuid
         AND h."receivedAt" >= ${cutoff} ORDER BY h."receivedAt" DESC,h.id DESC LIMIT 1) AS "newestId"
     `;
-    return { ...row!, unread: row!.unread > 100 ? "more" : row!.unread };
+  return { ...row!, unread: row!.unread > 100 ? ("more" as const) : row!.unread };
+}
+
+// Keep the read boundary and the visible rows in the same repeatable-read snapshot.
+export function alertPage(principal: Principal, id: string, query: HerdrAlertsQuery) {
+  return withOwner(principal, id, async (db, access) => {
+    if (query.cursor) {
+      const [at, cursorId] = query.cursor;
+      const [match] = await db.$queryRaw<unknown[]>`
+        SELECT 1 FROM "HerdrAlert" WHERE "workspaceId"=${access.workspaceId}::uuid
+          AND id=${cursorId}::bigint AND "receivedAt"=${at}::timestamptz AND "receivedAt" >= ${cutoff}
+      `;
+      if (!match) return null;
+    }
+    const summary = await summaryFor(db, access);
+    return { summary, ...(await rowsFor(query)(db, access)) };
   });
 }
 
@@ -155,6 +175,14 @@ export async function readAlerts(principal: Principal, id: string, through: stri
     ) SELECT id FROM boundary
   `;
   if (!rows.length) throw new ApiError("NOT_FOUND");
+}
+
+export async function alertTimeZone({ userId }: Principal) {
+  const preferences = await getDb().userPreferences.findUnique({
+    where: { userId },
+    select: { timezone: true },
+  });
+  return preferences?.timezone ?? "UTC";
 }
 
 export async function alertPreferences(
