@@ -5,6 +5,8 @@ import {
   type CreateTimeEntryInput,
   type ListTimeEntriesQuery,
   type TimeEntryItem,
+  type TimeEntryDetail,
+  type CorrectedTimeEntry,
   type UpdateTimeEntryInput,
 } from "@devws/contracts";
 import { MAX_TIME_ENTRY_REVISION } from "@devws/contracts/time-entry-values";
@@ -216,7 +218,7 @@ export async function getTimeEntry(
   requestedWorkspaceId: string,
   projectId: string,
   id: string,
-): Promise<TimeEntryItem> {
+): Promise<TimeEntryDetail> {
   return ownerRead(principal, requestedWorkspaceId, async (db, workspaceId) => {
     const scope = entryScope(workspaceId, projectId);
     const row = await findEntry(db, entryKey(scope, id));
@@ -224,6 +226,7 @@ export async function getTimeEntry(
     return {
       ...toEntryItem(row, row._count.priceSegments > 0),
       invoice: markers.get(row.id) ?? null,
+      sessionId: row.completedSessionId,
     };
   });
 }
@@ -281,7 +284,7 @@ export async function updateTimeEntry(
   projectId: string,
   id: string,
   input: UpdateTimeEntryInput,
-): Promise<TimeEntryItem> {
+): Promise<CorrectedTimeEntry> {
   const interval = intervalFrom(input);
   return getDb().$transaction(async (transaction) => {
     const scope = await requireEntryScope(
@@ -310,7 +313,10 @@ export async function updateTimeEntry(
       row.description === details.description &&
       row.billable === billable
     ) {
-      return toEntryItem(row, row._count.priceSegments > 0);
+      return {
+        ...toEntryItem(row, row._count.priceSegments > 0),
+        sessionId: row.completedSessionId,
+      };
     }
     if (row.revision === MAX_TIME_ENTRY_REVISION) throw new ApiError("CONFLICT");
     const [updated] = await transaction.timeEntry.updateManyAndReturn({
@@ -320,6 +326,6 @@ export async function updateTimeEntry(
     });
     if (!updated) throw new ApiError("CONFLICT");
     const hasMissingRate = await correctEntryPrices(transaction, scope, updated, row);
-    return toEntryItem(updated, hasMissingRate);
+    return { ...toEntryItem(updated, hasMissingRate), sessionId: row.completedSessionId };
   }, timeWriteTransaction);
 }

@@ -14,7 +14,10 @@ import { GET as listPullRequests } from "@/app/api/v1/workspaces/[id]/projects/[
 import { POST as changeRepository } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/github-repository/route";
 import { PATCH as patchProject } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/route";
 import { POST as issueToken } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/terminal-tokens/route";
-import { PATCH as correctEntry } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/time-entries/[entryId]/route";
+import {
+  GET as readEntry,
+  PATCH as correctEntry,
+} from "@/app/api/v1/workspaces/[id]/projects/[projectId]/time-entries/[entryId]/route";
 import { GET as readTimer, PATCH as patchTimer } from "@/app/api/v1/workspaces/[id]/timer/route";
 import { getDb } from "@/lib/db";
 import { getGitHubPilot } from "@/modules/github-repositories/provider";
@@ -321,7 +324,13 @@ it("creates one session for concurrent browser and CLI stops, including retries,
   expect(entries.every((entry) => entry.billable === false)).toBe(true);
   expect(entries[0]!.endsAt.getTime()).toBeLessThan(entries[1]!.startsAt.getTime());
   const entry = entries[0]!;
-  await responseData(
+  const read = await responseData(
+    await projectRequest(readEntry, target, `/time-entries/${entry.id}`, {
+      params: { ...target, entryId: entry.id },
+    }),
+  );
+  expect(read.sessionId).toBe(sessionRows[0]!.id);
+  const corrected = await responseData(
     await projectRequest(correctEntry, target, `/time-entries/${entry.id}`, {
       method: "PATCH",
       params: { ...target, entryId: entry.id },
@@ -332,6 +341,7 @@ it("creates one session for concurrent browser and CLI stops, including retries,
       }),
     }),
   );
+  expect(corrected.sessionId).toBe(sessionRows[0]!.id);
   expect(await listed(target)).toEqual([
     { ...sessions[0], workedSeconds: workedSeconds + 60, pausedSeconds: pausedSeconds - 60 },
   ]);

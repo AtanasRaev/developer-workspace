@@ -475,6 +475,16 @@ describe("buildOpenApiDocument", () => {
     expect(detail.get.parameters).toContainEqual(
       expect.objectContaining({ name: "entryId", in: "path", required: true }),
     );
+    for (const name of ["TimeEntryReadEnvelope", "TimeEntryCorrectionEnvelope"]) {
+      expect(doc.components.schemas[name]).toMatchObject({
+        properties: {
+          data: {
+            required: expect.arrayContaining(["sessionId"]),
+            properties: { sessionId: { examples: ["00000000-0000-4000-8000-000000000001", null] } },
+          },
+        },
+      });
+    }
     expect(doc.components.schemas.TimeEntryItem).toMatchObject({
       properties: { durationSeconds: { type: "integer" } },
     });
