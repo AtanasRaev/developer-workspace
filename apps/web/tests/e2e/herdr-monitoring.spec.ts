@@ -1519,3 +1519,55 @@ test("automatic reads preserve edits, stop when hidden or offline and report old
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(page).toHaveURL(/sign-in/);
 });
+
+test("Refresh queues one fresh read after delayed names or failed observations", async ({
+  page,
+  playwright,
+}) => {
+  await page.clock.install();
+  const { projects, deviceId, headers } = await openLinkPicker(
+    page,
+    playwright.request,
+    E2E_USERS.herdrQueue,
+  );
+  const devices = projects.replace("/projects", "/herdr-devices");
+  expect((await page.request.post(devices, { headers, data: { enroll: true } })).ok()).toBe(true);
+  const refresh = page.getByRole("button", { name: "Refresh observations" });
+  let names = 0;
+  page.on("request", (r) => {
+    if (r.url().endsWith(devices)) names++;
+  });
+  for (const [pattern, name] of [
+    ["**/herdr-devices", "Elm"],
+    ["**/herdr-monitoring?*", "Birch"],
+  ] as const) {
+    let start!: () => void, release!: () => void;
+    const started = new Promise<void>((resolve) => {
+      start = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(
+      pattern,
+      async (route) => {
+        const response = await route.fetch();
+        start();
+        await gate;
+        await route.fulfill(name === "Elm" ? { response } : { status: 503 });
+      },
+      { times: 1 },
+    );
+    await page.clock.fastForward(60001);
+    await started;
+    expect(
+      (await page.request.patch(devices + "/" + deviceId, { headers, data: { name } })).ok(),
+    ).toBe(true);
+    await refresh.click();
+    await refresh.click();
+    release();
+    await expect(page.getByRole("heading", { name: new RegExp(name) })).toBeVisible();
+    await expect(page.getByText(/Data are old/)).toHaveCount(0);
+    expect(names).toBe(name === "Elm" ? 2 : 3);
+  }
+});

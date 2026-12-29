@@ -222,6 +222,7 @@ export const E2E_USERS = {
   herdrStaleTarget: { email: "e2e-herdr-stale-target@example.com", name: "Synthetic Owner" },
   herdrFocus: { email: "e2e-herdr-focus@example.com", name: "Synthetic Owner" },
   herdrAuto: { email: "e2e-herdr-auto@example.com", name: "Synthetic Owner" },
+  herdrQueue: { email: "e2e-herdr-queue@example.com", name: "Synthetic Owner" },
   herdrCore: { email: "e2e-herdr-core@example.com", name: "Synthetic Owner" },
   herdrMonitoring: { email: "e2e-herdr-monitoring@example.com", name: "E2E Herdr Monitor" },
   herdrEmptyDevices: { email: "e2e-herdr-empty-devices@example.com", name: "E2E Herdr Monitor" },
