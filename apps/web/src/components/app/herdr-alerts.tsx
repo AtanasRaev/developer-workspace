@@ -49,7 +49,7 @@ type Props = Filters & {
 export function InvalidAlerts({ path, userId }: { path: string; userId: string }) {
   useHerdrVisibility(userId, "", false, () => {});
   return (
-    <main data-agent-alerts id="main-content" tabIndex={-1} className="grid gap-4">
+    <main id="main-content" tabIndex={-1} className="grid gap-4">
       <h1 className="text-title font-semibold">AI agents</h1>
       <p role="alert">Invalid alert filters or page.</p>
       <a className="w-fit underline" href={path}>
@@ -60,11 +60,10 @@ export function InvalidAlerts({ path, userId }: { path: string; userId: string }
 }
 
 function AlertFilters({ controls, devices, profiles, first }: Props) {
-  const [period, setPeriod] = useState<string>();
-  const custom = (period ?? controls.period) === "custom";
+  const [custom, setCustom] = useState(controls.period === "custom");
   // A user can select a period before the scripts load.
   const readPeriod = useCallback((select: HTMLSelectElement | null) => {
-    if (select) setPeriod(select.value);
+    if (select) setCustom(select.value === "custom");
   }, []);
   function choice(key: "kind" | "deviceId" | "profileId", label: string, options: Options) {
     return (
@@ -115,7 +114,7 @@ function AlertFilters({ controls, devices, profiles, first }: Props) {
             name="period"
             defaultValue={controls.period}
             ref={readPeriod}
-            onChange={(event) => setPeriod(event.target.value)}
+            onChange={(event) => setCustom(event.target.value === "custom")}
           >
             {Object.entries(periods).map(([id, label]) => (
               <option key={id} value={id}>
@@ -124,32 +123,17 @@ function AlertFilters({ controls, devices, profiles, first }: Props) {
             ))}
           </Select>
         </label>
-        {(!period || custom) && (
-          <div className="contents" data-alert-dates>
+        {custom && (
+          <>
             <label className="grid min-w-0 gap-1">
               From
-              <Input
-                required={!!period}
-                type="date"
-                name="from"
-                defaultValue={custom ? controls.from : ""}
-              />
+              <Input required type="date" name="from" defaultValue={controls.from} />
             </label>
             <label className="grid min-w-0 gap-1">
               To
-              <Input
-                required={!!period}
-                type="date"
-                name="to"
-                defaultValue={custom ? controls.to : ""}
-              />
+              <Input required type="date" name="to" defaultValue={controls.to} />
             </label>
-            {!period && (
-              <p className="col-span-full">
-                Enter both dates for Custom range. Leave both dates empty for other periods.
-              </p>
-            )}
-          </div>
+          </>
         )}
       </div>
       <div className="flex flex-wrap items-center gap-4">
@@ -348,12 +332,7 @@ export function AgentAlerts(props: Props) {
     }
   }
   return (
-    <main
-      data-agent-alerts
-      id="main-content"
-      tabIndex={-1}
-      className="grid min-w-0 gap-5 text-sm wrap-anywhere"
-    >
+    <main id="main-content" tabIndex={-1} className="grid min-w-0 gap-5 text-sm wrap-anywhere">
       <header>
         <h1 className="text-title font-semibold tracking-tight">AI agents</h1>
         <AgentTabs workspaceId={workspaceId} unread={summary.unread} alerts />
@@ -388,7 +367,7 @@ export function AgentAlerts(props: Props) {
             variant="outline"
             aria-disabled={disabled}
             onClick={mark}
-            className="aria-disabled:text-muted-foreground [@media(scripting:none)]:hidden"
+            className="aria-disabled:text-muted-foreground"
           >
             Mark all as read
           </Button>

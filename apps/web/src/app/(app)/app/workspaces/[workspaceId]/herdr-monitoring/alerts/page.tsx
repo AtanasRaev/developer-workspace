@@ -18,7 +18,8 @@ const period = z.enum(["today", "last7", "last30", "custom"]);
 function filters({ period: value, from, to, agentSessionId, ...rest }: Params, zone: string) {
   const parsed = period.safeParse(value ?? (from || to ? "custom" : "last30"));
   if (!parsed.success || agentSessionId !== undefined) return null;
-  const mode = parsed.data;
+  // A native submission can select Custom range before the date fields appear.
+  const mode = parsed.data === "custom" && !from && !to ? "last30" : parsed.data;
   const now = new Date();
   const today = localCalendar(now, zone).local.toPlainDate();
   if (mode === "custom") {

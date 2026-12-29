@@ -211,33 +211,23 @@ body:has(.workspace-menu[open]) > a[href="#main-content"] {
 }
 
 @layer base {
-  /* Before hydration, keep dates visible if the user must clear them for a preset. */
-  @media (scripting: enabled) {
-    [data-agent-alerts]
-      form:not(:has(option[value="custom"]:is(:checked, :default), input[type="date"]:user-valid))
-      [data-alert-dates] {
-      display: none !important;
-    }
-  }
-
   /* Without scripts the workspace loading boundary leaves the server content
    in a separate hidden container after the frame. Keep the list in flow. */
   @media (scripting: none) {
-    body:has([hidden] :is([data-project-directory], [data-agent-alerts]))
-      .min-h-dvh:has(#open-menu) {
+    body:has([hidden] [data-project-directory]) .min-h-dvh:has(#open-menu) {
       min-height: auto !important;
     }
     @media (width >= 64rem) {
-      body:has([hidden] :is([data-project-directory], [data-agent-alerts])) {
+      body:has([hidden] [data-project-directory]) {
         padding-left: var(--spacing-sidebar);
       }
-      body:has([hidden] :is([data-project-directory], [data-agent-alerts])) #server-menu {
+      body:has([hidden] [data-project-directory]) #server-menu {
         position: fixed !important;
         left: 0;
         width: var(--spacing-sidebar) !important;
       }
     }
-    div[hidden]:has(:is([data-project-directory], [data-agent-alerts])) {
+    div[hidden]:has([data-project-directory]) {
       display: block !important;
       padding: 1rem;
       max-width: 64rem;
