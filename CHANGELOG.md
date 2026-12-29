@@ -4,6 +4,11 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Tasks across projects
+
+- Open **Tasks** to search task titles across projects. Filter the list or board by type, priority, project or Team assignee. Use the list to filter by status.
+- Open a task from its title or card. Each board column has its own count, pages and retry control.
+
 ### Projects
 
 - Search by name or repository in **Active** and **Archived**. Select **Grid** or **List**. Each view shows task progress and saved repository status.

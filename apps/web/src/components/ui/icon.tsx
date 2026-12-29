@@ -14,6 +14,8 @@ const paths = {
   bug: "M6 12a6 6 0 0 1 12 0v3a6 6 0 0 1-12 0zM6 11h12M12 11v9M9 6 7 3m8 3 2-3M3 8l3 2m12 0 3-2M2 14h4m12 0h4M3 20l4-3m10 0 4 3",
   "grid-2x2": "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
   panel: "M3 4h18v16H3zM9 4v16",
+  tasks: "M9 5h12M9 12h12M9 19h12M2 5l1 1 2-3M2 12l1 1 2-3M2 19h3",
+  board: "M3 4h18v16H3z M9 4v16 M15 4v16",
   menu: "M3 5h18M3 12h18M3 19h18",
   plus: "M5 12h14M12 5v14",
   down: "m5 9 7 7 7-7",

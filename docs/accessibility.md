@@ -8,6 +8,14 @@ The suite covers registration, sign-in, email verification, password recovery, a
 
 By default, the pages use the browser color scheme. The tests scan both schemes and check the reduced-motion preference.
 
+## Tasks across projects
+
+The task tabs, views and sort options are links. They work without JavaScript. Press Enter on the sort control to show the options. Use Tab to move to an option. Press Enter to select it.
+
+**List** has one table with column headers. On narrow screens each row shows the field labels. **Board** has three regions with status headings and counts. Below 1024 pixels the regions appear one below the other. Each card has a task link. Pull request links open separately.
+
+The filters have accessible names. Each filter chip is a button that removes one filter. A status message gives the search length limits. A failed column shows an alert and its own **Try again** button.
+
 ## Projects
 
 Use Tab to move through the project controls. Press Enter to open a menu. Press Escape to close it. The selected tab, view and sort order have `aria-current="page"`. The task counts and saved repository status have text labels.

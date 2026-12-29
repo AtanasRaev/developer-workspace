@@ -150,6 +150,10 @@ export async function AppFrame({
             <Icon name="grid-2x2" />
             <span className="sidebar-label">Overview</span>
           </NavigationLink>
+          <NavigationLink href="/app/tasks">
+            <Icon name="tasks" />
+            <span className="sidebar-label">Tasks</span>
+          </NavigationLink>
           {workspace &&
             destinations.map(([path, label, icon]) => (
               <NavigationLink key={path} href={"/app/workspaces/" + workspace.id + "/" + path}>
@@ -210,7 +214,7 @@ export async function AppFrame({
             <SendFeedback icon={<Icon name="feedback" />} />
           </div>
         </header>
-        <div className="mx-auto w-full max-w-5xl px-gutter py-7 print:max-w-none print:p-0">
+        <div className="mx-auto w-full max-w-5xl px-gutter py-7 has-[[data-task-directory]]:max-w-[100rem] print:max-w-none print:p-0">
           {children}
         </div>
       </div>

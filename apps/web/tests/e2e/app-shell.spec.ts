@@ -32,6 +32,7 @@ test("keyboard navigation, long names and a second page of Teams", async ({ page
   expect((await session).ok()).toBe(true);
   await expect(navigation(page).getByRole("link")).toHaveText([
     "Overview",
+    "Tasks",
     "Projects",
     "Time overview",
     "Clients",
@@ -100,6 +101,7 @@ test("keyboard navigation, long names and a second page of Teams", async ({ page
   await page.keyboard.press("Enter");
   await expect(navigation(page).getByRole("link")).toHaveText([
     "Overview",
+    "Tasks",
     "Projects",
     "Time overview",
     "Clients",
@@ -197,6 +199,7 @@ test("the frame follows current membership and preserves the page policy", async
     await expect(page).toHaveURL(teamPath + "/projects");
     await expect(navigation(page).getByRole("link")).toHaveText([
       "Overview",
+      "Tasks",
       "Projects",
       "Work status",
       "Online presence",
@@ -209,6 +212,7 @@ test("the frame follows current membership and preserves the page policy", async
     await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
     await expect(navigation(page).getByRole("link")).toHaveText([
       "Overview",
+      "Tasks",
       "Projects",
       "Work status",
       "Online presence",
@@ -472,7 +476,7 @@ for (const hasTouch of [false, true]) {
           const destinations = await links.evaluateAll((items) =>
             items.map((item) => item.getAttribute("href")!),
           );
-          expect(destinations).toHaveLength(count ? 10 : 9);
+          expect(destinations).toHaveLength(count ? 11 : 10);
           for (const href of destinations) {
             if (page.url() !== start) {
               await page.goto(start);

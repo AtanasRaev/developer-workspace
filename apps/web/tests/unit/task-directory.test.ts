@@ -1,0 +1,181 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { TaskDirectory } from "@/components/app/task-directory/task-directory";
+import { expect, it } from "vitest";
+import { SearchTasksInput } from "@devws/contracts";
+import {
+  address,
+  parse,
+  query,
+  taskPage,
+  total,
+  type Scope,
+} from "@/components/app/task-directory/query";
+
+const team = "00000000-0000-4000-8000-000000000001";
+const project = "00000000-0000-4000-8000-000000000002";
+const member = "00000000-0000-4000-8000-000000000003";
+const scope: Scope = {
+  personal: "00000000-0000-4000-8000-000000000004",
+  teams: [{ id: team, name: "Atlas" }],
+  members: [{ id: member, name: "Alex" }],
+  projects: [{ id: project, name: "Signal" }],
+};
+
+it("only accepts known values in the selected workspace", () => {
+  expect(
+    address(
+      parse(
+        {
+          tab: "team",
+          team: member,
+          project,
+          assignee: member,
+          view: "unknown",
+          type: "constructor",
+          priority: "urgent",
+          sort: "toString",
+          text: "private",
+        },
+        scope,
+      ),
+    ),
+  ).toBe("/app/tasks");
+  expect(address(parse({ tab: "team", team, project: member, assignee: project }, scope))).toBe(
+    "/app/tasks?tab=team&team=" + team,
+  );
+  expect(
+    address(parse({ tab: "team", team, assignee: member }, { ...scope, members: undefined })),
+  ).toBe("/app/tasks?tab=team&team=" + team);
+  expect(address(parse({ tab: "all", assignee: "none", project, team }, scope))).toBe(
+    "/app/tasks?tab=all",
+  );
+  expect(address(parse({ tab: "team", assignee: "none" }, { ...scope, teams: [] }))).toBe(
+    "/app/tasks",
+  );
+  expect(
+    address(
+      parse(
+        { tab: "personal", assignee: "me", team, view: "board", sort: "status", status: "done" },
+        scope,
+      ),
+    ),
+  ).toBe("/app/tasks?tab=personal&view=board");
+});
+
+it("keeps the first page cursor scope identical to the API filters", () => {
+  const controls = parse(
+    {
+      tab: "team",
+      team,
+      project,
+      assignee: member,
+      type: "feature",
+      priority: "low",
+      status: "todo",
+      sort: "priority",
+    },
+    scope,
+  );
+  expect(
+    parse(
+      Object.fromEntries(new URL(address(controls), "https://example.test").searchParams),
+      scope,
+    ),
+  ).toEqual(controls);
+  const input = query(controls, scope.personal, undefined, "  field map  ");
+  expect(input).toMatchObject({
+    workspaceId: team,
+    projectId: project,
+    assignee: member,
+    status: ["TODO"],
+    type: ["FEATURE"],
+    priority: ["LOW"],
+    text: "field map",
+    sort: "priority",
+    archived: "exclude",
+    limit: 20,
+  });
+  expect(JSON.stringify(input)).toBe(JSON.stringify(SearchTasksInput.parse(input)));
+  expect(query(controls, scope.personal, "DONE", "field map", "next")).toEqual({
+    ...input,
+    status: ["DONE"],
+    cursor: "next",
+  });
+  expect(address(controls)).not.toContain("field");
+});
+
+it("uses the filtered count for paging and the full count for the tab", () => {
+  const countsByStatus = { TODO: 24, IN_PROGRESS: 5, DONE: 8 };
+  const page = { items: [], nextCursor: null };
+  const input = query(parse({}, scope), scope.personal);
+  expect(taskPage({ ...page, countsByStatus }, input).total).toBe(37);
+  const filtered = taskPage({ ...page, countsByStatus }, { ...input, status: ["TODO"] });
+  expect(filtered.total).toBe(24);
+  expect(total(filtered.countsByStatus!)).toBe(37);
+  expect(taskPage(page, { ...input, status: ["TODO"] }, filtered)).toEqual(filtered);
+  expect(() => taskPage(page, input)).toThrow("Missing task counts");
+});
+
+function emptyDirectory(params: Record<string, string>, choices: Scope) {
+  const initial = parse(params, choices);
+  const empty = {
+    items: [],
+    nextCursor: null,
+    total: 0,
+    countsByStatus: { TODO: 0, IN_PROGRESS: 0, DONE: 0 },
+  };
+  return renderToStaticMarkup(
+    createElement(TaskDirectory, {
+      scope: choices,
+      initial,
+      memberships: [],
+      first: initial.view === "board" ? [empty, empty, empty] : [empty],
+    }),
+  );
+}
+
+it.each(["projects", "members"] as const)(
+  "retries the original address when %s fail without using an unchecked ID",
+  (field) => {
+    const params = {
+      tab: "team",
+      team,
+      view: "board",
+      sort: "priority",
+      type: "feature",
+      priority: "low",
+      project,
+      assignee: member,
+    };
+    const failed = { ...scope, [field]: null };
+    const html = emptyDirectory(params, failed);
+    const href = html.match(/href="([^"]*)">Try again<\/a>/)?.[1];
+    expect(href).toBeDefined();
+    const requested = "https://example.test/app/tasks?" + new URLSearchParams(params);
+    const retry = new URL(href!.replaceAll("&amp;", "&"), requested);
+    expect(retry.href).toBe(requested);
+    const unchecked = field === "projects" ? project : member;
+    expect(html).not.toContain(unchecked);
+    expect(JSON.stringify(query(parse(params, failed), scope.personal))).not.toContain(unchecked);
+    const restored = Object.fromEntries(retry.searchParams);
+    expect(query(parse(restored, scope), scope.personal)).toMatchObject({
+      projectId: project,
+      assignee: member,
+    });
+    expect(
+      JSON.stringify(
+        query(parse(restored, { ...scope, projects: [], members: [] }), scope.personal),
+      ),
+    ).not.toContain(unchecked);
+  },
+);
+
+it.each([
+  ["my", "You have no active Personal tasks and no active Team tasks assigned to you."],
+  ["personal", "You have no active Personal tasks."],
+  ["team", "This Team has no active tasks."],
+  ["all", "There are no active tasks in your workspaces."],
+])("describes only active tasks on %s when archived tasks can exist", (tab, message) => {
+  expect(emptyDirectory({ tab }, scope)).toContain(message);
+});

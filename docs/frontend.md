@@ -10,16 +10,17 @@ In **Account settings**, open **Preferences**. Select **System** (default), **Li
 
 ## Pages (Implemented, v0.0.5)
 
-| Path       | File                                    | Access          | Content                                                                                    |
-| ---------- | --------------------------------------- | --------------- | ------------------------------------------------------------------------------------------ |
-| `/`        | `src/app/page.tsx`                      | All             | Product name and links to sign-in and sign-up. With a valid session: a link to `/app`.     |
-| `/sign-up` | `src/app/sign-up/page.tsx`              | All             | Registration form for your name and email address. With a valid session: a link to `/app`. |
-| `/sign-in` | `src/app/sign-in/page.tsx`              | All             | Sign-in form (email, password). With a valid session: a link to `/app`.                    |
-| `/app`     | `src/app/(app)/app/(overview)/page.tsx` | Signed-in users | User name, workspaces and roles, and the Personal workspace dashboard                      |
-| Unknown    | `src/app/not-found.tsx`                 | All             | "Page not found" (`404`) and a link to `/`                                                 |
+| Path         | File                                    | Access          | Content                                                                                    |
+| ------------ | --------------------------------------- | --------------- | ------------------------------------------------------------------------------------------ |
+| `/`          | `src/app/page.tsx`                      | All             | Product name and links to sign-in and sign-up. With a valid session: a link to `/app`.     |
+| `/sign-up`   | `src/app/sign-up/page.tsx`              | All             | Registration form for your name and email address. With a valid session: a link to `/app`. |
+| `/sign-in`   | `src/app/sign-in/page.tsx`              | All             | Sign-in form (email, password). With a valid session: a link to `/app`.                    |
+| `/app`       | `src/app/(app)/app/(overview)/page.tsx` | Signed-in users | User name, workspaces and roles, and the Personal workspace dashboard                      |
+| `/app/tasks` | `src/app/(app)/app/tasks/page.tsx`      | Signed-in users | Search tasks across projects.                                                              |
+| Unknown      | `src/app/not-found.tsx`                 | All             | "Page not found" (`404`) and a link to `/`                                                 |
 
 - The layout for `/app` (`src/app/(app)/app/layout.tsx`) checks the session on the server. Without a valid session, it redirects to `/sign-in`. The admin layout checks platform access.
-- The overview, workspace, settings, invitations and admin layouts show the application frame. The app pages show a loading message. The server sends the admin content in the first response so that you can read it without JavaScript. Each segment has a page error and a page for missing records. The frame stays available in each state. A frame error shows **Try again**, **Overview** and **Sign out**. Error pages do not show internal error details.
+- The overview, tasks, workspace, settings, invitations and admin layouts show the application frame. The app pages show a loading message. The server sends the admin content in the first response so that you can read it without JavaScript. Each segment has a page error and a page for missing records. The frame stays available in each state. A frame error shows **Try again**, **Overview** and **Sign out**. Error pages do not show internal error details.
 - The first page of the overview lists the 20 newest workspaces. Select **Next workspace page** to see more workspaces. On a later page, select **First workspace page** to return to the start. Your Personal workspace appears first on each page.
 
 ## Project GitHub page (Implemented, U2)
@@ -113,6 +114,22 @@ The page shows an **Online** indicator next to the name of each online member wh
 - To restore a Personal or Team project, open **Archived** as the Owner. Select **Restore project** in the actions menu. This revokes active CLI tokens for the project. Issue new terminal tokens if necessary.
 - If an edit conflicts with another change, select **Reload project** and check the values before you edit again. If a create request conflicts after a retry, select **Reload projects** to see the result.
 - The browser sends project writes as JSON to `/api/v1`. When scripts are off, the forms submit to the page with POST. The page does not write project or rate data.
+
+## Tasks across projects (Implemented)
+
+Open **Tasks** below **Overview**. **My tasks** shows your active Personal tasks and the active Team tasks assigned to you. Select **Personal**, **Team** or **All tasks** to change the scope. If you have more than one Team, select a Team name. **Archived** includes tasks in archived projects across your workspaces. The other tabs exclude archived tasks.
+
+- Select a title or a card to open the task in its project. The search page has no edit controls.
+- Enter 2 to 100 characters in **Search by title**. The browser sends the text in the search request body. The text stays out of the address and page title. Reload clears the text.
+- Filter by type or priority. In **Personal** and **Team**, you can also select a project. In **Team**, select **Me** or **Unassigned**. The Owner can also select a member.
+- **List** also has a status filter and status sort. The count on the selected tab includes all statuses. **Board** has one column for each status. Each column has a separate count and a separate search.
+- Select a filter chip to remove one filter. **Clear filters** also clears the search text. The address keeps the tab, Team, view, sort and filters. Back and Forward restore these choices.
+- If the server cannot get the project or member choices, select **Try again**. The server checks the filters in the current address again. The page uses only IDs that the server verified.
+- The server sends the first 20 results for the list or for each column. Select **Show more** to get the next page of that list or column. If the final count changes, the list or the full Board starts again at the first page.
+- If a column search fails, the other columns stay available. **Try again** reads all three columns from the beginning. The tab shows no total until all three searches succeed.
+- If two columns return the same task, the Board reads all three columns again once. If the conflict continues, the Board shows only the newer revision. The tab shows no total.
+- Each browser search also gets all pages of your workspace list. The requests start together and have one 30-second limit. Board searches that start together share one workspace check. If the check fails, the search fails. Select **Try again**.
+- The browser checks workspace IDs, types and roles against the list from the server before it shows new results. A name change alone has no effect on this check. If a membership or role changes, the app clears the page and loads it again. The app also clears the page if a request reports loss of access. The app can reload automatically only once per history entry. If the session ends, sign in again.
 
 ## Tasks in Projects (Implemented, v0.1 second slice)
 
