@@ -104,7 +104,13 @@ function Directory(current: Current) {
           ? total(counts)
           : undefined;
   return (
-    <>
+    <main
+      onClick={actions.waitForSave}
+      data-task-directory
+      id="main-content"
+      tabIndex={-1}
+      className="grid min-w-0 grid-cols-1 gap-5 [&_a[aria-busy]]:before:content-['Waiting…_']"
+    >
       <Toolbar
         scope={scope}
         controls={controls}
@@ -149,7 +155,7 @@ function Directory(current: Current) {
           })}
         </div>
       )}
-    </>
+    </main>
   );
 }
 export function TaskDirectory(props: Props) {
@@ -180,19 +186,12 @@ export function TaskDirectory(props: Props) {
   }
 
   return (
-    <main
-      data-task-directory
-      id="main-content"
-      tabIndex={-1}
-      className="grid min-w-0 grid-cols-1 gap-5"
-    >
-      <Directory
-        {...props}
-        controls={controls}
-        search={search}
-        select={select}
-        changeText={(text) => setSearch({ text })}
-      />
-    </main>
+    <Directory
+      {...props}
+      controls={controls}
+      search={search}
+      select={select}
+      changeText={(text) => setSearch({ text })}
+    />
   );
 }

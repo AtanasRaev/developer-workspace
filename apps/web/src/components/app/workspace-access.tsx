@@ -3,7 +3,9 @@
 import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 
-export const AccessDenied = createContext<((notice: string) => void) | null>(null);
+export const AccessDenied = createContext<((notice: string, recovery?: ReactNode) => void) | null>(
+  null,
+);
 
 export function useWorkspaceDenial() {
   const deny = useContext(AccessDenied);
@@ -26,14 +28,15 @@ export function useWorkspaceDenial() {
 
 // The frame also holds private data, including the workspace and account names.
 export function WorkspaceAccess({ children }: { children: ReactNode }) {
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<ReactNode>();
   const [retry, setRetry] = useState(false);
-  const deny = useCallback((text: string) => {
+  const deny = useCallback((text: string, recovery?: ReactNode) => {
     // Unmount the frame and cancel its requests before navigation. A document
     // reload also discards the router's saved responses for Back and Forward.
-    flushSync(() => setNotice(text));
+    flushSync(() => setNotice(recovery ?? text));
     // Inline scripts from the initial server render can still contain private labels.
     for (const script of document.querySelectorAll("body script:not([src])")) script.remove();
+    if (recovery) return;
     // Keep the reload limit on this history entry, even if the API still denies access.
     if (history.state?.workspaceAccessReloaded) {
       setRetry(true);
@@ -42,6 +45,7 @@ export function WorkspaceAccess({ children }: { children: ReactNode }) {
     history.replaceState({ ...history.state, workspaceAccessReloaded: true }, "");
     location.reload();
   }, []);
+  if (notice && typeof notice !== "string") return notice;
   if (notice)
     return (
       <main id="main-content">

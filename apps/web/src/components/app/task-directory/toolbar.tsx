@@ -4,7 +4,16 @@ import { Input } from "@/components/ui/input";
 import { Tabs } from "@/components/ui/surfaces";
 import { Menu } from "../projects/menus";
 import { useHydrated } from "../use-hydrated";
-import { tabs, filters, sorts, choices, address, type Scope, type Controls } from "./query";
+import {
+  tabs,
+  filters,
+  sorts,
+  choices,
+  address,
+  nextAddress,
+  type Scope,
+  type Controls,
+} from "./query";
 
 const icons: Record<Controls["tab"], IconName> = {
   my: "person",
@@ -32,7 +41,12 @@ export function Toolbar({ scope, controls: c, text, count, create, select, searc
     return (
       <a
         key={address(next)}
-        href={address(next)}
+        href={nextAddress(
+          c,
+          next,
+          scope,
+          new URLSearchParams(ready ? location.search : scope.unchecked),
+        )}
         className={className}
         aria-current={selected ? "page" : undefined}
         onClick={(event) => {

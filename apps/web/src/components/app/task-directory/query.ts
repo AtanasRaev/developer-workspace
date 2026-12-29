@@ -26,6 +26,7 @@ export const statuses = Object.keys(TASK_STATUS_LABELS) as TaskStatus[];
 export type Option = { id: string; name: string };
 export type Scope = {
   personal: string;
+  unchecked?: string;
   teams: Option[];
   projects?: Option[] | null;
   members?: Option[] | null;
@@ -88,7 +89,21 @@ export function address(controls: Controls) {
   }
   return "/app/tasks" + (params.size ? "?" + params : "");
 }
-// Keep unchecked filters in history only. The server verifies them on retry.
+// IDs can be present in a link even when the lookup failed. Never search with them.
+export function isId(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/i.test(
+      value,
+    )
+  );
+}
+export function uncheckedFilters(params: Params, scope: Scope) {
+  const ids = new URLSearchParams();
+  if (scope.projects === null && isId(params.project)) ids.set("project", params.project);
+  if (scope.members === null && isId(params.assignee)) ids.set("assignee", params.assignee);
+  return ids.toString();
+}
 export function nextAddress(
   current: Controls,
   next: Controls,
@@ -97,10 +112,11 @@ export function nextAddress(
 ) {
   if (current.tab !== next.tab || current.team !== next.team) return address(next);
   const target = { ...next };
-  if (scope.projects === null && (next.tab === "personal" || next.tab === "team"))
-    target.project ??= params.get("project") ?? undefined;
-  if (scope.members === null && next.tab === "team")
-    target.assignee ??= params.get("assignee") ?? undefined;
+  const ids = new URLSearchParams(uncheckedFilters(Object.fromEntries(params), scope));
+  if (!current.project && (next.tab === "personal" || next.tab === "team"))
+    target.project ??= ids.get("project") ?? undefined;
+  if (!current.assignee && next.tab === "team")
+    target.assignee ??= ids.get("assignee") ?? undefined;
   return address(target);
 }
 export function query(

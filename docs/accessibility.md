@@ -8,7 +8,7 @@ The suite covers registration, sign-in, email verification, password recovery, a
 
 By default, the pages use the browser color scheme. The tests scan both schemes and check the reduced-motion preference.
 
-## Tasks across projects
+## Tasks across projects (Implemented)
 
 The task tabs, views and sort options are links. They work without JavaScript. Press Enter on the sort control to show the options. Use Tab to move to an option. Press Enter to select it.
 
@@ -18,7 +18,13 @@ The filters have accessible names. Each filter chip is a button that removes one
 
 Press Enter on **Actions for** the task. Use Tab to select an action. Press Enter to apply it or Escape to close the menu. Use the same menu to move a card with the keyboard or on a touch screen. After the results load, focus moves to the task link. If the task left the view, focus moves to the message.
 
-**New task** and **Assign task** keep focus in the dialog while the app saves the change. A validation error gets focus next to the field. After creation, focus moves to the message with the **Open task** link.
+During a save, a link that must load a page in the same tab shows **Waiting…**. You can select a different link. Only the last link opens after confirmation. A refusal or an unknown result cancels the selection.
+
+**New task** and **Assign task** load the dialog on first use. If the download fails, focus moves to an alert with **Try again**. The dialog keeps focus during a save. A validation error gets focus next to the field. After creation, focus moves to the message with the **Open task** link.
+
+If the app cannot confirm creation, the fields stay disabled. Select **Try again** to send the same request. Select **Start a new task** to edit the entries. Focus moves to a warning about a possible duplicate. The project, Team and member controls give different labels to choices with the same name.
+
+If access changes or the session ends, the app removes the workspace data. If a draft or a pending result needs your attention, focus moves to the panel heading. The panel announces the result without private names or links. Select and copy the title and description before you select **Reload page**.
 
 ## Projects
 

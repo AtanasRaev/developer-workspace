@@ -75,7 +75,7 @@ export function TaskInputs({
   error,
 }: {
   disabled: boolean;
-  task?: EditableTask;
+  task?: TaskFields;
   invalidField?: string;
   error?: ReactNode;
 }) {

@@ -748,6 +748,9 @@ export function seedTaskPages(
     | "taskMember"
     | "taskWriter"
     | "taskCreate"
+    | "taskLost"
+    | "taskDelay"
+    | "taskDraft"
     | "taskReader"
     | "taskNetwork"
     | "taskPaging"
@@ -800,10 +803,22 @@ export function seedTaskPages(
       FROM "Task" CROSS JOIN generate_series(21,24) i WHERE "projectId"=$1 AND title='Fix map labels'`,
       [personal.id],
     );
-    if (user !== "taskMember" && user !== "taskReader" && user !== "taskRemoved") return personal;
+    if (
+      user !== "taskDraft" &&
+      user !== "taskMember" &&
+      user !== "taskReader" &&
+      user !== "taskRemoved"
+    )
+      return personal;
     const owner =
       E2E_USERS[
-        user === "taskMember" ? "taskManager" : user === "taskRemoved" ? "taskTransfer" : "taskLead"
+        user === "taskDraft"
+          ? "taskDraftOwner"
+          : user === "taskMember"
+            ? "taskManager"
+            : user === "taskRemoved"
+              ? "taskTransfer"
+              : "taskLead"
       ].email;
     await tasks((await project(owner, "Private roadmap")).id, ["Private launch plans"]);
     await db.query(

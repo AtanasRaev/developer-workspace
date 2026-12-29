@@ -1,14 +1,25 @@
-import { useContext, useLayoutEffect, useRef, useState, type DragEvent } from "react";
+import {
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type DragEvent,
+} from "react";
 import type { TaskStatus } from "@devws/contracts/task-values";
 import { Button } from "@/components/ui/button";
 import { Menu } from "../projects/menus";
 import { TASK_STATUS_LABELS } from "../tasks/task-labels";
 import { useHydrated } from "../use-hydrated";
 import { AccessDenied } from "../workspace-access";
-import { canCreate, permissions, writeTask, type Write, type Saved } from "./change";
+import { canCreate, permissions, writeTask, type Creation, type Write, type Saved } from "./change";
 import { statuses, type Task, type Controls } from "./query";
 import type { Props, Result } from "./use-tasks";
-import { TaskDialog } from "./task-dialog";
+import { TaskRecovery } from "./recovery";
+
+type Target = Task | "create";
+type LoadedDialog = typeof import("./task-dialog").TaskDialog;
+const dragType = "application/x-task";
 
 type Notice = Saved & { failed?: boolean };
 export type Actions = ReturnType<typeof useActions>;
@@ -19,7 +30,35 @@ export function useActions(
 ) {
   const ready = useHydrated();
   const deny = useContext(AccessDenied);
-  const [dialog, setDialog] = useState<Task | "create">();
+  const access = useContext(TaskRecovery);
+  const shown = access?.shown;
+  const [dialog, setDialog] = useState<Target>();
+  const [TaskDialog, setComponent] = useState<LoadedDialog>();
+  const [opening, setOpening] = useState<Target>();
+  const [failed, setFailed] = useState<Target>();
+  const [locked, setLocked] = useState<Creation>();
+  const waiting = useRef<{ link: HTMLAnchorElement; href: string } | null>(null);
+  const loadError = useRef<HTMLParagraphElement>(null);
+
+  async function open(target: Target) {
+    setFailed(undefined);
+    if (!TaskDialog) {
+      setOpening(target);
+      try {
+        const loaded = await import("./task-dialog");
+        setComponent(() => loaded.TaskDialog);
+      } catch {
+        setFailed(target);
+        return;
+      } finally {
+        setOpening(undefined);
+      }
+    }
+    setDialog(target);
+  }
+  useLayoutEffect(() => {
+    if (failed) loadError.current?.focus();
+  }, [failed]);
   const [pending, setPending] = useState<string>();
   const [notice, setNotice] = useState<Notice>();
   const [drag, setDrag] = useState<Task>();
@@ -40,19 +79,62 @@ export function useActions(
     (task ?? feedback.current)?.focus();
   }, [notice, loading]);
 
-  async function save(write: Write) {
+  // A refresh replaces the card and can prevent its dragend event.
+  if (drag && !results.some(({ page }) => page.items.includes(drag))) setDrag(undefined);
+
+  useLayoutEffect(() => {
+    if (!pending && !loading) shown?.();
+  }, [shown, pending, loading]);
+
+  function waitForSave(event: MouseEvent) {
+    if (
+      !pending ||
+      event.defaultPrevented ||
+      event.button ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey
+    )
+      return;
+    const link = (event.target as Element).closest<HTMLAnchorElement>("a[href]");
+    if (!link || (link.target && link.target !== "_self") || link.hasAttribute("download")) return;
+    event.preventDefault();
+    waiting.current?.link.removeAttribute("aria-busy");
+    waiting.current = { link, href: link.href };
+    link.setAttribute("aria-busy", "true");
+  }
+
+  async function save(write: Write, retry = false) {
     setPending(write.kind === "create" ? "create" : write.task.id);
     setNotice(undefined);
-    const result = await writeTask(write);
-    reload();
+    const response = writeTask(write, retry);
+    access?.track(write, response);
+    const result = await response;
+    const destination = waiting.current;
+    destination?.link.removeAttribute("aria-busy");
+    waiting.current = null;
+    if (access?.denied.current) return;
+    if (destination && result.kind === "confirmed") {
+      setPending(undefined);
+      location.assign(destination.href);
+      return;
+    }
     if (result.kind === "expired" || result.kind === "denied") {
       deny?.(result.kind === "expired" ? "You are signed out. Sign in again." : "Checking access…");
       return;
     }
+    reload();
     setPending(undefined);
+    if (write.kind === "create") {
+      if (result.kind === "unknown") setLocked(write);
+      else if (result.kind === "confirmed" || result.saved) setLocked(undefined);
+    }
     if (result.kind !== "confirmed") {
-      if (write.kind === "create") return result;
-      setNotice({ failed: true, message: result.message, id: write.task.id });
+      if (write.kind === "create") {
+        if (result.kind !== "refused" || !result.saved) return result;
+        setNotice({ message: result.message, id: "" });
+      } else setNotice({ failed: true, message: result.message, id: write.task.id });
     } else {
       setNotice(result);
     }
@@ -79,41 +161,44 @@ export function useActions(
             .map((status) => (
               <button
                 key={status}
-                disabled={!!pending}
+                disabled={!!pending || !!opening}
                 onClick={() => save({ kind: "move", task, status })}
               >
                 Move to {TASK_STATUS_LABELS[status]}
               </button>
             ))}
         {take && (
-          <button disabled={!!pending} onClick={() => save({ kind: "take", task, userId })}>
+          <button
+            disabled={!!pending || !!opening}
+            onClick={() => save({ kind: "take", task, userId })}
+          >
             Take task
           </button>
         )}
         {release && (
           <button
-            disabled={!!pending}
+            disabled={!!pending || !!opening}
             onClick={() => save({ kind: "release", task, userId: null })}
           >
             Give back
           </button>
         )}
         {assign && (
-          <button disabled={!!pending} onClick={() => setDialog(task)}>
-            Assign task
+          <button disabled={!!pending || !!opening} onClick={() => open(task)}>
+            {opening === task ? "Loading…" : "Assign task"}
           </button>
         )}
       </Menu>
     );
   }
   function card(task: Task) {
-    if (!ready || pending || !allowed(task).move) return {};
+    if (!ready || pending || opening || !allowed(task).move) return {};
     return {
       draggable: true,
       onDragStart(event: DragEvent) {
         if (event.target !== event.currentTarget) return;
         event.dataTransfer.effectAllowed = "move";
-        event.dataTransfer.setData("application/x-task", "move");
+        event.dataTransfer.setData(dragType, task.id);
         setDrag(task);
       },
       onDragEnd: () => setDrag(undefined),
@@ -124,10 +209,13 @@ export function useActions(
     const task = drag;
     return {
       "data-target": true,
-      onDragOver: (event: DragEvent) => event.preventDefault(),
+      onDragOver: (event: DragEvent) => {
+        if (event.dataTransfer.types.includes(dragType)) event.preventDefault();
+      },
       onDrop(event: DragEvent) {
         event.preventDefault();
         setDrag(undefined);
+        if (event.dataTransfer.getData(dragType) !== task.id) return;
         void save({ kind: "move", task, status });
       },
     };
@@ -136,16 +224,25 @@ export function useActions(
   const absent =
     !found && !loading && results.every((r) => r.state === "ready" || r.state === "changed");
   return {
+    waitForSave,
     menu,
     card,
     column,
     create: workspace && (
-      <Button disabled={!ready || !!pending} onClick={() => setDialog("create")}>
-        New task
+      <Button disabled={!ready || !!pending || !!opening} onClick={() => open("create")}>
+        {opening === "create" ? "Loading…" : "New task"}
       </Button>
     ),
     feedback: (
       <>
+        {failed && (
+          <p ref={loadError} tabIndex={-1} role="alert">
+            Could not load the task dialog.{" "}
+            <Button disabled={!!pending} onClick={() => open(failed)}>
+              Try again
+            </Button>
+          </p>
+        )}
         {notice && (
           <p
             ref={feedback}
@@ -173,9 +270,11 @@ export function useActions(
             )}
           </p>
         )}
-        {dialog && workspace && (
+        {TaskDialog && dialog && workspace && (
           <TaskDialog
             task={assign}
+            locked={assign ? undefined : locked}
+            unlock={() => setLocked(undefined)}
             personal={scope.personal}
             workspaces={workspaces}
             initialWorkspace={assign?.workspace.id ?? workspace.id}

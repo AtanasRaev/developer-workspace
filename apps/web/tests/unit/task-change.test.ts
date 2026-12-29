@@ -103,6 +103,8 @@ it("does not confirm malformed results or changes to a different task", async ()
     { ...task, id: randomUUID() },
     { ...task, status: "unknown" },
     { ...task, revision: -1 },
+    { ...task, revision: MAX_TASK_REVISION + 1 },
+    { ...task, revision: 1.5 },
   ]) {
     vi.stubGlobal("fetch", async () => Response.json({ data }));
     expect((await writeTask(move)).kind).toBe("unknown");
@@ -126,4 +128,21 @@ it("checks an archive conflict within the original deadline and preserves a refu
     kind: "refused",
     message: expect.stringContaining("or"),
   });
+});
+
+it("reports a possible departure if the Owner cannot check all member pages", async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(null, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ data: { archivedAt: null } }))
+    .mockResolvedValueOnce(Response.json({ data: task }))
+    .mockResolvedValueOnce(Response.json({ data: [], pagination: { nextCursor: "next" } }))
+    .mockRejectedValueOnce(new Error());
+  vi.stubGlobal("fetch", fetch);
+  expect(await writeTask({ kind: "assign", task, userId })).toMatchObject({
+    kind: "refused",
+    message: expect.stringContaining("may no longer be a member of the Team"),
+  });
+  expect(fetch.mock.calls[4]?.[0]).toContain("cursor=next");
+  expect(fetch.mock.calls[4]?.[1].signal).toBe(fetch.mock.calls[0]?.[1].signal);
 });

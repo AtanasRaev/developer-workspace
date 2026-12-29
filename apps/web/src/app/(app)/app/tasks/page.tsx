@@ -1,8 +1,10 @@
 import { redirect } from "next/navigation";
+import { distinctNames } from "@/components/app/task-directory/choices";
 import { TaskDirectory } from "@/components/app/task-directory/task-directory";
 import {
   address,
   parse,
+  uncheckedFilters,
   query,
   statuses,
   taskPage,
@@ -56,7 +58,9 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
     if (!personal) throw new Error("Missing Personal workspace");
     const scope: Scope = {
       personal: personal.id,
-      teams: spaces.filter((item) => item.type === "TEAM").map(({ id, name }) => ({ id, name })),
+      teams: distinctNames(
+        spaces.filter((item) => item.type === "TEAM").map(({ id, name }) => ({ id, name })),
+      ),
     };
     const { tab, team } = parse(params, scope);
     const workspace = tab === "personal" ? personal : spaces.find((item) => item.id === team);
@@ -70,8 +74,11 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
               limit: 50,
               cursor,
             });
-            return { items: items.map(({ id, name }) => ({ id, name })), nextCursor };
-          }),
+            return {
+              items: items.map(({ id, name, createdAt }) => ({ id, name, createdAt })),
+              nextCursor,
+            };
+          }).then(distinctNames),
         ),
         team && workspace.role === "OWNER"
           ? part(
@@ -83,14 +90,15 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
                 return {
                   items: items
                     .filter((item) => item.userId !== principal.userId)
-                    .map(({ userId, name }) => ({ id: userId, name })),
+                    .map(({ userId, name, role }) => ({ id: userId, name, role })),
                   nextCursor: pagination.nextCursor,
                 };
-              }),
+              }).then(distinctNames),
             )
           : undefined,
       ]);
     }
+    scope.unchecked = uncheckedFilters(params, scope);
     const initial = parse(params, scope);
     if (params.tab === "team" && !initial.team) redirect(address(initial));
     const first = await Promise.all(
