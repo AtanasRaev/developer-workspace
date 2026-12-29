@@ -1,10 +1,6 @@
 "use client";
 
-import type {
-  HerdrTargetOptions,
-  HerdrLinkInput,
-  HerdrMonitoringQuery,
-} from "@devws/contracts/herdr-monitoring";
+import type { HerdrTargetOptions, HerdrLinkInput } from "@devws/contracts/herdr-monitoring";
 import {
   herdrTargetIdSeparator,
   herdrTargetSearchMaxLength,
@@ -251,13 +247,8 @@ function LinkForm({
   );
 }
 
-export function HerdrMonitoring(
-  props: LiveProps & {
-    workspaceId: string;
-    deviceFilter: Pick<HerdrMonitoringQuery, "deviceId" | "deviceLimit">;
-  },
-) {
-  const { workspaceId, deviceFilter } = props;
+export function HerdrMonitoring(props: LiveProps) {
+  const { workspaceId, query: deviceFilter } = props;
   const apiPath = `/api/v1/workspaces/${workspaceId}/herdr-monitoring`;
   const { page, stale, pending, refresh, refreshCount, changeLink } = useHerdrRefresh(props);
   const { data, linkAgentTypes } = page;

@@ -1,24 +1,21 @@
 import { useContext, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import type { HerdrMonitoring } from "@devws/contracts/herdr-monitoring";
+import type { HerdrDeviceItem } from "@devws/contracts/herdr-values";
+import { refreshedSnapshot, type Snapshot } from "./herdr-snapshot";
+import type { HerdrMonitoring, HerdrMonitoringQuery } from "@devws/contracts/herdr-monitoring";
 import { AccessDenied } from "./workspace-access";
-import { directoryReader } from "./directory-read";
+import { directoryReader, isId } from "./directory-read";
 import { SESSION_EXPIRED } from "./session-keep-alive";
 
-type Snapshot = {
-  data: HerdrMonitoring;
-  linkAgentTypes: Record<string, string>;
-  names: Map<string, string | null>;
-  restartedAlerts?: string;
-};
 export type LiveProps = {
   initial: Snapshot;
-  read: () => Promise<Snapshot | null | undefined>;
+  workspaceId: string;
+  query: HerdrMonitoringQuery;
   userId: string;
 };
 const minute = 60_000;
 
-export function useHerdrRefresh({ initial, read, userId }: LiveProps) {
+export function useHerdrRefresh({ initial, workspaceId, query, userId }: LiveProps) {
   const [page, setPage] = useState(initial);
   const [stale, setStale] = useState(false);
   const [refreshCount, setRefreshCount] = useState(0);
@@ -26,6 +23,13 @@ export function useHerdrRefresh({ initial, read, userId }: LiveProps) {
   const deny = useContext(AccessDenied);
   const reading = useRef<Promise<void> | null>(null);
   const changing = useRef(false);
+  const mounted = useRef(true);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const online = page.data.devices.some((d) => d.freshness === "online");
   const checked = page.data.checkedAt;
 
@@ -41,26 +45,58 @@ export function useHerdrRefresh({ initial, read, userId }: LiveProps) {
 
   async function load(manual: boolean) {
     try {
-      const next = await read();
-      if (next === null) return deny?.("Checking access…");
-      if (!next || next.data.checkedAt < checked) throw new Error();
+      const params = new URLSearchParams({ profiles: "true" });
+      if (query.deviceId) params.set("deviceId", query.deviceId);
+      if (query.olderAlerts) params.set("olderAlerts", query.olderAlerts.join("~"));
+      if (query.newerAlerts) params.set("newerAlerts", query.newerAlerts.join("~"));
+      const read = directoryReader(AbortSignal.timeout(30000), (notice) => {
+        if (mounted.current) deny?.(notice);
+      });
+      async function get<T>(path: string) {
+        const response = await read(`/api/v1/workspaces/${workspaceId}/${path}`, {
+          redirect: "error",
+        });
+        const body = await response.json();
+        if (response.status !== 200 || body.error !== undefined) throw new Error();
+        return body.data as T;
+      }
+      // Wait for both, even if the first request fails. The other can report loss of access.
+      const [monitoring, devices] = await Promise.allSettled([
+        get<HerdrMonitoring>("herdr-monitoring?" + params),
+        get<HerdrDeviceItem[]>("herdr-devices"),
+      ]);
+      if (!mounted.current || changing.current) return;
+      if (monitoring.status === "rejected" || devices.status === "rejected") throw new Error();
+      const data = monitoring.value;
+      if (
+        !Number.isFinite(Date.parse(data.checkedAt)) ||
+        data.checkedAt < checked ||
+        !Array.isArray(data.devices) ||
+        !Array.isArray(data.associations) ||
+        typeof data.associationsTruncated !== "boolean" ||
+        !Array.isArray(devices.value) ||
+        devices.value.some(
+          ({ id, name }) => !isId(id) || (name != null && typeof name !== "string"),
+        )
+      )
+        throw new Error();
+      const next = refreshedSnapshot(page, data, devices.value, query.deviceLimit);
       const { scrollX, scrollY } = window;
       flushSync(() => {
         setPage(next);
         setStale(false);
+        if (manual) setRefreshCount((n) => n + 1);
       });
       if (!manual && (scrollX !== window.scrollX || scrollY !== window.scrollY))
         window.scrollTo({ left: scrollX, top: scrollY, behavior: "instant" });
     } catch {
       setStale(true);
-      await checkAccount(AbortSignal.timeout(10000));
     } finally {
-      if (manual) setRefreshCount((n) => n + 1);
       reading.current = null;
     }
   }
   function refresh(manual = true) {
-    if (changing.current || reading.current) return;
+    if (!mounted.current || changing.current || reading.current) return;
     reading.current = load(manual);
   }
   async function changeLink(write: () => Promise<void>) {
@@ -69,7 +105,7 @@ export function useHerdrRefresh({ initial, read, userId }: LiveProps) {
     setPending(true);
     try {
       await reading.current;
-      await write();
+      if (mounted.current) await write();
     } finally {
       changing.current = false;
       refresh();

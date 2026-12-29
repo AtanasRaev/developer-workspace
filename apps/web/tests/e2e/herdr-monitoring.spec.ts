@@ -214,6 +214,7 @@ test("monitors a private device and manages exact links with the keyboard", asyn
       links.getByText(`Project · ${projectName} · ID ${projectId}`, { exact: true }),
     ).toBeVisible();
     await expect(links.locator("b")).toHaveCount(0);
+    await expect(links.getByRole("button")).toHaveAccessibleName(/for codex /);
 
     await agent.press("End");
     await expect(save).toBeEnabled();
@@ -409,8 +410,32 @@ async function openLinkPicker(
 }
 
 test("the monitor shows a herdr-core agent after refresh", async ({ page, playwright }) => {
-  await openLinkPicker(page, playwright.request, E2E_USERS.herdrCore, "herdr-core");
+  const { projects, createProject, headers, deviceId, baseline } = await openLinkPicker(
+    page,
+    playwright.request,
+    E2E_USERS.herdrCore,
+    "herdr-core",
+  );
+  const project = await createProject("Beacon");
+  const agentSessionId = baseline.observations[0]!.agentSessionId;
+  const response = await page.request.post(
+    projects.replace("/projects", "/herdr-monitoring/associations"),
+    {
+      headers,
+      data: {
+        agent: { deviceId, streamId: baseline.streamId, agentSessionId },
+        target: { type: "project", projectId: project.id },
+      },
+    },
+  );
+  expect(response.status()).toBe(201);
+  await expect(page.getByText("No saved links.")).toBeVisible();
   await page.getByRole("button", { name: "Refresh observations" }).click();
+  const links = page.getByRole("list", { name: "Saved agent links" });
+  await expect(links).toContainText("codex " + agentSessionId.slice(0, 8));
+  await expect(links.getByRole("button")).toHaveAccessibleName(
+    /Remove link to Project · Beacon .*for codex /,
+  );
   await expect(
     page.getByRole("table", { name: "Agents" }).getByText("Working", { exact: true }),
   ).toBeVisible();
@@ -826,6 +851,14 @@ test("keeps monitoring data in scope when paging alerts or rejecting invalid que
       expect(searchParams.get(filter)).toBe(value);
       expect(searchParams.get(cursor)).toBeTruthy();
       expect([...searchParams.keys()].sort()).toEqual([filter, cursor].sort());
+      const reading = page.waitForRequest((r) => new URL(r.url()).pathname === api);
+      await page.getByRole("button", { name: "Refresh observations" }).click();
+      const query = new URL((await reading).url()).searchParams;
+      expect(Object.fromEntries(query)).toEqual({
+        profiles: "true",
+        [cursor]: searchParams.get(cursor),
+        ...(filter === "deviceId" ? { deviceId: value } : {}),
+      });
     }
 
     for (const invalid of ["olderAlerts=invalid", "utm_source=bookmark"]) {
@@ -1077,6 +1110,20 @@ test("live agents show confirmed profiles, scoped links and lost coverage", asyn
   await page.goto(path + "?deviceLimit=1");
   const table = page.getByRole("table", { name: "Agents" });
   await expect(table).toContainText("Orion");
+  const name = "Engineering workstation in the north office · Desk";
+  expect(
+    (await page.request.patch(api + "/herdr-devices/" + core.id, { headers, data: { name } })).ok(),
+  ).toBe(true);
+  await page.getByRole("button", { name: "Refresh observations" }).click();
+  await expect(table).toContainText(name);
+  await expect(table.locator("tbody tr")).toHaveCount(5);
+  await expect(table).not.toContainText("Studio");
+  await expect(table).not.toContainText("Earlier");
+  await expect(table.locator("tbody tr").first()).toContainText("Orion");
+  await expect(table.locator("tbody tr").first()).toContainText("Reviewer");
+  await expect(
+    page.getByRole("list", { name: "Saved agent links" }).getByRole("listitem"),
+  ).toHaveCount(1);
   await page.getByRole("link", { name: "Show all devices" }).click();
   const rows = table.locator("tbody tr");
   await expect(rows).toHaveCount(7);
@@ -1106,12 +1153,20 @@ test("live agents show confirmed profiles, scoped links and lost coverage", asyn
   await expect(page.getByText("Online devices").locator("..").getByRole("strong")).toHaveText(
     "2 / 2",
   );
+  await expect(table.getByText(/^Claude Code · /)).toHaveCount(5);
+  await expect(table.getByText(/^Codex · /)).toHaveCount(2);
+  await expect(table.getByText("Herdr Core", { exact: true })).toHaveCount(5);
+  await expect(table.getByText("Herdr", { exact: true })).toHaveCount(2);
   await inspect("full-list");
   const live = page.getByRole("region", { name: "Live agents" });
   const search = live.getByRole("searchbox");
   for (const [term, n] of [
     ["orion", 1],
     ["CLAUDE", 5],
+    ["Claude Code", 5],
+    ["herdr-core", 5],
+    ["Herdr Core", 5],
+    ["codex", 2],
     ["reviewer", 1],
     ["studio", 2],
     ["aurora", 3],
@@ -1120,7 +1175,20 @@ test("live agents show confirmed profiles, scoped links and lost coverage", asyn
     await search.press("Enter");
     await expect(rows).toHaveCount(n);
   }
-  await live.getByRole("button", { name: "Needs attention 2" }).press("Enter");
+  await expect(live.getByRole("combobox", { name: "Agent type" }).locator("option")).toHaveText([
+    "Agent type",
+    "Claude Code",
+    "Codex",
+  ]);
+  const attention = live.getByRole("button", { name: "Needs attention 2" });
+  await attention.press("Enter");
+  await expect(rows).toHaveCount(2);
+  await expect(attention).toHaveAttribute("aria-pressed", "true");
+  await attention.press("Enter");
+  await expect(attention).toHaveAttribute("aria-pressed", "false");
+  await expect(rows).toHaveCount(3);
+  await expect(search).toHaveValue("aurora");
+  await attention.press("Enter");
   await expect(rows).toHaveCount(2);
   for (const [name, value] of Object.entries({
     Device: core.id,
@@ -1137,6 +1205,24 @@ test("live agents show confirmed profiles, scoped links and lost coverage", asyn
   await live.getByRole("button", { name: "Clear filters" }).click();
   await expect(rows).toHaveCount(7);
   expect(new URL(page.url()).search).toBe("");
+  await send(
+    legacy.credential,
+    herdrObservationBatch(
+      base,
+      base.observations.map((row, i) => ({ ...row, agentType: i === 0 ? "pi" : "opencode" })),
+      2,
+      "working",
+    ),
+  );
+  await page.getByRole("button", { name: "Refresh observations" }).click();
+  for (const label of ["OpenCode", "Pi"]) {
+    await expect(table.getByText(new RegExp("^" + label + " · "))).toBeVisible();
+    await expect(
+      live
+        .getByRole("combobox", { name: "Agent type" })
+        .getByRole("option", { name: label, exact: true }),
+    ).toHaveCount(1);
+  }
   await send(core.credential, herdrSignal(current, 2, "gap"));
   expect(
     (await page.request.delete(api + "/herdr-devices/" + legacy.id, { headers, data: {} })).ok(),
@@ -1183,15 +1269,27 @@ test("automatic reads preserve edits, stop when hidden or offline and report old
   await expect(target).toHaveValue(project.id);
   await field.fill("draft");
   const y = await page.evaluate(() => scrollY);
-  let reads = 0;
-  let fail = false;
-  await page.route("**/herdr-monitoring", (route) => {
-    if (route.request().method() === "POST") {
-      reads++;
-      if (fail) return route.abort();
-    }
-    return route.continue();
+  const reads: string[] = [];
+  let linkChange = false;
+  const devices = projects.replace("/projects", "/herdr-devices");
+  const monitoring = projects.replace("/projects", "/herdr-monitoring");
+  const pair = ["GET " + devices, "GET " + monitoring + "?profiles=true"];
+  page.on("request", (r) => {
+    const { pathname, search } = new URL(r.url());
+    if (
+      linkChange &&
+      (pathname === monitoring + "/associations" || pathname === monitoring + "/targets")
+    )
+      return;
+    if (r.resourceType() === "fetch" || pathname.endsWith("/herdr-monitoring"))
+      reads.push(r.method() + " " + pathname + search);
   });
+  const expectReads = (n: number) =>
+    expect([...reads].sort()).toEqual(Array(n).fill(pair).flat().sort());
+  let fail = false;
+  await page.route("**/herdr-devices", (route) =>
+    fail ? route.fulfill({ status: 503 }) : route.continue(),
+  );
   const observation = herdrObservation(
     baseline,
     baseline.observations[0]!,
@@ -1223,14 +1321,29 @@ test("automatic reads preserve edits, stop when hidden or offline and report old
     }, value);
   await hide(true);
   await minute();
-  expect(reads).toBe(1);
+  expectReads(1);
   const time = page.locator("main p time").first();
   const checked = await time.getAttribute("datetime");
+  expect(
+    (
+      await request.post("/api/v1/herdr/intake", {
+        headers: { authorization: "Bearer " + credential },
+        data: herdrObservation(
+          baseline,
+          baseline.observations[0]!,
+          3,
+          "working",
+          new Date().toISOString(),
+        ),
+      })
+    ).status(),
+  ).toBe(204);
   fail = true;
   await hide(false);
   await expect(page.getByText(/Data are old. Checked at/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Idle 1" })).toBeAttached();
   expect(await time.getAttribute("datetime")).toBe(checked);
-  expect(reads).toBe(2);
+  expectReads(2);
   await expect(field).toBeFocused();
   fail = false;
   // Start the write just before the next tick. Its timeout is 30 seconds.
@@ -1243,18 +1356,20 @@ test("automatic reads preserve edits, stop when hidden or offline and report old
     await gate;
     await route.fulfill({ status: 201, json: { data: {} } });
   });
+  linkChange = true;
   const changing = page.waitForRequest("**/herdr-monitoring/associations");
   await save.press("Enter");
   await changing;
   await page.clock.fastForward(15000);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(save).toBeDisabled();
-  expect(reads).toBe(2);
+  expectReads(2);
   release();
   const notice = page.getByText(/The server did not confirm the change/);
   await expect(notice).toBeFocused();
   await expect(save).toBeEnabled();
-  expect(reads).toBe(3);
+  expectReads(3);
+  await expect(page.getByRole("button", { name: "Working 1" })).toBeAttached();
   await field.focus();
   const path = projects.replace("/projects", "/herdr-devices/") + deviceId;
   expect((await page.request.delete(path, { headers, data: {} })).ok()).toBe(true);
@@ -1264,7 +1379,7 @@ test("automatic reads preserve edits, stop when hidden or offline and report old
   await expect(field).toHaveValue("draft");
   await expect(save).toBeDisabled();
   await minute();
-  expect(reads).toBe(4);
+  expectReads(4);
   await expect(field).toBeFocused();
   expect((await page.request.post("/api/auth/sign-out", { headers, data: {} })).ok()).toBe(true);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));

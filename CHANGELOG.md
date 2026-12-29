@@ -7,6 +7,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 ### AI agents
 
 - Personal workspace Owners can check agent states, profiles, and links across devices. The list supports search and filters. It labels the state as **Unknown** when coverage is lost. Device alerts, activity, history, and link controls stay on the same page.
+- The page updates observations and device names together. Search accepts agent type and provider names or codes. Select a state count again to clear the state filter.
 
 ### Manual time (Implemented)
 

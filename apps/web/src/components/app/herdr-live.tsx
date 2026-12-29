@@ -16,6 +16,15 @@ import {
   workSessionText,
 } from "./herdr-format";
 
+const labels = {
+  claude: "Claude Code",
+  codex: "Codex",
+  opencode: "OpenCode",
+  pi: "Pi",
+  unknown: "Unknown",
+  "herdr-core": "Herdr Core",
+  herdr: "Herdr",
+};
 const states = {
   blocked: "Needs attention",
   working: "Working",
@@ -81,6 +90,9 @@ function rowsFor(data: HerdrMonitoring, names: Names) {
           session,
           role,
           type,
+          labels[type],
+          row.provider,
+          labels[row.provider],
           deviceName,
           ...targets.map((link) => projects.get(link.target.projectId) ?? link.label),
         ]
@@ -99,7 +111,7 @@ function rowsFor(data: HerdrMonitoring, names: Names) {
           device: id,
           targets,
           search,
-          provider: row.provider,
+          provider: labels[row.provider],
           current: coverage === "current",
         };
       }),
@@ -118,7 +130,7 @@ function rowsFor(data: HerdrMonitoring, names: Names) {
   for (const row of rows) {
     options.device.set(row.device, row.deviceName);
     if (row.role) options.role.set(row.role, row.role);
-    options.type.set(row.type, row.type);
+    options.type.set(row.type, labels[row.type]);
     for (const {
       target: { projectId },
       label,
@@ -133,11 +145,11 @@ function AgentRow({ row }: { row: ReturnType<typeof rowsFor>["rows"][number] }) 
   const cells = {
     Agent: (
       <div className="flex items-center gap-2.5">
-        <Avatar name={row.name === "Unassigned" ? row.type : row.name} />
+        <Avatar name={row.name === "Unassigned" ? labels[row.type] : row.name} />
         <div>
           <bdi className="font-semibold text-foreground">{row.name}</bdi>
           <p className="text-xs">
-            {row.type} · {row.session}
+            {labels[row.type]} · {row.session}
           </p>
         </div>
       </div>
@@ -232,7 +244,7 @@ export function HerdrLive({ data, names }: { data: HerdrMonitoring; names: Names
               metric + " hover:border-primary aria-pressed:border-primary aria-pressed:bg-accent"
             }
             aria-pressed={state === key}
-            onClick={() => set({ ...filters, state: key })}
+            onClick={() => set({ ...filters, state: state === key ? "" : key })}
           >
             <span className={"flex items-center gap-2 " + tones[key]}>
               <Icon name={key === "working" ? "activity" : key === "blocked" ? "help" : "time"} />
