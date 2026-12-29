@@ -2,7 +2,7 @@ import { controlDeadline } from "./support/deadline";
 import { scanAccessibility } from "./support/scan-accessibility";
 import { archiveSurvey, seedTaskPages, deleteE2eUsers } from "./support/test-db";
 import { newProject, openCreatedProject } from "./support/new-project";
-import type { Page } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
 import {
   expect,
@@ -529,7 +529,7 @@ test("task details show current Team rights, handle a competing claim and keep a
   }
 });
 
-test("Reload task opens sign-in when the session ends after a conflict", async ({ page }) => {
+async function causeTaskConflict(page: Page) {
   const taskApi = await openConflictTask(page);
   const winner = await page.request.patch(taskApi, {
     headers: { origin: BASE_URL },
@@ -539,6 +539,45 @@ test("Reload task opens sign-in when the session ends after a conflict", async (
   await page.getByLabel("Title").fill("Stale edit");
   await page.getByRole("button", { name: "Save task" }).press("Enter");
   await expect(page.getByRole("main").getByRole("alert")).toContainText("conflict");
+}
+
+for (const name of ["Back to tasks", "Tasks"]) {
+  test(`Reload task keeps the new title after following ${name}`, async ({ page }) => {
+    await causeTaskConflict(page);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const link = page.getByRole("link", { name, exact: true });
+    const destination = await link.evaluate((element) => (element as HTMLAnchorElement).href);
+    await link.focus();
+    let hold!: (route: Route) => void;
+    const delayed = new Promise<Route>((resolve) => {
+      hold = resolve;
+    });
+    await page.route(page.url(), hold, { times: 1 });
+    // Keep focus on the link. Locator actions wait for pending navigation.
+    await page
+      .getByRole("button", { name: "Reload task" })
+      .evaluate((button) => (button as HTMLButtonElement).click());
+    const reload = await delayed;
+    expect(reload.request().isNavigationRequest()).toBe(true);
+    const response = await reload.fetch();
+    expect(response.ok()).toBe(true);
+
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(destination);
+    await page.getByRole("button", { name: "New task" }).press("Enter");
+    const title = page.getByRole("dialog").getByLabel("Title");
+    await title.fill("New task draft");
+    await reload.fulfill({ response });
+    const reply = await reload.request().response();
+    await reply?.finished();
+
+    await expect(page).toHaveURL(destination);
+    await expect(title).toHaveValue("New task draft");
+  });
+}
+
+test("Reload task opens sign-in when the session ends after a conflict", async ({ page }) => {
+  await causeTaskConflict(page);
   await page.context().clearCookies();
   await page.getByRole("button", { name: "Reload task" }).press("Enter");
   await expect(page).toHaveURL(/\/sign-in/);
