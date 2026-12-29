@@ -44,12 +44,15 @@ export type Page = TaskSearch & { total: number };
 function options(labels: Record<string, string>) {
   return Object.entries(labels).map(([id, name]) => ({ id: id.toLowerCase(), name }));
 }
+function hasProjectFilter(tab: Controls["tab"]) {
+  return tab === "team" || tab === "personal" || tab === "archived";
+}
 export function choices({ tab, view }: Controls, scope: Scope) {
   return {
     type: options(TASK_TYPE_LABELS),
     priority: options(TASK_PRIORITY_LABELS),
     status: view === "list" ? options(TASK_STATUS_LABELS) : undefined,
-    project: tab === "team" || tab === "personal" ? scope.projects : undefined,
+    project: hasProjectFilter(tab) ? scope.projects : undefined,
     assignee:
       tab === "team"
         ? [{ id: "me", name: "Me" }, { id: "none", name: "Unassigned" }, ...(scope.members ?? [])]
@@ -63,8 +66,10 @@ export function parse(params: Params, scope: Scope): Controls {
   );
   let tab = (Object.keys(tabs) as Controls["tab"][]).find((key) => key === params.tab) ?? "my";
   const team =
-    tab === "team"
-      ? scope.teams.find((t) => t.id === params.team || params.team === undefined)?.id
+    tab === "team" || tab === "archived"
+      ? scope.teams.find(
+          (t) => t.id === params.team || (tab === "team" && params.team === undefined),
+        )?.id
       : undefined;
   if (tab === "team" && !team) tab = "my";
   const controls: Controls = { tab, team, view, sort: (sort as Controls["sort"]) ?? "updated" };
@@ -113,7 +118,7 @@ export function nextAddress(
   if (current.tab !== next.tab || current.team !== next.team) return address(next);
   const target = { ...next };
   const ids = new URLSearchParams(uncheckedFilters(Object.fromEntries(params), scope));
-  if (!current.project && (next.tab === "personal" || next.tab === "team"))
+  if (!current.project && hasProjectFilter(next.tab))
     target.project ??= ids.get("project") ?? undefined;
   if (!current.assignee && next.tab === "team")
     target.assignee ??= ids.get("assignee") ?? undefined;

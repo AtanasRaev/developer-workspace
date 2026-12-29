@@ -26,11 +26,17 @@ If the app cannot confirm creation, the fields stay disabled. A conflict after *
 
 If access changes or the session ends, the app removes the workspace data. If the open dialog contains text or a result is pending, focus moves to the panel heading. The panel announces the result without private names or links. A late result does not move focus again. Select and copy the title and description before you select **Reload page**.
 
-## Task details
+## Task details (Implemented)
 
 The task title is the main heading. On narrow screens the properties follow the description. The page shows the task status and priority as text. The **Assign to** list gives different labels to people with the same name.
 
-Press Tab to move through the fields. Press Enter on **Save task** to save changes. Focus moves to the result message. A validation error marks the field as invalid. After a conflict or an unknown result, press Tab from the alert to reach **Reload task**. This action replaces your entries and moves focus to the task heading.
+Press Tab to move through the fields. Press Enter on **Save task** to save changes. Focus moves to the result message. A validation error marks the field as invalid. After a refusal, you can still select **Cancel**.
+
+While you edit the task, **Archive task** is disabled. Its description tells you to save or cancel first.
+
+After a conflict or an unknown result, **Cancel** is disabled. Press Tab from the alert to reach **Reload task**. Press Enter. If the read fails, the alert stays. After a successful read, all fields show the saved values. These include the status and assignee. Focus moves to the task heading.
+
+For an archived task or a task in an archived project, **Back to tasks** opens **Archived**. The project and Team stay selected. The **Project** list identifies archived projects with **(archived)**.
 
 You can also archive or restore a task from the task menu in **List** or **Board**. When the task leaves the view, focus moves to the message.
 

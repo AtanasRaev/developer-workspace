@@ -47,7 +47,7 @@ export default async function TaskPage({ params }: TaskPageProps) {
   const team = workspace.type === "TEAM";
   const active = !project.archivedAt && !task.archivedAt;
   const listPath = address({
-    tab: team ? "team" : "personal",
+    tab: !active ? "archived" : team ? "team" : "personal",
     team: team ? workspaceId : undefined,
     project: projectId,
     view: "list",

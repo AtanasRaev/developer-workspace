@@ -7,6 +7,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useTransition,
   type FormEvent,
   type ReactNode,
 } from "react";
@@ -70,12 +71,15 @@ export function TaskDetails({
   const message = useRef<HTMLParagraphElement>(null);
   const [invalid, setInvalid] = useState<keyof TaskFields>();
   const [draft, setDraft] = useState<TaskItem>();
+  const [formKey, setFormKey] = useState(0);
+  const [reloading, startReload] = useTransition();
   const form = useRef<HTMLFormElement>(null);
   const request = useRef<AbortController | null>(null);
   const active = !projectArchived && !task.archivedAt;
   const mine = memberId && task.assignee?.userId === memberId;
   const canEdit = task.revision < MAX_TASK_REVISION;
-  const disabled = pending || blocked || issue?.kind === "unknown";
+  const disabled = pending || reloading || blocked || issue?.kind === "unknown";
+  const archiveBlocked = active && !!draft;
 
   const restore = useEffectEvent((event: PageTransitionEvent) => {
     if (!event.persisted) return;
@@ -100,10 +104,44 @@ export function TaskDetails({
       window.removeEventListener("pageshow", restore);
       leave();
     };
-  }, [active, owner]);
+  }, [active, owner, formKey]);
+  useLayoutEffect(() => {
+    if (formKey) document.querySelector<HTMLElement>("#main-content h1")?.focus();
+  }, [formKey]);
   useLayoutEffect(() => {
     if (notice) message.current?.focus();
   }, [notice]);
+
+  function reload() {
+    startReload(async () => {
+      // Check the task before router.refresh(), which can navigate away on a network error.
+      const controller = new AbortController();
+      request.current = controller;
+      try {
+        const response = await fetch(apiPath, {
+          cache: "no-store",
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
+        });
+        if (
+          !response.ok ||
+          (await response.json()).data?.id !== task.id ||
+          controller.signal.aborted
+        )
+          return;
+      } catch {
+        return;
+      } finally {
+        if (request.current === controller) request.current = null;
+      }
+      // Commit the reset and the new server values together.
+      startReload(() => {
+        setDraft(undefined);
+        setInvalid(undefined);
+        setFormKey((value) => value + 1);
+        refresh();
+      });
+    });
+  }
 
   function save(path: string, body: object, confirm: (data: unknown) => string | undefined) {
     if (disabled) return;
@@ -160,6 +198,8 @@ export function TaskDetails({
     const original = draft ?? task;
     const changes = changedFields(original, result.fields);
     if (!Object.keys(changes).length) {
+      event.currentTarget.reset();
+      setDraft(undefined);
       setIssue(null);
       setNotice({ text: "No changes to save." });
       return;
@@ -184,18 +224,15 @@ export function TaskDetails({
       )}
       <MutationFeedback
         issue={issue}
-        pending={pending}
+        pending={pending || reloading}
         reloadLabel="Reload task"
         reloadOnUnknown
-        onReload={() => {
-          setDraft(undefined);
-          setInvalid(undefined);
-          form.current?.reset();
-          document.querySelector<HTMLElement>("#main-content h1")?.focus();
-          refresh();
-        }}
+        onReload={reload}
       />
-      <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_19rem] lg:items-start">
+      <div
+        key={formKey}
+        className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_19rem] lg:items-start"
+      >
         {summary}
         <div className="grid min-w-0 gap-5 rounded-xl border bg-card p-5 text-sm lg:col-start-2 lg:row-span-2 lg:row-start-1">
           {properties}
@@ -252,17 +289,21 @@ export function TaskDetails({
             </section>
           )}
           {owner && !projectArchived && canEdit && (
-            <Button
-              variant="outline"
-              disabled={disabled}
-              onClick={() =>
-                save("", { revision: task.revision, archive: !task.archivedAt }, (data) =>
-                  archiveNotice(task, data),
-                )
-              }
-            >
-              {task.archivedAt ? "Restore task" : "Archive task"}
-            </Button>
+            <div className="grid gap-2">
+              {archiveBlocked && <p id="archive-hint">Save or cancel your edits first.</p>}
+              <Button
+                variant="outline"
+                disabled={disabled || archiveBlocked}
+                aria-describedby={archiveBlocked ? "archive-hint" : undefined}
+                onClick={() =>
+                  save("", { revision: task.revision, archive: !task.archivedAt }, (data) =>
+                    archiveNotice(task, data),
+                  )
+                }
+              >
+                {task.archivedAt ? "Restore task" : "Archive task"}
+              </Button>
+            </div>
           )}
         </div>
         {active && owner && canEdit && (
@@ -288,14 +329,14 @@ export function TaskDetails({
               <TaskInputs
                 key={(draft ?? task).revision}
                 task={draft ?? task}
-                disabled={pending}
+                disabled={pending || reloading}
                 invalidField={invalid}
               />
               <div className="flex flex-wrap justify-end gap-2">
                 <Button
                   type="button"
                   variant="outline"
-                  disabled={pending}
+                  disabled={disabled}
                   onClick={() => {
                     form.current?.reset();
                     setDraft(undefined);

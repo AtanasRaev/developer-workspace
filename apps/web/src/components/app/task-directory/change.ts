@@ -93,6 +93,24 @@ async function conflict(write: Write, path: string, signal: AbortSignal): Promis
   return refused(reason);
 }
 
+export function recoveryMessage(kind: Write["kind"], result: Outcome<Saved>) {
+  if (result.kind === "unknown") return "We could not confirm the change.";
+  if (result.kind !== "confirmed") return "The change was refused.";
+  switch (kind) {
+    case "create":
+      return "The task was created.";
+    case "move":
+    case "archive":
+      return result.message;
+    case "assign":
+    case "take":
+    case "release":
+      return "The assignment was saved.";
+    default:
+      return kind satisfies never;
+  }
+}
+
 export function repeatMessage(result: Outcome<Saved>) {
   if (result.kind === "confirmed") return result.message;
   const reason =

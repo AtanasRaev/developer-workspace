@@ -13,7 +13,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { AccessDenied } from "../workspace-access";
 import { SESSION_EXPIRED } from "../session-keep-alive";
-import { repeatMessage, type Write, type writeTask } from "./change";
+import { recoveryMessage, repeatMessage, type Write, type writeTask } from "./change";
 
 function focusHeading(node: HTMLHeadingElement | null) {
   node?.focus();
@@ -128,10 +128,7 @@ function useTaskAccess() {
     // The frame can disappear before the write finishes. Keep only a safe result.
     attempt.current = response.then((result) => {
       if (retry) return repeatMessage(result);
-      if (result.kind === "unknown") return "We could not confirm the change.";
-      if (result.kind !== "confirmed") return "The change was refused.";
-      if (kind === "create") return "The task was created.";
-      return kind === "move" ? result.message : "The assignment was saved.";
+      return recoveryMessage(kind, result);
     });
   }
   const shown = useCallback(() => {

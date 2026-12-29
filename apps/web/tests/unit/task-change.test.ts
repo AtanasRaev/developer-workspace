@@ -4,6 +4,7 @@ import { MAX_TASK_REVISION } from "@devws/contracts/task-values";
 import {
   canCreate,
   permissions,
+  recoveryMessage,
   repeatMessage,
   writeTask,
 } from "@/components/app/task-directory/change";
@@ -206,11 +207,15 @@ it("sends a separate archive patch and confirms only the new state and revision 
     const write = { kind: "archive", task: current } as const;
     const fetch = vi.fn().mockResolvedValueOnce(Response.json({ data: saved }));
     vi.stubGlobal("fetch", fetch);
-    expect(await writeTask(write)).toEqual({
+    const result = await writeTask(write);
+    expect(result).toEqual({
       kind: "confirmed",
       id: task.id,
       message: archive ? "Archived. Find this task in Archived." : "Restored.",
     });
+    expect(recoveryMessage(write.kind, result)).toBe(
+      archive ? "Archived. Find this task in Archived." : "Restored.",
+    );
     expect(fetch).toHaveBeenCalledWith(
       `/api/v1/workspaces/${task.workspace.id}/projects/${task.project.id}/tasks/${task.id}`,
       expect.objectContaining({

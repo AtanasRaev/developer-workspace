@@ -134,7 +134,7 @@ Open **Tasks** below **Overview**. **My tasks** shows your active Personal tasks
 - A link in the task area that loads a page in the same tab waits for confirmation of the write. A refusal or an unknown result cancels the link. A different link in the same tab, **Back** or **Forward** also cancels it. The side menu works immediately. A link to another tab or window does not cancel the waiting link.
 - When you stay on **Tasks** and still have access, the app clears the results and counts after a write. It reads the list or all three columns again. A new search cancels a card drag.
 - Enter 2 to 100 characters in **Search by title**. The browser sends the text in the search request body. The text stays out of the address and page title. Reload clears the text.
-- Filter by type or priority. In **Personal** and **Team**, you can also select a project. In **Team**, select **Me** or **Unassigned**. The Owner can also select a member.
+- Filter by type or priority. In **Personal** and **Team**, you can select an active project. In **Archived**, you can also select a project with the label **(archived)**. When you change tabs, select the project again. In **Team**, select **Me** or **Unassigned**. The Owner can also select a member.
 - **List** also has a status filter and status sort. The count on the selected tab includes all statuses. **Board** has one column for each status. Each column has a separate count and a separate search.
 - Select a filter chip to remove one filter. **Clear filters** also clears the search text. The address keeps the tab, Team, view, sort and filters. Back and Forward restore these choices.
 - If the server cannot get the project or member choices, select **Try again**. The server checks the filters in the current address again. The view and sort links keep only unchecked IDs and your current selections. A filter that you remove stays out of the address. A change of tab or Team removes them. The page shows and uses only filters that the server verified.
@@ -144,18 +144,18 @@ Open **Tasks** below **Overview**. **My tasks** shows your active Personal tasks
 - Each browser search also gets all pages of your workspace list. The requests start together and have one 30-second limit. Board searches that start together share one workspace check. If the check fails, the search fails. Select **Try again**.
 - The browser checks workspace IDs, types and roles against the list from the server before it shows new results. A name change alone has no effect on this check. If a membership or role changes, access is lost or the session ends, the app clears the workspace data.
 - If access changes, the panel shows only the text in the open dialog and any result that the page has not yet shown. For example, after **Task created.**, the panel cannot show the saved text or the confirmation again. This applies even while the list loads. The app keeps the draft only in memory.
-- The panel stays open if another request fails or the session ends again. A pending result appears in the same panel. Copy your text and read the result. Select **Reload page** to leave the panel.
+- The panel stays open if another request fails or the session ends again. A pending result appears in the same panel. For archive and restore, the panel shows the same confirmation as the task menu. Copy your text and read the result. Select **Reload page** to leave the panel.
 - Without text or a pending result, the app does not show the panel. It can reload once per history entry. If the session check shows that you are signed out, the app opens the sign-in page.
 
 ## Task details (Implemented)
 
-Open a task from its title, card or **Open task** link. You can copy the page address or open it in a new tab. **Back to tasks** opens **Tasks** for the same project and workspace.
+Open a task from its title, card or **Open task** link. You can copy the page address or open it in a new tab. **Back to tasks** selects the same project and keeps the Team for a Team task. If the task or its project is archived, the link opens **Archived**.
 
 The page shows the task, its project and who can see it. Creation and update times use UTC. On a Team task you can see the assignee and previous assignees on completed work. The page also shows pull requests and saved GitHub attachments.
 
-- The Owner can change the title, description, type, priority and status in **Edit task**. **Save task** sends the revision and only the fields that changed. **Cancel** discards your entries.
+- The Owner can change the title, description, type, priority and status in **Edit task**. **Save task** sends the revision and only the fields that changed. **Cancel** discards your entries, including after a refusal. Save or cancel your edits before you select **Archive task**.
 - If the server refuses a change or the result is unknown, the fields keep your entries. The app waits up to 30 seconds for a task change. It does not send the request again automatically.
-- After a conflict or an unknown result, copy any text you need. **Reload task** replaces your entries with the saved values. The page discards unsaved entries when you leave.
+- After a conflict or an unknown result, you cannot save or cancel. Copy any text you need. Select **Reload task**. The app replaces all entries, including the status and assignee, with the saved values. If the read fails, the warning stays. Select **Reload task** again. The page discards unsaved entries when you leave.
 - Select **Archive task** to archive the task immediately. On an archived task, the Owner can select **Restore task** if the project is active. Tasks in archived projects are read-only.
 
 ## Tasks in Projects (Implemented, v0.1 second slice)
