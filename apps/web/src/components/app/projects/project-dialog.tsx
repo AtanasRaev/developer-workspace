@@ -40,7 +40,11 @@ export function ProjectDialog({
   const modal = useRef<HTMLDialogElement>(null);
   const [submission, setSubmission] = useState<"idle" | "pending" | "sent">("idle");
   const pending = submission === "pending";
-  const [issue, setIssue] = useState("");
+  const [issue, setIssue] = useState<{ message: string }>();
+  const alert = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    alert.current?.focus();
+  }, [issue]);
   const [attempt, saveKey] = useState<{ key: string; data: FormData }>();
   const deny = useContext(AccessDenied);
   useLayoutEffect(() => {
@@ -64,12 +68,12 @@ export function ProjectDialog({
     const data = attempt?.data ?? new FormData(event.currentTarget);
     const name = ProjectName.safeParse(data.get("name"));
     if (form && !name.success) {
-      setIssue("Enter a project name between 1 and 200 characters.");
+      setIssue({ message: "Enter a project name between 1 and 200 characters." });
       return;
     }
     const mark = { icon: data.get("icon") || null, color: data.get("color") || null };
     const api = path.replace("/app/", "/api/v1/");
-    setIssue("");
+    setIssue(undefined);
     setSubmission("pending");
     const key = attempt?.key ?? crypto.randomUUID();
     const result = await change(
@@ -88,7 +92,7 @@ export function ProjectDialog({
     }
     if (result.kind !== "confirmed") {
       if (!project && (result.kind === "unknown" || result.saved)) saveKey({ key, data });
-      setIssue(result.message);
+      setIssue({ message: result.message });
       setSubmission("sent");
       return;
     }
@@ -164,13 +168,8 @@ export function ProjectDialog({
         )}
         {issue && (
           <div>
-            <p
-              tabIndex={-1}
-              role="alert"
-              className="text-destructive"
-              ref={(node) => node?.focus()}
-            >
-              {issue}
+            <p tabIndex={-1} role="alert" className="text-destructive" ref={alert}>
+              {issue.message}
             </p>
             <Button variant="outline" onClick={dismiss}>
               Reload projects

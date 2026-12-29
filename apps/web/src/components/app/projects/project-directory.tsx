@@ -186,10 +186,8 @@ export function ProjectDirectory({ workspace: { id, team, owner, name }, initial
         const extra = projectDetails(ids, reports);
         const items = [...previous, ...found.items.map((p) => ({ ...p, ...extra[p.id] }))];
         const waiting =
-          ids.length &&
-          (reports.figures === undefined ||
-            reports.budgets === undefined ||
-            reports.statuses === undefined);
+          reports.budgets === undefined ||
+          (ids.length > 0 && (reports.figures === undefined || reports.statuses === undefined));
         setResult({
           request,
           page: { ...found, items },
@@ -212,11 +210,11 @@ export function ProjectDirectory({ workspace: { id, team, owner, name }, initial
         publish();
       }
       publish();
+      if (owner) void report("budgets", "project-budgets");
       if (ids.length) {
         if (owner) {
           const params = new URLSearchParams(ids.map((id) => ["projectId", id]));
           void report("figures", "project-figures?" + params);
-          void report("budgets", "project-budgets");
         }
         if (team) void report("statuses", "work-status/shared");
       }

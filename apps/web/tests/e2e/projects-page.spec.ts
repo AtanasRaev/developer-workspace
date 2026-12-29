@@ -324,7 +324,7 @@ test("Team roles share status while only the Owner receives time and budgets", a
       ).toBe(true);
     }
     for (let n = 1; n <= 7; n++) await addProject(page, path, "Poster " + n);
-    for (const action of ["Show more", "search", "edit"]) {
+    for (const action of ["Show more", "search", "edit", "no matches"]) {
       // The access boundary allows one automatic reload per history entry.
       await page.goto("/app");
       await page.goto(path);
@@ -334,15 +334,34 @@ test("Team roles share status while only the Owner receives time and budgets", a
       const reload = page.waitForResponse(
         (r) => r.request().isNavigationRequest() && new URL(r.url()).pathname === path,
       );
+      const extra: string[] = [];
       if (action === "edit") await button(page, "Save changes").click();
       else if (action === "search") await main(page).getByRole("searchbox").fill("Orbit");
-      else await button(page, "Show more").click();
+      else if (action === "no matches") {
+        const release = gate();
+        page.on("request", (request) => {
+          if (/project-figures|work-status\/shared/.test(request.url())) extra.push(request.url());
+        });
+        await page.route(
+          "**/project-budgets",
+          async (route) => {
+            await release.promise;
+            await route.continue();
+          },
+          { times: 1 },
+        );
+        await main(page).getByRole("searchbox").fill("Missing project");
+        await expect(main(page)).toContainText("No matching projects.");
+        release.resolve();
+      } else await button(page, "Show more").click();
       await expect(button(page, "New project")).toHaveCount(0);
       await expect(grid(page)).toContainText(orbit);
       expect(await (await reload).text()).not.toMatch(reports);
+      expect(extra).toEqual([]);
       await expect(main(page)).not.toContainText(reports);
       await expect(link(page, "Clients")).toHaveCount(0);
       await expect(button(page, "New project")).toHaveCount(0);
+      await expect(menu(page, "Tracked time")).toHaveCount(0);
       await menu(page, "Actions for " + orbit).click();
       await expect(main(page).locator("details[open] button")).toHaveCount(0);
       await transfer(guest);
@@ -587,14 +606,37 @@ test("Cancel and Escape refresh a project archived elsewhere after an edit confl
   for (const [index, exit] of ["Cancel", "Escape"].entries()) {
     const id = await addProject(page, path, "Canvas");
     await page.goto(path);
+    const release = gate();
+    await page.route(
+      "**/project-budgets",
+      async (route) => {
+        await release.promise;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    await main(page).getByRole("searchbox").fill("Canvas");
+    await expect(grid(page)).toContainText("0 h");
+    await expect(grid(page)).toContainText("Loading…");
     let reads = 0;
     page.on("request", (r) => {
       if (r.url().endsWith("/projects/search")) reads++;
     });
     await act(page, "Canvas", "Edit");
-    await page.getByLabel("Project name").fill("   ");
+    const name = page.getByLabel("Project name");
+    await name.fill("   ");
+    const alert = page.getByRole("dialog").getByRole("alert");
     await button(page, "Save changes").click();
-    await expect(page.getByRole("dialog")).toContainText("Enter a project name");
+    await expect(alert).toContainText("Enter a project name");
+    await expect(alert).toBeFocused();
+    await name.fill("Rain");
+    release.resolve();
+    await expect(main(page)).toContainText("No budget");
+    await page.keyboard.type(" drops");
+    await expect(name).toHaveValue("Rain drops");
+    await name.fill("   ");
+    await button(page, "Save changes").click();
+    await expect(alert).toBeFocused();
     await button(page, "Cancel").click();
     await act(page, "Canvas", "Edit");
     expect(reads).toBe(0);
@@ -769,7 +811,7 @@ test("a search timeout allows a retry and report timeouts leave the other fields
   await page.goto(path);
   const expire = await controlDeadline(page);
   const search = main(page).getByRole("searchbox");
-  for (const phase of ["search", "budgets"]) {
+  for (const phase of ["search", "budgets", "empty"]) {
     const started = gate();
     const release = gate();
     const finished = gate();
@@ -784,11 +826,20 @@ test("a search timeout allows a retry and report timeouts leave the other fields
       },
       { times: 1 },
     );
-    await search.fill(phase === "search" ? "Canvas" : "updated");
+    await search.fill(phase === "search" ? "Canvas" : phase === "empty" ? "Missing" : "updated");
     await started.promise;
     if (phase === "budgets") {
       await expect(grid(page)).toContainText("0 h");
       await expect(grid(page)).toContainText("Loading…");
+    }
+    if (phase === "empty") {
+      await expect(main(page)).toContainText("No matching projects.");
+      await expire();
+      release.resolve();
+      await finished.promise;
+      await expect(main(page)).toContainText("No matching projects.");
+      await expect(main(page)).not.toContainText(/Unavailable|Try again/i);
+      continue;
     }
     await expire();
     if (phase === "search") {

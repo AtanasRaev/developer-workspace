@@ -283,7 +283,7 @@ After a frame read error, the **Try again** link keeps focus when JavaScript sta
 
 ## Team projects (Implemented, v0.4)
 
-Open **Projects** on the Team card. Select a project to see its name and Team. The Team Owner can select **New project** on **Active**. The project detail page opens after creation. The Team Owner can rename, archive, or restore a project on its detail page. The Owner can also open **Time summary** on the Team card and manage project rates and time entries. Members who lose access to the Team also lose access to its project pages.
+Open **Projects** on the Team card. Select a project to see its name and Team. The Team Owner can select **New project** on **Active**. After creation, the Owner selects **Open project** above the list. The Team Owner can rename, archive, or restore a project on its detail page. The Owner can also open **Time summary** on the Team card and manage project rates and time entries. Members who lose access to the Team also lose access to its project pages.
 
 ## Team task reads (Implemented, v0.4)
 
