@@ -1,3 +1,4 @@
+import { newProject, openCreatedProject } from "./support/new-project";
 import { prFields, issueFields, linkedWork } from "./support/github-items";
 import { E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
@@ -19,8 +20,10 @@ test("disconnects a saved connection on an archived project with GitHub unconfig
 }) => {
   await signUp(page, E2E_USERS.githubRepository);
   await page.getByRole("link", { name: "Projects", exact: true }).press("Enter");
+  await newProject(page);
   await page.getByLabel("Project name").fill("Synthetic GitHub project");
   await page.getByRole("button", { name: "Create project" }).press("Enter");
+  await openCreatedProject(page);
   await expect(page.getByRole("heading", { name: "Synthetic GitHub project" })).toBeVisible();
   const projectPath = new URL(page.url()).pathname;
   const projectId = projectPath.split("/").at(-1)!;
@@ -68,8 +71,10 @@ test("loads open pull requests on demand and clears stale rows at 320 px", async
   await bindE2eGitHubPullRequestWorkspace();
   await page.reload();
   await page.getByRole("link", { name: "Projects", exact: true }).press("Enter");
+  await newProject(page);
   await page.getByLabel("Project name").fill("Synthetic pull request project");
   await page.getByRole("button", { name: "Create project" }).press("Enter");
+  await openCreatedProject(page);
   await expect(page.getByRole("heading", { name: "Synthetic pull request project" })).toBeVisible();
   const projectPath = new URL(page.url()).pathname;
   const projectId = projectPath.split("/").at(-1)!;
@@ -235,8 +240,10 @@ test("links a PR from a populated second page with the keyboard at 320 px", asyn
   await bindE2eGitHubPullRequestWorkspace();
   await page.reload();
   await page.getByRole("link", { name: "Projects", exact: true }).press("Enter");
+  await newProject(page);
   await page.getByLabel("Project name").fill("Synthetic picker project");
   await page.getByRole("button", { name: "Create project" }).press("Enter");
+  await openCreatedProject(page);
   await expect(page.getByRole("heading", { name: "Synthetic picker project" })).toBeVisible();
   const projectPath = new URL(page.url()).pathname;
   await seedGitHubRepository(projectPath.split("/").at(-1)!, true);
@@ -371,8 +378,10 @@ test("links and removes a completed timer session PR with the keyboard at 320 px
   await bindE2eGitHubPullRequestWorkspace();
   await page.reload();
   await page.getByRole("link", { name: "Projects", exact: true }).press("Enter");
+  await newProject(page);
   await page.getByLabel("Project name").fill("Synthetic timer session picker project");
   await page.getByRole("button", { name: "Create project" }).press("Enter");
+  await openCreatedProject(page);
   await expect(
     page.getByRole("heading", { name: "Synthetic timer session picker project" }),
   ).toBeVisible();
@@ -517,8 +526,10 @@ test("loads branches only on request, with keyboard paging at 320 px", async ({ 
   await bindE2eGitHubPullRequestWorkspace();
   await page.reload();
   await page.getByRole("link", { name: "Projects", exact: true }).press("Enter");
+  await newProject(page);
   await page.getByLabel("Project name").fill("Synthetic branch project");
   await page.getByRole("button", { name: "Create project" }).press("Enter");
+  await openCreatedProject(page);
   await expect(page.getByRole("heading", { name: "Synthetic branch project" })).toBeVisible();
   const projectId = new URL(page.url()).pathname.split("/").at(-1)!;
   await seedGitHubRepository(projectId, true);
@@ -630,8 +641,10 @@ test("loads issues on demand and keeps a filtered page navigable at 320 px", asy
   await bindE2eGitHubPullRequestWorkspace();
   await page.reload();
   await page.getByRole("link", { name: "Projects", exact: true }).press("Enter");
+  await newProject(page);
   await page.getByLabel("Project name").fill("Synthetic issue project");
   await page.getByRole("button", { name: "Create project" }).press("Enter");
+  await openCreatedProject(page);
   await expect(page.getByRole("heading", { name: "Synthetic issue project" })).toBeVisible();
   const projectId = new URL(page.url()).pathname.split("/").at(-1)!;
   await seedGitHubRepository(projectId, true);
@@ -751,8 +764,10 @@ test("loads default branch commits on demand, with keyboard paging at 320 px", a
   await bindE2eGitHubPullRequestWorkspace();
   await page.reload();
   await page.getByRole("link", { name: "Projects", exact: true }).press("Enter");
+  await newProject(page);
   await page.getByLabel("Project name").fill("Synthetic commit project");
   await page.getByRole("button", { name: "Create project" }).press("Enter");
+  await openCreatedProject(page);
   await expect(page.getByRole("heading", { name: "Synthetic commit project" })).toBeVisible();
   const projectId = new URL(page.url()).pathname.split("/").at(-1)!;
   await seedGitHubRepository(projectId, true);

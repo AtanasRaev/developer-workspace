@@ -1,3 +1,5 @@
+import { controlDeadline } from "./support/deadline";
+import { newProject, openCreatedProject } from "./support/new-project";
 import type { Page, Route } from "@playwright/test";
 import { BASE_URL, E2E_PASSWORD, E2E_USERS } from "./support/env";
 import {
@@ -685,6 +687,12 @@ for (const outcome of ["Refused", "Offline", "Unavailable", "Confirmed"] as cons
     });
     await submitChange(page, outcome === "Refused" ? "incorrect" : E2E_PASSWORD);
     expect(await answered).toBe(outcome === "Refused" ? 400 : 200);
+    const working = page.getByRole("dialog").getByRole("status").filter({ hasText: "Working…" });
+    await expect(working).toBeFocused();
+    for (const key of ["Escape", "Tab", "Shift+Tab"]) {
+      await page.keyboard.press(key);
+      await expect(working).toBeFocused();
+    }
     await page.context().clearCookies();
     expire();
     await expectSignIn(page);
@@ -1032,8 +1040,10 @@ test("an unknown reset result keeps the session notice after the dialog closes",
 
 async function createPersonalProject(page: Page) {
   await page.getByRole("main").getByRole("link", { name: "Projects", exact: true }).click();
+  await newProject(page);
   await page.getByLabel("Project name").fill("Studio website");
   await page.getByRole("button", { name: "Create project" }).click();
+  await openCreatedProject(page);
   await expect(page.getByRole("heading", { name: "Studio website" })).toBeVisible();
   return new URL(page.url()).pathname;
 }
@@ -1079,7 +1089,7 @@ test("CLI tokens distinguish duplicate project names and save to the second proj
   await expect(page.getByText("Token revoked.")).toBeVisible();
 });
 
-const archiveNotice = "Archived project. Restoring it revokes this token.";
+const archiveNotice = "Restoring this archived project revokes its active tokens.";
 
 async function editTokenProject(page: Page, path: string, data: Record<string, unknown>) {
   const response = await page.request.patch(path.replace("/app", "/api/v1"), {
@@ -1382,6 +1392,12 @@ test("CLI tokens read the list after lost create and revoke replies and redirect
     await confirm(page, action + " token").click();
     await held.started;
     await expect(confirm(page, "Working…")).toBeDisabled();
+    const working = page.getByRole("dialog").getByRole("status").filter({ hasText: "Working…" });
+    await expect(working).toBeFocused();
+    for (const key of ["Escape", "Tab", "Shift+Tab"]) {
+      await page.keyboard.press(key);
+      await expect(working).toBeFocused();
+    }
     await expect(page.locator('main p[role="status"][tabindex="-1"]')).toBeEmpty();
     held.release();
     await expect(result).toHaveText(
@@ -1471,3 +1487,38 @@ test("Data and privacy downloads both ZIP files directly and reports size errors
   await expect(main.getByText("Could not download the export. Try again.")).toBeVisible();
   await expect(main.getByText("The export exceeds 4 MB or 20,000 records.")).toHaveCount(0);
 });
+
+for (const reset of [true, false]) {
+  const label = reset ? "Send reset link" : "Create token";
+  test(label + " releases the dialog when the request times out", async ({ page }) => {
+    await signUp(page, reset ? E2E_USERS.settingsResetDeadline : E2E_USERS.settingsTokenDeadline);
+    const path = reset
+      ? "/api/auth/request-password-reset"
+      : (await createPersonalProject(page)).replace("/app", "/api/v1") + "/terminal-tokens";
+    await page.goto(reset ? security : integrations);
+    const expire = await controlDeadline(page);
+    const held = await holdRequest(page, path, (route) => route.abort());
+    try {
+      await button(page, label).click();
+      await confirm(page, label).click();
+      await held.started;
+      const dialog = page.getByRole("dialog");
+      await expect(dialog.getByText("Working…").first()).toBeVisible();
+      await expire();
+      if (reset) {
+        await expect(dialog.getByRole("alert")).toHaveText(
+          "We could not confirm the request. Check your connection and try again.",
+        );
+        await confirm(page, "Cancel").click();
+      } else {
+        await expect(page.getByRole("main").getByRole("status")).toHaveText(
+          "We could not confirm the change. Check the list before you try again.",
+        );
+      }
+      await expect(dialog).toHaveCount(0);
+      await expect(button(page, label)).toBeEnabled();
+    } finally {
+      held.release();
+    }
+  });
+}

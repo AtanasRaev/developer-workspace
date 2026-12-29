@@ -14,14 +14,11 @@ type Row = TokenSummary & {
     name: string;
     color: string | null;
     icon: string | null;
-    archived?: boolean;
+    archived: boolean;
   };
 };
 
-export async function listPersonalTerminalTokens(
-  principal: Principal,
-  { includeArchiveStatus = false } = {},
-) {
+export async function listPersonalTerminalTokens(principal: Principal) {
   if (principal.authMethod !== "session") throw new ApiError("FORBIDDEN");
   const personal = await personalWorkspaceForMenu(principal);
   if (!personal) return null;
@@ -32,7 +29,7 @@ export async function listPersonalTerminalTokens(
     db.$queryRaw<Row[]>`
       SELECT t.id, t.purpose, t.control, t."createdAt", t."expiresAt", t."revokedAt",
         t."revokedAt" IS NULL AND t."expiresAt" > now() AS active,
-        ${projectObject(Prisma.sql`p`, includeArchiveStatus)} AS project
+        ${projectObject(Prisma.sql`p`, true)} AS project
       FROM "ProjectTerminalToken" t
       JOIN "Project" p ON p."workspaceId" = t."workspaceId" AND p.id = t."projectId"
       WHERE t."workspaceId" = ${workspaceId}::uuid AND t."userId" = ${userId}::uuid
@@ -54,7 +51,7 @@ export async function listPersonalTerminalTokens(
       project: {
         id: row.project.id,
         ...projectDisplay(row.project),
-        ...(includeArchiveStatus && { archived: row.project.archived }),
+        archived: row.project.archived,
       },
     })),
   };

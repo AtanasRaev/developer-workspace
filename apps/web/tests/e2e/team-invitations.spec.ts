@@ -1,3 +1,4 @@
+import { newProject, openCreatedProject } from "./support/new-project";
 import { randomUUID } from "node:crypto";
 import { E2E_USERS } from "./support/env";
 import { capturedMail, expect, expectNoHorizontalScroll, signUp, test } from "./support/fixtures";
@@ -36,8 +37,10 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await page.getByRole("button", { name: "Create team workspace" }).press("Enter");
     const ownerTeam = page.getByRole("listitem").filter({ hasText: "Invitation practice" });
     await ownerTeam.getByRole("link", { name: "Projects", exact: true }).press("Enter");
+    await newProject(page);
     await page.getByLabel("Project name").fill("Shared project");
     await page.getByRole("button", { name: "Create project" }).press("Enter");
+    await openCreatedProject(page);
     await expect(page.getByRole("heading", { name: "Shared project" })).toBeVisible();
     await expect(page.getByLabel("Hourly rate", { exact: true })).toBeVisible();
     const detailPath = new URL(page.url()).pathname;
@@ -103,6 +106,7 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await team.getByRole("link", { name: "Projects", exact: true }).press("Enter");
     const listPath = new URL(guest.url()).pathname;
     await expect(guest.getByRole("button", { name: "Create project" })).toHaveCount(0);
+    await expect(guest.getByRole("button", { name: "New project" })).toHaveCount(0);
     await expect(guest.getByRole("link", { name: "Clients", exact: true })).toHaveCount(0);
     const projectRow = guest.getByRole("listitem").filter({ hasText: "Shared project" });
     await expect(projectRow.getByRole("term")).toHaveText(["To do", "In progress", "Done"]);
@@ -255,7 +259,7 @@ test("an owner invites, revokes and removes, and only the verified recipient can
 
     await guest.goto(listPath);
     await expect(projectRow.getByRole("definition")).toHaveText(["0", "0", "1"]);
-    await guest.getByRole("link", { name: "Archived projects" }).press("Enter");
+    await guest.getByRole("link", { name: /^Archived \d+$/ }).press("Enter");
     await expect(guest.getByText("No archived projects.")).toBeVisible();
     await expect(guest.getByRole("definition")).toHaveCount(0);
 

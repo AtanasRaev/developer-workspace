@@ -1,7 +1,7 @@
 "use client";
 import { type FormEvent, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Dialog } from "@/components/ui/dialog";
+import { Dialog, DialogWorking } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { authErrorMessage, readAuthError } from "@/modules/identity/auth-errors";
@@ -157,7 +157,7 @@ export function Security({ email }: { email: string }) {
     setIssue("");
     const response = await fetch(actions[action].path, {
       method: "POST",
-      signal: controller.signal,
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
       ...(body && {
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
@@ -301,9 +301,7 @@ export function Security({ email }: { email: string }) {
               <Button variant="outline" disabled={pending} onClick={close}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={pending}>
-                {pending ? "Working…" : actions[action].label}
-              </Button>
+              {pending ? <DialogWorking /> : <Button type="submit">{actions[action].label}</Button>}
             </div>
           </form>
         )}

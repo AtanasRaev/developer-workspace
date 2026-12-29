@@ -544,14 +544,40 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
       page.getByRole("link", { name: "Back to projects" }),
     );
     await page.goto(projects);
+    const main = page.getByRole("main");
+    const launch = main.getByRole("button", { name: "New project" });
     await expectTabOrder(
       page,
       [
-        page.getByLabel("Project name", { exact: true }),
-        page.getByRole("button", { name: "Create project" }),
+        launch,
+        main.getByRole("link", { name: /^Active \d+$/ }),
+        main.getByRole("link", { name: /^Archived \d+$/ }),
+        main.getByRole("link", { name: "Grid" }),
+        main.getByRole("link", { name: "List", exact: true }),
+        main.getByRole("searchbox"),
+        main.locator('summary[aria-label^="Tracked time"]'),
+        main.locator('summary[aria-label^="Sort"]'),
+        main.getByRole("link", { name: projectName, exact: true }),
+        main.locator('summary[aria-label^="Actions for"]').first(),
       ],
-      page.getByRole("main").getByRole("link", { name: "Clients", exact: true }),
+      main.getByRole("link", { name: "Clients", exact: true }),
     );
+    await launch.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "New project" });
+    const field = dialog.getByLabel("Project name");
+    await expectFocusIndicator(field);
+    await expectTabOrder(
+      page,
+      [
+        dialog.getByRole("group", { name: "Icon" }).getByRole("radio", { name: "Default" }),
+        dialog.getByRole("group", { name: "Color" }).getByRole("radio", { name: "Default" }),
+        dialog.getByRole("button", { name: "Cancel" }),
+        dialog.getByRole("button", { name: "Create project" }),
+      ],
+      field,
+    );
+    await page.keyboard.press("Escape");
+    await expectFocusIndicator(launch);
     await page.goto(`${project}/invoices/new`);
     await expectTabOrder(
       page,

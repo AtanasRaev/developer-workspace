@@ -15,6 +15,8 @@ const paths = {
   "grid-2x2": "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
   panel: "M3 4h18v16H3zM9 4v16",
   menu: "M3 5h18M3 12h18M3 19h18",
+  plus: "M5 12h14M12 5v14",
+  down: "m5 9 7 7 7-7",
   close: "M5 5l14 14M19 5 5 19",
   switch: "m8 8 4-4 4 4m-8 8 4 4 4-4",
   person: "M8 7a4 4 0 1 0 8 0 4 4 0 1 0-8 0 M4 21v-2a6 5 0 0 1 6-5h4a6 5 0 0 1 6 5v2",

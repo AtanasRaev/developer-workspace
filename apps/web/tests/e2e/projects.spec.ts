@@ -1,3 +1,4 @@
+import { newProject, openCreatedProject } from "./support/new-project";
 import { defaultProjectMark } from "@devws/contracts/project-mark";
 import type { Locator, Page } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
@@ -18,8 +19,10 @@ async function openProjects(page: Page, user: { name: string; email: string }) {
 }
 
 async function createProject(page: Page, name: string) {
+  await newProject(page);
   await page.getByLabel("Project name").fill(name);
   await page.getByRole("button", { name: "Create project" }).press("Enter");
+  await openCreatedProject(page);
   await expect(page.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
 }
 
@@ -211,10 +214,10 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
   await expect(page).toHaveURL(`${path}?archived=true`);
   const projectLink = page.getByRole("link", { name: renamed });
   await expect(projectLink).toBeVisible();
-  await page.getByRole("link", { name: "Active projects" }).press("Enter");
+  await page.getByRole("link", { name: /^Active \d+$/ }).press("Enter");
   await expect(page).toHaveURL(path);
   await expect(projectLink).toHaveCount(0);
-  await page.getByRole("link", { name: "Archived projects" }).press("Enter");
+  await page.getByRole("link", { name: /^Archived \d+$/ }).press("Enter");
   await expect(projectLink).toBeVisible();
   await projectLink.press("Enter");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(renamed);
@@ -301,6 +304,10 @@ test("retries a create with the original key when the first response is lost", a
   );
 
   const name = "Retry project";
+  const search = page.getByRole("searchbox");
+  await search.fill("Other");
+  await expect(page.getByRole("link", { name: "Active 0" })).toBeVisible();
+  await newProject(page);
   await page.getByLabel("Project name").fill(name);
   const create = page.getByRole("button", { name: "Create project" });
   await create.press("Enter");
@@ -318,6 +325,7 @@ test("retries a create with the original key when the first response is lost", a
   expect(response.status()).toBe(409);
 
   await page.getByRole("button", { name: "Reload projects" }).press("Enter");
+  await expect(search).toHaveValue("");
   await expect(page.getByRole("link", { name, exact: true })).toHaveCount(1);
 });
 

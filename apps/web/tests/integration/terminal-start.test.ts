@@ -271,7 +271,13 @@ it("lists only the session owner's Personal tokens and eligible projects without
       {
         ...metadata,
         state: "Active",
-        project: { id: owner.projectId, name: "Terminal project", color: null, icon: null },
+        project: {
+          id: owner.projectId,
+          name: "Terminal project",
+          color: null,
+          icon: null,
+          archived: true,
+        },
       },
     ],
   });
@@ -288,7 +294,7 @@ it("reports the archive flag for each token project in Settings", async () => {
   await newToken({ ...owner, projectId: owner.otherProjectId });
   await db.project.update({ where: { id: owner.projectId }, data: { archivedAt: new Date() } });
 
-  const result = await listPersonalTerminalTokens(session, { includeArchiveStatus: true });
+  const result = await listPersonalTerminalTokens(session);
   expect(result?.tokens.map(({ project }) => project)).toEqual(
     expect.arrayContaining([
       expect.objectContaining({ id: owner.projectId, archived: true }),
