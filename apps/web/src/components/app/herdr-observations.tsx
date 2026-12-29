@@ -150,7 +150,7 @@ type ObservationProps = {
 export function HerdrObservations(props: ObservationProps) {
   return (
     <>
-      <HerdrLive data={props.data} names={props.names} />
+      <HerdrLive workspaceId={props.workspaceId} data={props.data} names={props.names} />
       <DeviceObservations {...props} />
     </>
   );

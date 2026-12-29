@@ -6,6 +6,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### AI agents
 
+- Personal workspace Owners can open one agent session from **Live** or **Alerts**. They can assign a name and role, answer a suggestion, manage links and see alerts for that run.
+- Preset alert periods ignore dates from a previous custom range.
 - Personal workspace Owners can filter agent alerts by state, kind, device, profile and period. The unread count follows the notification settings. **Mark all as read** leaves later alerts unread.
 - Back, Forward and reload restore the applied alert filters. If you submit **Custom range** before the date fields appear, **Alerts** uses **Last 30 days**.
 - **Alerts** identifies the notification settings at page load. The unread count uses the latest settings. **Live** repeats a count request if a link change interrupts **Refresh**.

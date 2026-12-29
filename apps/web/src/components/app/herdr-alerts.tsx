@@ -8,14 +8,18 @@ import { ProjectMark } from "@/components/ui/project-mark";
 import { Select } from "@/components/ui/select";
 import { Avatar, Badge, EmptyState } from "@/components/ui/surfaces";
 import { DirectoryError, directoryReader } from "./directory-read";
-import { agentNames } from "./herdr-agent-labels";
+import { agentNames, agentPath } from "./herdr-agent-labels";
 import { shortHerdrId } from "./herdr-format";
 import { AgentTabs, readSummary, type Summary } from "./herdr-navigation";
 import { useHerdrVisibility } from "./use-herdr-visibility";
 import { AccessDenied } from "./workspace-access";
 
 const states = { current: "Current", resolved: "Resolved", historical: "Outcome unknown" };
-const kinds = { attention: "Input requested", error: "Error reported", finished: "Finished turn" };
+export const kinds = {
+  attention: "Input requested",
+  error: "Error reported",
+  finished: "Finished turn",
+};
 const periods = {
   today: "Today",
   last7: "Last 7 days",
@@ -24,7 +28,10 @@ const periods = {
 };
 type Options = [string, string][];
 type Filters = {
-  controls: Pick<HerdrAlertsQuery, "kind" | "state" | "deviceId" | "profileId"> & {
+  controls: Pick<
+    HerdrAlertsQuery,
+    "agentSessionId" | "kind" | "state" | "deviceId" | "profileId"
+  > & {
     period: keyof typeof periods;
     from: string;
     to: string;
@@ -60,6 +67,8 @@ export function InvalidAlerts({ path, userId }: { path: string; userId: string }
 }
 
 function AlertFilters({ controls, devices, profiles, first }: Props) {
+  const withoutAgent = new URLSearchParams(first.split("?")[1]);
+  withoutAgent.delete("agentSessionId");
   const [custom, setCustom] = useState(controls.period === "custom");
   // A user can select a period before the scripts load.
   const readPeriod = useCallback((select: HTMLSelectElement | null) => {
@@ -106,7 +115,18 @@ function AlertFilters({ controls, devices, profiles, first }: Props) {
       </div>
       <div className="grid min-w-0 grid-cols-2 items-end gap-3 xl:grid-cols-4">
         {choice("kind", "Kind", Object.entries(kinds))}
-        {choice("deviceId", "Device", devices)}
+        {controls.agentSessionId ? (
+          <div>
+            <input type="hidden" name="deviceId" value={controls.deviceId} />
+            <input type="hidden" name="agentSessionId" value={controls.agentSessionId} />
+            <p>Device · {devices.find(([id]) => id === controls.deviceId)?.[1]}</p>
+            <a className="underline" href={first.split("?")[0] + "?" + withoutAgent}>
+              Remove agent filter · {shortHerdrId(controls.agentSessionId)}
+            </a>
+          </div>
+        ) : (
+          choice("deviceId", "Device", devices)
+        )}
         {choice("profileId", "Profile", profiles)}
         <label className="grid min-w-0 gap-1">
           History range
@@ -148,11 +168,13 @@ function AlertFilters({ controls, devices, profiles, first }: Props) {
 
 const fields = ["Event", "Agent", "Project", "Device", "Observed", "State"];
 function AlertTable({
+  workspaceId,
   items,
   marked,
   zone,
 }: {
   items: HerdrAlert[];
+  workspaceId: string;
   marked: boolean;
   zone: string;
 }) {
@@ -210,7 +232,12 @@ function AlertTable({
                 <div key="agent" className="flex items-center gap-2">
                   <Avatar name={profile?.name ?? type} />
                   <div className="min-w-0">
-                    <bdi className="font-semibold">{profile?.name ?? "Unassigned"}</bdi>
+                    <a
+                      className="font-semibold underline underline-offset-4"
+                      href={agentPath(workspaceId, device.id, agent.session)}
+                    >
+                      <bdi>{profile?.name ?? "Unassigned"}</bdi>
+                    </a>
                     <p className="text-xs text-muted-foreground">
                       {type} · {shortHerdrId(agent.session)}
                     </p>
@@ -411,7 +438,7 @@ export function AgentAlerts(props: Props) {
           )}
         </div>
         {items.length ? (
-          <AlertTable items={items} marked={marked} zone={zone} />
+          <AlertTable workspaceId={workspaceId} items={items} marked={marked} zone={zone} />
         ) : (
           <EmptyState>{through ? "No alerts match these filters." : "No alerts yet."}</EmptyState>
         )}

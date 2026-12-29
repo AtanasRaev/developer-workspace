@@ -1,0 +1,436 @@
+import { randomUUID } from "node:crypto";
+import type { Page, TestInfo, APIRequestContext } from "@playwright/test";
+import { herdrBaseline, herdrSignal, herdrObservation } from "../fixtures/herdr-monitoring";
+import { BASE_URL, E2E_USERS } from "./support/env";
+import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
+import { scanAccessibility } from "./support/scan-accessibility";
+import { setDeviceOffline, seedAlertEvents } from "./support/test-db";
+
+const headers = { origin: BASE_URL };
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+const title = (page: Page) => page.getByRole("heading", { level: 1 });
+const select = (page: Page) => page.getByLabel("Active profile");
+const draft = (page: Page) => page.getByLabel("New name");
+const profiles = "/herdr-profiles";
+const assignments = profiles + "/assignments";
+
+async function setup(
+  page: Page,
+  request: APIRequestContext,
+  user: { name: string; email: string },
+  legacy = false,
+) {
+  await signUp(page, user);
+  const live = (await page
+    .locator("main")
+    .getByRole("link", { name: "AI agents" })
+    .getAttribute("href"))!;
+  const api = live.replace("/app/", "/api/v1/").replace("/herdr-monitoring", "");
+  async function post(url: string, data: unknown) {
+    const res = await page.request.post(api + url, { headers, data });
+    expect(res.ok(), url).toBe(true);
+    return (await res.json()).data;
+  }
+  const device = await post("/herdr-devices", { enroll: true, name: "North station" });
+  const send = async (data: unknown) => {
+    const response = await request.post("/api/v1/herdr/intake", {
+      headers: { authorization: "Bearer " + device.credential },
+      data,
+    });
+    expect(response.status()).toBe(204);
+  };
+  const root = live + "/agents/" + device.id + "/";
+  async function start(previous?: string) {
+    const base = herdrBaseline(
+      [randomUUID(), randomUUID()],
+      new Date(Date.now() - 1000).toISOString(),
+    );
+    if (!legacy) {
+      base.durableSessions = true;
+      base.observations.forEach((row, i) => {
+        row.slotId = String(i).repeat(64);
+        if (previous) row.agentType = "claude";
+      });
+      if (previous) base.endedSessionIds = [previous];
+    }
+    await send(base);
+    await send(herdrSignal(base, 1));
+    return base;
+  }
+  const base = await start();
+  const agentSessionId = base.observations[0]!.agentSessionId;
+  const session = {
+    deviceId: device.id,
+    agentSessionId,
+    firstStreamId: base.streamId,
+    assignmentRevision: 0,
+  };
+  return {
+    session,
+    base,
+    device,
+    send,
+    start,
+    post,
+    live,
+    api,
+    root,
+    path: root + agentSessionId,
+    other: root + base.observations[1]!.agentSessionId,
+  };
+}
+
+async function views(page: Page, info: TestInfo, state: string) {
+  for (const width of [1440, 360]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const colorScheme of ["dark", "light"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await expectNoHorizontalScroll(page);
+      expect(await scanAccessibility(page)).toEqual([]);
+      await page.screenshot({
+        path: info.outputPath(state + "-" + width + "-" + colorScheme + ".png"),
+        fullPage: true,
+      });
+    }
+  }
+}
+
+test("names a run, confirms a new type and permanently dismisses the next suggestion", async ({
+  page,
+  request,
+}, info) => {
+  const { session, live, path, start, root } = await setup(page, request, E2E_USERS.agentDetails);
+  await page.goto(live);
+  const link = page.locator('a[href="' + path + '"]').first();
+  await expect(link).toHaveText("Unassigned");
+  const doc = page.waitForResponse(
+    (r) => r.request().isNavigationRequest() && r.url() === BASE_URL + path,
+  );
+  await expect(page.getByText("No active targets found.")).toBeVisible();
+  await link.focus();
+  await expect(link).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(path);
+  await expectPageCsp(page, await doc);
+  await expect(title(page)).toHaveText("Unassigned");
+  await expect(page.getByText("Working", { exact: true })).toBeVisible();
+  await expect(page.getByText(/gives no access rights/)).toBeVisible();
+  await draft(page).fill("Orion");
+  await page.getByRole("combobox", { name: "Role", exact: true }).selectOption("REVIEWER");
+  await button(page, "Create and assign").press("Enter");
+  await expect(title(page)).toHaveText("Orion");
+  await expect(page.getByText(/Codex .*Reviewer/)).toBeVisible();
+  await views(page, info, "named");
+  const next = await start(session.agentSessionId);
+  await page.reload();
+  await expect(page.getByText("Unknown", { exact: true })).toBeVisible();
+  await expect(page.locator("dd").last()).toHaveText("Yes");
+  await expect(page.locator("dd time").first()).toHaveAttribute("datetime", /T/);
+  await page.getByRole("link", { name: "Back to AI agents" }).click();
+  const note = page.getByRole("link", { name: "Same agent as before?" });
+  await expect(note.locator("..")).toContainText("Unassigned");
+  await expect(note.locator("..")).not.toContainText("Orion");
+  await note.click();
+  const id = next.observations[0]!.agentSessionId;
+  await expect(page).toHaveURL(root + id);
+  await expect(title(page)).toHaveText("Unassigned");
+  await expect(page.getByText("Previously Orion, Reviewer. Same agent?")).toBeVisible();
+  await expect(page.getByText(/Previous type: Codex.*Current type: Claude Code/)).toBeVisible();
+  await views(page, info, "suggestion");
+  await button(page, "Yes, same agent").press("Enter");
+  await expect(title(page)).toHaveText("Orion");
+  await expect(page.getByRole("heading", { name: "Name and role" })).toBeFocused();
+  const last = await start(id);
+  await page.goto(root + last.observations[0]!.agentSessionId);
+  await button(page, "No, different agent").press("Enter");
+  await expect(page.getByText(/Permanently dismiss/)).toBeVisible();
+  await button(page, "Cancel").click();
+  await expect(button(page, "Yes, same agent")).toBeVisible();
+  await button(page, "No, different agent").click();
+  await button(page, "Dismiss suggestion").press("Enter");
+  await expect(button(page, "Yes, same agent")).toHaveCount(0);
+  await page.reload();
+  await expect(title(page)).toHaveText("Unassigned");
+  await expect(button(page, "Yes, same agent")).toHaveCount(0);
+});
+
+test("asks before a move, history replacement and removal", async ({ page, request }) => {
+  const { path, other, post, session } = await setup(page, request, E2E_USERS.agentMove);
+  const profile = await post(profiles, { name: "Atlas" });
+  await post(profiles, { name: "Altair" });
+  await post(assignments, { ...session, action: "assign", profileId: profile.id });
+  await page.goto(other);
+  await page.getByLabel("Search profiles").fill("tLA");
+  await expect(select(page).locator("option")).toHaveCount(2);
+  await select(page).selectOption({ label: "Atlas · Unspecified" });
+  const assign = button(page, "Assign name");
+  await assign.press("Enter");
+  await expect(page.getByText(/Move the name from/)).toContainText(
+    session.agentSessionId.slice(0, 8) + " on North station",
+  );
+  await button(page, "Cancel").press("Enter");
+  await expect(title(page)).toHaveText("Unassigned");
+  await assign.click();
+  await button(page, "Move name").click();
+  await expect(title(page)).toHaveText("Atlas");
+  await page.goto(path);
+  await expect(title(page)).toHaveText("Unassigned");
+  await expect(page.getByText(/Named Atlas until .* UTC/)).toBeVisible();
+  await draft(page).fill("Nova");
+  await button(page, "Create and assign").click();
+  await expect(page.getByText(/Replace the history of Atlas with Nova/)).toBeVisible();
+  await button(page, "Cancel").click();
+  await expect(title(page)).toHaveText("Unassigned");
+  await select(page).selectOption({ label: "Altair · Unspecified" });
+  await assign.click();
+  await expect(page.getByText(/Replace the history of Atlas with Altair/)).toBeVisible();
+  await button(page, "Replace history").click();
+  await expect(title(page)).toHaveText("Altair");
+  await button(page, "Remove name").press("Enter");
+  await expect(page.getByText(/Earlier alerts and history/)).toBeVisible();
+  await button(page, "Confirm removal").press("Enter");
+  await expect(title(page)).toHaveText("Unassigned");
+  await expect(page.getByText(/Named Atlas until/)).toHaveCount(0);
+});
+
+test("recovers lost replies without a second profile and explains name and limit conflicts", async ({
+  page,
+  request,
+}) => {
+  const { path, post } = await setup(page, request, E2E_USERS.agentRetry);
+  await post(profiles, { name: "North" });
+  await page.goto(path);
+  const create = button(page, "Create and assign");
+  const assign = button(page, "Assign name");
+  await draft(page).fill("NORTH");
+  await create.click();
+  await expect(page.getByText(/name is taken/)).toBeVisible();
+  for (const [code, text] of [
+    ["profile_limit", "Delete an unused"],
+    ["active_profile_limit", "Archive a profile"],
+    ["profile_busy_try_again", "same button again"],
+  ] as const) {
+    await page.route(
+      "**" + profiles,
+      (r) => r.fulfill({ status: 409, json: { error: { code: "CONFLICT", details: [{ code }] } } }),
+      { times: 1 },
+    );
+    await create.click();
+    await expect(page.getByRole("status").filter({ hasText: text })).toBeVisible();
+    await expect(create).toBeFocused();
+  }
+  let creates = 0;
+  page.on("request", (r) => {
+    if (r.url().endsWith(profiles) && r.method() === "POST") creates++;
+  });
+  await page.route(
+    "**" + profiles,
+    async (r) => {
+      expect((await r.fetch()).status()).toBe(201);
+      await r.abort();
+    },
+    { times: 1 },
+  );
+  await draft(page).fill("Dawn");
+  await create.click();
+  await expect(page.getByText(/did not confirm profile creation/)).toBeVisible();
+  await expect(title(page)).toHaveText("Unassigned");
+  await expect(create).toBeDisabled();
+  await select(page).selectOption({ label: "Dawn · Unspecified" });
+  await assign.click();
+  await expect(title(page)).toHaveText("Dawn");
+  expect(creates).toBe(1);
+  await draft(page).fill("Luna");
+  await page.route("**" + assignments, (r) => r.abort(), { times: 1 });
+  await create.click();
+  await expect(page.getByText(/Luna was created.*did not confirm the assignment/)).toBeVisible();
+  await expect(create).toBeDisabled();
+  await expect(select(page).locator("option:checked")).toHaveText("Luna · Unspecified");
+  await assign.click();
+  await expect(title(page)).toHaveText("Luna");
+  expect(creates).toBe(2);
+  await draft(page).fill("Polaris");
+  await page.route(
+    "**" + assignments,
+    async (r) => {
+      expect((await r.fetch()).ok()).toBe(true);
+      await r.abort();
+    },
+    { times: 1 },
+  );
+  await create.click();
+  await expect(title(page)).toHaveText("Polaris");
+  await expect(assign).toBeDisabled();
+  expect(creates).toBe(3);
+});
+
+test("keeps typed text on stale data, rejects an archived profile and warns before leaving", async ({
+  page,
+  request,
+  context,
+}) => {
+  const { path, post, api } = await setup(page, request, E2E_USERS.agentStale);
+  const p = await post(profiles, { name: "West" });
+  await post(profiles, { name: "East" });
+  await page.goto(path);
+  await draft(page).fill("My draft");
+  await select(page).selectOption({ label: "West · Unspecified" });
+  const tab = await context.newPage();
+  await tab.goto(path);
+  await select(tab).selectOption({ label: "East · Unspecified" });
+  await button(tab, "Assign name").click();
+  await expect(title(tab)).toHaveText("East");
+  await button(page, "Assign name").click();
+  await expect(page.getByText(/data changed/)).toBeVisible();
+  await expect(title(page)).toHaveText("East");
+  await expect(draft(page)).toHaveValue("My draft");
+  expect(
+    (
+      await tab.request.patch(api + profiles + "/" + p.id, {
+        headers,
+        data: { archived: true, revision: p.revision },
+      })
+    ).ok(),
+  ).toBe(true);
+  await select(page).selectOption({ label: "West · Unspecified" });
+  await button(page, "Assign name").click();
+  await expect(page.getByText(/profile is archived/)).toBeVisible();
+  await expect(select(page).locator("option")).toHaveCount(2);
+  await expect(button(page, "Assign name")).toBeDisabled();
+  const dialog = page.waitForEvent("dialog").then(async (d) => {
+    await d.dismiss();
+    return d.type();
+  });
+  await page.getByRole("link", { name: "Back to AI agents" }).click({ noWaitAfter: true });
+  expect(await dialog).toBe("beforeunload");
+
+  await expect(draft(page)).toHaveValue("My draft");
+});
+
+test("legacy run, fixed links, offline and revoked devices, missing IDs and Forward after sign-out", async ({
+  page,
+  request,
+  browser,
+}) => {
+  const { live, api, base, device, send, post, root, path } = await setup(
+    page,
+    request,
+    E2E_USERS.agentLegacy,
+    true,
+  );
+  const project = await post("/projects", { name: "Aurora", creationKey: randomUUID() });
+  await send(herdrObservation(base, base.observations[0]!, 2, "blocked", new Date().toISOString()));
+  await page.goto(live + "/alerts");
+  await page
+    .locator('a[href="' + path + '"]')
+    .first()
+    .click();
+  await expect(page).toHaveURL(path);
+  await expect(page.getByText(/connector cannot keep names/)).toBeVisible();
+  await expect(select(page)).toHaveCount(0);
+  await expect(page.getByRole("combobox", { name: "Agent session", exact: true })).toHaveCount(0);
+  await page.getByLabel("Find target").fill("Aur");
+  await button(page, "Search").click();
+  await page.getByRole("combobox", { name: "Target", exact: true }).selectOption(project.id);
+  await button(page, "Link agent session").click();
+  const saved = page.getByRole("list", { name: "Saved agent links" });
+  await expect(saved).toContainText("Aurora");
+  await saved.getByRole("button").press("Enter");
+  await expect(page.getByText("No saved links.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Agent links" })).toBeFocused();
+  await page.getByLabel("Find target").fill("");
+  await setDeviceOffline(device.id);
+  await button(page, "Refresh").click();
+  await expect(page.getByText(/North station.*offline/)).toBeVisible();
+  await expect(page.getByText("Unknown", { exact: true }).first()).toBeVisible();
+  expect(
+    (await page.request.delete(api + "/herdr-devices/" + device.id, { headers, data: {} })).ok(),
+  ).toBe(true);
+  await button(page, "Refresh").click();
+  await expect(page.getByText(/North station.*revoked/)).toBeVisible();
+  await expect(button(page, "Link agent session")).toHaveCount(0);
+  const foreign = await browser.newPage({ baseURL: BASE_URL });
+  try {
+    await signUp(foreign, E2E_USERS.agentForeign);
+    for (const url of [path, root + randomUUID(), root + "invalid"]) {
+      await foreign.goto(url);
+      await expect(title(foreign)).toHaveText("Page not found");
+      await expect(foreign.locator("body")).not.toContainText("North station");
+    }
+  } finally {
+    await foreign.close();
+  }
+  await page.goto(root + randomUUID());
+  await expect(title(page)).toHaveText("Page not found");
+  await page.goto(path);
+  await expect(page.getByText(/North station.*revoked/)).toBeVisible();
+  await page.goBack();
+  expect((await page.request.post("/api/auth/sign-out", { headers, data: {} })).ok()).toBe(true);
+  await page.goForward();
+  await expect(page).toHaveURL(/sign-in/);
+  await expect(page.locator("body")).not.toContainText("North station");
+});
+
+test("updates once a minute, queues Refresh and filters the last ten alerts by run", async ({
+  page,
+  request,
+}) => {
+  const { path, session, post, device, live } = await setup(page, request, E2E_USERS.agentRead);
+  const name = "N".repeat(60);
+  const profile = await post(profiles, { name });
+  await seedAlertEvents(device.id, new Date(), 11, session.agentSessionId);
+  await seedAlertEvents(device.id, new Date(), 1, randomUUID(), "finished");
+  await page.clock.install();
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto(path);
+  await expect(page.getByText("No active targets found.")).toBeVisible();
+  await draft(page).fill("Keep this");
+  const calls: string[] = [];
+  page.on("request", (r) => {
+    if (r.resourceType() === "fetch") calls.push(new URL(r.url()).pathname);
+  });
+  await post(assignments, { ...session, action: "assign", profileId: profile.id });
+  await page.clock.fastForward(60001);
+  await expect(title(page)).toHaveText(name);
+  expect(calls).toEqual([path]);
+  await expect(draft(page)).toBeFocused();
+  await expect(draft(page)).toHaveValue("Keep this");
+  await expectNoHorizontalScroll(page);
+  await draft(page).fill("");
+  let resume!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  let captured!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    captured = resolve;
+  });
+  await page.route(
+    "**/agents/**",
+    async (route) => {
+      const response = await route.fetch();
+      captured();
+      await gate;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  await button(page, "Refresh").click();
+  await waiting;
+  await post(assignments, { ...session, assignmentRevision: 1, action: "remove" });
+  await button(page, "Refresh").click();
+  resume();
+  await expect(title(page)).toHaveText("Unassigned");
+  const recent = page.locator("main ol li");
+  await expect(recent).toHaveCount(10);
+  await expect(recent.filter({ hasText: /^Error reported/ })).toHaveCount(10);
+  await page.getByRole("link", { name: "All alerts of this agent" }).click();
+  await expect(page.locator("tbody tr")).toHaveCount(11);
+  await expect(page.locator("tbody")).not.toContainText("Finished turn");
+  await page.getByRole("link", { name: /Remove agent filter/ }).click();
+  await expect(page.locator("tbody tr")).toHaveCount(12);
+  await expect(page.locator("tbody")).toContainText("Finished turn");
+  await expect(page.getByRole("combobox", { name: "Device", exact: true })).toHaveValue(device.id);
+  await page.goto(live + "/alerts?agentSessionId=" + session.agentSessionId);
+  await expect(page.getByText("Invalid alert filters or page.")).toBeVisible();
+});

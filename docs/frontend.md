@@ -278,13 +278,23 @@ Select **Working**, **Needs attention**, or **Idle** to set the state filter. Se
 
 **Checked at** shows the time of the last successful read. Select **Refresh** to read the data again. The page reads the data each minute while it is visible and a device is online. When you return to the window, the page checks data that are at least a minute old. The browser requests observations with `GET …/herdr-monitoring?profiles=true`. An automatic refresh requests device names with `GET …/herdr-devices` only if a device in the list is new to the page. If the response omits a device, the next update requests names again. A device with no name has an explicit null value. Select **Refresh** to see a changed device name. If a read is in progress, the page queues one more read. **Refresh** and link changes always request both observations and names. The page applies the results together. If a required request fails, the page shows **Data are old** and keeps the previous data and check time.
 
-The monitoring request keeps the device ID and alert cursor from the address. If the address has `deviceLimit`, the browser applies the limit in server order after the read. It keeps only the links and names for those devices. The Owner’s browser can receive device names outside the selected scope, profile suggestions and released profiles, but the page discards these values before it stores or displays the data.
+The monitoring request keeps the device ID and alert cursor from the address. If the address has `deviceLimit`, the browser applies the limit in server order after the read. It keeps only the links and names for those devices. The page discards device names outside the selected scope and released profile names. It keeps suggestions on current readings. **Live** shows only the question **Same agent as before?** beside **Unassigned**.
 
 **Refresh** and link changes immediately clear the available target options. The page requests the options again even if a request for observations or names fails. The page restores a target selection only if the new response contains the same ID and label. Automatic updates leave the target options unchanged.
 
 Open **Herdr devices** to read the consent statement and enroll a device. Select **Back to AI agents** to return to the monitor. The device list has a heading for each device and labels for its ID, enrollment time, and state. Select **Revoke device**, then **Confirm revoke device** to stop new uploads. Select **Cancel** to keep the device active.
 
 **Live** and **Herdr devices** display times in UTC with the full ISO time in the `datetime` attribute. The target selector displays readable work session stop times. Durations use days, hours, minutes, and seconds. Positive intervals below one second show `< 1 s`. The monitor groups up to 50 history entries per device by stream in the saved order. When the server creates a link, it saves the agent type from the current reading or saves a null type if there is no current reading. Saved links show the current agent type when available. The page keeps the type from the initial load for use when the reading is absent. For new links, it uses the first available type from a matching reading or history entry. Without a known type, it shows **Agent**. Remove buttons use the last eight characters of target IDs and the first eight characters of agent, device, and stream IDs. The displayed project and task references keep the full IDs for search and selection.
+
+### Agent details
+
+Select the name or **Unassigned** in **Live** or **Alerts**. The browser loads a new document for the device and agent session. Only the Personal workspace Owner can open it. The state is **Unknown** if the server no longer receives observations for this run. Check **Last observed** for the last reading time.
+
+Search the active profiles and select **Assign name**. Or enter a new name, select a role and select **Create and assign**. The browser sends separate requests to create the profile and assign it. If only creation succeeds, use **Assign name** to try the assignment again. If the server does not confirm creation, check the list before you try again. Older connectors without a durable session ID cannot keep names.
+
+The page requests confirmation before you move a name, replace released history, remove a name or dismiss a suggestion. The page reads the data after each change. **Refresh** also checks the target list. Each minute, the visible page requests the latest data in one GET if the device is online. **Checked at** gives the time of the check.
+
+**Agent links** uses the target search from **Live** for this run. **Recent alerts** shows up to ten events. Select **All alerts of this agent** to filter **Alerts** by device and agent session. The address must include `deviceId` with `agentSessionId`. **Remove agent filter** keeps the device filter.
 
 ### Agent alerts
 

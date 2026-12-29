@@ -194,7 +194,7 @@ test("the frame follows current membership and preserves the page policy", async
       ).ok(),
     ).toBe(true);
     for (const viewer of [owner, page]) {
-      for (const suffix of ["", "/alerts"]) {
+      for (const suffix of ["", "/alerts", "/agents/" + randomUUID() + "/" + randomUUID()]) {
         await viewer.goto(teamPath + "/herdr-monitoring" + suffix);
         await expect(viewer.getByRole("heading", { name: "Page not found" })).toBeVisible();
         await expect(viewer.getByRole("link", { name: "AI agents" })).toHaveCount(0);

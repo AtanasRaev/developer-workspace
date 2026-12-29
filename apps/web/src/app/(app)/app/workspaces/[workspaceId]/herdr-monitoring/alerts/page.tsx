@@ -17,7 +17,7 @@ const period = z.enum(["today", "last7", "last30", "custom"]);
 
 function filters({ period: value, from, to, agentSessionId, ...rest }: Params, zone: string) {
   const parsed = period.safeParse(value ?? (from || to ? "custom" : "last30"));
-  if (!parsed.success || agentSessionId !== undefined) return null;
+  if (!parsed.success) return null;
   // A native submission can select Custom range before the date fields appear.
   const mode = parsed.data === "custom" && !from && !to ? "last30" : parsed.data;
   const now = new Date();
@@ -35,14 +35,24 @@ function filters({ period: value, from, to, agentSessionId, ...rest }: Params, z
   }
   const result = HerdrAlertsQuery.safeParse({
     ...rest,
+    agentSessionId,
     from: start.toISOString(),
     to: new Date(end.getTime() - 1).toISOString(),
   });
-  if (!result.success) return null;
+  if (!result.success || (result.data.agentSessionId && !result.data.deviceId)) return null;
   const { kind, state, deviceId, profileId } = result.data;
   return {
     query: result.data,
-    controls: { period: mode, from, to, kind, state, deviceId, profileId },
+    controls: {
+      period: mode,
+      from,
+      to,
+      kind,
+      state,
+      deviceId,
+      profileId,
+      agentSessionId: result.data.agentSessionId,
+    },
   };
 }
 

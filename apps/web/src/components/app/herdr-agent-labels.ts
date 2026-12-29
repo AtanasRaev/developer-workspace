@@ -83,3 +83,30 @@ export const agentNames = {
   "herdr-core": "Herdr Core",
   herdr: "Herdr",
 };
+
+export const states = {
+  blocked: "Needs attention",
+  working: "Working",
+  done: "Finished turn",
+  idle: "Idle",
+  unknown: "Unknown",
+};
+export const tones = {
+  blocked: "text-warning",
+  working: "text-success",
+  done: "text-info",
+  idle: "text-muted-foreground",
+  unknown: "text-muted-foreground",
+};
+
+type Device = HerdrMonitoring["devices"][number];
+export function observedState(
+  coverage: Device["coverage"],
+  status?: Device["readings"][number]["status"],
+) {
+  return coverage === "current" && status ? status : "unknown";
+}
+
+export function agentPath(workspaceId: string, deviceId: string, session: string) {
+  return `/app/workspaces/${workspaceId}/herdr-monitoring/agents/${deviceId}/${session}`;
+}

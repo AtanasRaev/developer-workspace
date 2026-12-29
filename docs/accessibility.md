@@ -94,6 +94,8 @@ Browser tests check keyboard operation, narrow screens at 360 CSS pixels, both c
 
 The device list has labels for the device ID, enrollment time, and state. Each revoke button includes the first eight characters of its device ID. Select **Revoke device** to open the confirmation controls. Focus moves to **Cancel**. Cancel returns focus to the revoke button. A successful revocation moves focus to the device heading.
 
+Select the agent name or **Unassigned** to open agent details. A suggestion has a separate question link. State labels include text. The name controls keep focus when an action becomes unavailable. After you confirm removal or answer a suggestion, focus returns to **Name and role**. Automatic updates do not announce the time. The browser asks before you leave with text in a name or search field.
+
 The **Live** and **Alerts** links on **AI agents** identify the current page with `aria-current`. The **Alerts** link includes the unread count in its accessible name. Each unread event has a text label. On narrow screens each alert has a separate card with field labels.
 
 Use the arrow keys to select a state on **Alerts**. Press Enter on **Apply filters** to load the results. Back and Forward restore the applied values and the date fields for the selected period. A status message gives the result of **Mark all as read**. Automatic summary checks are silent. If **Show latest** becomes unavailable while it has focus, it stays in place until focus moves away. The browser tests scan the list and the empty results with axe in both color schemes.

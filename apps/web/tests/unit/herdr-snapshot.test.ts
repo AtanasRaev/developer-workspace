@@ -49,7 +49,7 @@ function fixture() {
   return { data, device, devices, link, reading };
 }
 
-it("discards suggestions and released profiles on the first load and on refresh", () => {
+it("keeps suggestions only on readings and discards released profiles on the first load and on refresh", () => {
   const { data, device, devices, reading } = fixture();
   const profile = { id: randomUUID(), name: "Earlier", role: "WORKER" as const };
   const suggestion = {
@@ -70,8 +70,9 @@ it("discards suggestions and released profiles on the first load and on refresh"
   for (const snapshot of [initial, next]) {
     expect(snapshot.restartedAlerts).toBe(device.id);
     const d = snapshot.data.devices[0]!;
+    expect(d.readings[0]).toHaveProperty("suggestion", suggestion);
+    expect(d.history[0]).not.toHaveProperty("suggestion");
     for (const row of [d.readings[0], d.history[0]]) {
-      expect(row).not.toHaveProperty("suggestion");
       expect(row).toHaveProperty("profile", null);
     }
   }

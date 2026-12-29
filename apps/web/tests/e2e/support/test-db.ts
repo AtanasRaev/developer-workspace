@@ -1049,3 +1049,11 @@ export function seedAlertEvents(
     if (rowCount !== count) throw new Error("Missing synthetic alerts.");
   });
 }
+
+export function setDeviceOffline(id: string) {
+  return withTestDatabase(async (db) => {
+    await db.query(`UPDATE "HerdrDevice" SET "freshAt"=now()-interval '2 minutes' WHERE id=$1`, [
+      id,
+    ]);
+  });
+}

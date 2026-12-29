@@ -355,3 +355,99 @@ export async function getHerdrMonitoringSummary(
     { isolationLevel: "RepeatableRead" },
   );
 }
+
+// A run can outlive both lists on Live. Look up its last reading even after
+// a replacement baseline removes it from HerdrAgentState.
+export function getAgentDetails(
+  principal: Principal,
+  requested: string,
+  deviceId: string,
+  agentSessionId: string,
+) {
+  return getDb().$transaction(
+    async (db) => {
+      const access = await requirePersonalWorkspaceOwner(principal, requested, db);
+      const { workspaceId, userId } = access;
+      const checkedAt = new Date();
+      const [device] = await listDeviceRows(db, access, checkedAt, { deviceId });
+      if (!device) return null;
+      const key = { deviceId, agentSessionId };
+      const current = await db.herdrAgentState.findUnique({
+        where: { workspaceId_deviceId_agentSessionId: { workspaceId, ...key } },
+        select: { latestReading: true },
+      });
+      const [last] = current
+        ? [{ value: current.latestReading, streamId: device.streamId }]
+        : await db.$queryRaw<{ value: unknown; streamId: string }[]>`
+        SELECT s."streamId", r.value
+        FROM "HerdrSubmission" s
+        CROSS JOIN LATERAL jsonb_array_elements(s.observations) WITH ORDINALITY r(value,pos)
+        WHERE s."workspaceId"=${workspaceId}::uuid AND s."deviceId"=${deviceId}::uuid
+          AND r.value->>'agentSessionId'=${agentSessionId}
+        ORDER BY s."receivedAt" DESC, s."streamId", s.sequence DESC, r.pos DESC LIMIT 1
+      `;
+      const [observation] = readings([last?.value]);
+      const raw = last?.value;
+      // Never attach a durable profile to a legacy reading with a reused ID.
+      const run =
+        !last ||
+        (raw &&
+          typeof raw === "object" &&
+          "slotId" in raw &&
+          HerdrSlotId.safeParse(raw.slotId).success)
+          ? (await monitorProfiles(db, access, [key])).get(deviceId + agentSessionId)
+          : undefined;
+      const reading =
+        observation ??
+        (run && {
+          agentSessionId,
+          agentType: run.agentType,
+          provider: run.provider,
+          status: "unknown" as const,
+          observedAt: null,
+        });
+      const streamId = run?.firstStreamId ?? last?.streamId;
+      if (!reading || !streamId) return null;
+      const links = await listAssociations(db, access, {
+        details: true,
+        sessions: [{ ...key, firstStreamId: streamId }],
+      });
+      const names = await db.herdrDevice.findMany({
+        where: { workspaceId, userId },
+        select: { id: true, name: true },
+      });
+      return {
+        checkedAt: checkedAt.toISOString(),
+        freshness: device.freshness,
+        coverage: current && !run?.ended ? device.coverage : ("stale" as const),
+        names: new Map(names.map((d) => [d.id, d.name])),
+        reading,
+        run,
+        agent: { ...key, streamId },
+        associations: links.map(
+          ({
+            id,
+            agent,
+            target,
+            label,
+            archived,
+            projectColor,
+            projectIcon,
+            origin,
+            firstStreamId,
+          }) => ({
+            id,
+            agent,
+            target,
+            label,
+            archived,
+            projectColor,
+            projectIcon,
+            ...(firstStreamId ? { firstStreamId, origin } : {}),
+          }),
+        ),
+      };
+    },
+    { isolationLevel: "RepeatableRead" },
+  );
+}

@@ -4,6 +4,7 @@ import { Client, type QueryConfig } from "pg";
 import { expect, it, beforeEach, vi } from "vitest";
 import { HerdrMonitoringDetailResponse } from "@devws/contracts/herdr-monitoring";
 import type { HerdrProfileSession } from "@devws/contracts/herdr-profiles";
+import { getAgentDetails } from "@/modules/herdr/monitoring";
 import { getDb } from "@/lib/db";
 import {
   changeAssignments,
@@ -387,6 +388,15 @@ it("saves server acceptance once and keeps slot order and history without receip
   });
   await db.herdrSubmission.deleteMany({
     where: { deviceId: d.id, streamId: { not: next.firstStreamId } },
+  });
+  const principal = {
+    userId: owner.userId,
+    authMethod: "session" as const,
+    sessionId: randomUUID(),
+  };
+  expect(await getAgentDetails(principal, id, d.id, first.agentSessionId)).toMatchObject({
+    reading: { observedAt: null, status: "unknown" },
+    run: { ended: true, profile: { id: p.id } },
   });
   expect((await current(next)).suggestion?.previousSessionId).toBe(first.agentSessionId);
   expect((await history(p.id)).items).toMatchObject([
