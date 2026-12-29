@@ -1,7 +1,7 @@
 import type { TimerSnapshot } from "@devws/contracts";
 import { expect, it } from "vitest";
 import { hasElapsed, readSnapshot, sameDetails } from "@/components/app/time-entries/use-timer";
-import { stoppedWithoutWork } from "@/components/app/work-history/time-timer";
+import { matchesTimerAccess, stoppedWithoutWork } from "@/components/app/work-history/time-timer";
 
 const projectId = "00000000-0000-4000-8000-000000000001";
 const task = { id: "00000000-0000-4000-8000-000000000002", title: "Check labels" };
@@ -63,4 +63,21 @@ it("reports an empty stop only for the corresponding transition with no whole se
   expect(stoppedWithoutWork(running, { ...idle, serverNow: "2026-03-16T01:00:01Z" })).toBe(false);
   expect(stoppedWithoutWork(paused, { ...idle, revision: 4 })).toBe(false);
   expect(stoppedWithoutWork(idle, idle)).toBe(false);
+});
+
+it("checks the account and the exact role that Time loaded", () => {
+  for (const role of ["ADMIN", "VIEWER", "MEMBER", "OWNER"] as const) {
+    const page = { userId: "recorder", role, owner: role === "OWNER" };
+    const workspace = { role, ownerId: page.owner ? "recorder" : "other" };
+    expect(matchesTimerAccess(page, "recorder", workspace)).toBe(true);
+    expect(matchesTimerAccess(page, "other", workspace)).toBe(false);
+    expect(
+      matchesTimerAccess(page, "recorder", {
+        ...workspace,
+        role: role === "ADMIN" ? "VIEWER" : "ADMIN",
+      }),
+    ).toBe(false);
+    if (page.owner)
+      expect(matchesTimerAccess(page, "recorder", { ...workspace, ownerId: "other" })).toBe(false);
+  }
 });

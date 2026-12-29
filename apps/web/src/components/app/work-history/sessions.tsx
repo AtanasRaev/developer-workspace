@@ -185,7 +185,7 @@ export function Sessions({
   }, [path, today, owner]);
   return (
     <>
-      <TimeTimer {...timer} refresh={result.retry} history={data} />
+      <TimeTimer {...timer} refresh={result.retry} />
       {tabs}
       <div className="grid min-w-0 gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-3">

@@ -1,5 +1,5 @@
 "use client";
-import type { ProjectItem, TimerSnapshot, WorkHistory } from "@devws/contracts";
+import type { ProjectItem, TimerSnapshot, WorkspaceDetail, WorkspaceRole } from "@devws/contracts";
 import { useRouter } from "next/navigation";
 import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -18,8 +18,9 @@ export type TimerProps = {
   workspaceId: string;
   userId: string;
   owner: boolean;
+  role: WorkspaceRole;
   team: boolean;
-  projects: Pick<ProjectItem, "id" | "name" | "color" | "icon">[];
+  projects: (Pick<ProjectItem, "id" | "name" | "color" | "icon"> & { projectName: string })[];
   initial: TimerSnapshot;
 };
 type Draft = {
@@ -63,22 +64,33 @@ export function stoppedWithoutWork(before: TimerSnapshot, after: TimerSnapshot) 
   );
 }
 
+export function matchesTimerAccess(
+  page: Pick<TimerProps, "userId" | "role" | "owner">,
+  userId: string,
+  workspace: Pick<WorkspaceDetail, "role" | "ownerId">,
+) {
+  return (
+    page.userId === userId &&
+    page.role === workspace.role &&
+    (!page.owner || workspace.ownerId === userId)
+  );
+}
+
 export function TimeTimer({
   workspaceId,
   userId,
+  role,
   owner,
   team,
   projects,
   initial,
   refresh,
-  history,
-}: TimerProps & { refresh?: () => void; history?: WorkHistory }) {
+}: TimerProps & { refresh?: () => void }) {
   const router = useRouter();
   const ready = useHydrated();
   const deny = useContext(AccessDenied);
   const [draft, setDraft] = useState<Draft>();
   const [notice, setNotice] = useState("");
-  const [prior, setPrior] = useState<WorkHistory>();
   const region = useRef<HTMLElement>(null);
   const reload = useRef<HTMLButtonElement>(null);
   const target = useRef<"edit" | "description" | null>(null);
@@ -94,14 +106,17 @@ export function TimeTimer({
       read("/api/v1/workspaces/" + workspaceId).then((response) => response.json()),
     ]);
     signal.throwIfAborted();
-    if (
-      me.data.user.id !== userId ||
-      workspace.data.role !== (owner ? "OWNER" : "MEMBER") ||
-      (owner && workspace.data.ownerId !== userId)
-    ) {
+    if (!matchesTimerAccess({ userId, role, owner }, me.data.user.id, workspace.data)) {
       deny?.("Checking access…");
       throw new Error("Workspace access changed.");
     }
+  }
+
+  function currentProject(snapshot: TimerSnapshot) {
+    return projects.find(
+      (project) =>
+        project.id === snapshot.projectId && project.projectName === snapshot.projectName,
+    );
   }
 
   const timer = useTimer({
@@ -113,10 +128,11 @@ export function TimeTimer({
       checkAccess,
       updated(before, after, input) {
         const changed = before.revision !== after.revision || !sameDetails(before, after);
-        if (input?.action === "stop" || (!input && before.revision !== after.revision)) {
-          if (refresh) refresh();
-          else router.refresh();
-        }
+        const refreshWork =
+          input?.action === "stop" || (!input && before.revision !== after.revision);
+        if (refreshWork) refresh?.();
+        if ((refreshWork && !refresh) || (after.state !== "idle" && !currentProject(after)))
+          router.refresh();
         if (!input) {
           if (changed) {
             if (
@@ -125,14 +141,12 @@ export function TimeTimer({
               document.activeElement !== reload.current
             )
               focus.current = true;
-            setPrior(undefined);
             setNotice("The timer changed elsewhere. Check the current timer.");
           } else if (focus.current) setNotice("Timer reloaded.");
           return;
         }
         if (input.action === "stop") {
           const empty = stoppedWithoutWork(before, after);
-          setPrior(empty ? undefined : history);
           setDraft(undefined);
           setNotice(
             empty
@@ -183,6 +197,7 @@ export function TimeTimer({
   const dirty =
     !!draft &&
     (detached ||
+      values.projectId !== (snapshot.projectId ?? "") ||
       values.task?.id !== snapshot.task?.id ||
       values.description !== (snapshot.description ?? ""));
   const stale =
@@ -191,16 +206,16 @@ export function TimeTimer({
       (editing &&
         (draft.base.revision !== snapshot.revision || !sameDetails(draft.base, snapshot))));
   const locked = !ready || timer.disabled || !!retry;
-  const noNewRows =
-    prior &&
-    history &&
-    prior !== history &&
-    history.items.every((row) => prior.items.some((old) => old.id === row.id));
-  const feedback =
-    issue?.message ||
-    (notice && noNewRows
-      ? "Timer stopped. No new session appears for the selected period and filters."
-      : notice);
+  const feedback = issue?.message || notice;
+  useLayoutEffect(() => {
+    if (!dirty) return;
+    function warn(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
   useLayoutEffect(() => {
     if (target.current) {
       const field = target.current === "edit" ? edit.current : description.current;
@@ -214,7 +229,6 @@ export function TimeTimer({
   }, [pending, feedback, draft, snapshot]);
   function act(send: () => void) {
     focus.current = true;
-    setPrior(undefined);
     setNotice("");
     send();
   }
@@ -303,9 +317,7 @@ export function TimeTimer({
             <div className="min-w-0 flex-1 basis-40 font-medium">
               <ProjectMark
                 id={snapshot.projectId}
-                name={
-                  projects.find((p) => p.id === snapshot.projectId)?.name ?? snapshot.projectName
-                }
+                name={currentProject(snapshot)?.name ?? snapshot.projectName}
                 color={snapshot.projectColor}
                 icon={snapshot.projectIcon}
               />
@@ -331,6 +343,7 @@ export function TimeTimer({
             <Clock key={snapshot.serverNow + snapshot.revision} snapshot={snapshot} />
             <div className="flex flex-wrap items-center gap-2">
               <Button
+                className="transition-none"
                 disabled={locked}
                 onClick={() => act(() => change(snapshot.state === "running" ? "pause" : "resume"))}
               >
@@ -357,6 +370,7 @@ export function TimeTimer({
           <>
             {form}
             <Button
+              className="transition-none"
               disabled={locked || !selected || detached}
               onClick={() =>
                 act(() => change("start", { projectId: values.projectId, ...details }))
@@ -386,6 +400,7 @@ export function TimeTimer({
         <div className="flex flex-wrap items-center gap-2">
           {active && (
             <Button
+              className="transition-none"
               disabled={locked || detached || !dirty}
               onClick={() =>
                 act(
@@ -418,7 +433,11 @@ export function TimeTimer({
         </p>
       )}
       {retry && (
-        <Button className="w-fit" disabled={pending} onClick={() => act(() => void execute(retry))}>
+        <Button
+          className="w-fit transition-none"
+          disabled={pending}
+          onClick={() => act(() => void execute(retry))}
+        >
           Retry timer change
         </Button>
       )}

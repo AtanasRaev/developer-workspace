@@ -226,7 +226,7 @@ export function useTimer({ workspaceId, initial, canBill, team, time }: Options)
 
   async function execute(input?: Change, automatic = false) {
     if (busy.current) return;
-    // A visibility read must not disable the focused control or drop a user action.
+    // An automatic read must not disable the focused control or drop a user action.
     background.current?.abort();
     const controller = new AbortController();
     background.current = automatic ? controller : null;
@@ -248,12 +248,8 @@ export function useTimer({ workspaceId, initial, canBill, team, time }: Options)
         return;
       }
       // A replacement of the details does not increment the timer revision.
-      const before = unconfirmed?.before ?? snapshot;
-      if (
-        time &&
-        (input.action === "details" || (input.action === "stop" && !retry)) &&
-        hasElapsed(before)
-      ) {
+      const before = input.action === "stop" ? snapshot : (unconfirmed?.before ?? snapshot);
+      if (time && (input.action === "details" || input.action === "stop") && hasElapsed(before)) {
         const current = await read(signal);
         if (!hasElapsed(current)) throw new Error("Missing timer sample.");
         const matchesRetry =
@@ -261,16 +257,18 @@ export function useTimer({ workspaceId, initial, canBill, team, time }: Options)
           input.action === "details" &&
           (current.task?.id ?? null) === input.taskId &&
           current.description === (input.description?.trim() || null);
-        if (
-          current.revision !== before.revision ||
-          (!matchesRetry && !sameDetails(current, before))
-        ) {
+        // A later revision can be the result of the original Stop. Replay its key.
+        const moved = current.revision !== input.revision;
+        const stopRetry = retry && input.action === "stop";
+        if (moved ? !stopRetry : !matchesRetry && !sameDetails(current, before)) {
           publish(current);
           setUnconfirmed(undefined);
           setIssue({
             kind: "conflict",
-            message:
-              (retry ? "The first result is unknown. " : "") + conflictMessages.get("timer_stale")!,
+            message: stopRetry
+              ? "The timer is still active. The details changed. Check them before you stop."
+              : (retry ? "The first result is unknown. " : "") +
+                conflictMessages.get("timer_stale")!,
           });
           return;
         }
@@ -302,7 +300,7 @@ export function useTimer({ workspaceId, initial, canBill, team, time }: Options)
         (response.status === 409
           ? "Check the current timer state and try again."
           : time && response.status === 400
-            ? "Check the task and description. Use one line with up to 200 characters."
+            ? "Use one line of up to 200 characters without tabs or other control characters."
             : time && response.status === 404
               ? "The project or task is unavailable. Check your selection."
               : "You cannot make this change. Reload the timer.");
@@ -349,17 +347,23 @@ export function useTimer({ workspaceId, initial, canBill, team, time }: Options)
   const watch = !!time;
   useEffect(() => {
     if (!watch) return;
+    // Focus and visibility can both change when the user returns to the tab.
+    let frame = 0;
     function visible() {
-      if (document.visibilityState === "visible") restore();
+      cancelAnimationFrame(frame);
+      if (document.visibilityState === "visible") frame = requestAnimationFrame(() => restore());
     }
     function restored(event: PageTransitionEvent) {
       if (event.persisted) visible();
     }
     document.addEventListener("visibilitychange", visible);
+    window.addEventListener("focus", visible);
     window.addEventListener("pageshow", restored);
     return () => {
+      cancelAnimationFrame(frame);
       background.current?.abort();
       document.removeEventListener("visibilitychange", visible);
+      window.removeEventListener("focus", visible);
       window.removeEventListener("pageshow", restored);
     };
   }, [watch]);

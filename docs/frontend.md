@@ -193,10 +193,12 @@ Stop all unfinished timers in a project before you archive it. An archived proje
 **Sessions** and **Week** show your timer for this workspace. The project page uses the same timer. The clock uses the time from the server. It excludes pauses.
 
 - Select an active project. To add a task, select **Select task**. The search sends the project and text in the body of the request. You can keep or remove a task that was archived after you selected it.
-- You can enter a description on one line. The server removes spaces at both ends before it checks the limit of 200 characters. The Team Owner can read the description after you stop the timer.
+- Enter the description on one line without tabs or other control characters. The server removes spaces at both ends before it checks the limit of 200 characters. The Team Owner can read the description after you stop the timer.
 - Select **Start timer**. To change the task or description, select **Edit details**. You can pause or resume during an edit. Select **Save details** or **Cancel** before you stop. **Save details** sends a separate request. **Stop** uses the details on the server.
 - An Owner can select **Billable** before **Stop**. The page reads the current view and totals again after the server confirms the stop. The period and filters still apply. The server saves no session for zero seconds of work.
-- When the tab becomes visible, the page reads the timer again. **Reload timer** also reads the current state. If another client changed the timer, check your entries against the current details. If the result is unknown, **Retry timer change** sends the same request again. The page never repeats a change automatically.
+- The browser can ask before you leave a timer form with unsaved entries. This applies when you switch between **Sessions** and **Week**, reload the page or close the tab. Links that change the view without loading a new document can discard your entries without a warning. The page keeps the draft in memory only.
+- When the tab becomes visible or the window gets focus, the page checks your account and workspace role again. It then reads the timer. **Reload timer** does the same checks. If access changes, the page removes the draft without a warning. A visible window without focus can still show the previous account's draft until the window gets focus again.
+- If the server does not confirm **Stop**, select **Retry timer change**. The page reads the timer again. If the revision is the same but the details changed, the timer stays active. Check the new details before you select **Stop** again. If the revision changed, the page sends the original request with the same key to check the result. The page never repeats a change automatically.
 
 ## Work history (Implemented)
 

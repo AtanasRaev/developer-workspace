@@ -164,10 +164,11 @@ export default async function TimeOverviewPage({ params, searchParams }: TimeOve
     userId: principal.userId,
     workspaceId,
     owner,
+    role: workspace.role,
     team: workspace.type === "TEAM",
     initial: initialTimer,
-    projects: choices.flatMap(({ archived, color, icon }, i) =>
-      archived ? [] : [{ ...projects[i]!, color, icon }],
+    projects: choices.flatMap(({ archived, name, color, icon }, i) =>
+      archived ? [] : [{ ...projects[i]!, projectName: name, color, icon }],
     ),
   };
   const tabs = (

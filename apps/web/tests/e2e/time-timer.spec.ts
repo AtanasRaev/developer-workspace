@@ -13,10 +13,7 @@ const project = (page: Page) => bar(page).getByRole("combobox");
 const description = (page: Page) => bar(page).getByRole("textbox", { name: /Description/ });
 const time = (id: string) => "/app/workspaces/" + id + "/time";
 const timer = (id: string) => "/api/v1/workspaces/" + id + "/timer";
-async function personal(
-  page: Page,
-  user: typeof E2E_USERS.timePersonal | typeof E2E_USERS.timeChanges,
-) {
+async function personal(page: Page, user: { name: string; email: string }) {
   await signUp(page, user);
   const id: string = (await (await page.request.get("/api/v1/workspaces")).json()).data[0].id;
   return { id, ...(await seedWorkHistory(id, "timer")) };
@@ -41,7 +38,9 @@ async function loseReply(page: Page, id: string, name: string) {
   const details = name === "Save details";
   const path = timer(id) + (details ? "/details" : "");
   const writes: string[] = [];
+  const methods: string[] = [];
   await page.route(path, async (route) => {
+    methods.push(route.request().method());
     if (route.request().method() === "GET") return route.continue();
     writes.push(route.request().postData()!);
     if (writes.length > 1) return route.continue();
@@ -55,6 +54,7 @@ async function loseReply(page: Page, id: string, name: string) {
   expect(writes).toHaveLength(1);
   await press(page, "Retry timer change");
   await expect(button(page, "Retry timer change")).toHaveCount(0);
+  if (name === "Stop") expect(methods).toEqual(["GET", "PATCH", "GET", "PATCH"]);
   expect(writes).toEqual([writes[0], writes[0]]);
   await page.unroute(path);
   return JSON.parse(writes[0]!);
@@ -128,6 +128,9 @@ test("Personal timer keeps the exact changes after lost replies and refreshes fi
     billable: true,
   });
   await expect(page.getByRole("article")).toHaveCount(1);
+  await expect(bar(page)).toContainText(
+    "Timer stopped. Work outside the selected period or filters is not shown.",
+  );
   await expect(page.getByRole("article")).toContainText("Review the map");
   const sessions = await page.request.get(
     "/api/v1/workspaces/" + id + "/projects/" + projectId + "/completed-timer-sessions",
@@ -211,9 +214,12 @@ test("Team timers are private, exclude pauses and refresh the Member and Owner v
     }
     await expect(bar(page)).toContainText("No task");
     await expect(bar(owner).getByRole("timer")).not.toHaveText("00:00:00");
+    const refreshed = owner.waitForResponse("/api/v1/workspaces/" + id + "/work-history/search");
     await press(owner, "Stop");
+    await refreshed;
+    await expect(owner.getByText("Search complete.", { exact: true })).toBeAttached();
     await expect(bar(owner)).toContainText(
-      "No new session appears for the selected period and filters.",
+      "Timer stopped. Work outside the selected period or filters is not shown.",
     );
     await expect(owner.getByRole("article")).toHaveCount(1);
     const members = "/api/v1/workspaces/" + id + "/members";
@@ -303,6 +309,11 @@ test("project and task changes, tab restore, Week, and expired access", async ({
   await description(page).fill("🐬".repeat(201));
   await press(page, "Save details");
   await expect(bar(page).getByRole("alert")).toContainText("200 characters");
+  await description(page).fill("Two\twords");
+  await press(page, "Save details");
+  await expect(bar(page).getByRole("alert")).toContainText(
+    "Use one line of up to 200 characters without tabs or other control characters.",
+  );
   await description(page).fill("  " + "🐬".repeat(200) + "  ");
   await press(page, "Save details");
   await expect(bar(page)).toContainText("Details saved.");
@@ -362,7 +373,9 @@ test("project and task changes, tab restore, Week, and expired access", async ({
   await expect(bar(page).getByRole("timer")).not.toHaveText(/00:00:00/);
   await press(page, "Stop");
   await expect(page.getByText(/Week total [1-9]/)).toBeVisible();
-  await expect(page.getByText("Timer stopped.", { exact: false })).toBeFocused();
+  await expect(
+    page.getByText("Timer stopped. Work outside the selected week is not shown."),
+  ).toBeFocused();
   await project(page).focus();
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await expect(project(page)).toBeFocused();
@@ -387,4 +400,175 @@ test("project and task changes, tab restore, Week, and expired access", async ({
   await press(tab, "Reload timer");
   await expect(tab).toHaveURL(/sign-in/);
   await expect(bar(tab)).toHaveCount(0);
+});
+
+test("focus checks the account once and removes the draft after sign-in in another window", async ({
+  page,
+}) => {
+  const { id, projectId } = await personal(page, E2E_USERS.timeFocus);
+  await page.goto(time(id));
+  await project(page).selectOption(projectId);
+  await press(page, "Start timer");
+  await press(page, "Edit details");
+  await description(page).fill("Private notes");
+  const reads: string[] = [];
+  const writes: string[] = [];
+  const dialogs: string[] = [];
+  page.on("dialog", async (dialog) => {
+    dialogs.push(dialog.type());
+    await dialog.accept();
+  });
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path === "/api/v1/workspaces/" + id || path === timer(id)) reads.push(path);
+    if (path.startsWith(timer(id)) && request.method() !== "GET") writes.push(path);
+  });
+  const loaded = page.waitForResponse(timer(id));
+  await page.evaluate(() => {
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new FocusEvent("focus"));
+  });
+  await loaded;
+  await expect(description(page)).toHaveValue("Private notes");
+  expect(reads).toEqual(["/api/v1/workspaces/" + id, timer(id)]);
+
+  const popup = page.waitForEvent("popup");
+  await page.evaluate(() => {
+    window.open("/app", "_blank", "popup");
+  });
+  const other = await popup;
+  await other.getByRole("button", { name: "Sign out" }).click();
+  await expect(other).toHaveURL("/sign-in");
+  await signUp(other, E2E_USERS.timeOther);
+  await expect(description(page)).toHaveValue("Private notes");
+  // Headless Chromium keeps both windows visible and can keep both focused.
+  const reloaded = page.waitForEvent("framenavigated");
+  await page.evaluate(() => window.dispatchEvent(new FocusEvent("focus")));
+  await expect(bar(page)).toHaveCount(0);
+  await reloaded;
+  await expect(description(page)).toHaveCount(0);
+  await expect(page.locator("body")).not.toContainText("Private notes");
+  expect(dialogs).toEqual([]);
+  expect(writes).toEqual([]);
+  await other.close();
+});
+
+test("Week asks before leaving a timer draft and opens without a question after save", async ({
+  page,
+}) => {
+  const { id, projectId } = await personal(page, E2E_USERS.timeLeave);
+  await page.goto(time(id));
+  const week = page.getByRole("link", { name: "Week", exact: true });
+  const dialogs: string[] = [];
+  page.on("dialog", async (dialog) => {
+    dialogs.push(dialog.type());
+    await dialog.dismiss();
+  });
+  const canLeave = () =>
+    page.evaluate(() => window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
+  await description(page).fill("Only text");
+  expect(await canLeave()).toBe(false);
+  await description(page).clear();
+  expect(await canLeave()).toBe(true);
+  await project(page).selectOption(projectId);
+  await week.click();
+  expect(dialogs).toEqual(["beforeunload"]);
+  await expect(project(page)).toHaveValue(projectId);
+  await press(page, "Start timer");
+  await expect(button(page, "Edit details")).toBeEnabled();
+  expect(await canLeave()).toBe(true);
+  await press(page, "Edit details");
+  await description(page).fill("Check the map");
+  await week.click();
+  expect(dialogs).toEqual(["beforeunload", "beforeunload"]);
+  await expect(description(page)).toHaveValue("Check the map");
+  await press(page, "Save details");
+  await expect(bar(page)).toContainText("Details saved.");
+  await week.click();
+  await expect(page).toHaveURL(time(id) + "?view=week");
+  expect(dialogs).toHaveLength(2);
+  await expect(bar(page)).toContainText("Check the map");
+  await press(page, "Edit details");
+  await description(page).fill("Discard");
+  await press(page, "Cancel");
+  expect(await canLeave()).toBe(true);
+  await press(page, "Stop");
+  await expect(bar(page)).toContainText("Timer stopped.");
+  expect(await canLeave()).toBe(true);
+});
+
+test("Stop retry shows replacement details and requires a new decision at the same revision", async ({
+  page,
+}) => {
+  const { id, projectId } = await personal(page, E2E_USERS.timeStopRetry);
+  await page.goto(time(id));
+  await project(page).selectOption(projectId);
+  await description(page).fill("First version");
+  await press(page, "Start timer");
+  await expect(button(page, "Stop")).toBeEnabled();
+  const keys: string[] = [];
+  await page.route(timer(id), async (route) => {
+    if (route.request().method() === "GET") return route.continue();
+    keys.push(route.request().postDataJSON().requestKey);
+    if (keys.length === 1) return route.abort();
+    await route.continue();
+  });
+  await press(page, "Stop");
+  await expect(button(page, "Retry timer change")).toBeEnabled();
+  const replacement = await page.request.put(timer(id) + "/details", {
+    headers,
+    data: { revision: 1, description: "Second version", taskId: null },
+  });
+  expect(replacement.ok()).toBe(true);
+  await expect(bar(page)).toContainText("First version");
+  await press(page, "Retry timer change");
+  await expect(bar(page).getByRole("alert")).toHaveText(
+    "The timer is still active. The details changed. Check them before you stop.",
+  );
+  await expect(bar(page)).toContainText("Second version");
+  await expect(button(page, "Retry timer change")).toHaveCount(0);
+  expect(keys).toHaveLength(1);
+  await press(page, "Stop");
+  await expect(bar(page)).toContainText("Timer stopped.");
+  expect(keys).toHaveLength(2);
+  expect(keys[1]).not.toBe(keys[0]);
+});
+
+test("the bar distinguishes equal names and follows a rename from another client", async ({
+  page,
+}) => {
+  const { id, projectId } = await personal(page, E2E_USERS.timeRename);
+  await page.goto(time(id));
+  await project(page).selectOption(projectId);
+  const label = await project(page).locator("option:checked").innerText();
+  expect(label).toMatch(/^Atlas mobile · /);
+  await press(page, "Start timer");
+  await expect(button(page, "Stop")).toBeEnabled();
+  await expect(bar(page).getByText(label, { exact: true })).toBeVisible();
+  const path = "/api/v1/workspaces/" + id + "/projects/" + projectId;
+  const rename = await page.request.patch(path, {
+    headers,
+    data: { revision: 0, name: "Atlas routes" },
+  });
+  expect(rename.ok()).toBe(true);
+  // Check the timer response before the refreshed project list can replace the old label.
+  let release!: () => void;
+  const refresh = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/time?*", async (route) => {
+    await refresh;
+    await route.continue();
+  });
+  try {
+    await press(page, "Reload timer");
+    await expect(bar(page).getByText("Atlas routes", { exact: true })).toBeVisible();
+  } finally {
+    release();
+  }
+  await press(page, "Stop");
+  await expect(project(page).locator("option", { hasText: "Atlas routes" })).toHaveCount(1);
+  await expect(
+    project(page).getByRole("option", { name: "Atlas mobile", exact: true }),
+  ).toHaveCount(1);
 });

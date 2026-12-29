@@ -16,6 +16,11 @@ export const BASE_URL = `http://localhost:${E2E_PORT}`;
 
 /** The E2E users. Only these emails are in the allowlist of the E2E server. */
 export const E2E_USERS = {
+  timeFocus: { name: "Quinn Bell", email: "time-focus@example.test" },
+  timeOther: { name: "Lee Dawn", email: "time-other@example.test" },
+  timeLeave: { name: "Sam Dale", email: "time-leave@example.test" },
+  timeStopRetry: { name: "Ali Lake", email: "time-retry@example.test" },
+  timeRename: { name: "Robin May", email: "time-rename@example.test" },
   timePersonal: { name: "Lynn Hale", email: "time-personal@example.test" },
   timeOwner: { name: "Finn Gale", email: "time-owner@example.test" },
   timeMember: { name: "Jules Lane", email: "time-member@example.test" },
