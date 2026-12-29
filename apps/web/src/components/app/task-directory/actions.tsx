@@ -9,6 +9,7 @@ import {
 import type { TaskStatus } from "@devws/contracts/task-values";
 import { Button } from "@/components/ui/button";
 import { Menu } from "../projects/menus";
+import { sameTabLink } from "../same-tab-link";
 import { TASK_STATUS_LABELS } from "../tasks/task-labels";
 import { useHydrated } from "../use-hydrated";
 import { AccessDenied } from "../workspace-access";
@@ -20,13 +21,6 @@ import { TaskRecovery } from "./recovery";
 type Target = Task | "create";
 type LoadedDialog = typeof import("./task-dialog").TaskDialog;
 const dragType = "application/x-task";
-
-function sameTabLink(event: MouseEvent) {
-  if (event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-  const link = (event.target as Element).closest<HTMLAnchorElement>("a[href]");
-  if (link && (!link.target || link.target === "_self") && !link.hasAttribute("download"))
-    return link;
-}
 
 type Notice = Saved & { failed?: boolean };
 export type Actions = ReturnType<typeof useActions>;
@@ -162,8 +156,8 @@ export function useActions(
           Saving…
         </span>
       );
-    const { move, take, release, assign } = allowed(task);
-    if (!move && !take && !release && !assign) return null;
+    const { move, take, release, assign, archive } = allowed(task);
+    if (!move && !take && !release && !assign && !archive) return null;
     return (
       <Menu title={"Actions for " + task.title} button={<span aria-hidden="true">•••</span>}>
         {move &&
@@ -197,6 +191,11 @@ export function useActions(
         {assign && (
           <button disabled={!!pending || !!opening} onClick={() => open(task)}>
             Assign task
+          </button>
+        )}
+        {archive && (
+          <button disabled={!!pending || !!opening} onClick={() => save({ kind: "archive", task })}>
+            {task.archivedAt ? "Restore" : "Archive"}
           </button>
         )}
       </Menu>

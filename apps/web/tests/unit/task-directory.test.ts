@@ -25,6 +25,25 @@ const scope: Scope = {
   projects: [{ id: project, name: "Signal" }],
 };
 
+it("limits Archived to a selected Team and accepts only known projects", () => {
+  const tab = "archived";
+  expect(
+    query(parse({ tab, team, project, assignee: member }, scope), scope.personal),
+  ).toMatchObject({
+    workspaceId: team,
+    projectId: project,
+    archived: "only",
+    assignee: undefined,
+  });
+  for (const id of [undefined, member]) {
+    expect(query(parse({ tab, team: id, project: member }, scope), scope.personal)).toMatchObject({
+      workspaceId: undefined,
+      projectId: undefined,
+      archived: "only",
+    });
+  }
+});
+
 it("only accepts known values in the selected workspace", () => {
   expect(
     address(
@@ -184,7 +203,7 @@ it.each([
   expect(emptyDirectory({ tab }, scope)).toContain(message);
 });
 
-it.each(["personal", "team"] as const)(
+it.each(["personal", "team", "archived"] as const)(
   "keeps pending %s IDs only in compatible addresses",
   (tab) => {
     const failed = { ...scope, projects: null, members: null };

@@ -4,6 +4,7 @@ import { MAX_TASK_REVISION } from "@devws/contracts/task-values";
 import {
   canCreate,
   permissions,
+  recoveryMessage,
   repeatMessage,
   writeTask,
 } from "@/components/app/task-directory/change";
@@ -35,30 +36,42 @@ it.each(["VIEWER", "ADMIN", undefined] as const)("does not offer writes for role
 });
 it("restricts active changes to each role and the current assignee", () => {
   expect(permissions(task, "MEMBER", userId)).toEqual({
+    archive: false,
     move: false,
     take: true,
     release: false,
     assign: false,
   });
   expect(permissions({ ...task, assignee: other }, "MEMBER", userId)).toEqual({
+    archive: false,
     move: false,
     take: false,
     release: false,
     assign: false,
   });
   expect(permissions({ ...task, assignee: other }, "OWNER", userId)).toEqual({
+    archive: true,
     move: true,
     take: false,
     release: false,
     assign: true,
   });
   expect(permissions({ ...task, revision: MAX_TASK_REVISION }, "OWNER", userId).move).toBe(false);
-  expect(permissions({ ...task, archivedAt: task.createdAt }, "OWNER", userId)).toEqual({});
+  const archived = { ...task, archivedAt: task.createdAt };
+  expect(permissions(archived, "OWNER", userId)).toEqual({ archive: true });
+  expect(permissions(archived, "MEMBER", userId)).toEqual({ archive: false });
+  expect(permissions({ ...archived, revision: MAX_TASK_REVISION }, "OWNER", userId)).toEqual({
+    archive: false,
+  });
+  expect(
+    permissions({ ...archived, project: { ...task.project, archived: true } }, "OWNER", userId),
+  ).toEqual({});
   expect(
     permissions({ ...task, project: { ...task.project, archived: true } }, "OWNER", userId),
   ).toEqual({});
   const personal = { ...task, workspace: { ...task.workspace, type: "PERSONAL" as const } };
   expect(permissions(personal, "OWNER", userId)).toEqual({
+    archive: true,
     move: true,
     take: false,
     release: false,
@@ -131,7 +144,23 @@ it("checks an archive conflict within the original deadline and preserves a refu
   expect(fetch.mock.calls[1]?.[1].signal).toBe(fetch.mock.calls[0]?.[1].signal);
   expect(await writeTask(move)).toMatchObject({
     kind: "refused",
-    message: expect.stringContaining("or"),
+    message: "The server reported a conflict.",
+  });
+});
+
+it("does not suggest a departure when a conflict check finds the member", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 409 }))
+      .mockResolvedValueOnce(Response.json({ data: { archivedAt: null } }))
+      .mockResolvedValueOnce(Response.json({ data: task }))
+      .mockResolvedValueOnce(Response.json({ data: [{ userId }] })),
+  );
+  expect(await writeTask({ kind: "assign", task, userId })).toEqual({
+    kind: "refused",
+    message: "The server reported a conflict.",
   });
 });
 
@@ -165,4 +194,44 @@ it("keeps the first result uncertain for every unconfirmed repeat", () => {
   expect(repeatMessage({ kind: "confirmed", message: "Task created.", id: task.id })).toBe(
     "Task created.",
   );
+});
+
+it("sends a separate archive patch and confirms only the new state and revision of the same task", async () => {
+  for (const archive of [true, false]) {
+    const current = { ...task, archivedAt: archive ? null : task.createdAt };
+    const saved = {
+      ...task,
+      revision: task.revision + 1,
+      archivedAt: archive ? task.createdAt : null,
+    };
+    const write = { kind: "archive", task: current } as const;
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json({ data: saved }));
+    vi.stubGlobal("fetch", fetch);
+    const result = await writeTask(write);
+    expect(result).toEqual({
+      kind: "confirmed",
+      id: task.id,
+      message: archive ? "Archived. Find this task in Archived." : "Restored.",
+    });
+    expect(recoveryMessage(write.kind, result)).toBe(
+      archive ? "Archived. Find this task in Archived." : "Restored.",
+    );
+    expect(fetch).toHaveBeenCalledWith(
+      `/api/v1/workspaces/${task.workspace.id}/projects/${task.project.id}/tasks/${task.id}`,
+      expect.objectContaining({
+        method: "PATCH",
+        body: JSON.stringify({ revision: task.revision, archive }),
+      }),
+    );
+    for (const data of [
+      { ...saved, id: randomUUID() },
+      { ...saved, revision: task.revision },
+      { ...saved, archivedAt: current.archivedAt },
+      { ...saved, archivedAt: "invalid" },
+      { ...saved, archivedAt: undefined },
+    ]) {
+      fetch.mockResolvedValueOnce(Response.json({ data }));
+      expect((await writeTask(write)).kind).toBe("unknown");
+    }
+  }
 });

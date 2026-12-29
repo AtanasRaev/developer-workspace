@@ -65,23 +65,32 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
     };
     const { tab, team } = parse(params, scope);
     const workspace = tab === "personal" ? personal : spaces.find((item) => item.id === team);
-    if (workspace) {
+    const projects = (id: string) =>
+      collect(async (cursor) => {
+        const { items, nextCursor } = await searchProjects(principal, id, {
+          archived: tab === "archived" ? "include" : "exclude",
+          sort: "name",
+          limit: 50,
+          cursor,
+        });
+        return {
+          items: items.map(({ id, name, createdAt, archivedAt }) => ({
+            id,
+            name: archivedAt ? name + " (archived)" : name,
+            createdAt,
+          })),
+          nextCursor,
+        };
+      });
+    if (workspace || tab === "archived") {
+      const sources = workspace ? [workspace] : spaces;
       [scope.projects, scope.members] = await Promise.all([
         part(
-          collect(async (cursor) => {
-            const { items, nextCursor } = await searchProjects(principal, workspace.id, {
-              archived: "exclude",
-              sort: "name",
-              limit: 50,
-              cursor,
-            });
-            return {
-              items: items.map(({ id, name, createdAt }) => ({ id, name, createdAt })),
-              nextCursor,
-            };
-          }).then(distinctNames),
+          Promise.all(sources.map(({ id }) => projects(id))).then((lists) =>
+            distinctNames(lists.flat()),
+          ),
         ),
-        team && workspace.role === "OWNER"
+        tab === "team" && team && workspace?.role === "OWNER"
           ? part(
               collect(async (cursor) => {
                 const { items, pagination } = await listTeamMembers(principal, team, {

@@ -2,6 +2,7 @@ import type { CreateTaskInput, WorkspaceRole } from "@devws/contracts";
 import type { TaskStatus } from "@devws/contracts/task-values";
 import { sendChange, type Outcome } from "../projects/send-change";
 import { workspaceDenied } from "../projects/workspace-denied";
+import { archiveNotice } from "../tasks/archive";
 import type { TaskFields } from "../tasks/task-fields";
 import { TASK_STATUS_LABELS } from "../tasks/task-labels";
 import { isId, statuses, type Task } from "./query";
@@ -15,9 +16,12 @@ export function canCreate(role: WorkspaceRole, team: boolean) {
 
 export function permissions(task: Task, role: WorkspaceRole | undefined, userId: string) {
   const team = task.workspace.type === "TEAM";
-  if (!role || !canCreate(role, team) || task.archivedAt || task.project.archived) return {};
+  if (!role || !canCreate(role, team) || task.project.archived) return {};
+  const archive = role === "OWNER" && task.revision < MAX_TASK_REVISION;
+  if (task.archivedAt) return { archive };
   const mine = task.assignee?.userId === userId;
   return {
+    archive,
     move: (role === "OWNER" || mine) && task.revision < MAX_TASK_REVISION,
     take: team && !task.assignee,
     release: team && mine,
@@ -26,6 +30,7 @@ export function permissions(task: Task, role: WorkspaceRole | undefined, userId:
 }
 
 export type Edit =
+  | { kind: "archive"; task: Task }
   | { kind: "move"; task: Task; status: TaskStatus }
   | { kind: "take" | "release" | "assign"; task: Task; userId: string | null };
 export type Creation = {
@@ -44,11 +49,9 @@ export function taskPath(workspace: string, project: string) {
 // Conflict responses have no reason code. Only report facts we can still verify.
 async function conflict(write: Write, path: string, signal: AbortSignal): Promise<Outcome<Saved>> {
   const assignment = write.kind === "assign" && write.userId;
+  const reason = "The server reported a conflict.";
   const fallback =
-    write.kind === "create"
-      ? "The server reported a conflict."
-      : "The task or its assignment changed elsewhere, or the task or project was archived." +
-        (assignment ? " This person may no longer be a member of the Team." : "");
+    reason + (assignment ? " This person may no longer be a member of the Team." : "");
   const refused = (message: string) => ({ kind: "refused", message }) as const;
   const project = path.slice(0, -"/tasks".length);
   try {
@@ -58,10 +61,13 @@ async function conflict(write: Write, path: string, signal: AbortSignal): Promis
       if (await workspaceDenied(response)) return { kind: "denied" };
       if (!response.ok) return refused(fallback);
       const { data } = await response.json();
-      if (data.archivedAt)
+      if (
+        data.archivedAt &&
+        (url === project || write.kind !== "archive" || !write.task.archivedAt)
+      )
         return refused(url === project ? "This project is archived." : "This task is archived.");
       if (write.kind === "take" && data.assignee && data.assignee.userId !== write.userId)
-        return refused("Another person took this task.");
+        return refused("This task is assigned to another person.");
     }
     if (assignment) {
       const params = new URLSearchParams({ limit: "50" });
@@ -84,11 +90,25 @@ async function conflict(write: Write, path: string, signal: AbortSignal): Promis
   } catch {
     return refused(fallback);
   }
-  return refused(
-    write.kind === "create"
-      ? fallback
-      : "The task or assignment changed elsewhere. Check the current values.",
-  );
+  return refused(reason);
+}
+
+export function recoveryMessage(kind: Write["kind"], result: Outcome<Saved>) {
+  if (result.kind === "unknown") return "We could not confirm the change.";
+  if (result.kind !== "confirmed") return "The change was refused.";
+  switch (kind) {
+    case "create":
+      return "The task was created.";
+    case "move":
+    case "archive":
+      return result.message;
+    case "assign":
+    case "take":
+    case "release":
+      return "The assignment was saved.";
+    default:
+      return kind satisfies never;
+  }
 }
 
 export function repeatMessage(result: Outcome<Saved>) {
@@ -110,23 +130,21 @@ export function writeTask(write: Write) {
       ? taskPath(write.workspaceId, write.projectId)
       : taskPath(write.task.workspace.id, write.task.project.id);
   const api = "/api/v1" + collection;
-  const path =
-    write.kind === "create"
-      ? api
-      : api +
-        "/" +
-        write.task.id +
-        (write.kind !== "move"
-          ? "/assignee"
-          : write.task.workspace.type === "TEAM"
-            ? "/status"
-            : "");
+  const suffix =
+    "userId" in write
+      ? "/assignee"
+      : write.kind === "move" && write.task.workspace.type === "TEAM"
+        ? "/status"
+        : "";
+  const path = write.kind === "create" ? api : api + "/" + write.task.id + suffix;
   const body =
     write.kind === "create"
       ? write.body
-      : write.kind === "move"
-        ? { revision: write.task.revision, status: write.status }
-        : { userId: write.userId };
+      : "userId" in write
+        ? { userId: write.userId }
+        : write.kind === "move"
+          ? { revision: write.task.revision, status: write.status }
+          : { revision: write.task.revision, archive: !write.task.archivedAt };
   return sendChange<Saved>(
     path,
     write.kind === "create" ? "POST" : "PATCH",
@@ -147,6 +165,11 @@ export function writeTask(write: Write) {
       }
       if (!response.ok) return;
       const { data } = await response.json();
+      if (write.kind === "archive") {
+        const message = archiveNotice(write.task, data);
+        if (message) return { kind: "confirmed", id: write.task.id, message };
+        return;
+      }
       if (write.kind === "create" || write.kind === "move") {
         const { id, revision, status }: { id: unknown; revision: number; status: TaskStatus } =
           data;

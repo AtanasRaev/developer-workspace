@@ -587,7 +587,7 @@ test("Personal menu, drag, conflict and timeout refresh the entire Board and res
   await expect(progress.getByRole("link", { name: title })).toBeVisible();
   const calls: string[] = [];
   page.on("request", (r) => {
-    if (r.url().endsWith(api)) calls.push(r.postDataJSON().status[0]);
+    if (r.url().endsWith(api)) calls.push(r.postDataJSON().status?.[0] ?? "all");
   });
   const path = "**/projects/" + project.id + "/tasks/*";
   let release!: () => void;
@@ -632,7 +632,7 @@ test("Personal menu, drag, conflict and timeout refresh the entire Board and res
   calls.length = 0;
   await menu.click();
   await button(page, "Move to To do").click();
-  await expect(feedback(page)).toContainText("changed elsewhere");
+  await expect(feedback(page)).toHaveText("The server reported a conflict.");
   await expect(progress.getByRole("link", { name: title })).toBeFocused();
   expect(calls.sort()).toEqual(["DONE", "IN_PROGRESS", "TODO"]);
   await feedback(page).scrollIntoViewIfNeeded();
@@ -668,8 +668,32 @@ test("Personal menu, drag, conflict and timeout refresh the entire Board and res
   await expect(feedback(page)).toBeFocused();
   await link(page, "Archived").click();
   await expect(link(page, title)).toBeVisible();
-  await expect(main(page).locator('summary[aria-label^="Actions for"]')).toHaveCount(0);
   await expect(card(page, title)).not.toHaveAttribute("draggable", "true");
+  for (const view of ["Board", "List"]) {
+    if (view === "List") await link(page, "List").press("Enter");
+    await menu.press("Enter");
+    await expect(main(page).locator("details[open] button")).toHaveText(["Restore"]);
+    await page.keyboard.press("Tab");
+    await expect(button(page, "Restore")).toBeFocused();
+    const searches = view === "Board" ? ["DONE", "IN_PROGRESS", "TODO"] : ["all"];
+    calls.length = 0;
+    await page.keyboard.press("Enter");
+    await expect(feedback(page)).toHaveText("Restored.");
+    await expect(feedback(page)).toBeFocused();
+    expect(calls.sort()).toEqual(searches);
+    await expect(link(page, title)).toHaveCount(0);
+    await link(page, "Personal").press("Enter");
+    await expect(link(page, view)).toHaveAttribute("aria-current", "page");
+    await menu.press("Enter");
+    calls.length = 0;
+    await button(page, "Archive").press("Enter");
+    await expect(feedback(page)).toHaveText("Archived. Find this task in Archived.");
+    await expect(feedback(page)).toBeFocused();
+    expect(calls.sort()).toEqual(searches);
+    await expect(link(page, title)).toHaveCount(0);
+    await link(page, "Archived").press("Enter");
+    await expect(link(page, title)).toBeVisible();
+  }
 });
 
 async function fillTask(page: Page, title: string) {
@@ -815,6 +839,7 @@ test("Team Owner and Member move, create and assign tasks with current permissio
       await action(user, title).press("Enter");
       if (user === page) {
         await expect(button(page, "Assign task")).toHaveCount(0);
+        await expect(button(page, "Archive")).toHaveCount(0);
         await expect(button(page, "Give back")).toBeVisible();
         await snapshot(page, "menu");
       }
@@ -837,7 +862,7 @@ test("Team Owner and Member move, create and assign tasks with current permissio
     await button(owner, "Take task").click();
     await expect(link(owner, race)).toBeFocused();
     await button(page, "Take task").press("Enter");
-    await expect(feedback(page)).toHaveText("Another person took this task.");
+    await expect(feedback(page)).toHaveText("This task is assigned to another person.");
     await expect(link(page, race)).toBeFocused();
     await expect(action(page, race)).toHaveCount(0);
     await expect(card(page, race)).not.toHaveAttribute("draggable", "true");

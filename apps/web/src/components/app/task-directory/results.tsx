@@ -31,6 +31,7 @@ function fields(task: Task, tab: Controls["tab"], board = false) {
           (board ? "text-sm after:absolute after:inset-0" : "")
         }
         id={"task-" + task.id}
+        aria-description={workspace.type === "TEAM" ? (assignee?.name ?? "Unassigned") : undefined}
         draggable={board ? false : undefined}
         href={href}
       >
@@ -111,8 +112,7 @@ export function TaskTable({
   const rows = items.map((task) =>
     Object.entries({
       ...fields(task, tab),
-      Actions:
-        tab === "archived" ? null : <div className="flex justify-end">{actions.menu(task)}</div>,
+      Actions: <div className="flex justify-end">{actions.menu(task)}</div>,
     }).filter(([, value]) => value !== null),
   );
   return (

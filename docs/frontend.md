@@ -117,7 +117,7 @@ The page shows an **Online** indicator next to the name of each online member wh
 
 ## Tasks across projects (Implemented)
 
-Open **Tasks** below **Overview**. **My tasks** shows your active Personal tasks and the active Team tasks assigned to you. Select **Personal**, **Team** or **All tasks** to change the scope. If you have more than one Team, select a Team name. **Archived** includes tasks in archived projects across your workspaces. The other tabs exclude archived tasks.
+Open **Tasks** below **Overview**. **My tasks** shows your active Personal tasks and the active Team tasks assigned to you. Select **Personal**, **Team** or **All tasks** to change the scope. If you have more than one Team, select a Team name. **Archived** includes tasks in archived projects across your workspaces. If you select a Team, **Archived** shows only tasks in that Team. The other tabs exclude archived tasks.
 
 - Select a title or a card to open the task in its project.
 - Select **New task**. Select a workspace and an active project. Enter a title of up to 200 characters. Select the type, priority and status. You can also enter a description. Personal tasks are private. All members of the Team can see new Team tasks. These tasks start unassigned.
@@ -128,12 +128,13 @@ Open **Tasks** below **Overview**. **My tasks** shows your active Personal tasks
 - **Cancel** and Escape discard the entries and the key. If the result is still unknown, the page tells you to check the list. **New task** always opens with an empty title and description.
 - If names are the same, check the project creation date in UTC or the Team role. For equal dates, equal roles or equal Team names, compare the last characters of the IDs. If a Team has the name **Personal**, only the Team label includes part of its ID.
 - Use the task menu to change the status of a Personal task. On a Team, the Owner and the assigned Member can change the status. You can also drag a card to another column. The card stays in its column while the app shows **Saving…**.
-- Select **Take task** for an unassigned Team task. Select **Give back** to remove your assignment. The Owner can use **Assign task** to change the assignment. Archived tasks and tasks in archived projects have no menu.
+- Select **Take task** for an unassigned Team task. Select **Give back** to remove your assignment. The Owner can use **Assign task** to change the assignment.
+- In **List** or **Board**, the Owner can select **Archive** from the task menu. To reverse this change, open **Archived** and select **Restore**. Tasks in archived projects have no menu.
 - Each write has one 30-second limit. The app shows the saved value or the reason for a refusal. If an assignment fails, the app can check whether the person is still a Team member. The app never sends a write again automatically.
 - A link in the task area that loads a page in the same tab waits for confirmation of the write. A refusal or an unknown result cancels the link. A different link in the same tab, **Back** or **Forward** also cancels it. The side menu works immediately. A link to another tab or window does not cancel the waiting link.
 - When you stay on **Tasks** and still have access, the app clears the results and counts after a write. It reads the list or all three columns again. A new search cancels a card drag.
 - Enter 2 to 100 characters in **Search by title**. The browser sends the text in the search request body. The text stays out of the address and page title. Reload clears the text.
-- Filter by type or priority. In **Personal** and **Team**, you can also select a project. In **Team**, select **Me** or **Unassigned**. The Owner can also select a member.
+- Filter by type or priority. In **Personal** and **Team**, you can select an active project. In **Archived**, you can also select a project with the label **(archived)**. When you change tabs, select the project again. In **Team**, select **Me** or **Unassigned**. The Owner can also select a member.
 - **List** also has a status filter and status sort. The count on the selected tab includes all statuses. **Board** has one column for each status. Each column has a separate count and a separate search.
 - Select a filter chip to remove one filter. **Clear filters** also clears the search text. The address keeps the tab, Team, view, sort and filters. Back and Forward restore these choices.
 - If the server cannot get the project or member choices, select **Try again**. The server checks the filters in the current address again. The view and sort links keep only unchecked IDs and your current selections. A filter that you remove stays out of the address. A change of tab or Team removes them. The page shows and uses only filters that the server verified.
@@ -143,8 +144,19 @@ Open **Tasks** below **Overview**. **My tasks** shows your active Personal tasks
 - Each browser search also gets all pages of your workspace list. The requests start together and have one 30-second limit. Board searches that start together share one workspace check. If the check fails, the search fails. Select **Try again**.
 - The browser checks workspace IDs, types and roles against the list from the server before it shows new results. A name change alone has no effect on this check. If a membership or role changes, access is lost or the session ends, the app clears the workspace data.
 - If access changes, the panel shows only the text in the open dialog and any result that the page has not yet shown. For example, after **Task created.**, the panel cannot show the saved text or the confirmation again. This applies even while the list loads. The app keeps the draft only in memory.
-- The panel stays open if another request fails or the session ends again. A pending result appears in the same panel. Copy your text and read the result. Select **Reload page** to leave the panel.
+- The panel stays open if another request fails or the session ends again. A pending result appears in the same panel. For archive and restore, the panel shows the same confirmation as the task menu. Copy your text and read the result. Select **Reload page** to leave the panel.
 - Without text or a pending result, the app does not show the panel. It can reload once per history entry. If the session check shows that you are signed out, the app opens the sign-in page.
+
+## Task details (Implemented)
+
+Open a task from its title, card or **Open task** link. You can copy the page address or open it in a new tab. **Back to tasks** selects the same project and keeps the Team for a Team task. If the task or its project is archived, the link opens **Archived**.
+
+The page shows the task, its project and who can see it. Creation and update times use UTC. On a Team task you can see the assignee and previous assignees on completed work. The page also shows pull requests and saved GitHub attachments.
+
+- The Owner can change the title, description, type, priority and status in **Edit task**. **Save task** sends the revision and only the fields that changed. **Cancel** discards your entries, including after a refusal. Save or cancel your edits before you select **Archive task**.
+- If the server refuses a change or the result is unknown, the fields keep your entries. The app waits up to 30 seconds for a task change. It does not send the request again automatically.
+- After a conflict or an unknown result, you cannot save or cancel. Copy any text you need. Select **Reload task**. The browser reloads the page. You lose unsaved entries. The task page shows the saved values, including the status and assignee. If the connection fails, the browser can show an error page. When the connection is available, reload the page again.
+- Select **Archive task** to archive the task immediately. On an archived task, the Owner can select **Restore task** if the project is active. Tasks in archived projects are read-only.
 
 ## Tasks in Projects (Implemented, v0.1 second slice)
 
@@ -319,11 +331,11 @@ Open **Projects** on the Team card. Select a project to see its name and Team. T
 
 ## Team task reads (Implemented, v0.4)
 
-Open **Tasks** on a Team project page. Select a task to read its type, priority, status, description, and assignee. Only the Team Owner sees the controls to create, edit, archive, and restore tasks in an active project. Members can create tasks through the API. The task list has no creation form for Members. Members who lose access to the Team also lose access to its task pages.
+Open **Tasks** on a Team project page. Select a task to read its type, priority, status, description, and assignee. Only the Owner can edit task details, archive tasks or restore tasks. Members can create tasks from **Tasks** across projects or through the API. The task list in the project has no creation form for Members. Members who lose access to the Team also lose access to its task pages.
 
 ## Team task assignment (Implemented, v0.4)
 
-On a task page in an active project, the Team Owner can select a current Team member in **Assign to**. Select **Unassigned** to clear the assignee. Select **Save assignment** to save the change. Team members can see the assignee on the task page and task list. Members can [claim or release a task](api.md#team-task-assignment-implemented-v04) through the API. The page has no controls for these two actions. Tasks in archived projects are read-only.
+On a task page in an active project, the Team Owner can select a current Team member in **Assign to**. Select **Unassigned** to clear the assignee. Select **Save assignment** to save the change. Team members can see the assignee on the task page and task list. On an active task, a Member can select **Take task** if the task has no assignee. The assigned Member can select **Give back** to remove the assignment. Tasks in archived projects are read-only.
 
 ## Team task status (Implemented, v0.4)
 
