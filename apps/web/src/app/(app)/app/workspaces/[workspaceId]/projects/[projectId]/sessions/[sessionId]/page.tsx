@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ProjectMark } from "@/components/ui/project-mark";
 import { Icon } from "@/components/ui/icon";
@@ -21,19 +20,16 @@ export const metadata: Metadata = { title: "Work session · DevAxis" };
 
 type Scope = { workspaceId: string; projectId: string; sessionId: string };
 
-// Only the project list supplies the saved pull request and its current rights.
 async function savedLink(
   principal: Awaited<ReturnType<typeof requirePageSession>>,
   { workspaceId, projectId, sessionId }: Scope,
 ) {
-  let cursor: string | undefined;
-  do {
-    const page = await listCompletedTimerSessions(principal, workspaceId, projectId, { cursor });
-    const item = page.items.find((row) => row.id === sessionId);
-    if (item) return { item, rights: page.rights };
-    cursor = page.pagination.nextCursor ?? undefined;
-  } while (cursor);
-  notFound();
+  const { items, rights } = await listCompletedTimerSessions(principal, workspaceId, projectId, {
+    sessionId,
+  });
+  const [item] = items;
+  if (!item) notFound();
+  return { item, rights };
 }
 
 export default async function SessionPage({
@@ -78,21 +74,18 @@ export default async function SessionPage({
       tabIndex={-1}
       className="mx-auto grid w-full max-w-5xl min-w-0 gap-5 wrap-anywhere"
     >
-      <Link
-        href={back}
-        className="w-fit text-sm font-medium text-accent-foreground hover:underline"
-      >
+      <a href={back} className="w-fit text-sm font-medium text-accent-foreground hover:underline">
         <span aria-hidden="true">← </span>Back to Time
-      </Link>
+      </a>
       <header className="grid gap-3 text-sm">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 font-medium">
           <span className="flex min-w-0 items-center gap-2">
             <Icon name={team ? "team" : "person"} />
             {team ? workspace.name : "Personal"}
           </span>
-          <Link className="min-w-0 text-accent-foreground hover:underline" href={projectPath}>
+          <a className="min-w-0 text-accent-foreground hover:underline" href={projectPath}>
             <ProjectMark {...session.project} />
-          </Link>
+          </a>
         </div>
         <h1 className="text-2xl font-semibold tracking-tight">Completed timer session</h1>
         {archived ? (
@@ -127,12 +120,12 @@ export default async function SessionPage({
             <dd className="font-medium">
               {session.task ? (
                 <>
-                  <Link
+                  <a
                     className="text-accent-foreground underline underline-offset-4"
                     href={projectPath + "/tasks/" + session.task.id}
                   >
                     {session.task.title}
-                  </Link>
+                  </a>
                   {session.task.archived && " (archived)"}
                 </>
               ) : (
@@ -159,6 +152,7 @@ export default async function SessionPage({
           GitHub
         </h2>
         <SessionLinks
+          documentLink
           {...link}
           timeZone={zone}
           apiBase={apiBase}

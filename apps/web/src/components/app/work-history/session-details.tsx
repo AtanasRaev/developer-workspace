@@ -9,6 +9,7 @@ import { useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } fro
 import { Button } from "@/components/ui/button";
 import { MutationFeedback, SAVE_NO_SCRIPT, useApiMutation } from "../resource-mutation";
 import { useHydrated } from "../use-hydrated";
+import { useLeaveWarning } from "./use-leave-warning";
 import { TimerTask, WorkDescription } from "./timer-task";
 import { useWorkAccess, type WorkAccess } from "./work-access";
 
@@ -70,6 +71,11 @@ export function SessionDetails({
       "We could not confirm the change. Reload the session to see the result. You will lose unsaved entries.",
   });
   const locked = blocked || issue?.kind === "unknown" || issue?.kind === "rejected";
+  const edited =
+    !!draft &&
+    (draft.task?.id !== draft.base.task?.id ||
+      draft.description !== (draft.base.description ?? ""));
+  const reload = useLeaveWarning(editable && issue?.kind !== "rejected" && edited);
   const verify = useEffectEvent(async (signal: AbortSignal) => {
     try {
       await checkAccess(signal);
@@ -86,7 +92,9 @@ export function SessionDetails({
       void verify(AbortSignal.any([check.signal, AbortSignal.timeout(30000)]));
     }
     function restore(event: PageTransitionEvent) {
-      if (event.persisted) location.reload();
+      if (!event.persisted) return;
+      document.body.hidden = true;
+      reload();
     }
     function leave() {
       request.current?.abort();
@@ -103,7 +111,7 @@ export function SessionDetails({
       window.removeEventListener("pageshow", restore);
       window.removeEventListener("pagehide", leave);
     };
-  }, []);
+  }, [reload]);
   useLayoutEffect(() => {
     if (notice) message.current?.focus();
   }, [notice]);
@@ -199,11 +207,11 @@ export function SessionDetails({
             issue={issue}
             reloadOnUnknown
             reloadLabel="Reload session"
-            onReload={() => location.reload()}
+            onReload={reload}
             pending={pending}
           />
           {(issue?.kind === "rejected" || (!editable && !locked)) && (
-            <Button variant="outline" onClick={() => location.reload()}>
+            <Button variant="outline" onClick={reload}>
               Reload session
             </Button>
           )}

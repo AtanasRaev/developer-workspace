@@ -190,6 +190,12 @@ it("filters the session page, cursor, link, attachment, open, removal and person
     true,
   );
   expect([...older.attachments!.keys()]).toEqual([first]);
+  const direct = await listCompletedTimerSessions(member, id, projectId, { sessionId: first });
+  expect(direct.items).toEqual(older.items);
+  expect(direct.rights).toEqual(older.rights);
+  expect(direct.pagination.nextCursor).toBeNull();
+  const hidden = await listCompletedTimerSessions(member, id, projectId, { sessionId: second });
+  expect(hidden.items).toEqual([]);
   const single = await ok(await call(member, "listCompletedSessionGitHubAttachments"));
   expect(older.attachments!.get(first)).toEqual({
     data: single.data,

@@ -88,6 +88,20 @@ test("Personal timer keeps the exact changes after lost replies and refreshes fi
     archived: "exclude",
   });
   expect(requests.every((url) => url.endsWith("/tasks/search"))).toBe(true);
+  await expect(button(page, "Review the map")).toBeVisible();
+  // This timer has no enclosing form. Check the browser default action directly.
+  await page.evaluate(() => {
+    window.addEventListener(
+      "keydown",
+      (event) => {
+        document.body.dataset.enterPrevented = String(event.defaultPrevented);
+      },
+      { once: true },
+    );
+  });
+  await search.press("Enter");
+  await expect(page.locator("body")).toHaveAttribute("data-enter-prevented", "true");
+  await expect(search).toBeFocused();
   await press(page, "Review the map");
   await description(page).fill("Check route labels");
   const start = await loseReply(page, id, "Start timer");

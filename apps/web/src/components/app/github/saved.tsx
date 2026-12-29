@@ -5,12 +5,14 @@ import { Remove } from "./remove";
 
 import { branchWarning } from "./status";
 export function Saved({
+  documentLink,
   list,
   path,
   github,
   active,
   stoppedAt,
 }: {
+  documentLink?: boolean;
   list: Awaited<ReturnType<typeof attachmentPage>>;
   path: string;
   github: string;
@@ -19,6 +21,11 @@ export function Saved({
 }) {
   const canRemove = active && (list.rights?.canRemove ?? true);
   const canAdd = active && (list.rights?.canAdd ?? true);
+  const githubLink = {
+    href: github,
+    className: "w-fit text-accent-foreground underline underline-offset-4",
+    children: "Link work on GitHub page",
+  };
   return (
     <div data-links className="grid min-w-0 gap-2 text-sm wrap-anywhere">
       <h3 tabIndex={-1} className="font-semibold">
@@ -69,15 +76,7 @@ export function Saved({
           </div>
         );
       })}
-      {canAdd && (
-        <Link
-          href={github}
-          prefetch={false}
-          className="w-fit text-accent-foreground underline underline-offset-4"
-        >
-          Link work on GitHub page
-        </Link>
-      )}
+      {canAdd && (documentLink ? <a {...githubLink} /> : <Link {...githubLink} prefetch={false} />)}
     </div>
   );
 }

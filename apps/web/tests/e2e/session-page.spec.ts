@@ -19,6 +19,9 @@ const button = (page: Page, name: string) => page.getByRole("button", { name, ex
 const link = (page: Page, name: string) =>
   page.getByRole("main").getByRole("link", { name, exact: true });
 const description = (page: Page) => page.getByLabel("Description · Optional");
+const canLeave = (page: Page) =>
+  page.evaluate(() => window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
+
 async function inspect(page: Page, label: string) {
   for (const width of [1440, 360]) {
     await page.setViewportSize({ width, height: 900 });
@@ -97,6 +100,12 @@ test("The Owner opens a filtered session with local times, billing and saved Git
   await expect(title).toHaveAttribute("href", url + filters);
   await title.press("Enter");
   await expect(button(page, "Edit details")).toBeEnabled();
+  const current = page
+    .getByRole("navigation", { name: "Workspace navigation" })
+    .locator("[aria-current]");
+  await expect(current).toHaveText("Time overview");
+  await expect(current).toHaveAttribute("aria-current", "location");
+  await expect(page.getByRole("banner").getByText("Work session", { exact: true })).toBeVisible();
   await expect(link(page, "Back to Time")).toHaveAttribute("href", time + filters);
   await expect(link(page, "Atlas mobile")).toHaveAttribute("href", path);
   await expect(link(page, "Review the map")).toHaveAttribute("href", path + "/tasks/" + taskId);
@@ -127,6 +136,34 @@ test("The Owner opens a filtered session with local times, billing and saved Git
   await expect(page.getByText(/feature\/maps/)).toBeVisible();
   await expect(button(page, "Remove pull request")).toBeVisible();
   await inspect(page, "billing");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  for (const name of [
+    "Back to Time",
+    "Review the map",
+    "Draft invoice · Changed",
+    "Correct",
+    "Link work on GitHub page",
+  ]) {
+    const destination = link(page, name).first();
+    const href = await destination.getAttribute("href");
+    const [response] = await Promise.all([
+      page.waitForResponse((r) => r.request().isNavigationRequest() && r.url() === BASE_URL + href),
+      destination.click(),
+    ]);
+    expect(response.ok()).toBe(true);
+    await page.goBack();
+    await expect(button(page, "Edit details")).toBeEnabled();
+  }
+  const refreshed = page.waitForResponse(
+    (r) => r.request().isNavigationRequest() && r.url() === page.url(),
+  );
+  const hidden = await page.evaluate(() => {
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    return document.body.getClientRects().length === 0;
+  });
+  expect(hidden).toBe(true);
+  await refreshed;
+  await expect(button(page, "Edit details")).toBeEnabled();
   await page.goto(path + "/time-entries");
   await expect(page.getByRole("link", { name: /^Stopped / })).toHaveAttribute("href", url);
   const legacy = await seedLegacySession(id, projectId);
@@ -148,6 +185,18 @@ test("The Owner opens a filtered session with local times, billing and saved Git
   await expect(button(page, "Remove pull request")).toHaveCount(0);
   await expect(link(page, "Correct")).toHaveCount(0);
   await expect(link(page, "Draft invoice · Changed")).toBeVisible();
+  await link(page, "Atlas mobile").click();
+  await expect(page).toHaveURL(path);
+  await expect(current).toHaveText("Projects");
+  await expect(page.getByRole("banner").getByText("Project", { exact: true })).toBeVisible();
+  const tab = await page.context().newPage();
+  await tab.goto("/app");
+  await button(tab, "Sign out").click();
+  await expect(tab).toHaveURL("/sign-in");
+  await tab.close();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/sign-in/);
+  await expect(page.locator("body")).not.toContainText("Night survey");
 });
 
 test("Edit sends changes only, keeps a stale draft and never repeats an uncertain save", async ({
@@ -162,19 +211,45 @@ test("Edit sends changes only, keeps a stale draft and never repeats an uncertai
   page.on("request", (r) => {
     if (r.method() === "PATCH" && r.url().endsWith(api)) requests.push(r.postDataJSON());
   });
+  const dialogs: string[] = [];
+  page.on("dialog", async (dialog) => {
+    dialogs.push(dialog.type());
+    await dialog.dismiss();
+  });
   await edit.press("Enter");
   await expect(input).toBeFocused();
+  expect(await canLeave(page)).toBe(true);
+  await expect(input).toHaveCSS("transition-duration", "0s");
   await expect(page.getByText("The Team Owner can read this.")).toHaveCount(0);
   await expect(save).toBeDisabled();
   await input.fill("Discard this text");
+  await link(page, "Atlas mobile").click();
+  expect(dialogs).toEqual(["beforeunload"]);
+  await expect(input).toHaveValue("Discard this text");
+  await input.fill("Night survey");
+  expect(await canLeave(page)).toBe(true);
+  await input.fill("Discard this text");
+  await button(page, "Remove task").press("Enter");
+  await button(page, "Select task").press("Enter");
+  const search = page.getByRole("searchbox", { name: "Search timer tasks" });
+  await search.fill("map");
+  await expect(button(page, "Review the map")).toBeVisible();
+  await search.press("Enter");
+  await expect(search).toBeFocused();
+  await button(page, "Review the map").press("Enter");
+  await expect(button(page, "Remove task")).toBeVisible();
+  expect(requests).toEqual([]);
   await button(page, "Cancel").press("Enter");
   await expect(edit).toBeFocused();
+  expect(await canLeave(page)).toBe(true);
   await edit.press("Enter");
   await expect(input).toHaveValue("Night survey");
   await button(page, "Remove task").press("Enter");
+  expect(await canLeave(page)).toBe(false);
   await input.fill("");
   await save.press("Enter");
   await expect(page.getByText("Session details saved.")).toBeFocused();
+  expect(await canLeave(page)).toBe(true);
   await expect(page.getByText("No description", { exact: true })).toBeVisible();
   await expect(page.getByText("No task", { exact: true })).toBeVisible();
   expect(requests).toEqual([{ revision: 0, taskId: null, description: null }]);
@@ -196,6 +271,7 @@ test("Edit sends changes only, keeps a stale draft and never repeats an uncertai
   await expect(stale).toBeFocused();
   await expect(page.getByText("Newer notes", { exact: true })).toBeVisible();
   await expect(input).toHaveValue("Keep these notes");
+  expect(await canLeave(page)).toBe(false);
   await expect(save).toHaveCount(0);
   const reload = button(page, "Reload session");
   await expect(input).toHaveAttribute("readonly", "");
@@ -226,6 +302,7 @@ test("Edit sends changes only, keeps a stale draft and never repeats an uncertai
   await expect(page.getByText(/We could not confirm the change/)).toBeFocused();
   await expect(page.getByRole("main")).not.toContainText(/details saved|cannot make/);
   await expect(input).toHaveValue(long);
+  expect(await canLeave(page)).toBe(false);
   await expect(input).toHaveAttribute("readonly", "");
   await expect(save).toHaveCount(0);
   expect(requests.slice(2)).toEqual([
@@ -242,13 +319,15 @@ test("Edit sends changes only, keeps a stale draft and never repeats an uncertai
   await page.context().clearCookies();
   await save.click();
   await expect(page).toHaveURL(/\/sign-in/);
+  expect(dialogs).toEqual(["beforeunload"]);
 });
 
 test("Only the recorder edits Team work. Billing stays with the Owner", async ({
   page,
   browser,
 }) => {
-  const owner = await browser.newPage({ baseURL: BASE_URL }),
+  const ownerContext = await browser.newContext({ baseURL: BASE_URL });
+  const owner = await ownerContext.newPage(),
     peer = await browser.newPage({ baseURL: BASE_URL });
   try {
     await signUp(page, E2E_USERS.sessionRecorder);
@@ -280,9 +359,29 @@ test("Only the recorder edits Team work. Billing stays with the Owner", async ({
     await expect(link(owner, "Correct")).toBeVisible();
     await inspect(owner, "read");
     const url = new URL(owner.url()).pathname;
+    await link(owner, "Atlas mobile").click();
+    await expect(owner).toHaveURL(url.split("/sessions/")[0]!);
+    const members = "/api/v1/workspaces/" + id + "/members";
+    const roster = (await (await owner.request.get(members)).json()).data;
     await peer.goto(url);
     await expect(peer.getByRole("heading", { name: "Page not found" })).toBeVisible();
     await expect(peer.locator("body")).not.toContainText("Update search results");
+    const successor = roster.find(
+      (item: { name: string }) => item.name === E2E_USERS.sessionPeer.name,
+    );
+    const tab = await ownerContext.newPage();
+    await tab.goto("/app");
+    const transfer = await tab.request.patch(members, {
+      headers,
+      data: { userId: successor.userId, membershipVersion: successor.membershipVersion },
+    });
+    expect(transfer.ok()).toBe(true);
+    await tab.close();
+    await owner.goBack();
+    await expect(owner.getByRole("heading", { name: "Page not found" })).toBeVisible();
+    await expect(owner.locator("body")).not.toContainText(
+      /Update search results|Check search filters|EUR 30.00/,
+    );
     await page.goto(time);
     const requests: string[] = [];
     page.on("request", (r) => requests.push(r.url() + (r.postData() ?? "")));
@@ -303,20 +402,26 @@ test("Only the recorder edits Team work. Billing stays with the Owner", async ({
     await expect(page.getByText("Check search filters", { exact: true })).toBeVisible();
     expect(requests.join(" ")).not.toMatch(privateData);
     await button(page, "Edit details").click();
-    const members = "/api/v1/workspaces/" + id + "/members";
-    const roster = (await (await owner.request.get(members)).json()).data;
+    await description(page).fill("Private draft");
+    expect(await canLeave(page)).toBe(false);
+    const dialogs: string[] = [];
+    page.on("dialog", async (dialog) => {
+      dialogs.push(dialog.type());
+      await dialog.accept();
+    });
     const { userId, membershipVersion } = roster.find(
       (item: { name: string }) => item.name === E2E_USERS.sessionRecorder.name,
     );
     expect(
-      (await owner.request.delete(members, { headers, data: { userId, membershipVersion } })).ok(),
+      (await peer.request.delete(members, { headers, data: { userId, membershipVersion } })).ok(),
     ).toBe(true);
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
     await expect(page.locator("body")).not.toContainText("Check search filters");
     await expect(button(page, "Save details")).toHaveCount(0);
+    expect(dialogs).toEqual([]);
   } finally {
-    await owner.close();
+    await ownerContext.close();
     await peer.close();
   }
 });

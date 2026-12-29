@@ -41,8 +41,8 @@ vi.mock("@/modules/time-tracking/completed-session", () => ({
   getCompletedTimerSession: vi.fn(async () => session),
 }));
 vi.mock("@/modules/github-repositories/completed-sessions", () => ({
-  listCompletedTimerSessions: vi.fn(async (_user, _workspace, _project, { cursor }) =>
-    cursor
+  listCompletedTimerSessions: vi.fn(async (_user, _workspace, _project, { cursor, sessionId }) =>
+    cursor || sessionId === session.id
       ? {
           items: [
             {
@@ -54,11 +54,14 @@ vi.mock("@/modules/github-repositories/completed-sessions", () => ({
           rights: { canRemove: false },
           pagination: { nextCursor: null },
         }
-      : { items: [], pagination: { nextCursor: "next" } },
+      : {
+          items: Array.from({ length: 20 }, (_, i) => ({ id: String(i) })),
+          pagination: { nextCursor: "next" },
+        },
   ),
 }));
 
-it("reads older responses without edit or correction controls and uses the list only for GitHub links", async () => {
+it("reads older responses without edit or correction controls and reads GitHub links beyond page one in one call", async () => {
   const page = await SessionPage({
     params: Promise.resolve({
       workspaceId: "workspace",
@@ -69,7 +72,13 @@ it("reads older responses without edit or correction controls and uses the list 
   });
   const html = renderToStaticMarkup(page);
   expect(getCompletedTimerSession).toHaveBeenCalledTimes(1);
-  expect(listCompletedTimerSessions).toHaveBeenCalledTimes(2);
+  expect(listCompletedTimerSessions).toHaveBeenCalledTimes(1);
+  expect(listCompletedTimerSessions).toHaveBeenCalledWith(
+    { userId: "owner" },
+    "workspace",
+    "project",
+    { sessionId: session.id },
+  );
   expect(html).toContain("From the detail response");
   expect(html).toContain("Atlas/Map #42");
   expect(html).toContain("Billing not decided");

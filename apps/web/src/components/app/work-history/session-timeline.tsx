@@ -1,5 +1,4 @@
 import type { CompletedTimerSessionDetail } from "@devws/contracts";
-import Link from "next/link";
 import { formatDuration } from "../time-entries/duration";
 import { toLocalTime } from "../time-entries/to-local-time";
 
@@ -31,21 +30,18 @@ function Billing({
       ))}
       {hasMissingRate && <span>Missing rate</span>}
       {invoice && (
-        <Link
-          className="underline underline-offset-4"
-          href={projectPath + "/invoices/" + invoice.id}
-        >
+        <a className="underline underline-offset-4" href={projectPath + "/invoices/" + invoice.id}>
           {invoice.state === "draft" ? "Draft invoice" : "Invoice " + invoice.number}
           {invoice.changed && " · Changed"}
-        </Link>
+        </a>
       )}
       {!archived && entryId && (
-        <Link
+        <a
           className="ml-auto font-medium text-accent-foreground underline underline-offset-4"
           href={projectPath + "/time-entries/" + entryId}
         >
           Correct
-        </Link>
+        </a>
       )}
     </div>
   );

@@ -11,6 +11,7 @@ import { useHydrated } from "../use-hydrated";
 import { BillableCheckbox } from "../time-entries/billable-checkbox";
 import { useElapsed } from "../time-entries/use-elapsed";
 import { hasElapsed, sameDetails, useTimer } from "../time-entries/use-timer";
+import { useLeaveWarning } from "./use-leave-warning";
 import { TimerTask, WorkDescription } from "./timer-task";
 
 export type TimerProps = {
@@ -184,15 +185,7 @@ export function TimeTimer({
         (draft.base.revision !== snapshot.revision || !sameDetails(draft.base, snapshot))));
   const locked = !ready || timer.disabled || !!retry;
   const feedback = issue?.message || notice;
-  useLayoutEffect(() => {
-    if (!edited) return;
-    function warn(event: BeforeUnloadEvent) {
-      event.preventDefault();
-      event.returnValue = true;
-    }
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [edited]);
+  useLeaveWarning(edited);
   useLayoutEffect(() => {
     if (target.current) {
       const field = target.current === "edit" ? edit.current : description.current;
