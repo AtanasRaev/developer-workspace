@@ -260,7 +260,11 @@ export function ProjectDirectory({ workspace: { id, team, owner, name }, initial
                 Clients
               </a>
               {!archived && (
-                <Button disabled={!ready} onClick={() => open({ kind: "create" })}>
+                <Button
+                  className="transition-none"
+                  disabled={!ready}
+                  onClick={() => open({ kind: "create" })}
+                >
                   <Icon name="plus" />
                   New project
                 </Button>

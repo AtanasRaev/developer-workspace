@@ -36,6 +36,7 @@ test("navigates the owner-local calendar and reads corrected and archived time",
   await page.goto("/app");
   const firstDate = sofiaDate.format();
   await page.getByRole("link", { name: "Time overview" }).press("Enter");
+  await page.getByRole("link", { name: "Week", exact: true }).press("Enter");
   const title = page.getByRole("heading", { level: 1, name: "Time overview" });
   await expect(title).toBeVisible();
   await expect(page.getByText("Time zone: Europe/Sofia", { exact: true })).toBeVisible();
@@ -87,7 +88,7 @@ test("navigates the owner-local calendar and reads corrected and archived time",
   await expectNoHorizontalScroll(page);
   const returnDate = sofiaDate.format();
   await page.getByRole("link", { name: "Today", exact: true }).press("Enter");
-  await expect(page).toHaveURL(summaryUrl.split("?")[0]!);
+  await expect(page).toHaveURL(summaryUrl.split("?")[0]! + "?view=week");
   await expect
     .poll(async () => [returnDate, sofiaDate.format()].includes(await date.inputValue()))
     .toBe(true);

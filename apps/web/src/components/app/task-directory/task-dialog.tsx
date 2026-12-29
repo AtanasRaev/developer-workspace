@@ -2,7 +2,7 @@ import { useContext, useLayoutEffect, useRef, useState, type FormEvent } from "r
 import type { ProjectSearch } from "@devws/contracts";
 import { Button } from "@/components/ui/button";
 import { ChangeDialog } from "../projects/change-dialog";
-import { taskReader } from "./read";
+import { directoryReader } from "../directory-read";
 import { AccessDenied } from "../workspace-access";
 import { INVALID_MESSAGES, readTaskFields, TaskInputs } from "../tasks/task-fields";
 import type { Option, Task } from "./query";
@@ -29,7 +29,7 @@ async function loadOptions(
   signal: AbortSignal,
   deny: ((message: string) => void) | null,
 ) {
-  const read = taskReader(signal, deny);
+  const read = directoryReader(signal, deny);
   const options: Parameters<typeof distinctNames>[0] = [];
   const base = "/api/v1/workspaces/" + workspace;
   let cursor: string | undefined;

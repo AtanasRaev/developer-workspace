@@ -1,3 +1,4 @@
+import { toLocalTime } from "./to-local-time";
 import { TimeEntryInstant } from "@devws/contracts/time-entry-values";
 import { Temporal } from "@js-temporal/polyfill";
 
@@ -42,13 +43,7 @@ export function resolveLocalTime(value: string, timeZone: string): LocalTimeResu
   }
 }
 
-export function toLocalTime(instant: string, timeZone: string) {
-  const zoned = Temporal.Instant.from(instant).toZonedDateTimeISO(timeZone);
-  return {
-    value: zoned.toPlainDateTime().toString({ smallestUnit: "second" }).replace("T", " "),
-    offset: zoned.offset,
-  };
-}
+export { toLocalTime };
 
 export function timeFieldFromInstant(instant: string, timeZone: string): LocalTimeFieldValue {
   const { value } = toLocalTime(instant, timeZone);

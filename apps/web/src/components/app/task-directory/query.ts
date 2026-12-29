@@ -1,3 +1,4 @@
+import { isId } from "../directory-read";
 import type { SearchTasksInput, TaskSearch } from "@devws/contracts";
 import type { TaskStatus } from "@devws/contracts/task-values";
 import { TASK_PRIORITY_LABELS, TASK_STATUS_LABELS, TASK_TYPE_LABELS } from "../tasks/task-labels";
@@ -95,14 +96,7 @@ export function address(controls: Controls) {
   return "/app/tasks" + (params.size ? "?" + params : "");
 }
 // IDs can be present in a link even when the lookup failed. Never search with them.
-export function isId(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/i.test(
-      value,
-    )
-  );
-}
+export { isId };
 export function uncheckedFilters(params: Params, scope: Scope) {
   const ids = new URLSearchParams();
   if (scope.projects === null && isId(params.project)) ids.set("project", params.project);

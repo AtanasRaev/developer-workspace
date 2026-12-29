@@ -713,25 +713,54 @@ it.each(["source", "target"])("keeps history when a move races the %s exit", asy
     });
 });
 
-it("archives against continuing intake without restoring the reservation", async () => {
-  const d = await enrollDevice(id, owner);
-  const a = (await start(d, [0]))[0]!;
-  const p = await create();
-  await change(assign(a, p.id));
-  await Promise.all([
-    patch(p.id, { revision: 1, archived: true }),
-    start(d, [0], { ids: [a.agentSessionId] }),
-  ]);
-  const saved = await current(a);
-  expect(saved).toMatchObject({
-    profile: { id: p.id },
-    releasedAt: expect.any(String),
-    ended: false,
-    assignmentRevision: 2,
-  });
-  await start(d, [0], { ids: [a.agentSessionId] });
-  expect(await current(a)).toEqual(saved);
-});
+it.each(["race", "busy"])(
+  "archives against continuing intake without restoring the reservation (%s)",
+  async (mode) => {
+    const d = await enrollDevice(id, owner);
+    const a = (await start(d, [0]))[0]!;
+    const p = await create();
+    await change(assign(a, p.id));
+    const body = { revision: 1, archived: true };
+    const archive = () => call("updateHerdrProfile", body, p.id);
+    const intake = () => start(d, [0], { ids: [a.agentSessionId] });
+    const [response] =
+      mode === "busy"
+        ? await Promise.all([
+            db.$transaction(async (tx) => {
+              await tx.$queryRaw`SELECT id FROM "HerdrDevice" WHERE id=${d.id}::uuid FOR UPDATE`;
+              const response = await archive();
+              expect(response.status).toBe(409);
+              return response;
+            }),
+            intake(),
+          ])
+        : await Promise.all([archive(), intake()]);
+    if (response.status === 409) {
+      expect((await response.json()).error.details[0].code).toBe("profile_busy_try_again");
+      expect((await list()).items).toMatchObject([
+        { id: p.id, revision: 1, archivedAt: null, liveSession: identity(a) },
+      ]);
+      expect(await current(a)).toMatchObject({
+        profile: { id: p.id },
+        releasedAt: null,
+        ended: false,
+        assignmentRevision: 1,
+      });
+      await patch(p.id, body);
+    } else {
+      await result(Promise.resolve(response));
+    }
+    const saved = await current(a);
+    expect(saved).toMatchObject({
+      profile: { id: p.id },
+      releasedAt: expect.any(String),
+      ended: false,
+      assignmentRevision: 2,
+    });
+    await start(d, [0], { ids: [a.agentSessionId] });
+    expect(await current(a)).toEqual(saved);
+  },
+);
 
 it("checks every suggestion and rolls back a stale batch even during replacement", async () => {
   const d = await enrollDevice(id, owner);

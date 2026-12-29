@@ -8,6 +8,14 @@ The suite covers registration, sign-in, email verification, password recovery, a
 
 By default, the pages use the browser color scheme. The tests scan both schemes and check the reduced-motion preference.
 
+## Work history (Implemented)
+
+**Time overview** has a **Sessions** link. Owners also have a **Week** link. The current link has `aria-current="page"`. In **Sessions**, use Tab to go to the period controls, search field and filters. Use the arrow keys to select a period. After you apply valid custom dates, focus returns to **Period**. An invalid range moves focus to the error message.
+
+Search leaves focus in the field. A status message gives the length limits or the read status. Use **Try again** after a failed read. Day headings separate the results. Press Enter on **Show more** to read the next page. Focus moves to the status message below the rows. A late response does not move focus back.
+
+The browser checks cover both color schemes at 360 and 1440 pixels. They include an Owner view with saved work, an empty view and a Team Member view.
+
 ## Tasks across projects (Implemented)
 
 The task tabs, views and sort options are links. They work without JavaScript. Press Enter on the sort control to show the options. Use Tab to move to an option. Press Enter to select it.

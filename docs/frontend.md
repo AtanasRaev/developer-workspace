@@ -184,19 +184,33 @@ The page shows the task, its project and who can see it. Creation and update tim
 
 Open an active Team project. Select **Start timer**. Use **Pause timer** and **Resume timer** to record separate intervals. Select **Stop timer** to save the intervals. Team members can use their timers at the same time.
 
-Each Team member can control their own timer. Only the Team Owner can open **Time** to read Team time entries and completed timer sessions. A Member's timer saves non-billable time. The Team Owner can correct the billing choice from the time entry.
+Each Team member can control their own timer. Only the Team Owner can open the project **Time** page to read Team entries and completed sessions. A Member's timer saves non-billable time. The Team Owner can correct the billing choice from the time entry.
 
 Stop all unfinished timers in a project before you archive it. An archived project is read-only. When a member leaves or the Owner removes them, the app closes their timer and saves the worked intervals as non-billable time.
 
+## Work history (Implemented)
+
+Open **Time overview** in the workspace menu. **Sessions** shows saved work in this workspace for the last 30 days. The running timer is excluded. The Team Owner sees all saved work in the Team. Other Team members see only their own work. The rows have no recorder names.
+
+- Select **Today**, **This week**, **This month** or **Last 30 days**. For **Custom dates**, enter **From** and **To**. Select **Apply dates**. The limit is 366 days, including both dates.
+- Each relative period uses the current date in your account time zone. Sessions checks the date when you select a period, start a search, use **Back** or **Forward**, or restore the page. If a change to the account time zone changes the dates, Sessions repeats the search once. The server uses UTC if the time zone is unavailable.
+- Use **Previous period** and **Next period** to move by one period. A month moves by one calendar month. Dates that you enter or select with these buttons stay fixed. The buttons and **Custom dates** use the dates of the selected period until the server confirms the dates. They keep the last confirmed dates while a search is in progress, has too few characters or fails.
+- Select a project or use a link with a task ID. The project list includes archived projects. For a text search, enter 2 to 100 characters from a task title or description. The address keeps the period and filters. Search text stays out of the address. **Clear filters** keeps the period.
+- Each heading gives the local date when the work ended. **Manual** identifies a separate entry. The duration includes only work. Pauses appear separately. **In period** gives the part of the duration that counts toward the total.
+- **Show more** reads the next page and then the first page with the same dates and filters. Sessions checks the row count, tracked time, amount for each currency and missing rate status. If the totals agree, Sessions adds the next page. A day can continue on the next page.
+- If the totals, period or time zone change, Sessions reads the list again up to the requested page. Sessions also does this if the server rejects the cursor. Sessions checks the totals again after the last page it reads. If the problem occurs again, Sessions shows only the latest first page and its totals. Select **Show more** to continue.
+- Only the Owner sees billing filters, prices and invoice links. Row amounts cover the full row. Estimated earnings cover only work in the period. Each currency has its own total. Select **Missing rate** to find rows with billable work that has no saved rate.
+- The Owner can open a manual entry or the project's completed sessions. A session has an invoice link only when one invoice includes all intervals.
+
 ## Time summaries and calendar (Implemented, v0.1 fifth slice)
 
-- Open **Time overview** on the Personal workspace card. The calendar shows the current week in the owner's time zone and selects today.
-- Select a date in the week to see its saved entries. Use **Previous week**, **Next week**, **Today**, or **Go to date** to select a different week.
+- As Owner, open **Time overview**. Select **Week**. The calendar shows the current week in your time zone and selects today. Links with a date still open **Week** for the Owner.
+- Select a date in the week to see its saved entries. Use **Previous week**, **Next week**, **Today**, or **Go to date** to select a different week. **Today** opens the current week at `?view=week`. If you reload the page, **Week** stays open.
 - Open a saved entry to see its details or correct it. Select **Back to time overview** to return to the same date.
 
 ## Timesheet CSV export (Implemented, v0.6 first slice)
 
-On the workspace card, open **Time overview** for a Personal workspace or **Time summary** for a Team workspace. In **Timesheet export**, enter **Start date (UTC)** and **End date (UTC)**. Select **Download CSV**. Only the current workspace owner can export its saved entries. The export includes both dates in UTC. Refer to the [CSV columns and limits](api.md#timesheet-csv-export-implemented-v06-first-slice).
+Open **Time overview**. Select **Week**. In **Timesheet export**, enter **Start date (UTC)** and **End date (UTC)**. Select **Download CSV**. Only the current workspace owner can export its saved entries. The export includes both dates in UTC. Refer to the [CSV columns and limits](api.md#timesheet-csv-export-implemented-v06-first-slice).
 
 ## Clients and project assignment (Implemented, v0.6 second slice)
 
@@ -292,7 +306,7 @@ When the workspace switch is open, a press outside its list closes only the swit
 
 A tap can activate only the control that you touched first. When you select a workspace link with a pointer, the list stays above the page until navigation. A double tap follows the link once. A press on **Loading…** does nothing. If you use the keyboard to load more Teams, focus moves to the first new Team or to **All Teams shown**. If you use the keyboard to retry the first page and there are no Teams, focus moves to **Personal**. You can cancel this focus change with a key, a pointer, the scroll wheel or a change of focus.
 
-The server checks membership before it builds the workspace links. A Team Member sees **Projects**, **Work status**, and **Online presence**. The project page still has the timer, tasks, and received reports. The owner also has links to **Time overview**, clients, the cost report, members and workspace settings. A Team administrator has a link to workspace settings. Each page and API operation checks access separately.
+The server checks membership before it builds the workspace links. A Team Member sees **Projects**, **Time overview**, **Work status**, and **Online presence**. The project page still has the timer, tasks, and received reports. The owner also has links to clients, the cost report, members and workspace settings. A Team administrator has a link to workspace settings. Each page and API operation checks access separately.
 
 The header shows the page title, workspace name, **Beta**, and **Send feedback**. The bottom of the sidebar has **Account settings**, **Help / Get started**, your profile, and **Sign out**.
 

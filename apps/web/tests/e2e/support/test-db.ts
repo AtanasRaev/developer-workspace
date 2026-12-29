@@ -874,3 +874,113 @@ export function moveSurvey(projectId: string, title: string, status: "IN_PROGRES
     if (rowCount !== 1) throw new Error("Missing survey task");
   });
 }
+
+export function seedWorkHistory(workspace: string, mode: "team" | "personal" | "pages") {
+  return withTestDatabase(async (db) => {
+    const projectId = randomUUID(),
+      taskId = randomUUID();
+    const team = mode === "team";
+    await db.query("BEGIN");
+    await db.query(
+      `INSERT INTO "Project"(id,"workspaceId","creationKey",name,"updatedAt",color,icon)
+ VALUES($1,$2,gen_random_uuid(),'Atlas mobile',now(),'mint','orbit')`,
+      [projectId, workspace],
+    );
+    if (!team) {
+      await db.query(
+        `INSERT INTO "Project"(id,"workspaceId","creationKey",name,"updatedAt","archivedAt")
+ VALUES(gen_random_uuid(),$1,gen_random_uuid(),'Atlas mobile',now(),null),
+ (gen_random_uuid(),$1,gen_random_uuid(),'Release notes',now(),now())`,
+        [workspace],
+      );
+    }
+    await db.query(
+      `INSERT INTO "Task"(id,"workspaceId","projectId","creationKey",title,type,"updatedAt")
+ VALUES($1,$2,$3,gen_random_uuid(),'Review the map','FEATURE',now())`,
+      [taskId, workspace, projectId],
+    );
+    const work = async (
+      user: string | null,
+      title: string,
+      intervals: [string, string, string | null | false][],
+    ) => {
+      const key = randomUUID(),
+        id = randomUUID();
+      if (title) {
+        await db.query(
+          `INSERT INTO "ProjectTimerRequest" ("workspaceId","requestKey","projectId","inputRevision",action,"timerUserId","memberRequestKey")
+ VALUES($1,$2,$3,0,'start',$4,$5)`,
+          [workspace, key, projectId, user, user ? randomUUID() : null],
+        );
+        await db.query(
+          `INSERT INTO "CompletedTimerSession"(id,"workspaceId","projectId","startRequestKey","stoppedAt",description,"taskId")
+ VALUES($1,$2,$3,$4,$5,$6,$7)`,
+          [id, workspace, projectId, key, intervals.at(-1)![1], title, team ? null : taskId],
+        );
+      }
+      for (const [from, to, currency] of intervals) {
+        const entry = randomUUID();
+        await db.query(
+          `INSERT INTO "TimeEntry"(id,"workspaceId","projectId","creationKey","timerUserId","completedSessionId","startsAt","endsAt",billable,"updatedAt",description)
+ VALUES($1,$2,$3,gen_random_uuid(),$4,$5,$6,$7,$8,now(),$9)`,
+          [
+            entry,
+            workspace,
+            projectId,
+            user,
+            title ? id : null,
+            from,
+            to,
+            currency !== false,
+            title ? null : "Prepare launch notes",
+          ],
+        );
+        if (currency !== false)
+          await db.query(
+            `INSERT INTO "TimeEntryPriceSegment"("workspaceId","entryId","startsAt","endsAt","rateAmount",currency,"rateRevision")
+ VALUES($1,$2,$3,$4,$5,$6,$7)`,
+            [workspace, entry, from, to, currency ? 60 : null, currency, currency ? 1 : null],
+          );
+      }
+    };
+    if (team) {
+      for (const [index, account, title] of [
+        [0, E2E_USERS.historyOwner, "Owner design review"],
+        [1, E2E_USERS.historySecond, "Second release plan"],
+        [2, E2E_USERS.historyMember, "Update search results"],
+      ] as const) {
+        const {
+          rows: [user],
+        } = await db.query<{ id: string }>('SELECT id FROM "User" WHERE email=$1', [account.email]);
+        if (index)
+          await db.query(
+            `INSERT INTO "WorkspaceMember" ("workspaceId","userId",role,"updatedAt") VALUES($1,$2,'MEMBER',now())`,
+            [workspace, user!.id],
+          );
+        const start = Date.now() - 86400000;
+        await work(user!.id, title, [
+          [
+            new Date(Math.floor(start / 1000) * 1000).toISOString(),
+            new Date(Math.floor(start / 1000) * 1000 + 1800000).toISOString(),
+            "EUR",
+          ],
+        ]);
+      }
+    } else {
+      await work(null, "Night survey", [
+        ["2024-03-30T21:30Z", "2024-03-30T22:30Z", "EUR"],
+        ["2024-03-31T00:30Z", "2024-03-31T01:30Z", "USD"],
+        ["2024-03-31T01:45Z", "2024-03-31T02:00Z", false],
+      ]);
+      await work(null, "", [["2024-03-31T20:45Z", "2024-03-31T21:15Z", null]]);
+    }
+    if (mode === "pages" || team)
+      await db.query(
+        `INSERT INTO "TimeEntry"(id,"workspaceId","projectId","creationKey","startsAt","endsAt",billable,"updatedAt",description)
+ SELECT gen_random_uuid(),$1,$2,gen_random_uuid(),'2024-03-31T10:00Z'::timestamptz+i*interval '1 minute','2024-03-31T10:01Z'::timestamptz+i*interval '1 minute',false,now(),'Test route '||i FROM generate_series(1,51) i`,
+        [workspace, projectId],
+      );
+    await db.query("COMMIT");
+    return { projectId, taskId };
+  });
+}
