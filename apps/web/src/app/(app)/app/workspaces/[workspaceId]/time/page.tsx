@@ -481,9 +481,9 @@ async function Week({
           <ul className="divide-y divide-border rounded-lg border border-border">
             {entries.items.map((entry) => (
               <li key={entry.id}>
-                <Link
+                <a
                   href={`/app/workspaces/${workspaceId}/projects/${entry.projectId}/time-entries/${entry.id}?${new URLSearchParams({ overviewDate: selectedDate })}`}
-                  prefetch={false}
+
                   className="grid gap-3 rounded-lg px-4 py-3 hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring"
                 >
                   <ProjectName project={entry} />
@@ -491,7 +491,7 @@ async function Week({
                   <p className="text-sm">
                     Counted on this date {duration(entry.contributionSeconds)}
                   </p>
-                </Link>
+                </a>
               </li>
             ))}
           </ul>

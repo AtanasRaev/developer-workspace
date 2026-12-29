@@ -35,6 +35,7 @@ const titles: Record<string, string> = {
 const sessionPath = /^(\/app\/workspaces\/[^/]+)\/projects\/[^/]+\/sessions\/[^/]+$/;
 
 function pageTitle(path: string) {
+  if (path.endsWith("/time/new")) return "Add time";
   if (sessionPath.test(path)) return "Work session";
   if (path.startsWith("/admin/feedback/")) return "Feedback details";
   if (path === "/admin/feedback") return "Feedback";

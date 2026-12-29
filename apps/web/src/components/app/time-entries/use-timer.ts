@@ -4,6 +4,7 @@ import type {
   TimerSnapshot,
   UpdateTimerInput,
 } from "@devws/contracts";
+import { WORK_DESCRIPTION_LIMIT } from "@devws/contracts/work-description-values";
 import { projectColors, projectIcons } from "@devws/contracts/project-mark";
 import { useRouter } from "next/navigation";
 import { useContext, useEffect, useEffectEvent, useRef, useState } from "react";
@@ -309,7 +310,7 @@ export function useTimer({ workspaceId, initial, canBill, team, time }: Options)
         (response.status === 409
           ? "Check the current timer state and try again."
           : time && response.status === 400
-            ? "Use one line of up to 200 characters without tabs or other control characters."
+            ? `Use one line of up to ${WORK_DESCRIPTION_LIMIT} characters without tabs or other control characters.`
             : time && response.status === 404
               ? "The project or task is unavailable. Check your selection."
               : "You cannot make this change. Reload the timer.");

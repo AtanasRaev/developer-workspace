@@ -1,22 +1,38 @@
 "use client";
 
-import type { CreateTimeEntryInput } from "@devws/contracts";
+import { WORK_DESCRIPTION_LIMIT } from "@devws/contracts/work-description-values";
+import type {
+  CreateTimeEntryInput,
+  UpdateTimeEntryInput,
+  TimeEntryItem,
+  TimerSnapshot,
+} from "@devws/contracts";
 import {
   PositiveTimeEntryInterval,
   TimeEntryId,
   TimeEntryRevision,
 } from "@devws/contracts/time-entry-values";
-import { useRouter } from "next/navigation";
-import { type FormEvent, useRef, useState, useTransition } from "react";
+import { AccessDenied } from "../workspace-access";
+import { useWorkPage } from "../work-history/work-page-access";
+import type { WorkAccess } from "../work-history/work-access";
+import { TimerTask, WorkDescription, type DescriptionField } from "../work-history/timer-task";
+import { EntryProject, type ProjectChoice } from "./entry-project";
+import { formatDuration } from "./duration";
+import { type FormEvent, useRef, useState, useContext, useLayoutEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { MutationFeedback, SAVE_NO_SCRIPT, useResourceMutation } from "../resource-mutation";
+import { MutationFeedback, SAVE_NO_SCRIPT, useApiMutation } from "../resource-mutation";
 import { BillableCheckbox } from "./billable-checkbox";
 import { type LocalTimeFieldValue, resolveLocalTime, selectTimeInstant } from "./local-time";
 
 type Field = "Start" | "End";
+type Task = NonNullable<TimerSnapshot["task"]> | null;
 interface EditableEntry {
+  id: string;
+  sessionId: string | null;
+  task: Task;
+  description: string | null;
   revision: number;
   start: LocalTimeFieldValue;
   end: LocalTimeFieldValue;
@@ -92,32 +108,117 @@ function TimeField({
   );
 }
 
+function changed(time: LocalTimeFieldValue, initial = EMPTY_TIME) {
+  return (
+    time.value !== initial.value ||
+    selectTimeInstant(time.result, time.selectedInstant) !==
+      selectTimeInstant(initial.result, initial.selectedInstant)
+  );
+}
+
+function confirmation(
+  data: unknown,
+  body: CreateTimeEntryInput | UpdateTimeEntryInput,
+  entry?: EditableEntry,
+) {
+  const saved = data as Partial<TimeEntryItem> | null;
+  const id = TimeEntryId.parse(saved?.id);
+  const revision = TimeEntryRevision.parse(saved?.revision);
+  const duration = saved?.durationSeconds;
+  const taskId = body.taskId === undefined ? (entry?.task?.id ?? null) : body.taskId;
+  const description =
+    body.description === undefined ? (entry?.description ?? null) : body.description;
+  const modified =
+    entry &&
+    (entry.start.selectedInstant !== body.startsAt ||
+      entry.end.selectedInstant !== body.endsAt ||
+      body.billable !== undefined ||
+      body.taskId !== undefined ||
+      body.description !== undefined);
+  if (
+    !saved ||
+    !duration ||
+    !Number.isSafeInteger(duration) ||
+    duration < 1 ||
+    (entry && id !== entry.id) ||
+    revision !== (entry ? entry.revision + Number(modified) : 0) ||
+    saved.startsAt !== body.startsAt ||
+    saved.endsAt !== body.endsAt ||
+    saved.billable !== (body.billable ?? entry?.billable) ||
+    saved.taskId !== taskId ||
+    saved.description !== description
+  ) {
+    throw new Error("Unexpected time entry response.");
+  }
+  return { id, duration };
+}
+
+const uncertain =
+  "The request may already be saved, or the project changed. Check the project time entries before you add more time.";
+
 export function TimeEntryForm({
-  apiPath,
+  access,
+  projects,
+  initialProject,
   pagePath,
   timeZone,
   entry,
 }: {
-  apiPath: string;
+  access: WorkAccess;
+  projects?: ProjectChoice[];
+  initialProject: string;
   pagePath: string;
   timeZone: string;
   entry?: EditableEntry;
 }) {
-  const router = useRouter();
-  const [navigating, startNavigation] = useTransition();
-  const { issue, setIssue, pending, blocked, refresh, submit } = useResourceMutation(
-    TimeEntryId,
-    TimeEntryRevision,
-  );
+  const [retryOnly, setRetryOnly] = useState(false);
+  const deny = useContext(AccessDenied);
+  const { issue, setIssue, pending, blocked, submit } = useApiMutation((data) => data, {
+    timeout: 30000,
+    rejectedMessage: retryOnly ? uncertain : undefined,
+    onUnauthorized: () => deny?.("You are signed out. Sign in again."),
+    unknownMessage: entry
+      ? "The server did not confirm the correction. Copy your text before you reload the time entry."
+      : undefined,
+  });
   const attempt = useRef<CreateTimeEntryInput | null>(null);
+  const [projectId, setProject] = useState(initialProject);
+  const [saved, setSaved] = useState({ projectId: initialProject, id: "" });
+  const descriptionRef = useRef<DescriptionField>(null);
+  const [task, setTask] = useState<Task>(entry?.task ?? null);
+  const [description, setDescription] = useState(entry?.description ?? "");
   const [start, setStart] = useState(entry?.start ?? EMPTY_TIME);
   const [end, setEnd] = useState(entry?.end ?? EMPTY_TIME);
   const [billable, setBillable] = useState(entry ? entry.billable : false);
   const [invalidField, setInvalidField] = useState<Field>();
-  const [unchanged, setUnchanged] = useState(false);
-  const [retryOnly, setRetryOnly] = useState(false);
-  const disabled = pending || blocked || navigating;
-  const reloadLabel = entry ? "Reload time entry" : "Reload time entries";
+  const [notice, setNotice] = useState<{ href?: string; text: string }>();
+  const message = useRef<HTMLParagraphElement>(null);
+  const locked = blocked || issue?.kind === "rejected" || (!!entry && issue?.kind === "unknown");
+  const disabled = pending || locked;
+  const reloadLabel = entry
+    ? "Reload time entry"
+    : projects
+      ? "Reload Add time"
+      : "Reload time entries";
+  const listPath =
+    "/app/workspaces/" + access.workspaceId + "/projects/" + projectId + "/time-entries";
+  const apiPath = listPath.replace("/app/", "/api/v1/") + (entry ? "/" + entry.id : "");
+  const dirty =
+    projectId !== saved.projectId ||
+    changed(start, entry?.start) ||
+    changed(end, entry?.end) ||
+    task?.id !== entry?.task?.id ||
+    description !== (entry?.description ?? "") ||
+    billable !== (entry ? entry.billable : false);
+  if (dirty && notice?.href) setNotice(undefined);
+  const { reload, checkAccess, request: requestRef } = useWorkPage(access, dirty);
+  useLayoutEffect(() => {
+    if (notice) message.current?.focus();
+  }, [notice]);
+
+  useLayoutEffect(() => {
+    if (!projects && notice?.href) location.assign(notice.href);
+  }, [projects, notice]);
 
   function invalidate(field: Field, message: string) {
     setInvalidField(field);
@@ -153,30 +254,34 @@ export function TimeEntryForm({
     setField(field, { value, selectedInstant: "", result: resolveLocalTime(value, timeZone) });
   }
 
-  function describeIssue(status: 400 | 409, code: string | undefined): string | undefined {
-    if (status === 409 && code === "overlap" && !retryOnly) {
+  function describeIssue(status: 400 | 409, code: string | undefined) {
+    if (retryOnly) return { kind: "conflict" as const, message: uncertain };
+    if (code === "task_archived")
+      return "This task is archived. Select another task or remove the task.";
+    if (status === 409 && code === "overlap") {
       return "This interval overlaps another time entry. Change the start or end and try again.";
     }
-    if (status === 409 && code === "timer_overlap" && !retryOnly) {
+    if (status === 409 && code === "timer_overlap") {
       return "This interval overlaps work in the unfinished timer. Change the start or end and try again.";
     }
     if (status === 400 && code === "future_timestamp") {
       setInvalidField("End");
       return "End cannot be in the future.";
     }
+    if (status === 400)
+      return `Check the times and enter a description of up to ${WORK_DESCRIPTION_LIMIT} characters on one line.`;
   }
 
   async function saveEntry(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (disabled) return;
 
-    setUnchanged(false);
+    setNotice(undefined);
     setInvalidField(undefined);
-    if (!entry && attempt.current) {
-      await createEntry(attempt.current);
+    if (!projectId) {
+      setIssue({ kind: "invalid", message: "Select an active project." });
       return;
     }
-
     const startsAt = readTime("Start", start);
     if (!startsAt) return;
     const endsAt = readTime("End", end);
@@ -186,52 +291,74 @@ export function TimeEntryForm({
       return;
     }
 
-    if (!entry) {
-      attempt.current = {
+    if (!entry?.sessionId && !attempt.current && !descriptionRef.current?.validate()) {
+      setIssue(null);
+      return;
+    }
+    const text = description.trim() || null;
+    const controller = new AbortController();
+    requestRef.current = controller;
+    let outcome;
+    if (entry) {
+      const body: UpdateTimeEntryInput = { startsAt, endsAt, revision: entry.revision };
+      if (billable !== null && billable !== entry.billable) body.billable = billable;
+      if (!entry.sessionId) {
+        if (task?.id !== entry.task?.id) body.taskId = task?.id ?? null;
+        if (text !== entry.description) body.description = text;
+      }
+      outcome = await submit(
+        "PATCH",
+        apiPath,
+        body,
+        "The time entry or project changed. Reload the time entry before you edit again.",
+        (data) => {
+          confirmation(data, body, entry);
+          if (!dirty) setNotice({ text: "No changes to save." });
+          else reload();
+        },
+        describeIssue,
+        controller.signal,
+      );
+    } else {
+      const body = (attempt.current ??= {
         creationKey: crypto.randomUUID(),
         startsAt,
         endsAt,
         billable: billable === true,
-      };
-      await createEntry(attempt.current);
-      return;
+        ...(task && { taskId: task.id }),
+        ...(text && { description: text }),
+      });
+      outcome = await submit(
+        "POST",
+        apiPath,
+        body,
+        uncertain,
+        (data) => {
+          const { id, duration } = confirmation(data, body);
+          const href = listPath + "/" + id;
+          attempt.current = null;
+          setRetryOnly(false);
+          setSaved({ projectId, id });
+          setTask(null);
+          setDescription("");
+          setStart(EMPTY_TIME);
+          setEnd(EMPTY_TIME);
+          setBillable(false);
+          setNotice({ href, text: formatDuration(duration) });
+        },
+        describeIssue,
+        controller.signal,
+      );
+      if (outcome === "unknown") setRetryOnly(true);
+      if (!retryOnly && outcome === "invalid") attempt.current = null;
     }
-
-    await submit(
-      "PATCH",
-      apiPath,
-      { startsAt, endsAt, revision: entry.revision, billable: billable ?? undefined },
-      "The time entry or project changed. Reload the time entry before you edit again.",
-      (saved) => {
-        setUnchanged(saved.revision === entry.revision);
-        refresh();
-      },
-      describeIssue,
-    );
-  }
-
-  async function createEntry(payload: CreateTimeEntryInput) {
-    const outcome = await submit(
-      "POST",
-      apiPath,
-      payload,
-      "The request may already be saved, or the project changed. Reload the time entries to check the result.",
-      (saved) => startNavigation(() => router.push(`${pagePath}/${saved.id}`)),
-      describeIssue,
-    );
-    if (outcome === "unknown") setRetryOnly(true);
-    if (!retryOnly && (outcome === "invalid" || outcome === "rejected")) attempt.current = null;
-  }
-
-  function reload() {
-    attempt.current = null;
-    setRetryOnly(false);
-    setUnchanged(false);
-    setInvalidField(undefined);
-    setStart(entry?.start ?? EMPTY_TIME);
-    setEnd(entry?.end ?? EMPTY_TIME);
-    setBillable(entry ? entry.billable : false);
-    refresh(entry ? undefined : pagePath);
+    if (outcome === "rejected" && !controller.signal.aborted) {
+      await checkAccess(AbortSignal.any([controller.signal, AbortSignal.timeout(30000)])).catch(
+        () => {
+          // The access guard handles a role change. Keep the draft on a network failure.
+        },
+      );
+    }
   }
 
   return (
@@ -239,24 +366,72 @@ export function TimeEntryForm({
       method="post"
       action={pagePath}
       onSubmit={saveEntry}
-      aria-busy={pending || navigating}
+      aria-busy={pending}
       className="grid min-w-0 gap-4 rounded-lg border border-border p-4"
     >
       <noscript>
         <p className="text-sm">{SAVE_NO_SCRIPT}</p>
       </noscript>
       <MutationFeedback
+        reloadOnUnknown={!!entry}
         alertId="time-entry-error"
         issue={issue}
         reloadLabel={reloadLabel}
         onReload={reload}
         pending={pending}
       />
-      {unchanged ? (
-        <p role="status" className="text-sm">
-          No changes to save.
+      {projects && (retryOnly || blocked) && (
+        <a href={listPath} className="text-sm underline">
+          Check project time entries
+        </a>
+      )}
+      {notice && (
+        <p
+          ref={message}
+          role="status"
+          tabIndex={-1}
+          className="rounded-lg bg-accent p-3 text-sm text-accent-foreground"
+        >
+          {notice.href ? (
+            <>
+              Time entry saved.{" "}
+              <a className="underline" href={notice.href}>
+                View time entry · {notice.text}
+              </a>
+            </>
+          ) : (
+            notice.text
+          )}
         </p>
-      ) : null}
+      )}
+      <fieldset disabled={disabled || retryOnly} className="grid min-w-0 gap-4 text-sm">
+        {projects && (
+          <EntryProject
+            key={saved.id}
+            projects={projects}
+            projectId={projectId}
+            choose={(id) => {
+              if (id !== projectId) {
+                setProject(id);
+                setTask(null);
+              }
+            }}
+          />
+        )}
+        {!entry?.sessionId && (
+          <div className="grid min-w-0 items-start gap-4 sm:grid-cols-2">
+            <TimerTask
+              key={projectId + saved.id}
+              workspaceId={access.workspaceId}
+              projectId={projectId}
+              checkAccess={checkAccess}
+              task={task}
+              choose={setTask}
+            />
+            <WorkDescription ref={descriptionRef} value={description} change={setDescription} />
+          </div>
+        )}
+      </fieldset>
       <p id="time-entry-hint" className="text-sm text-muted-foreground">
         Enter local dates and times in {timeZone}. Use YYYY-MM-DD HH:mm:ss. Seconds are optional.
       </p>
@@ -300,10 +475,10 @@ export function TimeEntryForm({
       </fieldset>
       <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={disabled}>
-          {pending || navigating ? "Saving…" : entry ? "Save correction" : "Create time entry"}
+          {pending ? "Saving…" : entry ? "Save correction" : "Create time entry"}
         </Button>
-        {retryOnly && !blocked ? (
-          <Button type="button" variant="outline" disabled={disabled} onClick={reload}>
+        {(retryOnly && !blocked) || issue?.kind === "rejected" ? (
+          <Button type="button" variant="outline" disabled={pending} onClick={reload}>
             {reloadLabel}
           </Button>
         ) : null}

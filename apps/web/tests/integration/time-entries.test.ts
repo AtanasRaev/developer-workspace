@@ -125,6 +125,8 @@ async function expectEntry(response: Response, status: number) {
   expect(response.headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
   const { data } = await response.json();
   expect(data).not.toHaveProperty("creationKey");
+  if (status === 201) expect(data).not.toHaveProperty("sessionId");
+  else expect(data).toHaveProperty("sessionId", null);
   return TimeEntryItem.parse(data);
 }
 
@@ -231,6 +233,7 @@ describe("manual time entries", () => {
     const older = await expectEntry(await create(owner, project.id, overnight), 201);
     const page = await entryRequest(listTimeEntries, owner, project.id, { query: "?limit=1" });
     expect(page.status).toBe(200);
+    expect((await page.clone().json()).data[0]).not.toHaveProperty("sessionId");
     const cursor = encodeCursor(newer.id);
     expect(await page.json()).toEqual({
       data: [{ ...newer, invoice: null }],

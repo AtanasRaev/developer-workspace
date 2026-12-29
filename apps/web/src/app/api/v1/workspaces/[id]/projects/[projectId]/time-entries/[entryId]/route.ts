@@ -1,7 +1,7 @@
 import {
   TimeEntryIdParams,
-  TimeEntryItem,
-  WrittenTimeEntry,
+  TimeEntryDetail,
+  CorrectedTimeEntry,
   UpdateTimeEntryInput,
 } from "@devws/contracts";
 import { getRouteFallbackHandlers } from "@/lib/api/fallback";
@@ -14,7 +14,7 @@ export const GET = apiHandler({
   route,
   auth: true,
   params: TimeEntryIdParams,
-  response: TimeEntryItem,
+  response: TimeEntryDetail,
   async handle({ principal, params }) {
     return { data: await getTimeEntry(principal, params.id, params.projectId, params.entryId) };
   },
@@ -25,7 +25,7 @@ export const PATCH = apiHandler({
   auth: true,
   params: TimeEntryIdParams,
   body: UpdateTimeEntryInput,
-  response: WrittenTimeEntry,
+  response: CorrectedTimeEntry,
   async handle({ principal, params, body }) {
     return {
       data: await updateTimeEntry(principal, params.id, params.projectId, params.entryId, body),

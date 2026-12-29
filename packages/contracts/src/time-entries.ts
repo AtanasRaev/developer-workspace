@@ -40,6 +40,19 @@ export const TimeEntryItem = z.object({
   updatedAt: z.iso.datetime(),
 });
 export const WrittenTimeEntry = TimeEntryItem.omit({ invoice: true });
+const sessionLink = {
+  sessionId: z
+    .uuid()
+    .nullable()
+    .meta({
+      description: "The completed work session for this entry, or null for a manual entry.",
+      examples: ["00000000-0000-4000-8000-000000000001", null],
+    }),
+};
+export const TimeEntryDetail = TimeEntryItem.extend(sessionLink);
+export type TimeEntryDetail = z.infer<typeof TimeEntryDetail>;
+export const CorrectedTimeEntry = WrittenTimeEntry.extend(sessionLink);
+export type CorrectedTimeEntry = z.infer<typeof CorrectedTimeEntry>;
 export type TimeEntryItem = z.infer<typeof TimeEntryItem>;
 
 const intervalFields = { startsAt: TimeEntryInstant, endsAt: TimeEntryInstant };

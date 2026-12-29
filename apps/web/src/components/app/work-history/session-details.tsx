@@ -1,17 +1,18 @@
 "use client";
+import { WORK_DESCRIPTION_LIMIT } from "@devws/contracts/work-description-values";
 import type {
   CompletedTimerSessionDetail,
   TimerSnapshot,
   UpdateCompletedTimerSessionInput,
 } from "@devws/contracts";
 import { useRouter } from "next/navigation";
-import { useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { MutationFeedback, SAVE_NO_SCRIPT, useApiMutation } from "../resource-mutation";
 import { useHydrated } from "../use-hydrated";
-import { useLeaveWarning } from "./use-leave-warning";
-import { TimerTask, WorkDescription } from "./timer-task";
-import { useWorkAccess, type WorkAccess } from "./work-access";
+import { useWorkPage } from "./work-page-access";
+import { TimerTask, WorkDescription, type DescriptionField } from "./timer-task";
+import type { WorkAccess } from "./work-access";
 
 type Details = Pick<CompletedTimerSessionDetail, "id" | "revision" | "task" | "description">;
 type Draft = {
@@ -56,15 +57,13 @@ export function SessionDetails({
   apiPath: string;
   children: ReactNode;
 }) {
-  const checkAccess = useWorkAccess(access);
   const router = useRouter();
   const ready = useHydrated();
   const [draft, setDraft] = useState<Draft>();
   const [notice, setNotice] = useState("");
   const message = useRef<HTMLParagraphElement>(null);
-  const description = useRef<HTMLInputElement>(null);
+  const description = useRef<DescriptionField>(null);
   const edit = useRef<HTMLButtonElement>(null);
-  const request = useRef<AbortController | null>(null);
   const { issue, setIssue, blocked, pending, refresh, submit } = useApiMutation((data) => data, {
     timeout: 30000,
     unknownMessage:
@@ -75,43 +74,11 @@ export function SessionDetails({
     !!draft &&
     (draft.task?.id !== draft.base.task?.id ||
       draft.description !== (draft.base.description ?? ""));
-  const reload = useLeaveWarning(editable && issue?.kind !== "rejected" && edited);
-  const verify = useEffectEvent(async (signal: AbortSignal) => {
-    try {
-      await checkAccess(signal);
-    } catch {
-      // The workspace guard handles loss of access. A network error must keep the draft.
-    }
-  });
-  useLayoutEffect(() => {
-    let check: AbortController | undefined;
-    function focus() {
-      if (document.hidden) return;
-      check?.abort();
-      check = new AbortController();
-      void verify(AbortSignal.any([check.signal, AbortSignal.timeout(30000)]));
-    }
-    function restore(event: PageTransitionEvent) {
-      if (!event.persisted) return;
-      document.body.hidden = true;
-      reload();
-    }
-    function leave() {
-      request.current?.abort();
-      check?.abort();
-    }
-    window.addEventListener("focus", focus);
-    document.addEventListener("visibilitychange", focus);
-    window.addEventListener("pageshow", restore);
-    window.addEventListener("pagehide", leave);
-    return () => {
-      leave();
-      window.removeEventListener("focus", focus);
-      document.removeEventListener("visibilitychange", focus);
-      window.removeEventListener("pageshow", restore);
-      window.removeEventListener("pagehide", leave);
-    };
-  }, [reload]);
+  const {
+    reload,
+    checkAccess,
+    request: requestRef,
+  } = useWorkPage(access, editable && issue?.kind !== "rejected" && edited);
   useLayoutEffect(() => {
     if (notice) message.current?.focus();
   }, [notice]);
@@ -123,10 +90,14 @@ export function SessionDetails({
 
   function save() {
     if (!draft || !editable || pending || locked) return;
+    if (!description.current?.validate()) {
+      setIssue(null);
+      return;
+    }
     const body = changes(draft);
     if (body.description === undefined && body.taskId === undefined) return;
     const controller = new AbortController();
-    request.current = controller;
+    requestRef.current = controller;
     void submit(
       "PATCH",
       apiPath,
@@ -140,7 +111,7 @@ export function SessionDetails({
       },
       (status, code) =>
         status === 400
-          ? "Enter one line of up to 200 characters."
+          ? `Enter one line of up to ${WORK_DESCRIPTION_LIMIT} characters.`
           : code === "task_archived"
             ? "This task is archived. Select another task or remove the task."
             : undefined,
@@ -197,7 +168,7 @@ export function SessionDetails({
             )}
             <WorkDescription
               readOnly={readOnly}
-              inputRef={description}
+              ref={description}
               value={draft.description}
               change={(value) => setDraft({ ...draft, description: value })}
               hint={team ? "The Team Owner can read this." : undefined}

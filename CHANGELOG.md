@@ -4,6 +4,20 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Manual time (Implemented)
+
+- Workspace Owners can add time from **Time overview**. The form keeps the project after a save. The first change to the next entry clears the save message and link.
+- Owners can select a task and enter a description on a manual entry. A session interval links to the work session for these details.
+
+### Work descriptions (Implemented)
+
+- Manual entries, completed sessions and timers check the description before they send it. If the text is too long, the field keeps the full text and shows the character count and limit.
+- The Team timer and session forms tell the recorder that the Owner can read the description. Only the Owner can open a manual entry, so the entry form omits this hint.
+
+### Time entry API (Implemented)
+
+- GET and PATCH of one time entry give the Owner the completed session ID in `sessionId`. A manual entry has `sessionId: null`.
+
 ### Completed session details (Implemented)
 
 - Open a completed session to see work, pauses and GitHub links. The recorder can change the task and description in an active project.

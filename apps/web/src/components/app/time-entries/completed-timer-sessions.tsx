@@ -1,6 +1,5 @@
 import { visibleBranch } from "../github/display";
 import type { CompletedTimerSessionItem } from "@devws/contracts";
-import Link from "next/link";
 import { Saved } from "@/components/app/github/saved";
 import type { attachmentPage } from "@/modules/github-repositories/attachments";
 import { buttonVariants } from "@/components/ui/button";
@@ -62,6 +61,7 @@ export function CompletedTimerSessions({
                   </a>
                 </p>
                 <SessionLinks
+                  documentLink
                   item={item}
                   timeZone={timeZone}
                   apiBase={apiBase}
@@ -80,14 +80,14 @@ export function CompletedTimerSessions({
       {(cursors.sessions || cursors.next) && (
         <nav aria-label="Completed timer session pages" className="flex flex-wrap gap-2">
           {cursors.sessions && (
-            <Link href={href()} className={buttonVariants({ variant: "outline" })}>
+            <a href={href()} className={buttonVariants({ variant: "outline" })}>
               First session page
-            </Link>
+            </a>
           )}
           {cursors.next && (
-            <Link href={href(cursors.next)} className={buttonVariants({ variant: "outline" })}>
+            <a href={href(cursors.next)} className={buttonVariants({ variant: "outline" })}>
               Next session page
-            </Link>
+            </a>
           )}
         </nav>
       )}

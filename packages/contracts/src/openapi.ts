@@ -189,6 +189,8 @@ import {
   TimeEntryIdParams,
   TimeEntryItem,
   WrittenTimeEntry,
+  CorrectedTimeEntry,
+  TimeEntryDetail,
   UpdateTimeEntryInput,
 } from "./time-entries";
 import {
@@ -356,7 +358,8 @@ const components = {
   RemovedManualLinkEnvelope: dataEnvelope(RemovedManualLink),
   TimeEntryItem,
   TimeEntryEnvelope: dataEnvelope(WrittenTimeEntry),
-  TimeEntryReadEnvelope: dataEnvelope(TimeEntryItem),
+  TimeEntryReadEnvelope: dataEnvelope(TimeEntryDetail),
+  TimeEntryCorrectionEnvelope: dataEnvelope(CorrectedTimeEntry),
   TimeEntryListEnvelope: listEnvelope(TimeEntryItem),
   TimerSnapshot,
   TeamTimerEnvelope: dataEnvelope(TeamTimerSnapshot),
@@ -2673,7 +2676,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           requestBody: writeBody("UpdateTimeEntryInput"),
           responses: {
             "413": payloadTooLarge,
-            "200": successResponse("The corrected time entry.", "TimeEntryEnvelope"),
+            "200": successResponse("The corrected time entry.", "TimeEntryCorrectionEnvelope"),
             "409": errorResponse(
               `The revision is stale, the project is archived, or the interval overlaps. ${timeOverlapDescription}`,
             ),

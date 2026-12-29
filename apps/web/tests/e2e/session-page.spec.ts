@@ -1,3 +1,4 @@
+import { shortenPaste } from "./support/work-description";
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
@@ -290,12 +291,13 @@ test("Edit sends changes only, keeps a stale draft and never repeats an uncertai
   await expect(input).toHaveValue("Night survey");
   await button(page, "Remove task").press("Enter");
   expect(await canLeave(page)).toBe(false);
-  await input.fill("");
+  const savedOnce = await shortenPaste(page, input, save, api, "");
   await save.press("Enter");
   await expect(page.getByText("Session details saved.")).toBeFocused();
   expect(await canLeave(page)).toBe(true);
   await expect(page.getByText("No description", { exact: true })).toBeVisible();
   await expect(page.getByText("No task", { exact: true })).toBeVisible();
+  savedOnce("PATCH");
   expect(requests).toEqual([{ revision: 0, taskId: null, description: null }]);
   await edit.click();
   await button(page, "Select task").press("Enter");
