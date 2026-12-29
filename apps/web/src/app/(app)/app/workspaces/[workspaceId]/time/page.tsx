@@ -7,7 +7,7 @@ import { searchWorkHistory } from "@/modules/time-tracking/work-history";
 import { projectChoices } from "@/components/app/project-choices";
 import { distinctNames } from "@/components/app/task-directory/choices";
 import { matchesRole, parse, query as historyQuery } from "@/components/app/work-history/query";
-import { Sessions, TodayAddress } from "@/components/app/work-history/sessions";
+import { Sessions } from "@/components/app/work-history/sessions";
 import { ProjectMark } from "@/components/ui/project-mark";
 import {
   type FlatProjectDisplay,
@@ -147,7 +147,6 @@ export default async function TimeOverviewPage({ params, searchParams }: TimeOve
   const showWeek =
     owner &&
     (view === "week" ||
-      view === "today" ||
       date !== undefined ||
       projectCursor !== undefined ||
       entryCursor !== undefined);
@@ -181,9 +180,8 @@ export default async function TimeOverviewPage({ params, searchParams }: TimeOve
       ) : (
         await loadProjectPage(async () => {
           const { preferences } = await getPageMe(principal);
-          const today = localCalendar(new Date(), preferences.timezone)
-            .local.toPlainDate()
-            .toString();
+          const { local } = localCalendar(new Date(), preferences.timezone);
+          const today = local.toPlainDate().toString();
           const initial = parse(paramsForPage, today, owner);
           const [projects, first] = await Promise.all([
             projectChoices(principal, workspaceId, "include").then(distinctNames),
@@ -203,7 +201,7 @@ export default async function TimeOverviewPage({ params, searchParams }: TimeOve
               workspaceId={workspaceId}
               owner={owner}
               projects={projects}
-              today={today}
+              timeZone={first?.timeZone ?? local.timeZoneId}
               initial={initial}
               first={first}
             />
@@ -265,7 +263,6 @@ async function Week({
 
   return (
     <>
-      {filters.view === "today" && <TodayAddress path={path} />}
       <TimeEntryZone timeZone={summary.timeZone} supported={!summary.timeZoneFallback} />
 
       <section aria-labelledby="calendar-week" className="grid gap-3">
@@ -305,7 +302,7 @@ async function Week({
             </Button>
           )}
           <Link
-            href={path + "?view=today"}
+            href={path + "?view=week"}
             prefetch={false}
             className={buttonVariants({ variant: "outline" })}
           >

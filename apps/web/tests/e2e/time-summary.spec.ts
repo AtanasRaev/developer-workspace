@@ -88,7 +88,7 @@ test("navigates the owner-local calendar and reads corrected and archived time",
   await expectNoHorizontalScroll(page);
   const returnDate = sofiaDate.format();
   await page.getByRole("link", { name: "Today", exact: true }).press("Enter");
-  await expect(page).toHaveURL(summaryUrl.split("?")[0]!);
+  await expect(page).toHaveURL(summaryUrl.split("?")[0]! + "?view=week");
   await expect
     .poll(async () => [returnDate, sofiaDate.format()].includes(await date.inputValue()))
     .toBe(true);

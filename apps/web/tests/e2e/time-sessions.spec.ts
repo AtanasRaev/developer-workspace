@@ -152,7 +152,7 @@ test("period steps, custom limits, UTC fallback and empty state", async ({ page 
   await expect(page.getByText(/The server used UTC/)).toBeVisible();
 });
 
-test("Members see only their own work on every Time address, until removal", async ({
+test("Members see only their own work on every Time address, until removal or transfer", async ({
   page,
   browser,
 }) => {
@@ -191,7 +191,6 @@ test("Members see only their own work on every Time address, until removal", asy
     for (const suffix of [
       "",
       "?view=week",
-      "?view=today",
       "?billing=missing",
       "?date=2024-03-31",
       "?projectCursor=test",
@@ -229,6 +228,25 @@ test("Members see only their own work on every Time address, until removal", asy
     await search(page).fill("update");
     await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
     await expect(page.locator("body")).not.toContainText("Update search results");
+
+    await owner.goto(path + day);
+    await expect(owner.getByRole("article")).toHaveCount(50);
+    const successor = (await roster.json()).data.find(
+      (item: { name: string }) => item.name === E2E_USERS.historySecond.name,
+    );
+    const transfer = await owner.request.patch(members, {
+      headers,
+      data: { userId: successor.userId, membershipVersion: successor.membershipVersion },
+    });
+    expect(transfer.ok()).toBe(true);
+    const refused = owner.waitForResponse(api);
+    await button(owner, "Show more").click();
+    expect((await refused).status()).toBe(400);
+    await expect(owner.getByText("Only your own work.")).toBeVisible();
+    await expect(owner.getByRole("link", { name: "Week", exact: true })).toHaveCount(0);
+    await expect(select(owner, "Billing")).toHaveCount(0);
+    await expect(owner.getByRole("article")).toHaveCount(0);
+    await expect(totals(owner)).toHaveText("Total tracked0 sRows0");
   } finally {
     await owner.close();
     await second.close();
@@ -308,4 +326,104 @@ test("paging preserves totals, cancels old searches and recovers from timeout an
   await input.fill("change");
   await expect(page).toHaveURL(/\/sign-in/);
   await expect(rows).toHaveCount(0);
+});
+
+test("Show more reads a changed count and duration with the same filters", async ({ page }) => {
+  const { id, path } = await personal(page, E2E_USERS.historyCount);
+  const { projectId } = await seedWorkHistory(id, "pages");
+  await page.goto(path + day + "&projectId=" + projectId);
+  await search(page).fill("route");
+  await expect(totals(page)).toContainText("Total tracked51 minRows51");
+  const entry = await page.request.post(
+    `/api/v1/workspaces/${id}/projects/${projectId}/time-entries`,
+    {
+      headers: { origin: BASE_URL },
+      data: {
+        creationKey: randomUUID(),
+        description: "New route",
+        startsAt: "2024-03-31T08:00:00Z",
+        endsAt: "2024-03-31T09:00:00Z",
+      },
+    },
+  );
+  expect(entry.status()).toBe(201);
+  await button(page, "Show more").click();
+  await expect(page.getByRole("article")).toHaveCount(52);
+  await expect(totals(page)).toContainText("Total tracked1 h 51 minRows52");
+  await expect(page.getByRole("article").last()).toContainText("New route");
+  await expect(page.getByText("End of results.")).toBeVisible();
+});
+
+test("relative periods use the account clock at local midnight and on restore", async ({
+  page,
+}) => {
+  const { path } = await personal(page, E2E_USERS.historyMidnight);
+  await page.clock.setFixedTime(new Date("2024-03-31T20:59:59Z"));
+  await page.goto(path);
+  const period = select(page, "Period");
+  await period.selectOption("today");
+  const dates = (from: string, to: string) =>
+    expect(page.getByText(from + " to " + to + " · Europe/Sofia")).toBeVisible();
+  await dates("2024-03-31", "2024-03-31");
+  await page.clock.setFixedTime(new Date("2024-03-31T21:00:00Z"));
+  await search(page).fill("map");
+  await dates("2024-04-01", "2024-04-01");
+  await period.selectOption("week");
+  await dates("2024-04-01", "2024-04-07");
+  await period.selectOption("month");
+  await dates("2024-04-01", "2024-04-30");
+  await page.clock.setFixedTime(new Date("2024-04-30T21:00:00Z"));
+  await page.goBack();
+  await dates("2024-04-29", "2024-05-05");
+  await page.goForward();
+  await dates("2024-05-01", "2024-05-31");
+  await period.selectOption("last30");
+  await dates("2024-04-02", "2024-05-01");
+  await page.clock.setFixedTime(new Date("2024-05-01T21:00:00Z"));
+  await page.evaluate(() =>
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })),
+  );
+  await dates("2024-04-03", "2024-05-02");
+  await button(page, "Previous period").click();
+  await dates("2024-03-04", "2024-04-02");
+});
+
+test("a new account zone corrects relative dates and preserves explicit dates", async ({
+  page,
+}) => {
+  const user = E2E_USERS.historyZone;
+  const { path } = await personal(page, user);
+  await page.goto(path + day);
+  await page.clock.setFixedTime(new Date("2024-03-31T22:00:00Z"));
+  await setE2eTimeZone(user.email, "Pacific/Honolulu");
+  const reads: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/work-history/search")) reads.push(request.postDataJSON().from);
+  });
+  await select(page, "Period").selectOption("today");
+  await expect(page.getByText("2024-03-31 to 2024-03-31 · Pacific/Honolulu")).toBeVisible();
+  expect(reads).toEqual(["2024-04-01", "2024-03-31"]);
+  await search(page).fill("map");
+  await expect(page.getByText("No sessions match these filters.")).toBeVisible();
+  expect(reads.slice(2)).toEqual(["2024-03-31"]);
+  await button(page, "Previous period").click();
+  await expect(page.getByText("2024-03-30 to 2024-03-30 · Pacific/Honolulu")).toBeVisible();
+  await setE2eTimeZone(user.email, "Europe/Sofia");
+  await search(page).fill("plan");
+  await expect(page.getByText("2024-03-30 to 2024-03-30 · Europe/Sofia")).toBeVisible();
+  expect(reads.slice(3)).toEqual(["2024-03-30", "2024-03-30"]);
+});
+
+test("Today keeps Week after reload", async ({ page }) => {
+  const { path } = await personal(page, E2E_USERS.historyWeek);
+  await page.goto(path + "?date=2024-03-31");
+  await page.getByRole("link", { name: "Today", exact: true }).click();
+  await expect(page.getByRole("link", { name: "Week", exact: true })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await expect(page).not.toHaveURL(/date=/);
+  await page.reload();
+  await expect(page.getByRole("navigation", { name: "Calendar navigation" })).toBeVisible();
+  await expect(page).toHaveURL(path + "?view=week");
 });

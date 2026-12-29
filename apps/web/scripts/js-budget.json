@@ -12,7 +12,7 @@
     "/app/invitations": 646434,
     "/app/settings": 676062,
     "/app/settings/feedback": 638290,
-    "/app/tasks": 685335,
+    "/app/tasks": 685418,
     "/app/workspaces/[workspaceId]/clients": 757575,
     "/app/workspaces/[workspaceId]/development-cost-report": 639193,
     "/app/workspaces/[workspaceId]/herdr-devices": 644289,
@@ -32,7 +32,7 @@
     "/app/workspaces/[workspaceId]/projects/[projectId]/time-entries": 934395,
     "/app/workspaces/[workspaceId]/projects/[projectId]/time-entries/[entryId]": 922013,
     "/app/workspaces/[workspaceId]/settings": 639193,
-    "/app/workspaces/[workspaceId]/time": 828030,
+    "/app/workspaces/[workspaceId]/time": 829141,
     "/app/workspaces/[workspaceId]/work-status": 643527,
     "/beta": 610238,
     "/check-your-email": 623795,
@@ -43,5 +43,5 @@
     "/sign-up": 623690,
     "/verify-email": 624346
   },
-  "total": 1533743
+  "total": 1534937
 }

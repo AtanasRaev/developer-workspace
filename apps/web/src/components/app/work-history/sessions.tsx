@@ -21,19 +21,11 @@ import {
 import { Rows, Totals } from "./results";
 import { useHistory } from "./use-history";
 
-// The existing Today link returns to the bare address after it loads the current week.
-export function TodayAddress({ path }: { path: string }) {
-  useLayoutEffect(() => {
-    window.history.replaceState(null, "", path);
-  }, [path]);
-  return null;
-}
-
 type Props = {
   workspaceId: string;
   owner: boolean;
   projects: { id: string; name: string }[];
-  today: string;
+  timeZone: string;
   initial: Controls;
   first: WorkHistory | null;
 };
@@ -44,7 +36,7 @@ function Period({
   change,
 }: {
   range: Range;
-  today: string;
+  today: () => string;
   change: (next: Range) => void;
 }) {
   const ready = useHydrated();
@@ -82,7 +74,7 @@ function Period({
           onChange={(event) => {
             const value = event.target.value;
             if (value === "custom") setCustom(true);
-            else apply(preset(value as keyof typeof periods, today));
+            else apply(preset(value as keyof typeof periods, today()));
           }}
         >
           {Object.entries(periods).map(([key, label]) => (
@@ -153,13 +145,13 @@ function Period({
   );
 }
 
-export function Sessions({ workspaceId, owner, projects, today, initial, first }: Props) {
+export function Sessions({ workspaceId, owner, projects, timeZone, initial, first }: Props) {
   const path = "/app/workspaces/" + workspaceId + "/time";
   const ready = useHydrated();
   const [c, setControls] = useState(initial);
   const [text, setText] = useState("");
-  const result = useHistory(workspaceId, owner, initial, first, c, text);
-  const { state, data } = result;
+  const result = useHistory(workspaceId, owner, initial, first, c, text, timeZone);
+  const { state, data, today } = result;
   const notice = useRef<HTMLParagraphElement>(null);
   const paging = useRef<HTMLParagraphElement>(null);
   const names = new Map(projects.map(({ id, name }) => [id, name]));
@@ -174,7 +166,7 @@ export function Sessions({ workspaceId, owner, projects, today, initial, first }
     function restore() {
       if (location.pathname !== path) return;
       const params = Object.fromEntries(new URLSearchParams(location.search));
-      setControls(parse(params, today, owner));
+      setControls(parse(params, today(), owner));
     }
     window.addEventListener("popstate", restore);
     return () => window.removeEventListener("popstate", restore);
@@ -184,7 +176,7 @@ export function Sessions({ workspaceId, owner, projects, today, initial, first }
       <div className="grid min-w-0 gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
           <Period
-            range={c}
+            range={data ? { ...c, from: data.from, to: data.to } : c}
             today={today}
             change={(range) => select({ ...c, period: undefined, ...range })}
           />

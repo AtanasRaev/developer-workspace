@@ -193,17 +193,18 @@ Stop all unfinished timers in a project before you archive it. An archived proje
 Open **Time overview** in the workspace menu. **Sessions** shows saved work in this workspace for the last 30 days. The running timer is excluded. The Team Owner sees all saved work in the Team. Other Team members see only their own work. The rows have no recorder names.
 
 - Select **Today**, **This week**, **This month** or **Last 30 days**. For **Custom dates**, enter **From** and **To**. Select **Apply dates**. The limit is 366 days, including both dates.
-- Use **Previous period** and **Next period** to move by one period. A month moves by one calendar month. The results show the dates and time zone from the server. If the time zone is unavailable, the server uses UTC.
+- Each relative period uses the current date in your account time zone. Sessions checks the date when you select a period, start a search, use **Back** or **Forward**, or restore the page. If a change to the account time zone changes the dates, Sessions repeats the search once. The server uses UTC if the time zone is unavailable.
+- Use **Previous period** and **Next period** to move by one period. A month moves by one calendar month. Dates that you enter or select with these buttons stay fixed.
 - Select a project or use a link with a task ID. The project list includes archived projects. For a text search, enter 2 to 100 characters from a task title or description. The address keeps the period and filters. Search text stays out of the address. **Clear filters** keeps the period.
 - Each heading gives the local date when the work ended. **Manual** identifies a separate entry. The duration includes only work. Pauses appear separately. **In period** gives the part of the duration that counts toward the total.
-- **Show more** adds rows. A day can continue on the next page. The row count and time come from the first response for the full period and filters.
+- **Show more** adds rows. A day can continue on the next page. If the final row count differs from the total, Sessions reads the list and totals again with the same filters. Sessions also does this if the server rejects the cursor or the period or time zone changes between pages. If the problem occurs again, Sessions shows the new first page with its totals. Select **Show more** to continue.
 - Only the Owner sees billing filters, prices and invoice links. Row amounts cover the full row. Estimated earnings cover only work in the period. Each currency has its own total. Select **Missing rate** to find rows with billable work that has no saved rate.
 - The Owner can open a manual entry or the project's completed sessions. A session has an invoice link only when one invoice includes all intervals.
 
 ## Time summaries and calendar (Implemented, v0.1 fifth slice)
 
 - As Owner, open **Time overview**. Select **Week**. The calendar shows the current week in your time zone and selects today. Links with a date still open **Week** for the Owner.
-- Select a date in the week to see its saved entries. Use **Previous week**, **Next week**, **Today**, or **Go to date** to select a different week. **Today** returns to the base address. A reload at this address opens **Sessions**.
+- Select a date in the week to see its saved entries. Use **Previous week**, **Next week**, **Today**, or **Go to date** to select a different week. **Today** opens the current week at `?view=week`. If you reload the page, **Week** stays open.
 - Open a saved entry to see its details or correct it. Select **Back to time overview** to return to the same date.
 
 ## Timesheet CSV export (Implemented, v0.6 first slice)

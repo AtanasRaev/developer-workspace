@@ -973,13 +973,13 @@ export function seedWorkHistory(workspace: string, mode: "team" | "personal" | "
         ["2024-03-31T01:45Z", "2024-03-31T02:00Z", false],
       ]);
       await work(null, "", [["2024-03-31T20:45Z", "2024-03-31T21:15Z", null]]);
-      if (mode === "pages")
-        await db.query(
-          `INSERT INTO "TimeEntry"(id,"workspaceId","projectId","creationKey","startsAt","endsAt",billable,"updatedAt",description)
- SELECT gen_random_uuid(),$1,$2,gen_random_uuid(),'2024-03-31T10:00Z'::timestamptz+i*interval '1 minute','2024-03-31T10:01Z'::timestamptz+i*interval '1 minute',false,now(),'Test route '||i FROM generate_series(1,51) i`,
-          [workspace, projectId],
-        );
     }
+    if (mode === "pages" || team)
+      await db.query(
+        `INSERT INTO "TimeEntry"(id,"workspaceId","projectId","creationKey","startsAt","endsAt",billable,"updatedAt",description)
+ SELECT gen_random_uuid(),$1,$2,gen_random_uuid(),'2024-03-31T10:00Z'::timestamptz+i*interval '1 minute','2024-03-31T10:01Z'::timestamptz+i*interval '1 minute',false,now(),'Test route '||i FROM generate_series(1,51) i`,
+        [workspace, projectId],
+      );
     await db.query("COMMIT");
     return { projectId, taskId };
   });

@@ -120,6 +120,8 @@ export function query(
 export function rowKey(item: WorkHistory["items"][number]) {
   return item.kind + "/" + item.id;
 }
+export class HistoryChanged extends Error {}
+
 export function append(previous: WorkHistory, next: WorkHistory): WorkHistory {
   if (
     previous.from !== next.from ||
@@ -127,9 +129,11 @@ export function append(previous: WorkHistory, next: WorkHistory): WorkHistory {
     previous.timeZone !== next.timeZone ||
     previous.timeZoneFallback !== next.timeZoneFallback
   )
-    throw new Error("Period changed");
+    throw new HistoryChanged("Period changed");
   const items = new Map(previous.items.map((item) => [rowKey(item), item]));
   for (const item of next.items) items.set(rowKey(item), item);
+  if (!next.nextCursor && items.size !== previous.totals?.rows)
+    throw new HistoryChanged("Row count changed");
   return { ...previous, items: [...items.values()], nextCursor: next.nextCursor };
 }
 

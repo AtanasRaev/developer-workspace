@@ -5,7 +5,8 @@ import TimeOverviewPage from "@/app/(app)/app/workspaces/[workspaceId]/time/page
 import { getTimeSummary } from "@/modules/time-tracking/summary";
 import { searchWorkHistory } from "@/modules/time-tracking/work-history";
 import type { WorkHistory } from "@devws/contracts";
-import { invalidSearch } from "@/components/app/directory-read";
+import { readHistory } from "@/components/app/work-history/read-history";
+import { DirectoryError, invalidSearch } from "@/components/app/directory-read";
 import { Rows } from "@/components/app/work-history/results";
 import {
   address,
@@ -111,6 +112,130 @@ it("keeps the first totals and distinguishes an entry and session with the same 
   expect(
     matchesRole({ ...first, items: [], totals: { ...first.totals!, amounts: [] } }, false),
   ).toBe(false);
+});
+
+const controls = { from: today, to: today, projectId };
+const previous = { data: first, pages: 1 };
+const newest: WorkHistory = {
+  ...first,
+  items: [{ ...row, description: "corrected" }],
+  totals: { rows: 2, inRangeSeconds: 2400 },
+  nextCursor: "new",
+};
+const last: WorkHistory = {
+  ...first,
+  items: [{ ...row, kind: "entry" }],
+  totals: undefined,
+  nextCursor: null,
+};
+
+it.each([
+  { from: "2024-03-30" },
+  { to: "2024-04-01" },
+  { timeZone: "Europe/Sofia" },
+  { timeZoneFallback: true },
+  { items: [] },
+])("restarts at page one with the same filters when a page changes %o", async (change) => {
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce({ ...last, ...change })
+    .mockResolvedValueOnce(newest)
+    .mockResolvedValueOnce(last);
+  const list = await readHistory(read, controls, "map", "UTC", previous);
+  expect(read.mock.calls).toEqual(
+    ["after", undefined, "new"].map((cursor) => [query(controls, "map", cursor)]),
+  );
+  expect(list).toEqual({
+    data: { ...newest, items: [...newest.items, ...last.items], nextCursor: null },
+    pages: 2,
+  });
+});
+
+it.each(["count", "cursor"])(
+  "keeps the newest first page if the %s changes again",
+  async (reason) => {
+    const read = vi
+      .fn()
+      .mockRejectedValueOnce(new DirectoryError(400))
+      .mockResolvedValueOnce(newest);
+    if (reason === "count") read.mockResolvedValueOnce({ ...last, items: [] });
+    else read.mockRejectedValueOnce(new DirectoryError(400));
+    expect(await readHistory(read, controls, "", "UTC", previous)).toEqual({
+      data: newest,
+      pages: 1,
+    });
+    expect(read).toHaveBeenCalledTimes(3);
+  },
+);
+
+it("keeps the original dates and rebuilds only through the requested page", async () => {
+  const relative = preset("today", today);
+  const start = { ...newest, totals: { rows: 4, inRangeSeconds: 7200 } };
+  const second = { ...last, nextCursor: "third" };
+  const third = { ...last, items: [{ ...row, id: projectId }], nextCursor: "fourth" };
+  const read = vi
+    .fn()
+    .mockRejectedValueOnce(new DirectoryError(400))
+    .mockResolvedValueOnce(start)
+    .mockResolvedValueOnce(second)
+    .mockResolvedValueOnce(third);
+  const list = await readHistory(read, relative, "", "UTC", {
+    data: { ...first, nextCursor: "old-third" },
+    pages: 2,
+  });
+  expect(read.mock.calls).toEqual(
+    ["old-third", undefined, "new", "third"].map((cursor) => [query(relative, "", cursor)]),
+  );
+  expect(list).toEqual({
+    data: {
+      ...start,
+      items: [...start.items, ...second.items, ...third.items],
+      nextCursor: "fourth",
+    },
+    pages: 3,
+  });
+});
+
+it("stops at a shorter list and does not retry other errors", async () => {
+  const shorter = { ...newest, nextCursor: null, totals: { rows: 1, inRangeSeconds: 1800 } };
+  const read = vi
+    .fn()
+    .mockRejectedValueOnce(new DirectoryError(400))
+    .mockResolvedValueOnce(shorter);
+  expect(await readHistory(read, controls, "", "UTC", previous)).toEqual({
+    data: shorter,
+    pages: 1,
+  });
+  expect(read).toHaveBeenCalledTimes(2);
+  const fail = vi.fn().mockRejectedValue(new DirectoryError(500));
+  await expect(readHistory(fail, controls, "", "UTC", previous)).rejects.toMatchObject({
+    status: 500,
+  });
+  expect(fail).toHaveBeenCalledTimes(1);
+});
+
+it("corrects a relative period once and only when its dates differ", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date("2024-03-31T22:00:00Z"));
+    const read = vi
+      .fn()
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce({ ...first, timeZone: "Europe/Sofia" });
+    await readHistory(read, preset("today", today), "", "Europe/Sofia");
+    expect(read.mock.calls.map(([input]) => input.from)).toEqual(["2024-04-01", today]);
+    const same = vi.fn().mockResolvedValue(first);
+    await readHistory(same, preset("today", today), "", "Pacific/Honolulu");
+    expect(same).toHaveBeenCalledTimes(1);
+    const fixed = vi.fn().mockResolvedValue(first);
+    await readHistory(fixed, step(preset("month", today), -1)!, "", "Europe/Sofia");
+    expect(fixed).toHaveBeenCalledTimes(1);
+    expect(fixed).toHaveBeenCalledWith(
+      expect.objectContaining({ from: "2024-02-01", to: "2024-02-29" }),
+    );
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("shows only confirmed invoice claims and keeps the Member row free of links", () => {
