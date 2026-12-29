@@ -286,7 +286,8 @@ export function addE2eTimerInterval(startsAt: string, endsAt: string): Promise<v
 /** Moves the start of the selected synthetic browser timer back by ten seconds. */
 export function ageGitHubE2eTimer(
   projectId: string,
-  owner: "githubPullRequests" | "githubOwner" | "terminalStart" = "githubPullRequests",
+  owner:
+    "githubPullRequests" | "githubOwner" | "terminalStart" | "manualErrors" = "githubPullRequests",
 ): Promise<void> {
   return withTestDatabase(async (client) => {
     const { rowCount } = await client.query(
@@ -749,6 +750,7 @@ export function seedTaskPages(
   user:
     | "taskMember"
     | "timeMember"
+    | "manualMember"
     | "taskWriter"
     | "taskCreate"
     | "taskLost"
@@ -813,21 +815,24 @@ export function seedTaskPages(
       user !== "taskDraft" &&
       user !== "taskMember" &&
       user !== "timeMember" &&
+      user !== "manualMember" &&
       user !== "taskReader" &&
       user !== "taskRemoved"
     )
       return personal;
     const owner =
       E2E_USERS[
-        user === "timeMember"
-          ? "timeOwner"
-          : user === "taskDraft"
-            ? "taskDraftOwner"
-            : user === "taskMember"
-              ? "taskManager"
-              : user === "taskRemoved"
-                ? "taskTransfer"
-                : "taskLead"
+        user === "manualMember"
+          ? "manualOwner"
+          : user === "timeMember"
+            ? "timeOwner"
+            : user === "taskDraft"
+              ? "taskDraftOwner"
+              : user === "taskMember"
+                ? "taskManager"
+                : user === "taskRemoved"
+                  ? "taskTransfer"
+                  : "taskLead"
       ].email;
     await tasks((await project(owner, "Private roadmap")).id, ["Private launch plans"]);
     await db.query(

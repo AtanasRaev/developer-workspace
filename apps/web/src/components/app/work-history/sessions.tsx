@@ -2,7 +2,7 @@
 import { TimeTimer, type TimerProps } from "./time-timer";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import type { WorkHistory } from "@devws/contracts";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Icon } from "@/components/ui/icon";
 import { EmptyState } from "@/components/ui/surfaces";
@@ -186,7 +186,14 @@ export function Sessions({
   return (
     <>
       <TimeTimer {...timer} refresh={result.retry} />
-      {tabs}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        {tabs}
+        {owner && (
+          <a className={buttonVariants()} href={address(path + "/new", c)}>
+            Add time
+          </a>
+        )}
+      </div>
       <div className="grid min-w-0 gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
           <Period

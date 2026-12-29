@@ -26,6 +26,7 @@ export const pageAuthorizationMatrix = {
   "(app)/app/workspaces/[workspaceId]/projects/[projectId]/time-entries/[entryId]": "owner",
   "(app)/app/workspaces/[workspaceId]/settings": "workspaceExport",
   "(app)/app/workspaces/[workspaceId]/time": "member",
+  "(app)/app/workspaces/[workspaceId]/time/new": "owner",
   "(app)/app/workspaces/[workspaceId]/work-status": "teamMember",
   "(app)/admin": "platformAdmin",
   "(app)/admin/feedback": "platformAdmin",

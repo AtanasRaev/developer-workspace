@@ -8,6 +8,14 @@ The suite covers registration, sign-in, email verification, password recovery, a
 
 By default, the pages use the browser color scheme. The tests scan both schemes and check the reduced-motion preference.
 
+## Manual time (Implemented)
+
+As Owner, press Enter on **Add time** in **Sessions**. Use Tab to move to the project or task button. Press Enter to open the search. Enter in a search field leaves the form open. Use Tab to go to a result. Press Enter to select it. Focus returns to the button.
+
+After a save on **Add time**, focus moves to **Time entry saved.** Use Tab to go to the entry link. If the form has an error, focus moves to the message. For a time that occurs twice, select the UTC offset below the time field.
+
+The browser asks before you leave an unsaved entry. Cancel to continue the edit. The browser checks cover the filled form, a correction and a session interval in both color schemes at 360 and 1440 pixels.
+
 ## Timer on Time overview (Implemented)
 
 Use Tab to go to **Your timer**. Select a project with the arrow keys. Press Enter on **Select task** to open the task search. Tab to a result and press Enter. Focus returns to the task button.

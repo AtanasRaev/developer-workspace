@@ -527,6 +527,8 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
     await expectTabOrder(
       page,
       [
+        newEntry.getByRole("button", { name: "Select task", exact: true }),
+        newEntry.getByLabel("Description · Optional", { exact: true }),
         newEntry.getByLabel("Start", { exact: true }),
         newEntry.getByLabel("End", { exact: true }),
         newEntry.getByLabel("Billable", { exact: true }),

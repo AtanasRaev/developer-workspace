@@ -53,7 +53,12 @@ export async function readIssueCode(response: Response): Promise<string | undefi
   }
 }
 
-type Options = { unknownMessage?: string; timeout?: number };
+type Options = {
+  unknownMessage?: string;
+  rejectedMessage?: string;
+  timeout?: number;
+  onUnauthorized?: () => void;
+};
 
 export function useResourceMutation(
   id: Parser<string>,
@@ -65,7 +70,12 @@ export function useResourceMutation(
 
 export function useApiMutation<Result>(
   parseData: (data: unknown) => Result,
-  { unknownMessage = UNKNOWN_RESULT, timeout }: Options = {},
+  {
+    unknownMessage = UNKNOWN_RESULT,
+    rejectedMessage = "You cannot make this change.",
+    timeout,
+    onUnauthorized,
+  }: Options = {},
 ) {
   const router = useRouter();
   const running = useRef(false);
@@ -120,7 +130,8 @@ export function useApiMutation<Result>(
       }
 
       if (response.status === 401) {
-        startTransition(() => router.replace("/sign-in"));
+        if (onUnauthorized) onUnauthorized();
+        else startTransition(() => router.replace("/sign-in"));
         return "rejected";
       }
       if (response.status === 400 || response.status === 409) {
@@ -135,7 +146,7 @@ export function useApiMutation<Result>(
           outcome = { kind: "invalid", message: "Check the values and try again." };
         }
       } else if (response.status === 403 || response.status === 404) {
-        outcome = { kind: "rejected", message: "You cannot make this change." };
+        outcome = { kind: "rejected", message: rejectedMessage };
       } else {
         outcome = { kind: "unknown", message: unknownMessage };
       }

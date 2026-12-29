@@ -125,12 +125,9 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
           Received reports
         </Link>
         {workspace.isOwner ? (
-          <Link
-            href={`${pagePath}/time-entries`}
-            className={buttonVariants({ variant: "outline" })}
-          >
+          <a href={`${pagePath}/time-entries`} className={buttonVariants({ variant: "outline" })}>
             Time
-          </Link>
+          </a>
         ) : null}
         {workspace.isOwner ? (
           <Link href={`${pagePath}/invoices`} className={buttonVariants({ variant: "outline" })}>

@@ -168,10 +168,17 @@ The page shows the task, its project and who can see it. Creation and update tim
 
 ## Manual time entries (Implemented, v0.1 third slice)
 
-- From a project page, open **Time**. The list shows saved entries with the latest start first. Open an entry to see both instants and correct them. The list and detail use the time zone in the owner's preferences.
-- Enter **Start** and **End** in the displayed time zone. If the time does not exist in that zone, choose a different time. If the time occurs twice, select its offset. The form sends the selected UTC instants to the API. It uses a pinned Temporal polyfill so time zone conversion can run without native Temporal support.
-- If a request does not confirm creation, retry from the open form. If creation conflicts, reload the list and check the entries. If a correction is stale, reload the entry before you edit it again. If the interval overlaps an existing entry, change its start or end.
-- Entries in archived projects are read-only.
+Only the Personal or Team Owner can add or correct time. A manual entry has one start and one end.
+
+1. Open **Time overview**. In **Sessions**, select **Add time**. **Back to Time** keeps the period and filters. It excludes the search text.
+2. Select an active project. The form selects the project in the address or the only active project. If there are no active projects, open **Projects**.
+3. If necessary, select a task and enter a description. Use one line of up to 200 characters. A change of project clears the task. The description and times stay in the form.
+4. Enter **Start** and **End** in the account time zone. You can enter different dates. If a local time does not exist, enter a different time. If it occurs twice, select the UTC offset. An unsupported time zone prevents changes.
+5. Select **Billable** if applicable. Select **Create time entry**. After confirmation, the form keeps the project. The link shows the duration from the server and opens the entry.
+
+You can also open **Time** from a project. This form opens the new entry after you save it. The list shows the latest start first. Select an entry to correct it. An archived project permits reads only. For an interval of a completed session, use **Open work session** for the task and description. The entry shows its invoice link if applicable.
+
+If the server does not confirm creation, retry from the open form. The request keeps the same key and values. After a conflict, check the project time entries. If the interval overlaps an entry or an unfinished timer, change the times. Copy your text before you reload a stale entry or check an unconfirmed correction.
 
 ## Project timers (Implemented, v0.1 fourth slice)
 

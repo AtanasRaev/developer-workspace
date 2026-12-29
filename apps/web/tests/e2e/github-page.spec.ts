@@ -2134,8 +2134,9 @@ for (const target of ["task", "Time", "manual PR", "repository", "GitHub", "disc
       let pages = 0;
       page.on("request", (request) => {
         if (
-          request.headers().rsc &&
-          !request.headers()["next-router-prefetch"] &&
+          (target === "Time"
+            ? request.isNavigationRequest() && request.frame() === page.mainFrame()
+            : request.headers().rsc && !request.headers()["next-router-prefetch"]) &&
           new URL(request.url()).pathname === (target === "disconnect" ? from : to)
         )
           pages++;
@@ -2216,7 +2217,9 @@ for (const target of ["task", "Time", "manual PR", "repository", "GitHub", "disc
             })
           ).status(),
         ).toBe(200);
-      expect(await page.evaluate(() => performance.timeOrigin)).toBe(origin);
+      if (target === "Time")
+        expect(await page.evaluate(() => performance.timeOrigin)).not.toBe(origin);
+      else expect(await page.evaluate(() => performance.timeOrigin)).toBe(origin);
       await expect(dialog).toHaveCount(0);
       await expect(main.getByText("Link removed.")).toHaveCount(0);
     }

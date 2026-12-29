@@ -4,6 +4,11 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Manual time (Implemented)
+
+- Workspace Owners can add time from **Time overview**. The form keeps the project after a save.
+- Owners can select a task and enter a description on a manual entry. A session interval links to the work session for these details.
+
 ### Time entry API (Implemented)
 
 - GET and PATCH of one time entry give the Owner the completed session ID in `sessionId`. A manual entry has `sessionId: null`.

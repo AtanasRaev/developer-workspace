@@ -1,7 +1,6 @@
 "use client";
 
 import type { TeamTimerSnapshot, TimerSnapshot } from "@devws/contracts";
-import Link from "next/link";
 import { hasElapsed, useTimer } from "./use-timer";
 import { useElapsed } from "./use-elapsed";
 import { Button } from "@/components/ui/button";
@@ -72,12 +71,12 @@ export function ProjectTimer({
       {active ? (
         <div className="grid gap-1">
           {otherProject ? (
-            <Link
+            <a
               href={`${projectsPath}/${snapshot.projectId}${team ? "" : "/time-entries"}`}
               className="w-fit max-w-full text-sm wrap-anywhere underline underline-offset-4"
             >
               {projectMark}
-            </Link>
+            </a>
           ) : (
             <p className="text-sm wrap-anywhere">{projectMark}</p>
           )}

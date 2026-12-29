@@ -1,7 +1,7 @@
+import { WorkPageAccess } from "@/components/app/work-history/work-page-access";
 import { ProjectMark } from "@/components/ui/project-mark";
 import { TimeSummaryQuery } from "@devws/contracts";
 import type { Metadata } from "next";
-import Link from "next/link";
 import {
   isSupportedTimeZone,
   timeFieldFromInstant,
@@ -11,6 +11,8 @@ import { TimeEntryForm } from "@/components/app/time-entries/time-entry-form";
 import { requirePageSession } from "@/lib/page-session";
 import { getPageMe } from "@/modules/identity/me";
 import { getProjectDetail } from "@/modules/projects";
+import { ApiError } from "@/lib/api/errors";
+import { getTask } from "@/modules/tasks";
 import { getTimeEntry } from "@/modules/time-tracking";
 import { loadProjectPage } from "../../../page-data";
 
@@ -28,33 +30,45 @@ export default async function TimeEntryPage({ params, searchParams }: TimeEntryP
     searchParams,
   ]);
   const returnDate = TimeSummaryQuery.shape.date.safeParse(overviewDate).data;
-  const [{ project }, entry, me] = await loadProjectPage(() =>
+  const [{ project, workspace }, entry, me] = await loadProjectPage(() =>
     Promise.all([
       getProjectDetail(principal, workspaceId, projectId),
       getTimeEntry(principal, workspaceId, projectId, entryId),
       getPageMe(principal),
     ]),
   );
-  const listPath = `/app/workspaces/${workspaceId}/projects/${projectId}/time-entries`;
+  const task = entry.taskId
+    ? await loadProjectPage(() =>
+        getTask(principal, workspaceId, projectId, entry.taskId!)
+          .then(({ task }) => task)
+          .catch((error) => {
+            if (error instanceof ApiError && error.code === "NOT_FOUND") return null;
+            throw error;
+          }),
+      )
+    : null;
+  const projectPath = `/app/workspaces/${workspaceId}/projects/${projectId}`;
+  const listPath = projectPath + "/time-entries";
   const pagePath = `${listPath}/${entryId}`;
-  const apiPath = `/api/v1/workspaces/${workspaceId}/projects/${projectId}/time-entries/${entryId}`;
+  const access = { workspaceId, userId: principal.userId, role: workspace.role, owner: true };
   const supported = isSupportedTimeZone(me.preferences.timezone);
   const timeZone = supported ? me.preferences.timezone : "UTC";
 
   return (
-    <main id="main-content" tabIndex={-1} className="grid gap-6">
+    <main id="main-content" tabIndex={-1} className="grid min-w-0 gap-6 wrap-anywhere">
+      {(project.archivedAt || !supported) && <WorkPageAccess access={access} />}
       <nav aria-label="Time navigation" className="flex flex-wrap gap-3 text-sm">
-        <Link href={listPath} className="underline underline-offset-4">
+        <a href={listPath} className="underline underline-offset-4">
           Back to time entries
-        </Link>
+        </a>
         {returnDate ? (
-          <Link
+          <a
             href={`/app/workspaces/${workspaceId}/time?${new URLSearchParams({ date: returnDate })}`}
-            prefetch={false}
+
             className="underline underline-offset-4"
           >
             Back to time overview
-          </Link>
+          </a>
         ) : null}
       </nav>
       <header className="grid gap-1">
@@ -65,6 +79,46 @@ export default async function TimeEntryPage({ params, searchParams }: TimeEntryP
         <TimeEntryZone timeZone={timeZone} supported={supported} />
       </header>
       <TimeEntryDetails entry={entry} timeZone={timeZone} />
+      {entry.sessionId ? (
+        <p className="text-sm">
+          Task and description belong to the work session.{" "}
+          <a className="underline" href={projectPath + "/sessions/" + entry.sessionId}>
+            Open work session
+          </a>
+        </p>
+      ) : (
+        <dl className="grid min-w-0 gap-3 text-sm sm:grid-cols-2">
+          <div>
+            <dt className="font-semibold">Task</dt>
+            <dd>
+              {task ? (
+                <>
+                  <a className="underline" href={projectPath + "/tasks/" + task.id}>
+                    {task.title}
+                  </a>
+                  {task.archivedAt && " (archived)"}
+                </>
+              ) : entry.taskId ? (
+                "Task unavailable"
+              ) : (
+                "No task"
+              )}
+            </dd>
+          </div>
+          <div>
+            <dt className="font-semibold">Description</dt>
+            <dd>{entry.description ?? "No description"}</dd>
+          </div>
+        </dl>
+      )}
+      {entry.invoice && (
+        <p className="text-sm">
+          <a className="underline" href={projectPath + "/invoices/" + entry.invoice.id}>
+            {entry.invoice.state === "draft" ? "Draft invoice" : "Invoice " + entry.invoice.number}
+            {entry.invoice.changed && " · Changed"}
+          </a>
+        </p>
+      )}
       {project.archivedAt ? (
         <p className="text-sm text-muted-foreground">
           This project is archived. Time entries are read-only.
@@ -76,10 +130,18 @@ export default async function TimeEntryPage({ params, searchParams }: TimeEntryP
           </h2>
           <TimeEntryForm
             key={`${entry.id}/${entry.revision}/${timeZone}`}
-            apiPath={apiPath}
+            access={access}
+            team={workspace.type === "TEAM"}
+            initialProject={project.id}
             pagePath={pagePath}
             timeZone={timeZone}
             entry={{
+              id: entry.id,
+              sessionId: entry.sessionId,
+              task: entry.taskId
+                ? { id: entry.taskId, title: task?.title ?? "Task unavailable" }
+                : null,
+              description: entry.description,
               revision: entry.revision,
               billable: entry.billable,
               start: timeFieldFromInstant(entry.startsAt, timeZone),
