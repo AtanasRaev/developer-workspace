@@ -349,9 +349,14 @@ test("checks only visible summaries, keeps focus and list, and clears private hi
   await latest.press("Enter");
   await expect(eventRows(page)).toHaveCount(2);
   await page.getByRole("link", { name: "Live", exact: true }).click();
+  const alertsSession = page.waitForResponse("/api/v1/me");
   await tab(page).click();
   await expect(page).toHaveURL(path);
+  expect((await alertsSession).ok()).toBe(true);
+  // A late session check on Live can trigger a reload during Forward after sign-out.
+  const liveSession = page.waitForResponse("/api/v1/me");
   await page.goBack();
+  expect((await liveSession).ok()).toBe(true);
   await expect(page.getByRole("link", { name: "Live", exact: true })).toHaveAttribute(
     "aria-current",
     "page",
@@ -404,9 +409,12 @@ test("Refresh reads the live badge, automatic observations do not, and an expire
   );
   await seedAlertEvents(device.id, new Date());
   const reload = page.waitForRequest((r) => r.isNavigationRequest() && r.url().endsWith(path));
+  const session = page.waitForResponse("/api/v1/me");
   await mark(page).click();
   await reload;
   await expect(eventRows(page).getByText("Unread")).toHaveCount(2);
+  // The server rows can appear before the new page starts its summary timer.
+  expect((await session).ok()).toBe(true);
   expect((await page.request.post("/api/auth/sign-out", { headers, data: {} })).ok()).toBe(true);
   await page.clock.fastForward(60001);
   await expect(page).toHaveURL(/sign-in/);
