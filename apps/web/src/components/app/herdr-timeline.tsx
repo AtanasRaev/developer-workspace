@@ -30,22 +30,25 @@ export function Timeline({ report, workspaceId }: { report: HerdrHistory; worksp
       <h2 className="text-lg font-semibold">Timeline · {dayMs / 3600000} h</h2>
       {extended && <p>The timeline extends beyond this day to include saved times.</p>}
       <p className="text-muted-foreground">
-        Upper marks show finished turns. Lower marks show input requests.
+        Upper marks show finished turns. Lower marks show input requests. Very short intervals are
+        drawn wider than they are.
       </p>
       <div className="grid grid-cols-8 items-center text-xs tabular-nums">
-        <span className="col-span-2 col-start-1 row-start-1 max-sm:col-span-4">{time(start)}</span>
+        <span className="col-span-2 col-start-1 row-start-1 justify-self-start max-xl:col-span-4">
+          {time(start)}
+        </span>
         {[1, 2, 3].map((i) => (
           <span
             key={i}
             className={
-              "row-start-1 -translate-x-1/2 text-center max-sm:hidden " +
+              "row-start-1 -translate-x-1/2 justify-self-start max-xl:hidden " +
               ["", "col-start-3", "col-start-5", "col-start-7"][i]
             }
           >
             {tick.format(start + ((end - start) * i) / 4)}
           </span>
         ))}
-        <span className="col-span-2 col-start-7 row-start-1 text-right max-sm:col-span-4 max-sm:col-start-5">
+        <span className="col-span-2 col-start-7 row-start-1 justify-self-end text-right max-xl:col-span-4 max-xl:col-start-5">
           {time(end)}
         </span>
       </div>

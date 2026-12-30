@@ -304,11 +304,15 @@ In a Personal workspace, the Owner can open **AI agents** and select **History**
 
 Select **Day**, **Week** or **Month**. Select a date from the last 13 months through today. A week starts on Monday. Select a group and any combination of device, name, role, project and agent type. Select **Apply**. The address keeps these settings. **Clear filters** keeps the period, date and group. Select a date in the table to open that day. The first week or month can include dates before the limit. You cannot open those dates separately.
 
-**Checked at** gives the server check time in the time zone of the response. The page reads history when it opens. Select **Refresh** to read it again. There is no automatic check.
+If devices, names or projects have the same label, the list adds the last part of each ID. The group table uses the same ID suffix.
+
+**Checked at** gives the server check time in the time zone of the response. The page reads history when it opens. **Refresh** keeps the displayed date. **Today** gets the current date from the server in your account time zone. Both keep the period, group and filters. There is no automatic check.
 
 The server supplies the totals. Simultaneous runs add time separately. Use these figures only for agent activity. They do not measure your work time. Do not use them for billing. Each linked project includes the full session. The period total counts each session once. **Unspecified** is a role. **Unassigned** indicates a missing name or project.
 
 **No observations** identifies a gap or a day without data. Blank space outside the intervals does not indicate idle time. **Finished** gives the duration of a state. **Finished turns** counts transitions into that state. It gives no information about task completion.
+
+**Incomplete** identifies days with missing data, the period totals and the group table. For these figures, **Unknown** means that the server returned zero but missing data can change that value. Positive values show what the server counted.
 
 The server renders the tables, bars and timeline. The page uses the shared access check when you return to it. The JavaScript budget includes this check, the workspace frame and small chart components. Each component renders a complete SVG. This prevents inline styles when the server sends the page in parts. The filters use a native form.
 

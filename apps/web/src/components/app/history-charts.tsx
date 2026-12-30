@@ -36,7 +36,16 @@ export function LaneChart({ paths }: { paths: ReturnType<typeof strip>["paths"] 
       />
       {durations.map(
         ([key, , tone]) =>
-          paths[key] && <path key={key} className={tone} d={paths[key]} fill="currentColor" />,
+          paths[key] && (
+            <path
+              key={key}
+              className={tone}
+              d={paths[key]}
+              fill="currentColor"
+              stroke="currentColor"
+              vectorEffect="non-scaling-stroke"
+            />
+          ),
       )}
       {(["finished", "attention"] as const).map(
         (key) =>

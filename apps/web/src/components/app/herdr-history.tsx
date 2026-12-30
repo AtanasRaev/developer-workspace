@@ -8,12 +8,27 @@ import { Select } from "@/components/ui/select";
 import { agentNames } from "./herdr-agent-labels";
 import { roles } from "./herdr-name-labels";
 import { AgentTabs, type Summary } from "./herdr-navigation";
-import { formatHerdrDuration as duration } from "./herdr-format";
-import { barParts, durations, navigation } from "./herdr-history-data";
+import { distinctNames } from "./task-directory/choices";
+import {
+  barParts,
+  durations,
+  formatFigure,
+  incompleteFigures,
+  navigation,
+} from "./herdr-history-data";
 import { Bars } from "./history-charts";
 import { Timeline } from "./herdr-timeline";
 
 type Choices = [string, string][];
+function distinctChoices(items: Choices) {
+  const options = distinctNames(items.map(([id, name]) => ({ id, name })));
+  const renamed = options.filter(({ name }, i) => name !== items[i]![1]);
+  return {
+    options: options.map(({ id, name }): [string, string] => [id, name]),
+    renamed: new Map(renamed.map(({ id, name }) => [id, name])),
+  };
+}
+
 type Props = {
   path: string;
   workspaceId: string;
@@ -32,11 +47,6 @@ const groups = {
   project: "Project",
   device: "Device",
 };
-const counts = {
-  sessions: "Sessions",
-  finishedTurns: "Finished turns",
-  attentionEvents: "Input requests",
-} as const;
 const panel = "grid min-w-0 gap-4 rounded-xl border bg-card p-4";
 const outline = buttonVariants({ variant: "outline" });
 
@@ -44,30 +54,34 @@ const columns = [
   ...durations.map(([state, label, tone]) => ({
     label,
     tone,
-    value: (totals: HerdrHistory["totals"]) => duration(totals[`${state}Ms`]),
+    key: `${state}Ms` as const,
   })),
-  ...Object.entries(counts).map(([key, label]) => ({
-    label,
-    tone: "",
-    value: (totals: HerdrHistory["totals"]) => totals[key as keyof typeof counts],
-  })),
-];
+  { key: "sessions", label: "Sessions", tone: "" },
+  { key: "finishedTurns", label: "Finished turns", tone: "" },
+  { key: "attentionEvents", label: "Input requests", tone: "" },
+] as const;
 
 function Figures({
   rows,
   title,
+  incomplete = false,
 }: {
   title: string;
+  incomplete?: boolean;
   rows: {
     key: string;
     label: ReactNode;
     totals: HerdrHistory["totals"];
-    missing?: string;
+    incomplete?: boolean;
+    observed?: boolean;
   }[];
 }) {
   return (
     <section className={panel}>
-      <h2 className="text-lg font-semibold">{title}</h2>
+      <h2 className="text-lg font-semibold">
+        {title}
+        {incomplete && " · Incomplete"}
+      </h2>
       <table aria-label={title} className="w-full table-fixed text-left tabular-nums">
         <thead className="max-xl:sr-only">
           <tr className="text-xs text-muted-foreground">
@@ -80,21 +94,24 @@ function Figures({
           </tr>
         </thead>
         <tbody>
-          {rows.map(({ key, label, totals, missing }) => (
+          {rows.map(({ key, label, totals, observed, incomplete: partial }) => (
             <tr
               key={key}
               className="border-t max-xl:grid max-xl:grid-cols-2 max-xl:gap-2 max-xl:py-3 sm:max-xl:grid-cols-4"
             >
               <th scope="row" className="col-span-full py-2 pr-3 font-semibold">
-                <div className="mb-1.5">{label}</div>
+                <div className="mb-1.5">
+                  {label}
+                  {partial && " · Incomplete"}
+                </div>
                 <Bars parts={barParts(totals)} />
               </th>
-              {missing ? (
+              {observed === false && !partial ? (
                 <td colSpan={columns.length} className="col-span-full text-muted-foreground">
-                  {missing}
+                  No observations
                 </td>
               ) : (
-                columns.map(({ label, value }) => (
+                columns.map(({ label, key }) => (
                   <td key={label} className="xl:px-1">
                     <span
                       aria-hidden="true"
@@ -102,7 +119,7 @@ function Figures({
                     >
                       {label}
                     </span>
-                    {value(totals)}
+                    {formatFigure(totals, key, partial ?? incomplete)}
                   </td>
                 ))
               )}
@@ -114,25 +131,40 @@ function Figures({
   );
 }
 
-function groupLabel(group: HerdrHistory["groups"][number], by: HerdrHistoryQuery["groupBy"]) {
-  const { key, label, archived, projectColor, projectIcon } = group;
-  if (by === "agentType") return agentNames[key as (typeof herdrAgentTypes)[number]];
-  if (by === "role") return roles[key] ?? label;
-  return (
-    <>
-      {by === "project" && key !== "unassigned" ? (
-        <ProjectMark
-          id={key}
-          name={label}
-          color={projectColor ?? null}
-          icon={projectIcon ?? null}
-        />
-      ) : (
-        <bdi>{label}</bdi>
-      )}
-      {archived && " · Archived"}
-    </>
+function groupRows(
+  rows: HerdrHistory["groups"],
+  by: HerdrHistoryQuery["groupBy"],
+  choices: Record<"project" | "profile" | "device", ReturnType<typeof distinctChoices>>,
+) {
+  const sorted = [...rows].sort((a, b) => b.totals.workingMs - a.totals.workingMs);
+  // Keep the filter suffix even when only one of the choices has observations.
+  // Group labels can also coincide when the filter includes a device status.
+  const labels = distinctNames(
+    sorted.map(({ key: id, label, archived }) => {
+      if (by === "agentType")
+        return { id, name: agentNames[id as (typeof herdrAgentTypes)[number]] };
+      if (by === "role") return { id, name: roles[id] ?? label };
+      return { id, name: choices[by].renamed.get(id) ?? label + (archived ? " · Archived" : "") };
+    }),
   );
+  return sorted.map(({ key, totals, projectColor, projectIcon }, i) => {
+    const name = labels[i]!.name;
+    return {
+      key,
+      totals,
+      label:
+        by === "project" && key !== "unassigned" ? (
+          <ProjectMark
+            id={key}
+            name={name}
+            color={projectColor ?? null}
+            icon={projectIcon ?? null}
+          />
+        ) : (
+          <bdi>{name}</bdi>
+        ),
+    };
+  });
 }
 
 export function AgentHistory({
@@ -147,12 +179,18 @@ export function AgentHistory({
 }: Props) {
   const { from, to, timeZone, asOf, totals, complete, truncated, incomplete, days } = report;
   const { previous, next, today, earliest } = navigation(report);
-  const { period, groupBy, date = today } = query;
+  const { period, groupBy, date = today, ...filters } = query;
+  const todayHref = path + "?" + new URLSearchParams({ period, groupBy, ...filters });
   const href = (changes: Partial<HerdrHistoryQuery> = {}) =>
     path + "?" + new URLSearchParams({ ...query, date, ...changes });
   const clear = path + "?" + new URLSearchParams({ period, groupBy, date });
   const limited = devices.length > 20 && !query.deviceId;
-  const empty = complete ? "No observations" : "Incomplete history";
+  const partial = incompleteFigures(incomplete, limited);
+  const choices = {
+    device: distinctChoices(devices),
+    profile: distinctChoices(profiles),
+    project: distinctChoices(projects),
+  };
   function choice(key: keyof HerdrHistoryQuery, label: string, options: Choices) {
     return (
       <label className="grid min-w-0 gap-1">
@@ -196,10 +234,10 @@ export function AgentHistory({
           </label>
           {choice("period", "Period", Object.entries(periods))}
           {choice("groupBy", "Group by", Object.entries(groups))}
-          {choice("deviceId", "Device", devices)}
-          {choice("profileId", "Name", profiles)}
+          {choice("deviceId", "Device", choices.device.options)}
+          {choice("profileId", "Name", choices.profile.options)}
           {choice("role", "Role", Object.entries(roles))}
-          {choice("projectId", "Project", projects)}
+          {choice("projectId", "Project", choices.project.options)}
           {choice(
             "agentType",
             "Agent type",
@@ -221,7 +259,7 @@ export function AgentHistory({
                 Previous
               </Button>
             )}
-            <a className={outline} href={href({ date: today })}>
+            <a className={outline} href={todayHref}>
               Today
             </a>
             {next ? (
@@ -252,11 +290,11 @@ export function AgentHistory({
         </div>
       )}
       <section className={panel}>
-        <h2 className="text-lg font-semibold">Agent time</h2>
-        {days.some((d) => d.observed) ? (
+        <h2 className="text-lg font-semibold">Agent time{partial && " · Incomplete"}</h2>
+        {partial || days.some((d) => d.observed) ? (
           <>
             <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-8">
-              {columns.map(({ label, tone, value }) => (
+              {columns.map(({ label, tone, key }) => (
                 <div key={label}>
                   <dt className="text-xs text-muted-foreground xl:min-h-8">
                     {tone && (
@@ -268,7 +306,7 @@ export function AgentHistory({
                     {label}
                   </dt>
                   <dd className="mt-1 text-sm font-semibold text-balance tabular-nums">
-                    {value(totals)}
+                    {formatFigure(totals, key, partial)}
                   </dd>
                 </div>
               ))}
@@ -276,7 +314,7 @@ export function AgentHistory({
             <Bars parts={barParts(totals)} />
           </>
         ) : (
-          <p>{empty}</p>
+          <p>No observations</p>
         )}
         <p className="text-muted-foreground">
           Agent time does not measure your work time. Do not use it for billing. Times for
@@ -301,24 +339,16 @@ export function AgentHistory({
                   {day.date}
                 </a>
               ),
-            missing: day.observed
-              ? undefined
-              : limited || incomplete.some((i) => i.date === day.date)
-                ? "Incomplete history"
-                : "No observations",
+            observed: day.observed,
+            incomplete: incompleteFigures(incomplete, limited, day.date),
           }))}
         />
       )}
       {report.groups.length > 0 && (
         <Figures
           title={"By " + groups[groupBy].toLowerCase()}
-          rows={[...report.groups]
-            .sort((a, b) => b.totals.workingMs - a.totals.workingMs)
-            .map((group) => ({
-              key: group.key,
-              label: groupLabel(group, groupBy),
-              totals: group.totals,
-            }))}
+          incomplete={partial}
+          rows={groupRows(report.groups, groupBy, choices)}
         />
       )}
       {period === "day" && <Timeline report={report} workspaceId={workspaceId} />}

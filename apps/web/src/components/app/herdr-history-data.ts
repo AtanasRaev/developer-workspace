@@ -1,8 +1,27 @@
 import type { HerdrHistory, HistoryLane } from "@devws/contracts/herdr-history";
 import { Temporal } from "@js-temporal/polyfill";
 import { dayBounds, localCalendar } from "@/lib/calendar-range";
+import { formatHerdrDuration } from "./herdr-format";
 import { durations } from "./history-labels";
 export { durations } from "./history-labels";
+
+export function incompleteFigures(
+  missing: HerdrHistory["incomplete"],
+  deviceLimit: boolean,
+  date?: string,
+) {
+  return deviceLimit || missing.some((day) => date === undefined || day.date === date);
+}
+
+export function formatFigure(
+  totals: HerdrHistory["totals"],
+  key: keyof HerdrHistory["totals"],
+  incomplete: boolean,
+) {
+  const value = totals[key];
+  if (incomplete && value === 0) return "Unknown";
+  return key.endsWith("Ms") ? formatHerdrDuration(value) : String(value);
+}
 
 export function barParts(totals: HerdrHistory["totals"]) {
   const values = durations.map(([state]) => totals[`${state}Ms`]);

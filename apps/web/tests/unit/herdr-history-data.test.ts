@@ -1,8 +1,48 @@
 import type { HistoryLane } from "@devws/contracts/herdr-history";
 import { expect, it } from "vitest";
-import { axis, barParts, navigation, strip } from "@/components/app/herdr-history-data";
+import {
+  axis,
+  barParts,
+  navigation,
+  strip,
+  incompleteFigures,
+  formatFigure,
+} from "@/components/app/herdr-history-data";
 
 const zone = "Europe/Sofia";
+it("limits unknown figures to incomplete dates, their period and the device limit", () => {
+  const missing = [
+    { date: "2026-10-05", reason: "tooLarge" as const },
+    { date: "2026-10-06", reason: "pending" as const },
+  ];
+  expect(incompleteFigures([], false)).toBe(false);
+  expect(incompleteFigures(missing, false)).toBe(true);
+  expect(incompleteFigures(missing, false, "2026-10-05")).toBe(true);
+  expect(incompleteFigures(missing, false, "2026-10-06")).toBe(true);
+  expect(incompleteFigures(missing, false, "2026-10-07")).toBe(false);
+  expect(incompleteFigures([], true)).toBe(true);
+  expect(incompleteFigures([], true, "2026-10-07")).toBe(true);
+});
+
+it("keeps positive durations and counts, and replaces only incomplete zeros", () => {
+  const totals = {
+    workingMs: 0,
+    waitingMs: 0,
+    idleMs: 90000,
+    doneMs: 0,
+    noDataMs: 0,
+    sessions: 1,
+    finishedTurns: 0,
+    attentionEvents: 0,
+  };
+  expect(formatFigure(totals, "workingMs", true)).toBe("Unknown");
+  expect(formatFigure(totals, "finishedTurns", true)).toBe("Unknown");
+  expect(formatFigure(totals, "workingMs", false)).toBe("0 s");
+  expect(formatFigure(totals, "finishedTurns", false)).toBe("0");
+  expect(formatFigure(totals, "idleMs", true)).toBe("1 min 30 s");
+  expect(formatFigure(totals, "sessions", true)).toBe("1");
+});
+
 it.each([
   ["2026-03-29", 23],
   ["2026-03-30", 24],
