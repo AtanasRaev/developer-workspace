@@ -14,7 +14,7 @@ Use Tab to reach the period and filter controls. Press Enter on **Choose dates**
 
 The top bar and navigation show **Finances** on all finance pages. The links below the heading identify the current page. Project labels include **Archived** where applicable. The filters keep the saved spelling. A short identifier distinguishes names that differ only by invisible characters. It also identifies a name with no visible text.
 
-On **Invoices**, press Enter on **Prepare an invoice** to show the projects. Use Tab to move through the filters and search field. The page announces the loading state and the number of invoices shown. Each invoice link includes the saved names, date and row number. Draft links also show a short reference. On narrow screens, each row becomes a card with field names. The table keeps its column and row headers. Press Enter on **More invoices** to get the next page.
+On **Invoices**, press Enter on **Prepare an invoice** to show the projects. Use Tab to move through the filters and search field. The page announces unapplied filter changes, a download canceled by a search change, the loading state and the number of invoices shown. Each invoice link includes the saved names, date and row number. Draft links also show a short reference. On narrow screens, each row becomes a card with field names. The table keeps its column and row headers. Press Enter on **More invoices** to get the next page.
 
 On **Clients**, press Enter on **New client** to show the form. Select a client name to open the rename form. On narrow screens, client and budget rows become cards with field names. The table keeps its column headings.
 

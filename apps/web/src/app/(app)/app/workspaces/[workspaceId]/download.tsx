@@ -1,7 +1,7 @@
 "use client";
 
 import type { ExportWorkspaceInvoicesInput } from "@devws/contracts";
-import { useContext, useEffect, useRef, useState } from "react";
+import { type Ref, useContext, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { workspaceDenied } from "@/components/app/projects/workspace-denied";
 import { useHydrated } from "@/components/app/use-hydrated";
 import { AccessDenied } from "@/components/app/workspace-access";
@@ -9,7 +9,12 @@ import { Button } from "@/components/ui/button";
 
 type Props = { workspaceId: string; timeZone: string } & (
   | { reportPath: string; start: string; end: string }
-  | { invoices: ExportWorkspaceInvoicesInput; restart: () => void; disabled: boolean }
+  | {
+      invoices: ExportWorkspaceInvoicesInput;
+      restart: () => void;
+      disabled: boolean;
+      cancelOnSearch: Ref<() => void>;
+    }
 );
 
 export function DownloadCsv(props: Props) {
@@ -21,8 +26,17 @@ export function DownloadCsv(props: Props) {
   const deny = useContext(AccessDenied);
   const request = useRef<AbortController | null>(null);
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState<"failed" | "changed" | "limit">();
+  const [error, setError] = useState<"failed" | "changed" | "limit" | "canceled">();
   useEffect(() => () => request.current?.abort(), []);
+  useImperativeHandle(
+    report ? null : props.cancelOnSearch,
+    () => () => {
+      const active = request.current;
+      setError(active && !active.signal.aborted ? "canceled" : undefined);
+      active?.abort();
+    },
+    [],
+  );
   async function download() {
     if (request.current) return;
     const controller = new AbortController();
@@ -58,7 +72,7 @@ export function DownloadCsv(props: Props) {
           response.status === 400 &&
           (await response.json()).error?.code === "INVOICE_EXPORT_LIMIT"
         ) {
-          setError("limit");
+          if (!signal.aborted) setError("limit");
           return;
         }
         throw new Error();
@@ -72,7 +86,7 @@ export function DownloadCsv(props: Props) {
         response.headers.get("X-Range-Start") !== (start ?? null) ||
         response.headers.get("X-Range-End") !== (end ?? null)
       ) {
-        setError("changed");
+        if (!signal.aborted) setError("changed");
         return;
       }
       const blob = await response.blob();
@@ -99,6 +113,7 @@ export function DownloadCsv(props: Props) {
       >
         Download CSV
       </Button>
+      {error === "canceled" && <p role="status">Download canceled. The search changed.</p>}
       {error === "changed" && (
         <p role="alert">
           {report ? (
@@ -118,7 +133,14 @@ export function DownloadCsv(props: Props) {
           ) : (
             <>
               The time zone or date range does not match the list.{" "}
-              <button type="button" className="underline" onClick={props.restart}>
+              <button
+                type="button"
+                className="underline"
+                onClick={() => {
+                  setError(undefined);
+                  props.restart();
+                }}
+              >
                 Start again
               </button>
             </>

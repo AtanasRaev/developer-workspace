@@ -5,6 +5,16 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { ProjectMark } from "../finances/chart";
+import { FinanceFilterLabels } from "../finances/controls";
+import { FilterForm } from "./filter-form";
+
+const statuses = {
+  draft: "Draft",
+  unpaid: "Unpaid",
+  partially_paid: "Partially paid",
+  paid: "Paid",
+  overdue: "Overdue",
+};
 
 type Choices = {
   path: string;
@@ -20,11 +30,37 @@ export function Controls({
   clientLabels,
 }: Choices & { filters: ExportWorkspaceInvoicesInput }) {
   const action = path + "/invoices";
+  const status = filters.overdue ? "overdue" : (filters.state ?? "");
+  const applied = {
+    clientId: filters.clientId ?? "",
+    projectId: filters.projectId ?? "",
+    currency: filters.currency ?? "",
+    status,
+    from: filters.from ?? "",
+    to: filters.to ?? "",
+    sort: filters.sort ?? "newest",
+  };
+  const { from, to, sort } = applied;
+  const filtered = filters.clientId || filters.projectId || filters.currency || status || from;
+  const summary = filtered ? (
+    <>
+      Applied filters · <FinanceFilterLabels {...{ filters, projectLabels, clientLabels }} />
+      {status && <>{statuses[status]} · </>}
+      {from && (
+        <>
+          {from} to {to} ·{" "}
+        </>
+      )}
+      {sort === "due" ? "Due date" : "Newest first"}
+    </>
+  ) : (
+    <>All invoices{sort === "due" && " · Due date"}</>
+  );
   function select(name: "clientId" | "projectId", title: string, choices: Map<string, string>) {
     return (
       <label className={field}>
         {title}
-        <Select name={name} defaultValue={filters[name] ?? ""}>
+        <Select name={name} defaultValue={applied[name]}>
           <option value="">All</option>
           {[...choices].map(([id, label]) => (
             <option key={id} value={id} dir="auto">
@@ -36,17 +72,12 @@ export function Controls({
     );
   }
   return (
-    <form
-      action={action}
-      method="get"
-      autoComplete="off"
-      className="grid grid-cols-2 items-end gap-3 rounded-xl border bg-card p-4 md:grid-cols-4"
-    >
+    <FilterForm action={action} applied={applied} summary={summary}>
       {select("clientId", "Client", clientLabels)}
       {select("projectId", "Project", projectLabels)}
       <label className={field}>
         Currency
-        <Select name="currency" defaultValue={filters.currency ?? ""}>
+        <Select name="currency" defaultValue={applied.currency}>
           <option value="">All</option>
           {SUPPORTED_PROJECT_CURRENCIES.map((code) => (
             <option key={code}>{code}</option>
@@ -55,26 +86,26 @@ export function Controls({
       </label>
       <label className={field}>
         Status
-        <Select name="status" defaultValue={filters.overdue ? "overdue" : (filters.state ?? "")}>
+        <Select name="status" defaultValue={status}>
           <option value="">All</option>
-          <option value="draft">Draft</option>
-          <option value="unpaid">Unpaid</option>
-          <option value="partially_paid">Partially paid</option>
-          <option value="paid">Paid</option>
-          <option value="overdue">Overdue</option>
+          {Object.entries(statuses).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
         </Select>
       </label>
       <label className={field + " max-sm:col-span-2"}>
         Start date
-        <Input type="date" name="from" defaultValue={filters.from} />
+        <Input type="date" name="from" defaultValue={from} />
       </label>
       <label className={field + " max-sm:col-span-2"}>
         End date
-        <Input type="date" name="to" defaultValue={filters.to} />
+        <Input type="date" name="to" defaultValue={to} />
       </label>
       <label className={field + " max-sm:col-span-2"}>
         Order
-        <Select name="sort" defaultValue={filters.sort ?? "newest"}>
+        <Select name="sort" defaultValue={sort}>
           <option value="newest">Newest first</option>
           <option value="due">Due date</option>
         </Select>
@@ -85,7 +116,7 @@ export function Controls({
           Clear filters
         </a>
       </div>
-    </form>
+    </FilterForm>
   );
 }
 
@@ -137,7 +168,10 @@ export function Prepare({
                   color={p.projectColor}
                   icon={p.projectIcon}
                 />
-                {!p.client && "Assign a client first"}
+                {!p.client &&
+                  (p.archived
+                    ? "Restore the project and assign a client first"
+                    : "Assign a client first")}
               </a>
               <div>{p.client ? <bdi>{reportLabel(clientLabels, p.client)}</bdi> : "No client"}</div>
               <div className="tabular-nums sm:text-right">

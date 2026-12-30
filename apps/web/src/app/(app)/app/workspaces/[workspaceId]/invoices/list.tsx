@@ -21,6 +21,7 @@ export function InvoiceList({ workspaceId, filters, initial }: Props) {
   const [text, setText] = useState("");
   const [page, setPage] = useState<WorkspaceInvoices | null>(initial);
   const [state, setState] = useState<"ready" | "loading" | "failed" | "expired">("ready");
+  const cancelDownload = useRef<() => void>(null);
   const current = useRef<AbortController | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const path = "/app/workspaces/" + workspaceId;
@@ -70,6 +71,7 @@ export function InvoiceList({ workspaceId, filters, initial }: Props) {
   }
 
   function search(value: string) {
+    cancelDownload.current?.();
     cancel();
     setText(value);
     setPage(null);
@@ -90,7 +92,8 @@ export function InvoiceList({ workspaceId, filters, initial }: Props) {
       <div className="flex flex-wrap items-start gap-3">
         <DirectorySearch label="Search invoices" ready={ready} text={text} search={search} />
         <DownloadCsv
-          key={page && state !== "expired" ? "confirmed" : "pending"}
+          key={state === "expired" ? "expired" : "current"}
+          cancelOnSearch={cancelDownload}
           workspaceId={workspaceId}
           timeZone={page?.timeZone ?? initial.timeZone}
           invoices={query}

@@ -154,7 +154,7 @@ test("Personal list and totals agree with search, including reversed payments, d
     root + "/projects/" + project + "/invoices/new",
   );
   await expect(
-    details.getByRole("link", { name: /Archived.*Assign a client first/ }),
+    details.getByRole("link", { name: /Archived.*Restore the project and assign a client first/ }),
   ).toHaveAttribute("href", root + "/projects/" + archived);
   await capture("prepare");
   await summary.press("Enter");
@@ -485,4 +485,204 @@ test("Draft links identify each invoice and history hides the list after sign-ou
     await expect(table(page)).toHaveCount(0);
     await expect(page.locator("body")).not.toContainText("Valley");
   }
+});
+
+test("Applied filters identify the project through edits, search, download and Back", async ({
+  page,
+}) => {
+  const { id, path, root, api } = await setup(page, E2E_USERS.invoiceFilters);
+  const { project, archived: second, client } = await seed(id);
+  await withTestDatabase(async (db) => {
+    await db.query(
+      `UPDATE "Project" SET name='Support',"clientId"=$1,"archivedAt"=null WHERE id IN ($2,$3)`,
+      [client, project, second],
+    );
+    await db.query(
+      `INSERT INTO "Invoice" (id,"workspaceId","projectId","clientId","projectName","clientName",currency,total,"createdAt")
+      VALUES(gen_random_uuid(),$1,$2,$3,'Support','Vale','JPY',30000,'2025-03-10'),
+            (gen_random_uuid(),$1,$4,$3,'Support','Vale','JPY',60000,'2025-03-10')`,
+      [id, project, client, second],
+    );
+  });
+  const main = page.getByRole("main");
+  const field = (name: string) => main.getByRole("combobox", { name, exact: true });
+  const csv = button(page, "Download CSV");
+  const pending = main.getByText("Filter changes are not applied yet.", { exact: true });
+  await page.goto(path);
+  await expect(main.getByText("All invoices", { exact: true })).toBeVisible();
+  await page.goto(path + "?sort=due");
+  await expect(main.getByText("All invoices · Due date", { exact: true })).toBeVisible();
+  for (const [query, label] of [
+    ["clientId=" + client, "Client · Vale · " + client.slice(-8)],
+    ["projectId=" + project, "Project · Support · " + project.slice(-8)],
+    ["currency=JPY", "JPY"],
+    ["status=overdue", "Overdue"],
+    ["from=2025-03-01&to=2025-03-31", "2025-03-01 to 2025-03-31"],
+  ]) {
+    await page.goto(path + "?" + query);
+    await expect(main.getByText(/^Applied filters/)).toHaveText(
+      "Applied filters · " + label + " · Newest first",
+    );
+  }
+  const filters = {
+    projectId: project,
+    clientId: client,
+    currency: "JPY",
+    sort: "due",
+    from: "2025-03-01",
+    to: "2025-03-31",
+  };
+  const applied = path + "?" + new URLSearchParams({ ...filters, status: "draft" });
+  await page.goto(applied);
+  const summary = main.getByText(/^Applied filters/);
+  const expected =
+    "Applied filters · Project · Support · " +
+    project.slice(-8) +
+    " · Client · Vale · " +
+    client.slice(-8) +
+    " · JPY · Draft · 2025-03-01 to 2025-03-31 · Due date";
+  await expect(summary).toHaveText(expected);
+  await expect(pending).toHaveCount(0);
+  await field("Project").selectOption(second);
+  await expect(pending).toBeVisible();
+  await page.getByRole("searchbox").fill("Vale");
+  await expect(rows(page)).toHaveCount(1);
+  await expect(main.locator("dl")).toContainText("30000 JPY");
+  await expect(summary).toHaveText(expected);
+  await expect(pending).toBeVisible();
+  const requested = page.waitForRequest(api + ".csv");
+  const saved = page.waitForEvent("download");
+  await csv.click();
+  expect((await requested).postDataJSON()).toEqual({ ...filters, state: "draft", text: "Vale" });
+  const file = await readFile(await (await saved).path(), "utf8");
+  expect(file).toContain("30000");
+  expect(file).not.toContain("60000");
+  await expect(page).toHaveURL(applied);
+  await expect(pending).toBeVisible();
+  await field("Project").selectOption(project);
+  await expect(pending).toHaveCount(0);
+  for (const name of ["Client", "Currency", "Status", "Order"]) {
+    const select = field(name);
+    const original = await select.inputValue();
+    await select.selectOption({ index: 0 });
+    await expect(pending).toBeVisible();
+    await select.selectOption(original);
+    await expect(pending).toHaveCount(0);
+  }
+  for (const name of ["Start date", "End date"]) {
+    const date = main.getByLabel(name);
+    const original = await date.inputValue();
+    await date.fill("");
+    await expect(pending).toBeVisible();
+    await date.fill(original);
+    await expect(pending).toHaveCount(0);
+  }
+  await field("Project").selectOption(second);
+  await page.goto(root + "/finances");
+  // Simulate a browser that restores a choice without an input or change event.
+  await page.addInitScript((value) => {
+    window.addEventListener(
+      "pageshow",
+      () => {
+        const project = document.querySelector<HTMLSelectElement>('select[name="projectId"]');
+        if (project) project.value = value;
+      },
+      true,
+    );
+  }, second);
+  await page.goBack();
+  await expect(csv).toBeEnabled();
+  await expect(field("Project")).toHaveValue(second);
+  await expect(summary).toHaveText(expected);
+  await expect(pending).toBeVisible();
+  await button(page, "Apply").click();
+  await expect(main.locator("dl")).toContainText("60000 JPY");
+  await expect(summary).toContainText(second.slice(-8));
+  await expect(pending).toHaveCount(0);
+});
+
+test("Changing search cancels a download and announces it until the next action", async ({
+  page,
+}) => {
+  const { id, path, api } = await setup(page, E2E_USERS.invoiceCancel);
+  const { project, client } = await seed(id);
+  await drafts(id, project, client, 1);
+  await page.goto(path);
+  const csv = button(page, "Download CSV");
+  const search = page.getByRole("searchbox");
+  const notice = page.getByText("Download canceled. The search changed.", { exact: true });
+  const files: string[] = [];
+  page.on("download", (download) => files.push(download.suggestedFilename()));
+  for (const next of ["change", "download"]) {
+    await search.fill("Lake");
+    await expect(rows(page)).toHaveCount(1);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let finish!: () => void;
+    const finished = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    await page.route(
+      api + ".csv",
+      async (route) => {
+        const response = await route.fetch();
+        await held;
+        await route.fulfill({ response });
+        finish();
+      },
+      { times: 1 },
+    );
+    const started = page.waitForRequest(api + ".csv");
+    await csv.click();
+    await started;
+    await search.fill("Port");
+    release();
+    await finished;
+    await expect(rows(page)).toHaveCount(4);
+    await expect(notice).toBeVisible();
+    expect(files).toEqual([]);
+    if (next === "change") await search.fill("Valley");
+    else {
+      const file = page.waitForEvent("download");
+      await csv.click();
+      expect(await readFile(await (await file).path(), "utf8")).toContain("Port");
+    }
+    await expect(notice).toHaveCount(0);
+  }
+  expect(files).toEqual(["invoices.csv"]);
+});
+
+test("Archived work requires restoration only for client assignment", async ({ page }) => {
+  const { id, path, root } = await setup(page, E2E_USERS.invoiceArchived);
+  const { project, archived, other } = await seed(id);
+  await withTestDatabase(async (db) => {
+    await db.query('UPDATE "Project" SET "clientId"=null WHERE id IN ($1,$2)', [project, archived]);
+  });
+  await page.goto(path);
+  const details = page.getByRole("main").locator("details");
+  await details.locator("summary").click();
+  await expect(details.getByRole("link", { name: /Assign a client first/ })).toHaveAttribute(
+    "href",
+    root + "/projects/" + project,
+  );
+  const ready = details.getByRole("link", { name: /Archived/ });
+  await expect(ready).toContainText("Restore the project and assign a client first");
+  await ready.click();
+  await expect(page).toHaveURL(root + "/projects/" + archived);
+  await expect(button(page, "Restore project")).toBeVisible();
+  await withTestDatabase(async (db) => {
+    await db.query('UPDATE "Project" SET "clientId"=$1 WHERE id=$2', [other, archived]);
+  });
+  await page.goto(path);
+  await details.locator("summary").click();
+  await expect(ready).not.toContainText("Restore");
+  const list = root + "/projects/" + archived + "/invoices";
+  await ready.click();
+  await expect(page).toHaveURL(list + "/new");
+  await page.getByRole("checkbox").check();
+  await button(page, "Create draft").click();
+  await expect(page).toHaveURL(new RegExp(list + "/[a-f0-9-]{36}$"));
+  await expect(page.getByRole("main")).toContainText("81 JPY");
 });
