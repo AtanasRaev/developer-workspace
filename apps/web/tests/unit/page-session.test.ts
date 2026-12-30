@@ -52,6 +52,7 @@ describe("the (app) segment", () => {
 
   it.each([
     "app/workspaces/[workspaceId]/layout.tsx",
+    "app/workspaces/[workspaceId]/finances/page.tsx",
     "app/workspaces/[workspaceId]/herdr-monitoring/page.tsx",
     "app/workspaces/[workspaceId]/herdr-monitoring/alerts/page.tsx",
     "app/workspaces/[workspaceId]/herdr-monitoring/history/page.tsx",

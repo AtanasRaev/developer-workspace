@@ -4,6 +4,10 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Finances
+
+- Workspace owners can open **Finances** to check earnings, work ready to invoice, draft work, payments and open balances by currency. **Clients** and **Reports** open the existing pages.
+
 ### Sign-out
 
 - Forms that warn you before you leave also ask before you sign out with unsaved entries. The question shows each current warning once.

@@ -1,6 +1,6 @@
+import { FinanceHeader } from "../finance-header";
 import { ListClientsQuery } from "@devws/contracts";
 import type { Metadata } from "next";
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ClientNameForm } from "@/components/app/clients/client-name-form";
 import { requirePageSession } from "@/lib/page-session";
@@ -27,13 +27,10 @@ export default async function ClientsPage({
   const pagePath = `${workspacePath}/clients`;
   return (
     <main id="main-content" tabIndex={-1} className="grid gap-6">
-      <Link
-        href={`${workspacePath}/projects`}
-        className="w-fit text-sm underline underline-offset-4"
-      >
+      <FinanceHeader workspaceId={workspaceId} userId={principal.userId} current="clients" />
+      <a href={`${workspacePath}/projects`} className="w-fit text-sm underline underline-offset-4">
         Back to projects
-      </Link>
-      <h1 className="text-2xl font-semibold tracking-tight">Clients</h1>
+      </a>
       <noscript>
         <p className="text-sm">Turn on JavaScript to save changes.</p>
       </noscript>
@@ -60,17 +57,17 @@ export default async function ClientsPage({
       {cursor || pagination.nextCursor ? (
         <nav aria-label="Client pages" className="flex flex-wrap gap-3 text-sm">
           {cursor ? (
-            <Link href={pagePath} className="underline underline-offset-4">
+            <a href={pagePath} className="underline underline-offset-4">
               First client page
-            </Link>
+            </a>
           ) : null}
           {pagination.nextCursor ? (
-            <Link
+            <a
               href={`${pagePath}?cursor=${pagination.nextCursor}`}
               className="underline underline-offset-4"
             >
               Next client page
-            </Link>
+            </a>
           ) : null}
         </nav>
       ) : null}

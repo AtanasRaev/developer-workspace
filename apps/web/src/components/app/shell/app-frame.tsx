@@ -70,10 +70,7 @@ export async function AppFrame({
   if (workspace) {
     destinations.push(["projects", "Projects", "folders"], ["time", "Time overview", "time"]);
     if (owner) {
-      destinations.push(
-        ["clients", "Clients", "clients"],
-        ["development-cost-report", "Development cost report", "report"],
-      );
+      destinations.push(["finances", "Finances", "report"]);
     }
     if (team) {
       if (owner) destinations.push(["members", "Team members", "team"]);

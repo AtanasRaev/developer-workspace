@@ -1,3 +1,4 @@
+import { FinanceHeader } from "../finance-header";
 import { ProjectMark } from "@/components/ui/project-mark";
 import { SavedEntryDateRange } from "@devws/contracts";
 import type { Metadata } from "next";
@@ -51,10 +52,14 @@ export default async function DevelopmentCostReportPage({
 
   return (
     <main id="main-content" tabIndex={-1} className="grid min-w-0 grid-cols-1 gap-5">
+      <FinanceHeader
+        workspaceId={workspaceId}
+        userId={principal.userId}
+        current="development-cost-report"
+      />
       <OverviewLink className="w-fit text-sm underline underline-offset-4">
         Back to overview
       </OverviewLink>
-      <h1 className="text-2xl font-semibold wrap-anywhere">Development cost report</h1>
       <form method="get" className="flex flex-wrap items-end gap-3">
         <label className="grid min-w-0 gap-1 text-sm font-medium">
           Start date (UTC)

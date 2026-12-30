@@ -8,6 +8,12 @@ The suite covers registration, sign-in, email verification, password recovery, a
 
 By default, the pages use the browser color scheme. The tests scan both schemes and check the reduced-motion preference.
 
+## Finances (Implemented)
+
+Use Tab to reach the period and filter controls. Press Enter on **Show figures in a table** to read the values for each date range. Each group of bars shows estimated earnings, finalized invoices and receipts in that order. Negative receipts extend below the line. The table includes signed amounts. Use the arrow keys to scroll a wide table when it has focus.
+
+The navigation marks **Finances** on all three pages. The links below the heading identify the current page. Project labels include **Archived** where applicable. A short identifier distinguishes names that look the same.
+
 ## Manual time (Implemented)
 
 As Owner, press Enter on **Add time** in **Sessions**. Use Tab to move to the project or task button. Press Enter to open the search. Enter in a search field leaves the form open. Use Tab to go to a result. Press Enter to select it. Focus returns to the button.

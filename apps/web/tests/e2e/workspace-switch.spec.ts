@@ -525,7 +525,7 @@ test("a touch anywhere in the switch can activate only its original control", as
   await seedWorkspacePageTeams("shellAreas", "Collection", 20);
   const { session, summary, list, teams, more, end, visit, check } = await picker(page);
   const areas = [
-    // The padding point exposes Clients on a narrow screen after Escape.
+    // The padding point exposes Finances on a narrow screen after Escape.
     ["padding", teams.first(), "div", -6, 13],
     ["above Personal", list.locator("a").first(), "div", 36, -5],
     ["below More Teams", more, "div", 36, 5],
@@ -846,7 +846,7 @@ test("sidebar hints, keyboard outlines and the menu close button stay in view", 
       await expect(sidebar).toHaveJSProperty("scrollLeft", 0);
       expect(await scanAccessibility(page)).toEqual([]);
       const entries = sidebar.locator("a:visible, summary:visible, button:visible");
-      await expect(entries).toContainText(["Projects", "Development cost report"]);
+      await expect(entries).toContainText(["Projects", "Finances"]);
       for (const entry of await entries.all()) {
         await entry.focus();
         const fits = await entry.evaluate((el) => {

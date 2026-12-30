@@ -249,6 +249,18 @@ The session page renders the timeline on the server. Its JavaScript budget inclu
 
 Open **Time overview**. Select **Week**. In **Timesheet export**, enter **Start date (UTC)** and **End date (UTC)**. Select **Download CSV**. Only the current workspace owner can export its saved entries. The export includes both dates in UTC. Refer to the [CSV columns and limits](api.md#timesheet-csv-export-implemented-v06-first-slice).
 
+## Finances (Implemented)
+
+Open **Finances** in a Personal workspace or a Team workspace that you own. **Overview** shows the current month in your account time zone. If the time zone is unknown, the page uses UTC and shows a message. **Clients** and **Reports** open the client directory and the development cost report at their existing addresses.
+
+Select a month, **Today**, or a range of up to 366 days. Both dates are included. Select a project, client or currency and select **Apply**. **Clear filters** keeps the period. Each link or form loads a document. The address contains the selection. **Refresh** reads the figures again.
+
+- Each currency has separate amounts. Estimates include billable time with a saved rate on each work date. The page shows time without a rate separately. The project rows show the longest priced time first for each project and currency pair.
+- Ready work and work in drafts use work dates. The page shows amounts per project and currency. Work without a complete rate or with mixed currencies cannot go on an invoice. These exclusions cover all currencies.
+- Work uses the current project client. Invoices and payments use the client saved on the invoice. Finalized totals use the finalization date. Receipts use the payment date. A reversal reduces receipts on the reversal date.
+- Outstanding and overdue balances cover all dates. The latest invoices use the selected period and the creation date for drafts. The outstanding list shows up to five invoices in due date order.
+- If the report covers more than 500 projects before filters, select a shorter period. For invoice preparation, you can also select a project. A missing amount means that the service supplied no value.
+
 ## Clients and project assignment (Implemented, v0.6 second slice)
 
 - From **Projects** in a Personal or Team workspace that you own, open **Clients**. Enter a display name in **New client name**. Select **Create client**.
@@ -425,7 +437,7 @@ When the workspace switch is open, a press outside its list closes only the swit
 
 A tap can activate only the control that you touched first. When you select a workspace link with a pointer, the list stays above the page until navigation. A double tap follows the link once. A press on **Loading…** does nothing. If you use the keyboard to load more Teams, focus moves to the first new Team or to **All Teams shown**. If you use the keyboard to retry the first page and there are no Teams, focus moves to **Personal**. You can cancel this focus change with a key, a pointer, the scroll wheel or a change of focus.
 
-The server checks membership before it builds the workspace links. A Team Member sees **Projects**, **Time overview**, **Work status**, and **Online presence**. The project page still has the timer, tasks, and received reports. The owner also has links to clients, the cost report, members and workspace settings. A Team administrator has a link to workspace settings. Each page and API operation checks access separately.
+The server checks membership before it builds the workspace links. A Team Member sees **Projects**, **Time overview**, **Work status**, and **Online presence**. The project page still has the timer, tasks, and received reports. The owner also has links to **Finances**, members and workspace settings. A Team administrator has a link to workspace settings. Each page and API operation checks access separately.
 
 The header shows the page title, workspace name, **Beta**, and **Send feedback**. The bottom of the sidebar has **Account settings**, **Help / Get started**, your profile, and **Sign out**.
 
