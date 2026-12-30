@@ -515,7 +515,9 @@ To correct a payment, select **Reverse payment**, then **Confirm reversal**. The
 3. Use the same period controls as **Overview**. For a date range, open **Choose dates**. Enter both dates. Select **Show report**.
 4. Select **Download CSV** to get the same workspace and period as a file.
 
-The initial period is the full current month in the Owner's account time zone. The page shows the time zone. If the time zone is unknown, the page uses UTC. Old links with `start` and `end` now use account dates. Both dates are included. Work that crosses a date boundary counts only for the time inside the period. **Timesheet export** still uses UTC dates.
+The download link becomes active when the page scripts can check the CSV time zone and both dates. If they differ from the report, the page stops the download. Select **Reload report** to keep the same dates in the current account time zone. Check the figures before you download again.
+
+The initial period is the full current month in the Owner's account time zone. The page shows the time zone. If the time zone is unknown, the page uses UTC. Old links with `start` and `end` now use account dates. Both dates are included. Work that crosses a date boundary counts only for the time inside the period. **Timesheet export** opens the **Week** view on the Time page. The export form uses UTC dates.
 
 **Projects** includes archived projects. The longest tracked time comes first. Each project has one row per currency. Only the first row shows total tracked time and billable time without a rate. Select **Project rates** to check the rates. The billable amount excludes work without a rate. Budget usage compares the period amount with the current positive budget in the same currency. The page and CSV have no filters. Use **Overview filters** to limit the overview to a project, client or currency.
 

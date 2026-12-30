@@ -61,6 +61,7 @@ export default async function DevelopmentCostReportPage({
       throw error;
     }
   });
+  const timeZone = report?.timeZone ?? local.timeZoneId;
   return (
     <main id="main-content" tabIndex={-1} className={layout}>
       {header}
@@ -70,7 +71,7 @@ export default async function DevelopmentCostReportPage({
         period={period}
         now={clock.now}
         zone={{
-          timeZone: report?.timeZone ?? local.timeZoneId,
+          timeZone,
           timeZoneFallback: report?.timeZoneFallback ?? timeZoneFallback,
         }}
       />
@@ -84,6 +85,10 @@ export default async function DevelopmentCostReportPage({
         </p>
         {report && (
           <DownloadCsv
+            timeZone={timeZone}
+            start={from}
+            end={to}
+            reportPath={reportPath}
             href={`/api/v1/workspaces/${workspaceId}/development-cost-report.csv?${new URLSearchParams(query)}`}
           />
         )}
@@ -110,7 +115,7 @@ export default async function DevelopmentCostReportPage({
       )}
       <div className="flex flex-wrap justify-between gap-3 text-muted-foreground">
         <p>
-          <a className="underline" href={path + "/time#timesheet-export"}>
+          <a className="underline" href={path + "/time?view=week#timesheet-export"}>
             Timesheet export
           </a>{" "}
           uses UTC dates.

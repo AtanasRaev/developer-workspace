@@ -615,10 +615,6 @@ test("Reports reconciles each project row with local dates and the downloaded CS
   await expect(main).toContainText("only invoices finalized in this period");
   await expect(main).toContainText("payments by payment date and open amounts for all time");
   await expect(main).toContainText("Timesheet export uses UTC dates.");
-  await expect(link(page, "Timesheet export")).toHaveAttribute(
-    "href",
-    `/app/workspaces/${id}/time#timesheet-export`,
-  );
   await expect(link(page, "Overview filters")).toHaveAttribute(
     "href",
     `/app/workspaces/${id}/finances?from=2025-03-01&to=2025-03-31`,
@@ -630,61 +626,67 @@ test("Reports reconciles each project row with local dates and the downloaded CS
   await expect(download).toHaveAttribute("href", api + ".csv" + query);
   await expect(download).toHaveAttribute("download", "");
   await expect(main).toContainText("Billable amounts exclude time without a rate.");
-  const file = page.waitForEvent("download");
-  await download.press("Enter");
-  const csv = await file;
-  expect(csv.suggestedFilename()).toBe(
-    "development-cost-report-2025-03-01-to-2025-03-31-local.csv",
-  );
-  const lines = (await readFile(await csv.path(), "utf8")).trimEnd().split("\r\n").slice(1);
-  const report: DevelopmentCostReport = (await (await page.request.get(api + query)).json()).data;
   const rows = table.locator("tbody tr");
-  await expect(rows).toHaveCount(5);
-  await expect(rows).toHaveCount(lines.length);
-  const expected = [...report.projects].sort(
-    (a, b) => b.trackedSeconds - a.trackedSeconds || a.projectName.localeCompare(b.projectName),
-  );
-  expect(expected.map((p) => p.projectName)).toEqual(["Harbour", "Atlas", "Harbour", "North"]);
-  const duration = (seconds: number) => formatDuration(seconds) || "0 s";
-  let index = 0;
-  for (const p of expected) {
-    const currencies = p.currencies.length ? p.currencies : [null];
-    for (const [i, c] of currencies.entries()) {
-      const row = rows.nth(index++);
-      const head = row.getByRole("rowheader");
-      await expect(head.getByRole("link", { name: p.projectLabel, exact: true })).toHaveAttribute(
-        "href",
-        `/app/workspaces/${id}/projects/${p.projectId}`,
-      );
-      await expect(head.locator("p").first()).toHaveText(
-        (c?.currency ?? "No currency") + (p.archived ? " · Archived" : ""),
-      );
-      const cells = row.locator("td > span:last-child");
-      const amounts = [c?.billableAmount, c?.finalizedInvoiceTotal, c?.netPaid, c?.outstanding];
-      const budget = c?.budget;
-      await expect(cells).toHaveText([
-        i ? "See first row" : duration(p.trackedSeconds),
-        c ? duration(c.pricedBillableSeconds) : "No priced time",
-        i
-          ? "See first row"
-          : duration(p.unratedBillableSeconds) + (p.unratedBillableSeconds ? "Project rates" : ""),
-        ...amounts.map((n) => (c ? n + " " + c.currency : "No amount")),
-        budget ? budget.usagePercent + "% of " + budget.amount + " " + c!.currency : "Unavailable",
-      ]);
-      const fields = [
-        `"${p.projectName}"`,
-        `"${p.projectId}"`,
-        `"${c?.currency ?? ""}"`,
-        i ? "" : p.trackedSeconds,
-        c?.pricedBillableSeconds ?? 0,
-        i ? "" : p.unratedBillableSeconds,
-        ...amounts,
-        budget?.amount,
-        budget?.usagePercent,
-      ];
-      expect(lines).toContain(fields.join(","));
+  async function checkCsv() {
+    const file = page.waitForEvent("download");
+    await download.press("Enter");
+    const csv = await file;
+    expect(csv.suggestedFilename()).toBe(
+      "development-cost-report-2025-03-01-to-2025-03-31-local.csv",
+    );
+    const lines = (await readFile(await csv.path(), "utf8")).trimEnd().split("\r\n").slice(1);
+    const report: DevelopmentCostReport = (await (await page.request.get(api + query)).json()).data;
+    await expect(rows).toHaveCount(5);
+    await expect(rows).toHaveCount(lines.length);
+    const expected = [...report.projects].sort(
+      (a, b) => b.trackedSeconds - a.trackedSeconds || a.projectName.localeCompare(b.projectName),
+    );
+    expect(expected.map((p) => p.projectName)).toEqual(["Harbour", "Atlas", "Harbour", "North"]);
+    const duration = (seconds: number) => formatDuration(seconds) || "0 s";
+    let index = 0;
+    for (const p of expected) {
+      const currencies = p.currencies.length ? p.currencies : [null];
+      for (const [i, c] of currencies.entries()) {
+        const row = rows.nth(index++);
+        const head = row.getByRole("rowheader");
+        await expect(head.getByRole("link", { name: p.projectLabel, exact: true })).toHaveAttribute(
+          "href",
+          `/app/workspaces/${id}/projects/${p.projectId}`,
+        );
+        await expect(head.locator("p").first()).toHaveText(
+          (c?.currency ?? "No currency") + (p.archived ? " · Archived" : ""),
+        );
+        const cells = row.locator("td > span:last-child");
+        const amounts = [c?.billableAmount, c?.finalizedInvoiceTotal, c?.netPaid, c?.outstanding];
+        const budget = c?.budget;
+        await expect(cells).toHaveText([
+          i ? "See first row" : duration(p.trackedSeconds),
+          c ? duration(c.pricedBillableSeconds) : "No priced time",
+          i
+            ? "See first row"
+            : duration(p.unratedBillableSeconds) +
+              (p.unratedBillableSeconds ? "Project rates" : ""),
+          ...amounts.map((n) => (c ? n + " " + c.currency : "No amount")),
+          budget
+            ? budget.usagePercent + "% of " + budget.amount + " " + c!.currency
+            : "Unavailable",
+        ]);
+        const fields = [
+          `"${p.projectName}"`,
+          `"${p.projectId}"`,
+          `"${c?.currency ?? ""}"`,
+          i ? "" : p.trackedSeconds,
+          c?.pricedBillableSeconds ?? 0,
+          i ? "" : p.unratedBillableSeconds,
+          ...amounts,
+          budget?.amount,
+          budget?.usagePercent,
+        ];
+        expect(lines).toContain(fields.join(","));
+      }
     }
   }
+  await checkCsv();
   await expect(rows.first()).toContainText("171.37% of 100.00 EUR");
   await expect(rows.first()).toContainText("Not billable · 1 h");
   await expect(table.locator("svg[viewBox] rect[height='1']").first()).toBeAttached();
@@ -756,10 +758,56 @@ test("Reports reconciles each project row with local dates and the downloaded CS
   await expect(period.locator("strong")).toHaveText("2025-04-01 – 2025-04-30");
   await link(page, "Previous month").click();
   await expect(page).toHaveURL(path + march);
-  await setE2eTimeZone(user.email, "America/New_York");
+  const settings = await page.context().newPage();
+  await settings.goto("/app/settings?tab=preferences");
+  await settings.getByLabel("Time zone").selectOption("America/New_York");
+  await expect(settings.getByRole("main").getByRole("status")).toHaveText("Time zone saved.");
+  await settings.close();
+  const saved: string[] = [];
+  page.on("download", (file) => saved.push(file.suggestedFilename()));
+  async function expectStaleReport() {
+    await download.click();
+    await expect(main.getByRole("alert")).toContainText(
+      "Your account time zone changed since this page loaded.",
+    );
+    const reload = link(page, "Reload report");
+    await expect(reload).toHaveAttribute("href", path + dates);
+    await reload.click();
+    await expect(page).toHaveURL(path + dates);
+    await expect(main.getByRole("alert")).toHaveCount(0);
+    expect(saved).toEqual([]);
+  }
+  await expect(main).toContainText("Europe/Sofia");
+  await expect(rows.first()).toContainText("171.37 EUR");
+  await expectStaleReport();
+  await expect(main).toContainText("America/New_York");
+  await expect(rows.first()).toContainText("207.37 EUR");
+  for (const header of ["x-range-start", "x-range-end"]) {
+    await page.route(
+      "**/development-cost-report.csv?*",
+      async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({
+          response,
+          headers: { ...response.headers(), [header]: "2025-03-15" },
+        });
+      },
+      { times: 1 },
+    );
+    await expectStaleReport();
+  }
+  await checkCsv();
+  expect(saved).toHaveLength(1);
+  await link(page, "Timesheet export").click();
+  await expect(page).toHaveURL(`/app/workspaces/${id}/time?view=week#timesheet-export`);
+  const form = page.getByRole("region", { name: "Timesheet export" });
+  await expect(form.getByLabel("Start date (UTC)")).toBeVisible();
+  await expect(form.getByLabel("End date (UTC)")).toBeVisible();
   await page.route("**/*.js*", (route) => route.abort());
   await page.goto(path + dates);
   await expect(main).toContainText("America/New_York");
+  await expect(main.getByText("Download CSV", { exact: true })).toBeVisible();
+  await expect(main.locator("a[download][href]")).toHaveCount(0);
   await expect(rows.first()).toContainText("10 h");
   await expect(link(page, "Refresh")).toHaveAttribute("href", path + dates);
   await expect(rows.first()).toContainText("Not billable · 2 h");
