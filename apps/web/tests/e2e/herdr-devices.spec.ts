@@ -640,6 +640,7 @@ test("shows the latest twenty checks, distinct labels, revoked names and weekly 
   await expect(group).toBeVisible();
   await expect(row(page, "Library")).toBeHidden();
   await group.press("Enter");
+  await expect(button(page, "Rename Library")).toBeEnabled();
   await button(page, "Rename Library").press("Enter");
   await rename(page).fill("Old library");
   await button(page, "Save Library").press("Enter");
@@ -656,6 +657,7 @@ test("shows the latest twenty checks, distinct labels, revoked names and weekly 
   await expect(tabs.getByRole("link").nth(4)).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("AI agents");
   await expect(page.getByText(/^Checked at/)).toHaveText(/^Checked at .* UTC$/);
+  await expect(button(page, "Rename Studio")).toBeEnabled();
   await button(page, "Rename Studio").press("Enter");
   await rename(page).fill("Studio workstation");
   for (const width of [1440, 360]) {
