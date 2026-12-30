@@ -286,6 +286,18 @@ Open **Herdr devices** to read the consent statement and enroll a device. Select
 
 **Live** and **Herdr devices** display times in UTC with the full ISO time in the `datetime` attribute. The target selector displays readable work session stop times. Durations use days, hours, minutes, and seconds. Positive intervals below one second show `< 1 s`. The monitor groups up to 50 history entries per device by stream in the saved order. When the server creates a link, it saves the agent type from the current reading or saves a null type if there is no current reading. Saved links show the current agent type when available. The page keeps the type from the initial load for use when the reading is absent. For new links, it uses the first available type from a matching reading or history entry. Without a known type, it shows **Agent**. Remove buttons use the last eight characters of target IDs and the first eight characters of agent, device, and stream IDs. The displayed project and task references keep the full IDs for search and selection.
 
+### Agent names (Implemented)
+
+In a Personal workspace, the Owner can open **AI agents** and select **Names**. The API calls a name and its role a profile. The page reads all names, open runs and the unread count when it opens, after a change and when you select **Refresh**. There is no automatic check. **Checked at** shows the last complete read in UTC. If a read fails, select **Refresh** before you make a change.
+
+Under **Same agent as before?**, compare the device and agent type with the previous run. Select up to ten runs with different names. Select **Confirm selected**. The server assigns all the names in one operation. If the server refuses the request, it saves no assignments. Only unchanged suggestions stay selected. If you get no reply, check the list before you try again. To dismiss one suggestion, open the agent with its short ID.
+
+Use the search field and role filter on the **Active** or **Archived** list. The filters use the names on the page. Select **New name** to save a name without an assignment. A role gives no access rights. Select **Edit** to change one entry. Earlier alerts and history also show the new name.
+
+**Archive** releases the name from its current run. Earlier history keeps the name. **Restore** makes a name available again. You can have up to 100 active names and 500 names in all. Only a name without history can be deleted. You cannot undo a deletion.
+
+The result of a row action shows the name of the entry. If the entry leaves the list, the row that gets focus shows the result. If the list is empty, the result appears above **Names**.
+
 ### Agent details
 
 Select the name or **Unassigned** in **Live**. In **Alerts**, only an alert for an existing durable run has this link. The browser loads a new document for the device and agent session. Only the Personal workspace Owner can open it. The state is **Unknown** if the server no longer receives observations for this run. If the current reading is missing, **Last observed** shows the newest observation for the same run in the response.

@@ -18,6 +18,7 @@ const titles: Record<string, string> = {
   "herdr-devices": "Herdr devices",
   "herdr-monitoring": "AI agents",
   alerts: "AI agents",
+  names: "AI agents",
   members: "Team members",
   presence: "Online presence",
   projects: "Projects",
@@ -185,8 +186,9 @@ export function Sidebar({
     function containFocus(event: KeyboardEvent) {
       if (event.key !== "Tab" || !menu.matches(":popover-open")) return;
       const last =
-        menu.querySelector<HTMLButtonElement>(".sidebar-profile button:enabled") ??
-        menu.querySelector("#menu-get-started");
+        Array.from(menu.querySelectorAll<HTMLButtonElement>(".sidebar-profile button:enabled")).at(
+          -1,
+        ) ?? menu.querySelector("#menu-get-started");
       if (
         !menu.contains(document.activeElement) ||
         event.target === (event.shiftKey ? first : last)

@@ -403,7 +403,10 @@ test("Refresh reads the live badge, automatic observations do not, and an expire
   await refresh.click();
   await expect(tab(page)).toHaveAccessibleName("Alerts 1 unread");
   await expect(old).toHaveCount(0);
+  // Finish this session check before waiting for the one after the reload.
+  const initialSession = page.waitForResponse("/api/v1/me");
   await tab(page).click();
+  expect((await initialSession).ok()).toBe(true);
   await page.route("**/herdr-alerts/read", (route) =>
     route.fulfill({ status: 404, json: { error: { code: "NOT_FOUND" } } }),
   );

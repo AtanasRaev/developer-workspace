@@ -4,6 +4,7 @@ import { herdrBaseline, herdrSignal, herdrObservation } from "../fixtures/herdr-
 import { BASE_URL, E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
 import { scanAccessibility } from "./support/scan-accessibility";
+import { checkUnsavedSignOut } from "./support/unsaved-sign-out";
 import { setDeviceOffline, seedAlertEvents } from "./support/test-db";
 
 const headers = { origin: BASE_URL };
@@ -745,4 +746,31 @@ test("updates once a minute, queues Refresh and filters the last ten alerts by r
   await expect(page.getByRole("combobox", { name: "Device", exact: true })).toHaveValue(device.id);
   await page.goto(live + "/alerts?agentSessionId=" + session.agentSessionId);
   await expect(page.getByText("Invalid alert filters or page.")).toBeVisible();
+});
+
+test("asks before sign-out with an agent draft in the narrow menu", async ({
+  page,
+  request,
+}, info) => {
+  await page.setViewportSize({ width: 360, height: 720 });
+  const { path } = await setup(page, request, E2E_USERS.agentLeave);
+  const session = page.waitForResponse("/api/v1/me");
+  await page.goto(path);
+  expect((await session).ok()).toBe(true);
+  await draft(page).fill("New star");
+  await page.getByLabel("Find target").fill("Aur");
+  await page.getByLabel("Find target").clear();
+  await checkUnsavedSignOut(page, draft(page), true, info);
+});
+
+test("signs out directly after saving an agent draft", async ({ page, request }) => {
+  const { path } = await setup(page, request, E2E_USERS.agentSaved);
+  const session = page.waitForResponse("/api/v1/me");
+  await page.goto(path);
+  expect((await session).ok()).toBe(true);
+  await draft(page).fill("Orion");
+  await button(page, "Create and assign").press("Enter");
+  await expect(title(page)).toHaveText("Orion");
+  await button(page, "Sign out").click();
+  await expect(page).toHaveURL(/\/sign-in/);
 });
