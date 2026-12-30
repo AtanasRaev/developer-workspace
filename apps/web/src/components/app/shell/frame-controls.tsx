@@ -37,7 +37,8 @@ const titles: Record<string, string> = {
   print: "Print invoice",
 };
 
-const workspaceInvoices = /^(\/app\/workspaces\/[^/]+)\/invoices$/;
+const workspaceInvoices =
+  /^(\/app\/workspaces\/[^/]+)(?:\/projects\/[^/]+\/invoices\/(?!new$)[^/]+(?:\/print)?|\/invoices)$/;
 const sessionPath = /^(\/app\/workspaces\/[^/]+)\/projects\/[^/]+\/sessions\/[^/]+$/;
 
 function pageTitle(path: string) {

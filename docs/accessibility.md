@@ -16,6 +16,8 @@ The top bar and navigation show **Finances** on all finance pages. The links bel
 
 On **Invoices**, press Enter on **Prepare an invoice** to show the projects. Use Tab to move through the filters and search field. The page announces unapplied filter changes, a download canceled by a search change, the loading state and the number of invoices shown. Each invoice link includes the saved names, date and row number. Draft links also show a short reference. On narrow screens, each row becomes a card with field names. The table keeps its column and row headers. Press Enter on **More invoices** to get the next page.
 
+On one invoice, use Tab to reach the due date and the numbered line fields. Each work session has a card on narrow screens. The page gives a warning before you leave with unsaved changes. Press Escape to cancel a confirmation. The focus returns to the button that opened the dialog. After a conflict, **Check again** shows the saved values without replacing your input. The history identifies reversed payments with **Reversed**. Each page of a printed draft has a **Draft invoice** heading.
+
 On **Clients**, press Enter on **New client** to show the form. Select a client name to open the rename form. On narrow screens, client and budget rows become cards with field names. The table keeps its column headings.
 
 After you save a client name or budget, focus moves to the confirmation. Press Tab to go to the next control. The next edit or save attempt clears the client confirmation. If the server refuses a change or does not confirm it, the page asks before it discards your entry. After a lost reply, you can still read and copy the entry.

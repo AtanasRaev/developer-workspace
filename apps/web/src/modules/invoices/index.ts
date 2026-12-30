@@ -235,15 +235,22 @@ export function getInvoice(principal: Principal, requested: Scope, id: string) {
   }, readTransaction);
 }
 
-export function getInvoiceDetail(principal: Principal, requested: Scope, id: string) {
+export function loadInvoice(principal: Principal, requested: Scope, id: string, print: boolean) {
   return getDb().$transaction(async (db) => {
     const scope = await authorize(db, principal, requested);
     const invoice = await findInvoice(db, scope, id);
     return {
-      ...toItem(invoice),
-      payments: await readInvoicePayments(db, invoice, principal.userId),
+      invoice: {
+        ...toItem(invoice),
+        payments: print ? null : await readInvoicePayments(db, invoice, principal.userId),
+      },
+      clock: await invoiceClock(db, principal.userId, "read"),
     };
   }, readTransaction);
+}
+
+export async function getInvoiceDetail(principal: Principal, requested: Scope, id: string) {
+  return (await loadInvoice(principal, requested, id, false)).invoice;
 }
 
 function writePayment<Result>(
@@ -364,6 +371,19 @@ export function patchInvoice(
   return getDb().$transaction(async (db) => {
     const scope = await authorize(db, principal, requested, true);
     const invoice = await findInvoice(db, scope, id);
+    if (input.expected) {
+      const expected = new Map(input.expected.lines.map((line) => [line.sourceEntryId, line.text]));
+      if (
+        input.expected.dueDate !== (invoice.dueDate?.toISOString().slice(0, 10) ?? null) ||
+        expected.size !== input.expected.lines.length ||
+        expected.size !== invoice.lines.length ||
+        invoice.lines.some((line) => expected.get(line.sourceEntryId) !== line.text)
+      ) {
+        throw new ApiError("CONFLICT", {
+          details: [{ path: ["expected"], code: "invoice_changed" }],
+        });
+      }
+    }
     if (input.action === "update") {
       if (invoice.number !== null) throw new ApiError("CONFLICT");
       if (input.dueDate !== undefined) {

@@ -8,7 +8,7 @@ import { ProjectIdParams } from "./projects";
 
 export const INVOICE_ENTRY_LIMIT = 100;
 export const INVOICE_CREATE_MAX_BODY_BYTES = 8192;
-// Allow 100 escaped texts (12 bytes per Unicode code point), IDs and the date.
+// Allow 100 saved and 100 new texts (6 bytes per escaped UTF-16 unit), IDs and dates.
 export const INVOICE_PATCH_MAX_BODY_BYTES = 256 * 1024;
 export const InvoiceIdParams = ProjectIdParams.extend({ invoiceId: z.uuid() });
 export const InvoiceListQuery = z.object({ after: z.uuid().optional() });
@@ -35,18 +35,21 @@ const lineText = z
   .regex(/^[^\p{Cc}\p{Cs}\u2028\u2029]+$/u)
   .refine((value) => value === value.trim())
   .nullable();
-const lineUpdates = z
+const draftLines = z
   .array(z.strictObject({ sourceEntryId: z.uuid().toLowerCase(), text: lineText }))
+  .max(INVOICE_ENTRY_LIMIT);
+const lineUpdates = draftLines
   .min(1)
-  .max(INVOICE_ENTRY_LIMIT)
   .refine((lines) => new Set(lines.map((line) => line.sourceEntryId)).size === lines.length);
 
-export const FinalizeInvoiceInput = z.strictObject({ action: z.literal("finalize") });
+const expected = z.strictObject({ dueDate, lines: draftLines }).optional();
+export const FinalizeInvoiceInput = z.strictObject({ action: z.literal("finalize"), expected });
 export const PatchInvoiceInput = z.discriminatedUnion("action", [
   FinalizeInvoiceInput,
   z
     .strictObject({
       action: z.literal("update"),
+      expected,
       dueDate: dueDate.optional(),
       lines: lineUpdates.optional(),
     })

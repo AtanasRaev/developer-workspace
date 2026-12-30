@@ -16,6 +16,12 @@ export const BASE_URL = `http://localhost:${E2E_PORT}`;
 
 /** The E2E users. Only these emails are in the allowlist of the E2E server. */
 export const E2E_USERS = {
+  billingTabs: { name: "Dale Lake", email: "billing-tabs@example.test" },
+  billingDraft: { name: "Dale Lake", email: "billing-draft@example.test" },
+  billingPay: { name: "Dale Lake", email: "billing-pay@example.test" },
+  billingGuard: { name: "Dale Lake", email: "billing-guard@example.test" },
+  billingPrint: { name: "Dale Lake", email: "billing-print@example.test" },
+  billingOther: { name: "Robin Bell", email: "billing-other@example.test" },
   invoiceList: { name: "Dale Lake", email: "invoice-list@example.test" },
   invoicePaging: { name: "Dale Lake", email: "invoice-pages@example.test" },
   invoiceSearch: { name: "Dale Lake", email: "invoice-search@example.test" },

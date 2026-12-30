@@ -644,6 +644,73 @@ describe("Invoice line text", () => {
     expect(await snapshot(member)).toBe(before);
   });
 
+  it("checks all expected values before either write, including a finalization retry", async () => {
+    const { project } = await setup();
+    await rate(project, 1, 0, "36", "EUR");
+    const first = await entry(project, 1, 2);
+    const second = await entry(project, 2, 3);
+    const saved = await draft(project, [first.id, second.id]);
+    const lines = saved.lines.map(({ sourceEntryId, text }) => ({ sourceEntryId, text }));
+    const expected = { dueDate: null, lines: [...lines].reverse() };
+    const patch = (body: object) => request(project, PATCH, "PATCH", { invoiceId: saved.id, body });
+    const update = {
+      action: "update",
+      dueDate: "9999-12-31",
+      lines: [{ sourceEntryId: first.id, text: "New" }],
+    };
+    for (const mismatch of [
+      { ...expected, dueDate: "9999-12-31" },
+      { ...expected, lines: [lines[0], { ...lines[1], text: "Other" }] },
+      { ...expected, lines: lines.slice(1) },
+      { ...expected, lines: [] },
+      { ...expected, lines: [...lines, lines[0]] },
+      { ...expected, lines: [lines[0], { ...lines[1], sourceEntryId: randomUUID() }] },
+    ]) {
+      for (const action of [update, { action: "finalize" }]) {
+        const response = await patch({ ...action, expected: mismatch });
+        expect(response.status).toBe(409);
+        expect((await response.json()).error.details).toEqual([
+          { path: ["expected"], code: "invoice_changed" },
+        ]);
+      }
+    }
+    expect((await patch({ action: "update", expected })).status).toBe(400);
+    const changed = await data(await patch({ ...update, expected }), 200);
+    expect(changed.dueDate).toBe(update.dueDate);
+    const finish = {
+      action: "finalize",
+      expected: { dueDate: update.dueDate, lines: [...update.lines, lines[1]] },
+    };
+    const final = await data(await patch(finish), 200);
+    expect(final.number).toBe("1");
+    expect(await data(await patch(finish), 200)).toEqual(final);
+    expect((await patch({ action: "finalize", expected })).status).toBe(409);
+    expect(await data(await finalize(project, saved.id), 200)).toEqual(final);
+  });
+
+  it("compares the expected text under the workspace lock in both write orders", async () => {
+    const { project } = await setup();
+    await rate(project, 1, 0, "36", "EUR");
+    for (const i of [1, 2]) {
+      const { id: sourceEntryId } = await entry(project, i, i + 1);
+      const saved = await draft(project, [sourceEntryId]);
+      const expected = { dueDate: null, lines: [{ sourceEntryId, text: saved.projectName }] };
+      const patch = (body: object) =>
+        request(project, PATCH, "PATCH", { invoiceId: saved.id, body: { ...body, expected } });
+      const edit = () => patch({ action: "update", lines: [{ sourceEntryId, text: "Changed" }] });
+      const finish = () => patch({ action: "finalize" });
+      const [a, b] =
+        i === 1
+          ? await queuedWrites(project, edit, finish)
+          : await queuedWrites(project, finish, edit);
+      expect(a.status).toBe(200);
+      expect(b.status).toBe(409);
+      const current = await data(await request(project, GET, "GET", { invoiceId: saved.id }), 200);
+      expect(current.number).toBe(i === 1 ? null : "1");
+      expect(current.lines[0].text).toBe(i === 1 ? "Changed" : saved.projectName);
+    }
+  });
+
   it("serializes edits with finalization in both lock orders", async () => {
     const { project } = await setup();
     await rate(project, 1, 0, "36", "EUR");

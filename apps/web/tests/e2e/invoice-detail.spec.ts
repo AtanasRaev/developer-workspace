@@ -1,0 +1,444 @@
+import { goBackAndSignOut } from "./support/go-back-and-sign-out";
+import { randomUUID } from "node:crypto";
+import type { Page, Route } from "@playwright/test";
+import { extractText } from "unpdf";
+import { BASE_URL, E2E_USERS } from "./support/env";
+import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
+import { setE2eTimeZone, withTestDatabase } from "./support/test-db";
+import { scanAccessibility } from "./support/scan-accessibility";
+import { seed } from "./support/finance";
+
+const headers = { origin: BASE_URL };
+const zone = "Pacific/Kiritimati";
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+const line = (page: Page) => page.getByLabel("Line 1 text", { exact: true });
+const press = (page: Page, name: string) => button(page, name).press("Enter");
+const markup = "<b>Layout</b> · مراجعة";
+async function setup(page: Page, user: { email: string; name: string }, team = false) {
+  await signUp(page, user);
+  await setE2eTimeZone(user.email, zone);
+  const personal = (await page
+    .getByRole("link", { name: "Finances", exact: true })
+    .getAttribute("href"))!.split("/")[3]!;
+  const workspace: string = team
+    ? (
+        await (
+          await page.request.post("/api/v1/workspaces", {
+            headers,
+            data: { name: "Studio", creationKey: randomUUID() },
+          })
+        ).json()
+      ).data.id
+    : personal;
+  const { project, client, archived } = await seed(workspace);
+  async function make(final = false, count = 2) {
+    const id = randomUUID();
+    await withTestDatabase(async (db) => {
+      await db.query(
+        `INSERT INTO "Invoice" (id,"workspaceId","projectId","clientId","projectName","clientName",currency,total,"createdAt","dueDate")
+    VALUES ($1,$2,$3,$4,'North harbour','Vale Studio',$5,$6,'2025-03-04 10:01Z',$7)`,
+        [
+          id,
+          workspace,
+          project,
+          client,
+          final ? "JPY" : "EUR",
+          count * 100,
+          final ? "2025-03-10" : "9999-12-31",
+        ],
+      );
+      const rates = [
+        { hourlyRate: "40.0000", billableSeconds: 3600, amount: final ? "40" : "40.00" },
+        { hourlyRate: "60.0000", billableSeconds: 3600, amount: final ? "60" : "60.00" },
+      ];
+      await db.query(
+        `INSERT INTO "InvoiceLine" ("workspaceId","invoiceId","sourceEntryId","sourceRevision","startsAt","endsAt","durationSeconds",amount,"rateBreakdown",text)
+    SELECT $1,$2,gen_random_uuid(),0,'2025-03-01 09:59Z'::timestamptz+n*interval '1 day','2025-03-01 11:59Z'::timestamptz+n*interval '1 day',7200,100,$3::jsonb,'Design session '||n FROM generate_series(1,$4::int) n`,
+        [workspace, id, JSON.stringify(rates), count],
+      );
+      if (final)
+        await db.query(
+          `UPDATE "Invoice" SET number=4,"finalizedAt"='2025-03-04 10:01Z' WHERE id=$1`,
+          [id],
+        );
+    });
+    const path = "/app/workspaces/" + workspace + "/projects/" + project + "/invoices/" + id;
+    return { path, id, api: path.replace("/app", "/api/v1") };
+  }
+  return { make, workspace, project, archived };
+}
+
+async function lose(route: Route) {
+  const response = await route.fetch();
+  expect(response.ok()).toBe(true);
+  await route.abort();
+}
+const refuse = (route: Route) => route.fulfill({ status: 429, json: {} });
+test("two tabs compare the whole draft and keep unsent changes through a conflict", async ({
+  page,
+}) => {
+  const { make, project, archived } = await setup(page, E2E_USERS.billingTabs);
+  const { path, id, api } = await make();
+  for (const wrong of [
+    path.replace(project, archived),
+    path.replace(id, "bad"),
+    path.replace(id, randomUUID()),
+  ]) {
+    for (const suffix of ["", "/print"])
+      expect(await (await page.request.get(wrong + suffix)).text()).toContain(
+        "NEXT_HTTP_ERROR_FALLBACK;404",
+      );
+  }
+  await page.goto(path);
+  const newer = await page.context().newPage();
+  await newer.goto(path);
+  await line(newer).fill(markup);
+  await expect(button(newer, "Finalize invoice")).toBeDisabled();
+  const request = newer.waitForRequest((r) => r.method() === "PATCH" && r.url().endsWith(api));
+  await press(newer, "Save changes");
+  const sent = (await request).postDataJSON();
+  expect(sent).toEqual({
+    action: "update",
+    lines: [{ sourceEntryId: sent.expected.lines[0].sourceEntryId, text: markup }],
+    expected: {
+      dueDate: "9999-12-31",
+      lines: [1, 2].map((n) => ({
+        sourceEntryId: expect.any(String),
+        text: "Design session " + n,
+      })),
+    },
+  });
+  await expect(newer.getByText(markup, { exact: true })).toBeVisible();
+  await expect(newer.locator("main b")).toHaveCount(0);
+  await press(page, "Finalize invoice");
+  await press(page, "Confirm finalization");
+  await expect(page.getByText(/saved draft differs/)).toBeVisible();
+  await press(page, "Discard draft");
+  await press(page, "Confirm discard");
+  await expect(page.getByText(markup, { exact: true })).toBeVisible();
+  await press(page, "Use saved version");
+  await newer.getByLabel("Draft due date").fill("");
+  await press(newer, "Save changes");
+  await expect(newer.getByText("Draft saved.")).toBeVisible();
+  await line(page).fill("My version");
+  await press(page, "Save changes");
+  await press(page, "Check again");
+  await expect(line(page)).toHaveValue("My version");
+  await expect(page.getByText("No due date")).toBeVisible();
+  page.once("dialog", (d) => d.accept());
+  await press(page, "Use saved version");
+  await expect(line(page)).toHaveValue(markup);
+  await press(page, "Finalize invoice");
+  await press(page, "Confirm finalization");
+  await expect(page.getByRole("heading", { name: "INV-4" })).toBeVisible();
+  await line(newer).fill("Keep this");
+  await press(newer, "Save changes");
+  await expect(newer.getByText(/changed elsewhere/)).toBeVisible();
+  await press(newer, "Check again");
+  await expect(newer.getByText("This invoice is final.")).toBeVisible();
+  await expect(line(newer)).toHaveValue("Keep this");
+});
+
+test("unknown draft changes, date refusal, title reset, finalization and discard", async ({
+  page,
+}) => {
+  const { make } = await setup(page, E2E_USERS.billingDraft);
+  const { path, api } = await make();
+  await page.goto(path);
+  await line(page).fill("New text");
+  await page.getByLabel("Draft due date").fill("2000-01-01");
+  await page.route(api, refuse, { times: 1 });
+  await press(page, "Save changes");
+  await expect(page.getByText(/Request limit/)).toBeVisible();
+  await page.route(api, lose, { times: 1 });
+  await press(page, "Save changes");
+  await expect(page.getByText(/result is unknown/)).toBeVisible();
+  await press(page, "Check again");
+  await expect(page.getByText("New text", { exact: true })).toBeVisible();
+  await expect(line(page)).toHaveValue("New text");
+  page.once("dialog", (d) => d.accept());
+  await press(page, "Use saved version");
+  await press(page, "Finalize invoice");
+  await press(page, "Confirm finalization");
+  await page.getByRole("link", { name: "Edit due date" }).click();
+  const due = page.getByLabel("Draft due date");
+  await expect(due).toBeFocused();
+  await due.fill("");
+  await line(page).fill("Pending text");
+  await button(page, "Use the task title again").first().click();
+  await press(page, "Undo reset");
+  await expect(line(page)).toHaveValue("Pending text");
+  await button(page, "Use the task title again").first().click();
+  await press(page, "Save changes");
+  await expect(line(page)).toHaveValue("North harbour");
+  await expect(page.getByText("No due date")).toBeVisible();
+  await page.route(api, lose, { times: 1 });
+  await press(page, "Finalize invoice");
+  await press(page, "Confirm finalization");
+  await expect(page.getByText(/result is unknown/)).toBeVisible();
+  await press(page, "Check again");
+  await press(page, "Use saved version");
+  await expect(page.getByRole("heading", { name: "INV-4" })).toBeVisible();
+  const draft = await make();
+  await page.goto(draft.path);
+  const second = await page.context().newPage();
+  await second.goto(draft.path);
+  let attempts = 0;
+  await page.route(draft.api, (route) => {
+    if (route.request().method() === "GET") return route.continue();
+    return ++attempts === 1 ? refuse(route) : lose(route);
+  });
+  for (const message of [/Request limit/, /result is unknown/]) {
+    await press(page, "Discard draft");
+    await press(page, "Confirm discard");
+    await expect(page.getByText(message)).toBeVisible();
+  }
+  await press(page, "Check again");
+  await expect(page.getByText(/no longer available/)).toBeVisible();
+  await line(second).fill("Keep");
+  await press(second, "Save changes");
+  await expect(second.getByText(/no longer available/)).toBeVisible();
+  await expect(line(second)).toHaveValue("Keep");
+});
+
+test("payments keep their request ID after a lost reply and reversals restore overdue status", async ({
+  page,
+}) => {
+  const { make } = await setup(page, E2E_USERS.billingPay, true);
+  const { path, api } = await make(true);
+  await page.goto(path);
+  const payments = page.getByRole("region", { name: "Payments" });
+  await expect(payments.getByText("Overdue")).toBeVisible();
+  await expect(page.getByText("2025-03-05 00:01:00")).toBeVisible();
+  await press(page, "Record payment");
+  const amount = page.getByLabel("Amount (JPY)");
+  await expect(amount).toHaveValue("");
+  await expect(amount).toHaveAttribute("placeholder", "200");
+  await expect(page.getByLabel("Date received")).toHaveValue(
+    new Intl.DateTimeFormat("sv-SE", { timeZone: zone }).format(new Date()),
+  );
+  const confirm = () => press(page, "Confirm payment");
+  await amount.fill("1.1");
+  await confirm();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("whole amount");
+  await amount.fill("201");
+  await confirm();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("exceeds");
+  const ids: string[] = [];
+  await page.route(api + "/payments", async (route) => {
+    ids.push(route.request().postDataJSON().requestId);
+    if (ids.length === 1) return lose(route);
+    await route.continue();
+  });
+  await amount.fill("100");
+  await confirm();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("unknown");
+  await amount.fill("120");
+  await confirm();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("exceeds");
+  await amount.fill("100");
+  await confirm();
+  await expect(payments.getByText("Partially paid")).toBeVisible();
+  expect(ids[0]).toBe(ids[2]);
+  expect(ids[0]).not.toBe(ids[1]);
+  const second = await page.context().newPage();
+  await second.goto(path);
+  await press(page, "Record payment");
+  await amount.fill("100");
+  await page.route(api, (r) => r.abort(), { times: 1 });
+  await button(page, "Confirm payment").dblclick();
+  await expect(payments.getByText("Unknown", { exact: true })).toHaveCount(3);
+  expect(ids).toHaveLength(4);
+  expect(ids[0]).not.toBe(ids[3]);
+  await payments.getByRole("link", { name: "Check again" }).click();
+  await expect(payments.getByText("Paid", { exact: true })).toBeVisible();
+  await expect(payments.getByText("Overdue")).toHaveCount(0);
+  const rows = payments.getByRole("listitem");
+  const first = rows.first();
+  const ref = (await first.innerText()).split("Payment ").at(-1)!.slice(0, 8);
+  await first.getByRole("button").click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText(ref);
+  await expect(dialog).toContainText("100 JPY");
+  await expect(dialog).toContainText(await first.locator("time").first().innerText());
+  await page.route("**/reversal", refuse, { times: 1 });
+  await press(page, "Confirm reversal");
+  await expect(dialog.getByRole("alert")).toContainText("Request limit");
+  await page.route("**/reversal", lose, { times: 1 });
+  await press(page, "Confirm reversal");
+  await expect(dialog.getByRole("alert")).toContainText("unknown");
+  await press(page, "Confirm reversal");
+  await expect(first).toContainText("Reversed");
+  await expect(rows.nth(1).getByRole("button")).toBeVisible();
+  await expect(rows.last()).toContainText("Reversal −100 JPY");
+  await expect(payments.getByText("Overdue")).toBeVisible();
+  await press(second, "Reverse payment");
+  await press(second, "Confirm reversal");
+  await expect(second.getByText("This payment is already reversed.")).toBeVisible();
+});
+
+test("unsaved line text survives Cancel, Sign out, tabs, Back and reload and account changes hide invoices", async ({
+  page,
+}) => {
+  const { make } = await setup(page, E2E_USERS.billingGuard);
+  const { path, api } = await make();
+  await page.goto(path);
+  await line(page).fill("Work in progress");
+  await button(page, "Sign out").click();
+  await expect(page.getByText(/lose your unsaved invoice/)).toBeVisible();
+  await press(page, "Stay");
+  for (const act of [
+    () => press(page, "Cancel"),
+    () => page.getByRole("link", { name: "Budgets", exact: true }).click(),
+    () => page.evaluate(() => history.back()),
+    () => page.evaluate(() => location.reload()),
+  ]) {
+    const dialog = page.waitForEvent("dialog");
+    const task = act();
+    await (await dialog).dismiss();
+    await task;
+    await expect(line(page)).toHaveValue("Work in progress");
+  }
+  const other = await page.context().newPage();
+  await page.route(api, (route) => route.fulfill({ status: 401, json: {} }), { times: 1 });
+  await press(page, "Save changes");
+  await expect(page.getByText("Your session ended.")).toBeVisible();
+  await expect(page.locator("body")).not.toContainText("Vale Studio");
+  await page.goto(path);
+  await page.goto(path + "/print");
+  await goBackAndSignOut(page, {
+    check: () => expect(line(page)).toHaveValue("Design session 1"),
+    signOut: async () => {
+      expect((await other.request.post("/api/auth/sign-out", { headers, data: {} })).ok()).toBe(
+        true,
+      );
+    },
+  });
+  await page.goForward();
+  await expect(page).toHaveURL(/\/sign-in/);
+  await signUp(other, E2E_USERS.billingOther);
+  for (const act of [() => page.goBack(), () => page.goForward(), () => page.reload()]) {
+    await act();
+    await expect(page.locator("body")).not.toContainText("Vale Studio");
+    await expect(page.locator("body")).not.toContainText("Design session");
+  }
+});
+
+test("invoice cards, finance navigation, dialogs and print views in both themes", async ({
+  page,
+}, info) => {
+  test.setTimeout(120000);
+  const { make, project, workspace } = await setup(page, E2E_USERS.billingPrint);
+  const draft = await make();
+  const final = await make(true);
+  const paid = await page.request.post(final.api + "/payments", {
+    headers,
+    data: { requestId: randomUUID(), amount: "50", paymentDate: "2025-03-08" },
+  });
+  expect(paid.status()).toBe(201);
+  for (const colorScheme of ["dark", "light"] as const) {
+    await page.emulateMedia({ colorScheme });
+    for (const width of [1440, 360]) {
+      await page.setViewportSize({ width, height: 900 });
+      async function capture(name: string) {
+        await expectNoHorizontalScroll(page);
+        if (width === 360) expect(await scanAccessibility(page)).toEqual([]);
+        await page.screenshot({
+          fullPage: name !== "finalize",
+          path: info.outputPath(name + "-" + colorScheme + "-" + width + ".png"),
+        });
+      }
+      for (const [item, name] of [
+        [draft, "draft"],
+        [final, "overdue"],
+      ] as const) {
+        await expectPageCsp(page, await page.goto(item.path));
+        await expect(page.getByRole("link", { name: "Invoices", exact: true })).toHaveAttribute(
+          "aria-current",
+          "page",
+        );
+        await expect(
+          page.getByRole("link", { name: "All invoices of this project" }),
+        ).toHaveAttribute(
+          "href",
+          "/app/workspaces/" + workspace + "/invoices?projectId=" + project,
+        );
+        if (width === 1440)
+          await expect(page.getByRole("link", { name: "Finances", exact: true })).toHaveAttribute(
+            "aria-current",
+            "location",
+          );
+        if (item === draft) await expect(page.getByText(item.id.slice(-8))).toBeVisible();
+        else {
+          await expect(page.getByText("Partially paid")).toBeVisible();
+          await expect(page.getByText("Overdue")).toBeVisible();
+        }
+        await capture(name);
+        if (item === draft) {
+          await press(page, "Finalize invoice");
+          const dialog = page.getByRole("dialog");
+          for (const value of ["Vale Studio", "200.00 EUR", "2 lines", "9999-12-31", "cannot undo"])
+            await expect(dialog).toContainText(value);
+          await capture("finalize");
+          await page.keyboard.press("Shift+Tab");
+          await expect(button(page, "Confirm finalization")).toBeFocused();
+          await page.keyboard.press("Tab");
+          await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+          await page.keyboard.press("Escape");
+          await expect(button(page, "Finalize invoice")).toBeFocused();
+        }
+        await page.getByRole("link", { name: "Print view" }).press("Enter");
+        await expect(button(page, "Print invoice")).toBeVisible();
+        await expect(page.getByRole("main")).toBeFocused();
+        if (width === 1440)
+          await expect(page.getByRole("link", { name: "Finances", exact: true })).toHaveAttribute(
+            "aria-current",
+            "location",
+          );
+        await capture(name + "-print");
+        await page.emulateMedia({ media: "print", colorScheme });
+        await expect(page.getByRole("heading", { name: "Finances" })).toHaveCount(0);
+        await expect(page.getByRole("main")).toHaveCSS("outline-style", "none");
+        const duration = page.getByRole("columnheader", { name: "Duration" });
+        expect(
+          await duration.evaluate((cell) => {
+            const range = document.createRange();
+            range.selectNodeContents(cell);
+            return range.getClientRects().length;
+          }),
+        ).toBe(1);
+        await page.screenshot({
+          fullPage: true,
+          path: info.outputPath(name + "-paper-" + colorScheme + "-" + width + ".png"),
+        });
+        const pdf = await extractText(new Uint8Array(await page.pdf({ format: "A4" })), {
+          mergePages: true,
+        });
+        await page.emulateMedia({ media: "screen", colorScheme });
+        expect(pdf.text).toContain(item === draft ? "Draft invoice" : "INV-4");
+        expect(pdf.text).toContain(zone);
+        expect(pdf.text).not.toContain(item.id.slice(-8));
+        expect(pdf.text).not.toMatch(/Finances|payment|Dale Lake|Overdue|Reversed/i);
+      }
+    }
+  }
+  const large = await make(false, 100);
+  await page.goto(large.path + "/print");
+  await page.emulateMedia({ media: "print" });
+  await expect(page.getByRole("cell", { name: /Design session/ })).toHaveCount(100);
+  const { text } = await extractText(new Uint8Array(await page.pdf({ format: "A4" })), {
+    mergePages: false,
+  });
+  expect(text.length).toBeGreaterThan(1);
+  for (const sheet of text) {
+    expect(sheet).toContain("Draft invoice");
+    const count = sheet.match(/Design session/g)?.length ?? 0;
+    expect(sheet.match(/40\.0000/g)?.length ?? 0).toBe(count);
+    expect(sheet.match(/60\.0000/g)?.length ?? 0).toBe(count);
+  }
+  expect(text.join("").match(/Design session/g)).toHaveLength(100);
+  await page.emulateMedia({ media: "screen" });
+  await page.request.patch(large.api, { headers, data: { action: "update", dueDate: null } });
+  await press(page, "Print invoice");
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("changed elsewhere");
+});

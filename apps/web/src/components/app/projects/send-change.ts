@@ -9,7 +9,7 @@ export type Outcome<T> =
 
 export async function sendChange<T>(
   path: string,
-  method: "PATCH" | "POST",
+  method: "PATCH" | "POST" | "DELETE",
   body: object,
   unknownMessage: string,
   interpret: (response: Response, signal: AbortSignal) => Promise<Outcome<T> | undefined>,

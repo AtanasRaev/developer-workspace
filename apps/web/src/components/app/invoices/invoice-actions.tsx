@@ -2,7 +2,7 @@
 
 import type { InvoicePickerItem } from "@devws/contracts";
 import { ProjectId } from "@devws/contracts/project-values";
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { MutationFeedback, SAVE_NO_SCRIPT, useApiMutation } from "../resource-mutation";
 import { formatDuration } from "../time-entries/duration";
@@ -79,126 +79,6 @@ export function InvoicePickerForm({
           {pending ? "Saving…" : "Create draft"}
         </Button>
       </fieldset>
-    </form>
-  );
-}
-
-export function DraftInvoiceActions({
-  endpoint,
-  pagePath,
-  listPath,
-}: {
-  endpoint: string;
-  pagePath: string;
-  listPath: string;
-}) {
-  const { issue, pending, blocked, refresh, submit } = useApiMutation(readId);
-  const [action, setAction] = useState<"finalize" | "discard" | null>(null);
-  const prompt = useId();
-  const cancel = useRef<HTMLButtonElement>(null);
-  const finalize = useRef<HTMLButtonElement>(null);
-  const discard = useRef<HTMLButtonElement>(null);
-  const restore = useRef<typeof action>(null);
-
-  useEffect(() => {
-    if (action) {
-      cancel.current?.focus();
-    } else if (restore.current) {
-      const trigger = restore.current === "finalize" ? finalize : discard;
-      restore.current = null;
-      trigger.current?.focus();
-    }
-  }, [action]);
-
-  function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!action) return;
-    void submit(
-      action === "finalize" ? "PATCH" : "DELETE",
-      endpoint,
-      { action },
-      "The invoice changed. Reload to check its status.",
-      () => {
-        setAction(null);
-        refresh(action === "discard" ? listPath : undefined);
-      },
-    );
-  }
-
-  return (
-    <form
-      action={pagePath}
-      method="post"
-      className="grid gap-3 print:hidden"
-      onSubmit={save}
-      aria-busy={pending}
-    >
-      <noscript>{SAVE_NO_SCRIPT}</noscript>
-      <MutationFeedback
-        issue={issue}
-        pending={pending}
-        reloadLabel="Reload invoices"
-        onReload={() => refresh(listPath)}
-      />
-      {action ? (
-        <p id={prompt}>
-          {action === "finalize"
-            ? "Assign an invoice number and lock the draft?"
-            : "Discard this draft and release its time entries?"}
-        </p>
-      ) : null}
-      <div className="flex flex-wrap gap-2">
-        {action ? (
-          <>
-            <Button type="submit" aria-describedby={prompt} disabled={pending || blocked}>
-              {pending
-                ? "Saving…"
-                : action === "finalize"
-                  ? "Confirm finalization"
-                  : "Confirm discard"}
-            </Button>
-            <Button
-              ref={cancel}
-              type="button"
-              variant="outline"
-              disabled={pending}
-              aria-describedby={prompt}
-              onClick={() => {
-                restore.current = action;
-                setAction(null);
-              }}
-            >
-              Cancel
-            </Button>
-          </>
-        ) : (
-          <>
-            <Button
-              ref={finalize}
-              type="button"
-              disabled={pending || blocked}
-              onClick={(event) => {
-                event.preventDefault();
-                setAction("finalize");
-              }}
-            >
-              Finalize invoice
-            </Button>
-            <Button
-              ref={discard}
-              type="button"
-              variant="outline"
-              disabled={pending || blocked}
-              onClick={(event) => {
-                event.preventDefault();
-                setAction("discard");
-              }}
-            >
-              Discard draft
-            </Button>
-          </>
-        )}
-      </div>
     </form>
   );
 }

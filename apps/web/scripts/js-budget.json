@@ -31,9 +31,9 @@
     "/app/workspaces/[workspaceId]/projects/[projectId]": 797331,
     "/app/workspaces/[workspaceId]/projects/[projectId]/github": 669805,
     "/app/workspaces/[workspaceId]/projects/[projectId]/invoices": 643108,
-    "/app/workspaces/[workspaceId]/projects/[projectId]/invoices/[invoiceId]": 768834,
-    "/app/workspaces/[workspaceId]/projects/[projectId]/invoices/[invoiceId]/print": 651177,
-    "/app/workspaces/[workspaceId]/projects/[projectId]/invoices/new": 763357,
+    "/app/workspaces/[workspaceId]/projects/[projectId]/invoices/[invoiceId]": 779386,
+    "/app/workspaces/[workspaceId]/projects/[projectId]/invoices/[invoiceId]/print": 652051,
+    "/app/workspaces/[workspaceId]/projects/[projectId]/invoices/new": 766328,
     "/app/workspaces/[workspaceId]/projects/[projectId]/reports": 643108,
     "/app/workspaces/[workspaceId]/projects/[projectId]/sessions/[sessionId]": 670059,
     "/app/workspaces/[workspaceId]/projects/[projectId]/tasks": 766361,
@@ -53,5 +53,5 @@
     "/sign-up": 623690,
     "/verify-email": 624346
   },
-  "total": 1825538
+  "total": 1828754
 }
