@@ -33,6 +33,17 @@ export function ChangeDialog({
     <Dialog
       ref={modal}
       aria-labelledby="change-title"
+      onKeyDownCapture={(e) => {
+        if (e.key !== "Escape") return;
+        // Handle Escape before a date field can send multiple cancel events.
+        e.preventDefault();
+        if (!pending && !e.repeat) dismiss();
+      }}
+      onClose={(e) => {
+        // The parent unmounts the dialog when it accepts dismissal.
+        const dialog = e.currentTarget;
+        if (dialog.isConnected && !dialog.open) dialog.showModal();
+      }}
       onCancel={(e) => {
         e.preventDefault();
         if (!pending) dismiss();

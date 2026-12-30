@@ -1104,15 +1104,15 @@ The workspace and project lists include `dueDate` and `payments` on each invoice
 
 Use a browser session for every request. Only the current workspace owner with the Owner role can read or write invoice data. Writes require the permitted Origin. Each route starts with `/api/v1/workspaces/{id}/projects/{projectId}/invoices`.
 
-| Method and suffix       | Request                                       | Result                                                                                   |
-| ----------------------- | --------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `GET`                   | Optional `after` from `pagination.nextCursor` | `200` with up to 20 saved invoices.                                                      |
-| `GET /eligible-entries` | Optional `after` from `data.nextAfter`        | `200` with the project name, the assigned client, and up to 100 eligible source entries. |
-| `POST`                  | `{ clientId, entryIds, dueDate? }`            | `201` with the saved draft and its lines.                                                |
-| `GET /{invoiceId}`      | None                                          | `200` with the saved invoice and its lines.                                              |
-| `PATCH /{invoiceId}`    | `{ action: "update", dueDate?, lines? }`      | `200` with the updated draft.                                                            |
-| `PATCH /{invoiceId}`    | `{ action: "finalize" }`                      | `200` with the finalized invoice. A retry returns the same saved invoice.                |
-| `DELETE /{invoiceId}`   | `{ action: "discard" }`                       | `200` with the discarded draft ID.                                                       |
+| Method and suffix       | Request                                             | Result                                                                                   |
+| ----------------------- | --------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `GET`                   | Optional `after` from `pagination.nextCursor`       | `200` with up to 20 saved invoices.                                                      |
+| `GET /eligible-entries` | Optional `after` from `data.nextAfter`              | `200` with the project name, the assigned client, and up to 100 eligible source entries. |
+| `POST`                  | `{ clientId, entryIds, dueDate? }`                  | `201` with the saved draft and its lines.                                                |
+| `GET /{invoiceId}`      | None                                                | `200` with the saved invoice and its lines.                                              |
+| `PATCH /{invoiceId}`    | `{ action: "update", dueDate?, lines?, expected? }` | `200` with the updated draft.                                                            |
+| `PATCH /{invoiceId}`    | `{ action: "finalize", expected? }`                 | `200` with the finalized invoice. A retry returns the same saved invoice.                |
+| `DELETE /{invoiceId}`   | `{ action: "discard" }`                             | `200` with the discarded draft ID.                                                       |
 
 A create request must have 1 to 100 distinct source IDs and use at most 8,192 bytes. Duplicate IDs give `400 VALIDATION_ERROR`. Use the assigned client ID from the picker. A changed client, an ineligible or already claimed source, or entries in different currencies give `409 CONFLICT`. A conflicting discard of a finalized invoice also gives `409`. Reload the invoice list if the result of a draft write is unknown.
 
@@ -1128,6 +1128,10 @@ To change a draft, send `dueDate`, `lines` or both. The PATCH body limit is 262,
 - Use one line of text with 1 to 200 Unicode code points. Do not use control characters or leading or trailing white space.
 - Send `null` to copy the current task title again. If the task or entry is absent, the server uses the invoice's saved project name.
 - An invalid input gives `400 VALIDATION_ERROR`. A source ID outside this invoice gives `409 CONFLICT`. A failed update saves no changes.
+
+For an update or finalization, you can send `expected` with the saved `dueDate` and all saved `lines`. Include only `sourceEntryId` and `text` for each line. Include null values. The order of the lines has no effect. For example, send `{"action":"finalize","expected":{"dueDate":null,"lines":[{"sourceEntryId":"00000000-0000-4000-8000-000000000001","text":"Design review"}]}}`.
+
+The server compares these values under the workspace lock before it makes a change. A different date, text or set of lines gives `409 CONFLICT` with detail code `invoice_changed` for `expected`. The server saves nothing. Read the invoice again. Check the changes before you send another request. If you omit `expected`, the server skips this comparison. An update still requires a new date or at least one line edit.
 
 Invoice lists, items and details include `dueDate`. Use a calendar date in `YYYY-MM-DD` format with a year from 0001 to 9999. Omit the field on creation or use `null` for no due date. To remove a due date from a draft, send `{"action":"update","dueDate":null}`. An update to a finalized invoice gives `409 CONFLICT`.
 

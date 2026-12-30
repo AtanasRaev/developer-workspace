@@ -564,7 +564,7 @@ test("Create Team finds the streamed form and an expired switch goes to sign-in"
   await expect(page).toHaveURL("/sign-in");
 });
 
-test("long names wrap and invoice figures stay intact in a scrolling table", async ({ page }) => {
+test("long names wrap and invoice figures stay intact on narrow cards", async ({ page }) => {
   await signUp(page, E2E_USERS.shellInvoice);
   const headers = { origin: BASE_URL };
   async function create(path: string, data: object) {
@@ -680,13 +680,8 @@ test("long names wrap and invoice figures stay intact in a scrolling table", asy
           }),
         );
       expect(lines).toEqual([1, 1, 1, 1]);
-      expect(
-        await table.evaluate((el) => {
-          const box = el.parentElement!;
-          box.scrollLeft = box.scrollWidth;
-          return box.scrollLeft > 0;
-        }),
-      ).toBe(true);
+      await expect(table.locator("tbody tr")).toHaveCSS("display", "grid");
+      expect(await table.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     }
   }
 });

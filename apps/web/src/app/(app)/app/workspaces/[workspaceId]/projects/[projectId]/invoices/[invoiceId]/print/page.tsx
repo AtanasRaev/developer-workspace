@@ -1,31 +1,27 @@
-import type { Metadata } from "next";
-import Link from "next/link";
 import { PrintInvoiceButton } from "@/components/app/invoices/print-invoice-button";
-import { requirePageSession } from "@/lib/page-session";
-import { getInvoice } from "@/modules/invoices";
-import { loadProjectPage } from "../../../../page-data";
-import { InvoiceDocument } from "../invoice-document";
+import { InvoicePage, loadInvoicePage, type InvoiceParams } from "../invoice-page";
+import { InvoiceHeading, InvoiceLines } from "../invoice-document";
 
-export const metadata: Metadata = { title: "Print invoice · DevAxis" };
+export const metadata = { title: "Print invoice · DevAxis" };
 
-export default async function PrintInvoicePage({
-  params,
-}: {
-  params: Promise<{ workspaceId: string; projectId: string; invoiceId: string }>;
-}) {
-  const principal = await requirePageSession();
-  const { invoiceId, ...scope } = await params;
-  const invoice = await loadProjectPage(() => getInvoice(principal, scope, invoiceId));
-  const href = `/app/workspaces/${scope.workspaceId}/projects/${scope.projectId}/invoices/${invoiceId}`;
+export default async function PrintPage({ params }: InvoiceParams) {
+  const data = await loadInvoicePage(params, true);
+  const { invoice, zone } = data;
   return (
-    <main id="main-content" tabIndex={-1} className="grid gap-5">
-      <div className="flex flex-wrap items-center gap-4 text-sm print:hidden">
-        <Link href={href} className="underline">
-          Back to invoice
-        </Link>
-        <PrintInvoiceButton />
-      </div>
-      <InvoiceDocument invoice={invoice} />
-    </main>
+    <InvoicePage
+      data={data}
+      actions={
+        <>
+          <a href={data.path} className="underline">
+            Back to invoice
+          </a>
+          <PrintInvoiceButton endpoint={data.endpoint} invoice={invoice} />
+        </>
+      }
+    >
+      <InvoiceHeading invoice={invoice} zone={zone} />
+      <p className="print:hidden">The print view does not include payments.</p>
+      <InvoiceLines invoice={invoice} zone={zone} />
+    </InvoicePage>
   );
 }

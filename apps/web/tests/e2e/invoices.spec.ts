@@ -268,6 +268,7 @@ test("the owner prepares billing from saved time and reconciles the report", asy
     await page.getByRole("link", { name: "Back to invoice" }).press("Enter");
     await page.getByRole("button", { name: "Discard draft" }).press("Enter");
     await page.getByRole("button", { name: "Confirm discard" }).press("Enter");
+    await expect(page.getByRole("main")).toBeFocused();
     await expect(page.getByRole("heading", { name: "Invoices" })).toBeVisible();
     await page.getByRole("link", { name: "Prepare invoice" }).press("Enter");
     await page.getByRole("checkbox", { name: new RegExp(sourceId) }).check();
@@ -277,18 +278,19 @@ test("the owner prepares billing from saved time and reconciles the report", asy
     await expect(confirmation).toBeVisible();
     await expect(page.getByRole("heading", { name: "Draft invoice" })).toBeVisible();
     await confirmation.press("Enter");
-    await expect(page.getByRole("heading", { name: "Invoice #1" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "INV-1" })).toBeVisible();
     const payments = page.getByRole("region", { name: "Payments" });
     await expect(payments.getByText("Unpaid", { exact: true })).toBeVisible();
+    await payments.getByRole("button", { name: "Record payment" }).click();
     const amount = payments.getByLabel("Amount (EUR)");
-    const date = payments.getByLabel("Payment date (UTC)");
+    const date = payments.getByLabel("Date received");
     await expect(date).toHaveValue(new Date().toISOString().slice(0, 10));
     await amount.fill("0.001");
-    await payments.getByRole("button", { name: "Record payment" }).click();
+    await payments.getByRole("button", { name: "Confirm payment" }).click();
     await expect(payments.getByRole("alert")).toContainText("up to two decimal places");
     await amount.fill("0.01");
     await date.fill("2024-02-29");
-    await payments.getByRole("button", { name: "Record payment" }).click();
+    await payments.getByRole("button", { name: "Confirm payment" }).click();
     await expect(payments.getByText("Partially paid", { exact: true })).toBeVisible();
 
     const changed = await page.request.patch(collision.api, {
@@ -400,8 +402,9 @@ test("the owner prepares billing from saved time and reconciles the report", asy
     await expect(reportTab.getByText("0.00 EUR", { exact: true })).toBeVisible();
     await expect(reportTab.getByText("0.02 EUR", { exact: true })).toHaveCount(3);
     await reportTab.close();
-    await amount.fill("0.02");
     await payments.getByRole("button", { name: "Record payment" }).click();
+    await amount.fill("0.02");
+    await payments.getByRole("button", { name: "Confirm payment" }).click();
     await expect(payments.getByText("Paid", { exact: true })).toBeVisible();
     await expectNoHorizontalScroll(page);
 
@@ -450,7 +453,7 @@ test("the owner prepares billing from saved time and reconciles the report", asy
     }
 
     await page.getByRole("link", { name: "Print view" }).press("Enter");
-    await expect(page.getByRole("heading", { name: "Invoice #1" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "INV-1" })).toBeVisible();
     await expect(page.getByRole("row", { name: "Total 0.02 EUR" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Payment history" })).toHaveCount(0);
 
@@ -486,6 +489,18 @@ test("the owner prepares billing from saved time and reconciles the report", asy
     });
     expect(transfer.status()).toBe(200);
     await expectReportPrivate(page.context(), 403);
+    await page.emulateMedia({ media: "screen" });
+    await page.getByRole("button", { name: "Print invoice" }).click();
+    await expect(
+      page.getByText("You no longer have permission to view this invoice."),
+    ).toBeVisible();
+    await expect(page.getByRole("table", { name: "Invoice lines" })).toHaveCount(0);
+    for (const suffix of ["", "/print"]) {
+      const response = await page.request.get(paymentPage + suffix);
+      expect(await response.text()).not.toMatch(
+        /INV-1|Payment history|recordedAt|netPaid|0[.]02 EUR/,
+      );
+    }
 
     const newOwnerReport = await teammate.request.get(reportApi);
     expect(newOwnerReport.status()).toBe(200);

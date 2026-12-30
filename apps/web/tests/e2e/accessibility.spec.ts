@@ -310,8 +310,8 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
       routes.push(
         [`${project}/tasks/${taskId}`, "Accessibility task"],
         [`${project}/time-entries/${entryId}`, "Time entry"],
-        [`${project}/invoices/${invoiceId}`, "Draft invoice"],
-        [`${project}/invoices/${invoiceId}/print`, "Draft invoice"],
+        [`${project}/invoices/${invoiceId}`, "Finances"],
+        [`${project}/invoices/${invoiceId}/print`, "Finances"],
       );
     }
     for (const [colorScheme, reducedMotion] of [

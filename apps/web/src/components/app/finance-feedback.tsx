@@ -3,16 +3,18 @@
 import { type ReactNode, useContext, useEffect, useRef } from "react";
 import { AccessDenied } from "./workspace-access";
 
-export function useFinanceDenial(resource: "budget" | "client") {
+export function useFinanceDenial(resource: "budget" | "client" | "invoice") {
   const deny = useContext(AccessDenied);
   return (kind: "expired" | "denied") => {
     const expired = kind === "expired";
     if (expired && resource === "client") return deny?.("Your session ended. Sign in again.");
     const message = expired
       ? "Your session ended."
-      : resource === "budget"
-        ? "You no longer have permission to change this budget."
-        : "You no longer have permission to manage clients.";
+      : resource === "invoice"
+        ? "You no longer have permission to view this invoice."
+        : resource === "budget"
+          ? "You no longer have permission to change this budget."
+          : "You no longer have permission to manage clients.";
     deny?.(
       message,
       <main id="main-content">

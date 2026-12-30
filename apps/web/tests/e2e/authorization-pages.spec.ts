@@ -365,7 +365,15 @@ test("app and admin pages enforce the session boundary", async ({ browser, page 
         false,
         [teamProjectName, "Download CSV"],
       );
-      for (const path of ["clients", "clients/" + teamFixture.clientId, "budgets", "invoices"]) {
+      const detail = "projects/" + teamFixture.projectId + "/invoices/" + teamFixture.invoiceId;
+      for (const path of [
+        detail,
+        detail + "/print",
+        "clients",
+        "clients/" + teamFixture.clientId,
+        "budgets",
+        "invoices",
+      ]) {
         await expectHidden(outsider.request, "/app/workspaces/" + teamId + "/" + path, false, [
           teamProjectName,
           teamClientName,
