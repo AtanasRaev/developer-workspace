@@ -14,6 +14,8 @@ Use Tab to reach the period and filter controls. Press Enter on **Choose dates**
 
 The top bar and navigation show **Finances** on all three pages. The links below the heading identify the current page. Project labels include **Archived** where applicable. The filters keep the saved spelling. A short identifier distinguishes names that differ only by invisible characters. It also identifies a name with no visible text.
 
+On **Reports**, use Tab to go to **Download CSV**. Press Enter to download the file. On a narrow screen, each row of **Projects** becomes a card. The table keeps its column headings. Each card also shows the field names. The bars show billable time with a rate, billable time without a rate and time that is not billable, from left to right. Read the durations in the project rows.
+
 ## Manual time (Implemented)
 
 As Owner, press Enter on **Add time** in **Sessions**. Use Tab to move to the project or task button. Press Enter to open the search. Enter in a search field leaves the form open. Use Tab to go to a result. Press Enter to select it. Focus returns to the button.

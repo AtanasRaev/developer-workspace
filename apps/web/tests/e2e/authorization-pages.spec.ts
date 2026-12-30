@@ -350,6 +350,12 @@ test("app and admin pages enforce the session boundary", async ({ browser, page 
       await expectHidden(outsider.request, `/app/workspaces/${teamId}/finances`, false, [
         teamClientName,
       ]);
+      await expectHidden(
+        outsider.request,
+        `/app/workspaces/${teamId}/development-cost-report`,
+        false,
+        [teamProjectName, "Download CSV"],
+      );
       await expect(settings).toBeVisible();
       await expect(finances).toHaveCount(0);
       await expect(settings).toHaveAttribute("href", `/app/workspaces/${teamId}/settings`);

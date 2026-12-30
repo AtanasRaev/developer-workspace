@@ -1087,6 +1087,18 @@ test("CLI tokens distinguish duplicate project names and save to the second proj
   await expect(dialog).toHaveAccessibleDescription(new RegExp(labels[1]! + " · Timer start"));
   await confirm(page, "Revoke token").press("Enter");
   await expect(page.getByText("Token revoked.")).toBeVisible();
+
+  const copy = await page.request.post(projects, {
+    headers: { origin: BASE_URL },
+    data: { name: labels[0], creationKey: crypto.randomUUID() },
+  });
+  expect(copy.status()).toBe(201);
+  await page.reload();
+  await button(page, "Create token").click();
+  await expect(options).toHaveCount(3);
+  const updated = await options.allTextContents();
+  expect(new Set(updated).size).toBe(3);
+  expect(updated).toContain(labels[1]);
 });
 
 const archiveNotice = "Restoring this archived project revokes its active tokens.";

@@ -1,6 +1,13 @@
 import { Temporal } from "@js-temporal/polyfill";
 import { expect, it } from "vitest";
-import { chartBars, financePeriod, firstDue, longestFirst } from "@/components/app/finance-data";
+import {
+  chartBars,
+  financePeriod,
+  reportPeriod,
+  trackedParts,
+  firstDue,
+  longestFirst,
+} from "@/components/app/finance-data";
 
 const today = Temporal.PlainDate.from("2024-02-29");
 it.each([
@@ -83,4 +90,29 @@ it("keeps the exact scale limits when adjacent amounts have the same floating-po
       { estimated: "0.00", invoiced: "999999999999999.99", received: "-999999999999999.99" },
     ]),
   ).toMatchObject({ top: "999999999999999.99", bottom: "-999999999999999.99" });
+});
+
+it("accepts only report dates and rejects an empty range or filter", () => {
+  expect(reportPeriod({ start: "2024-02-01", end: "2024-02-29" }, today)?.dates).toEqual({
+    from: "2024-02-01",
+    to: "2024-02-29",
+  });
+  for (const input of [
+    { start: "", end: "" },
+    { month: "" },
+    { period: "" },
+    { currency: "EUR" },
+    { from: "2024-02-01", to: "2024-02-29" },
+  ])
+    expect(reportPeriod(input, today)).toBeNull();
+});
+it("omits a bar if no time was tracked or the parts exceed the total by even one second", () => {
+  const project = { trackedSeconds: 0, unratedBillableSeconds: 0, currencies: [] };
+  expect(trackedParts(project)).toBeNull();
+  expect(trackedParts({ ...project, trackedSeconds: 5, unratedBillableSeconds: 6 })).toBeNull();
+  expect(trackedParts({ ...project, trackedSeconds: 5, unratedBillableSeconds: 4 })).toEqual({
+    priced: 0,
+    unrated: 4,
+    nonbillable: 1,
+  });
 });

@@ -5,18 +5,19 @@ function baseLabel({ name, archived, revoked }: HistoryChoice) {
   return name + (revoked ? " · Revoked" : archived ? " · Archived" : "");
 }
 
-export function historyLabels(items: HistoryChoice[]) {
+export function historyLabels(items: HistoryChoice[], context: "filter" | "token" = "filter") {
+  const token = context === "token";
   // A project can move between pages while the choices load.
   const unique = new Map(items.map((item) => [item.id, item]));
   const entries = Array.from(unique.values(), (item) => ({
     item,
-    label: baseLabel(item),
+    label: token ? item.name : baseLabel(item),
     width: 0,
   }));
   // A name can copy a generated label. Recheck the whole list after each
   // change. Distinct UUIDs of the same length guarantee a unique last step.
   for (;;) {
-    const seen = new Set(["All", "Unassigned"].map(nameKey));
+    const seen = new Set(token ? [] : ["All", "Unassigned"].map(nameKey));
     const collisions = new Set<string>();
     for (const { item, label, width } of entries) {
       const key = nameKey(label);
@@ -27,7 +28,10 @@ export function historyLabels(items: HistoryChoice[]) {
     for (const entry of entries) {
       if (!collisions.has(nameKey(entry.label))) continue;
       entry.width = entry.width ? entry.width + 1 : 8;
-      entry.label = baseLabel(entry.item) + " · " + entry.item.id.slice(-entry.width);
+      const { item, width } = entry;
+      entry.label = token
+        ? item.name.trim() + " · " + item.id.slice(0, width)
+        : baseLabel(item) + " · " + item.id.slice(-width);
     }
   }
 }

@@ -13,3 +13,20 @@ it("keeps the stored characters and adds a reference when the name has no visibl
   const item = { id: "abcdef01-0000-4000-8000-000000000001", name: "\u200b\u200d\u00ad\u200e" };
   expect(historyLabels([item]).get(item.id)).toBe(item.name + " · 00000001");
 });
+
+it("keeps token names and distinguishes copied labels, archived projects and common ID prefixes", () => {
+  const items = ["Vale", "Va\u200ble", "Vale · abcdef01-1", "All", "Unassigned"].map((name, i) => ({
+    id: "abcdef01-" + (i + 1) + "000-4000-8000-000000000001",
+    name,
+    archived: i === 1,
+  }));
+  const labels = historyLabels(items, "token");
+  expect(labels).toEqual(historyLabels([...items].reverse(), "token"));
+  expect([...labels.values()]).toEqual([
+    "Vale · abcdef01-10",
+    "Va\u200ble · abcdef01-2",
+    "Vale · abcdef01-1 · abcdef01",
+    "All",
+    "Unassigned",
+  ]);
+});

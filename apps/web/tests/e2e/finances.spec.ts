@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import type {
@@ -523,6 +524,18 @@ test("Team Owner filters, document history, limits and sign-out", async ({ page 
   );
   await expect(main).toContainText("Ready work and drafts are unavailable");
   await expect(main.locator("dl")).toContainText("300.00 EUR");
+  const reports = path.replace("/finances", "/development-cost-report");
+  await open(reports + march);
+  await expect(main).toContainText(
+    "More than 500 projects match these dates. Select a shorter range.",
+  );
+  await expect(main.getByRole("table")).toHaveCount(0);
+  await expect(link(page, "Download CSV")).toHaveCount(0);
+  await open(reports + "?start=2025-03-02&end=2025-03-31");
+  await expect(main).toContainText("4000000000000000.00 EUR");
+  await expect(main).toContainText("P".repeat(200));
+  await expectNoHorizontalScroll(page);
+  await open(period);
   await open(period + "&projectId=" + project);
   await expect(main).toContainText("Ready to invoice");
   await expect(main).toContainText("More than 500 projects");
@@ -537,4 +550,256 @@ test("Team Owner filters, document history, limits and sign-out", async ({ page 
   await page.goBack();
   await expect(page).toHaveURL(/\/sign-in/);
   await expect(page.locator("body")).not.toContainText("EUR");
+});
+
+test("Reports reconciles each project row with local dates and the downloaded CSV", async ({
+  page,
+}, info) => {
+  test.setTimeout(100_000);
+  const user = E2E_USERS.reports;
+  await signUp(page, user);
+  await setE2eTimeZone(user.email, "Europe/Sofia");
+  const path = (await link(page, "Development cost report").getAttribute("href"))!;
+  const id = path.split("/")[3]!;
+  const api = path.replace("/app", "/api/v1");
+  const main = page.getByRole("main");
+  const table = main.getByRole("table", { name: "Projects" });
+  const download = link(page, "Download CSV");
+  const period = main.getByRole("navigation", { name: "Period", exact: true });
+  await link(page, "Development cost report").press("Enter");
+  await expect(main).toContainText("No saved time or finalized invoices match these dates.");
+  const now = new Date((await main.locator("time").getAttribute("datetime"))!);
+  const today = now.toLocaleDateString("sv-SE", { timeZone: "Europe/Sofia" });
+  const month = today.slice(0, 7);
+  const last = new Date(month + "-01T00:00Z");
+  last.setUTCMonth(last.getUTCMonth() + 1, 0);
+  await expect(period.locator("strong")).toHaveText(
+    month + "-01 – " + last.toISOString().slice(0, 10),
+  );
+  await link(page, "Today").press("Enter");
+  await expect(page).toHaveURL(path + "?period=today");
+  await expect(period.locator("strong")).toHaveText(today + " – " + today);
+  await link(page, "This month").click();
+  expect(new URL(page.url()).search).toBe("");
+
+  const { project, archived } = await seed(id);
+  await withTestDatabase(async (db) => {
+    await db.query(
+      `UPDATE "Project" SET name='Harbour',"budgetAmount"=100,"budgetCurrency"='EUR' WHERE id in ($1,$2)`,
+      [project, archived],
+    );
+    await db.query(
+      `INSERT INTO "TimeEntry" (id,"workspaceId","projectId","creationKey","startsAt","endsAt",billable,"updatedAt")
+      VALUES (gen_random_uuid(),$1,$2,gen_random_uuid(),'2025-03-10 09:00Z','2025-03-10 10:00Z',false,now()),
+      (gen_random_uuid(),$1,$2,gen_random_uuid(),'2025-04-01 03:00Z','2025-04-01 05:00Z',false,now())`,
+      [id, project],
+    );
+    await db.query(
+      `WITH p AS (INSERT INTO "Project" (id,"workspaceId","creationKey",name,"updatedAt")
+      SELECT gen_random_uuid(),$1,gen_random_uuid(),name,now() FROM (VALUES ('Atlas'),('North')) names(name) RETURNING id)
+      INSERT INTO "TimeEntry" (id,"workspaceId","projectId","creationKey","startsAt","endsAt",billable,"updatedAt")
+      SELECT gen_random_uuid(),$1,id,gen_random_uuid(),'2025-03-20 09:00Z','2025-03-20 11:00Z',false,now() FROM p`,
+      [id],
+    );
+  });
+  const zero = await page.request.patch(`/api/v1/workspaces/${id}/projects/${project}`, {
+    headers,
+    data: { revision: 0, budget: { amount: "0.00", currency: "EUR" } },
+  });
+  expect(zero.status()).toBe(400);
+  const dates = "?start=2025-03-01&end=2025-03-31";
+  const query = dates + "&dates=local";
+  await expectPageCsp(page, await page.goto(path + dates));
+  await expect(main.getByRole("combobox")).toHaveCount(0);
+  await expect(main.getByText(/Europe\/Sofia/)).toHaveCount(1);
+  await expect(main).toContainText("only invoices finalized in this period");
+  await expect(main).toContainText("payments by payment date and open amounts for all time");
+  await expect(main).toContainText("Timesheet export uses UTC dates.");
+  await expect(link(page, "Timesheet export")).toHaveAttribute(
+    "href",
+    `/app/workspaces/${id}/time#timesheet-export`,
+  );
+  await expect(link(page, "Overview filters")).toHaveAttribute(
+    "href",
+    `/app/workspaces/${id}/finances?from=2025-03-01&to=2025-03-31`,
+  );
+  await expect(link(page, "Project rates")).toHaveAttribute(
+    "href",
+    `/app/workspaces/${id}/projects/${project}#current-hourly-rate`,
+  );
+  await expect(download).toHaveAttribute("href", api + ".csv" + query);
+  await expect(download).toHaveAttribute("download", "");
+  await expect(main).toContainText("Billable amounts exclude time without a rate.");
+  const file = page.waitForEvent("download");
+  await download.press("Enter");
+  const csv = await file;
+  expect(csv.suggestedFilename()).toBe(
+    "development-cost-report-2025-03-01-to-2025-03-31-local.csv",
+  );
+  const lines = (await readFile(await csv.path(), "utf8")).trimEnd().split("\r\n").slice(1);
+  const report: DevelopmentCostReport = (await (await page.request.get(api + query)).json()).data;
+  const rows = table.locator("tbody tr");
+  await expect(rows).toHaveCount(5);
+  await expect(rows).toHaveCount(lines.length);
+  const expected = [...report.projects].sort(
+    (a, b) => b.trackedSeconds - a.trackedSeconds || a.projectName.localeCompare(b.projectName),
+  );
+  expect(expected.map((p) => p.projectName)).toEqual(["Harbour", "Atlas", "Harbour", "North"]);
+  const duration = (seconds: number) => formatDuration(seconds) || "0 s";
+  let index = 0;
+  for (const p of expected) {
+    const currencies = p.currencies.length ? p.currencies : [null];
+    for (const [i, c] of currencies.entries()) {
+      const row = rows.nth(index++);
+      const head = row.getByRole("rowheader");
+      await expect(head.getByRole("link", { name: p.projectLabel, exact: true })).toHaveAttribute(
+        "href",
+        `/app/workspaces/${id}/projects/${p.projectId}`,
+      );
+      await expect(head.locator("p").first()).toHaveText(
+        (c?.currency ?? "No currency") + (p.archived ? " · Archived" : ""),
+      );
+      const cells = row.locator("td > span:last-child");
+      const amounts = [c?.billableAmount, c?.finalizedInvoiceTotal, c?.netPaid, c?.outstanding];
+      const budget = c?.budget;
+      await expect(cells).toHaveText([
+        i ? "See first row" : duration(p.trackedSeconds),
+        c ? duration(c.pricedBillableSeconds) : "No priced time",
+        i
+          ? "See first row"
+          : duration(p.unratedBillableSeconds) + (p.unratedBillableSeconds ? "Project rates" : ""),
+        ...amounts.map((n) => (c ? n + " " + c.currency : "No amount")),
+        budget ? budget.usagePercent + "% of " + budget.amount + " " + c!.currency : "Unavailable",
+      ]);
+      const fields = [
+        `"${p.projectName}"`,
+        `"${p.projectId}"`,
+        `"${c?.currency ?? ""}"`,
+        i ? "" : p.trackedSeconds,
+        c?.pricedBillableSeconds ?? 0,
+        i ? "" : p.unratedBillableSeconds,
+        ...amounts,
+        budget?.amount,
+        budget?.usagePercent,
+      ];
+      expect(lines).toContain(fields.join(","));
+    }
+  }
+  await expect(rows.first()).toContainText("171.37% of 100.00 EUR");
+  await expect(rows.first()).toContainText("Not billable · 1 h");
+  await expect(table.locator("svg[viewBox] rect[height='1']").first()).toBeAttached();
+  const bars = table.locator("svg:has(rect[height='1'])");
+  await expect(bars).toHaveCount(4);
+  expect(
+    await bars
+      .first()
+      .locator("rect")
+      .evaluateAll((els) => els.map((el) => [el.getAttribute("x"), el.getAttribute("width")])),
+  ).toEqual([
+    [null, "18000"],
+    ["18000", "7200"],
+    ["25200", "3600"],
+  ]);
+  for (const width of [1440, 360]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(table.getByRole("columnheader")).toHaveText([
+      "Project and currency",
+      "Total tracked time",
+      "Billable with a rate",
+      "Billable without a rate",
+      "Billable amount",
+      "Finalized invoices",
+      "Paid",
+      "Open",
+      "Budget used",
+    ]);
+    await expect(rows.first().getByRole("cell")).toHaveCount(8);
+    await expect(rows.first()).toHaveCSS("display", width === 360 ? "grid" : "table-row");
+    if (width === 360) await expect(rows.first().getByText("Billable with a rate")).toBeVisible();
+    for (const colorScheme of ["dark", "light"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await expectNoHorizontalScroll(page);
+      expect(await scanAccessibility(page)).toEqual([]);
+      await page.screenshot({
+        path: info.outputPath(`reports-${width}-${colorScheme}.png`),
+        fullPage: true,
+      });
+    }
+  }
+  for (const failure of [
+    { status: 400, headers: { "content-disposition": 'attachment; filename="error.csv"' } },
+    { status: 200, contentType: "application/json" },
+  ] as const) {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/development-cost-report.csv?*", async (route) => {
+      await held;
+      await route.fulfill({ ...failure, body: "{}" });
+    });
+    try {
+      await download.click();
+      await expect(download).toHaveAttribute("aria-disabled", "true");
+      await expect(main.getByRole("alert")).toHaveCount(0);
+    } finally {
+      release();
+    }
+    await expect(main.getByRole("alert")).toHaveText(
+      "The download failed. Refresh the report and try again.",
+    );
+    await expect(page).toHaveURL(path + dates);
+    await expect(table).toBeVisible();
+    await page.unrouteAll();
+  }
+  await link(page, "Next month").click();
+  await expect(period.locator("strong")).toHaveText("2025-04-01 – 2025-04-30");
+  await link(page, "Previous month").click();
+  await expect(page).toHaveURL(path + march);
+  await setE2eTimeZone(user.email, "America/New_York");
+  await page.route("**/*.js*", (route) => route.abort());
+  await page.goto(path + dates);
+  await expect(main).toContainText("America/New_York");
+  await expect(rows.first()).toContainText("10 h");
+  await expect(link(page, "Refresh")).toHaveAttribute("href", path + dates);
+  await expect(rows.first()).toContainText("Not billable · 2 h");
+  const end = main.getByLabel("End date");
+  await end.fill("2025-04-05");
+  await page.unrouteAll();
+  await main.getByRole("button", { name: "Show report" }).press("Enter");
+  await expect(page).toHaveURL(path + "?start=2025-03-01&end=2025-04-05");
+  await expect(rows.first()).toContainText("120.00 EUR");
+  await expect(rows.first()).toContainText("180.00 EUR");
+  await page.goBack();
+  await expect(end).toHaveValue("2025-03-31");
+  await expect(rows.first()).toContainText("220.00 EUR");
+  await page.goForward();
+  await page.reload();
+  await expect(end).toHaveValue("2025-04-05");
+  await setE2eTimeZone(user.email, "Unknown/Zone");
+  await page.reload();
+  await expect(main).toContainText("unknown account time zone, using UTC");
+  for (const bad of [
+    "start=2025-03-01",
+    "start=2025-02-29&end=2025-03-01",
+    "start=2025-03-01&end=2025-02-28",
+    "start=2024-01-01&end=2025-01-01",
+  ]) {
+    await page.goto(path + "?" + bad);
+    await expect(main).toContainText("Check both dates");
+    await expect(table).toHaveCount(0);
+    await expect(download).toHaveCount(0);
+    await expect(link(page, "Back to this month")).toHaveAttribute("href", path);
+  }
+  await page.goto(path + march);
+  await link(page, "Refresh").click();
+  await page.goto(path + dates);
+  await page.goBack();
+  await expect(table).toBeVisible();
+  expect((await page.request.post("/api/auth/sign-out", { headers, data: {} })).ok()).toBe(true);
+  for (const navigate of [() => page.goForward(), () => page.goBack(), () => page.reload()]) {
+    await navigate();
+    await expect(page).toHaveURL(/\/sign-in/);
+    await expect(page.locator("body")).not.toContainText("EUR");
+  }
 });

@@ -1,183 +1,122 @@
-import { FinanceHeader } from "../finance-header";
-import { ProjectMark } from "@/components/ui/project-mark";
-import { SavedEntryDateRange } from "@devws/contracts";
-import type { Metadata } from "next";
+import { reportPeriod } from "@/components/app/finance-data";
 import { OverviewLink } from "@/components/app/overview-link";
-import { formatDuration } from "@/components/app/time-entries/duration";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import type { Params } from "@/components/app/work-history/query";
 import { ApiError } from "@/lib/api/errors";
+import { localCalendar } from "@/lib/calendar-range";
 import { requirePageSession } from "@/lib/page-session";
 import { getDevelopmentCostReport } from "@/modules/finance/development-cost-report";
-import { MAX_SAVED_ENTRY_RANGE_DAYS } from "@/modules/time-tracking/saved-entry-range";
+import { ownerRead } from "@/modules/finance/owner-read";
+import { invoiceClock } from "@/modules/invoices/clock";
+import { FinanceHeader } from "../finance-header";
+import { PeriodControls } from "../finances/controls";
 import { loadProjectPage } from "../projects/page-data";
+import { DownloadCsv } from "./download";
+import { Projects } from "./projects";
 
-export const metadata: Metadata = { title: "Development cost report · DevAxis" };
-
-function duration(seconds: number) {
-  return formatDuration(seconds) || "0 s";
-}
+export const metadata = { title: "Development cost report · DevAxis" };
 
 export default async function DevelopmentCostReportPage({
   params,
   searchParams,
 }: {
   params: Promise<{ workspaceId: string }>;
-  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
+  searchParams: Promise<Params>;
 }) {
-  const principal = await requirePageSession();
-  const [{ workspaceId }, search] = await Promise.all([params, searchParams]);
-  const today = new Date().toISOString().slice(0, 10);
-  const defaults = { start: `${today.slice(0, 7)}-01`, end: today };
-  const parsed = SavedEntryDateRange.safeParse(Object.keys(search).length ? search : defaults);
-  const dates = parsed.success ? parsed.data : defaults;
-  const { report, notice } = await loadProjectPage(async () => {
+  const principal = await requirePageSession({ readOnly: true });
+  const { workspaceId } = await params;
+  const path = `/app/workspaces/${workspaceId}`;
+  const reportPath = path + "/development-cost-report";
+  const clock = await loadProjectPage(() =>
+    ownerRead(principal, workspaceId, (db, _id, userId) => invoiceClock(db, userId, "read")),
+  );
+  const { local, timeZoneFallback } = localCalendar(clock.now, clock.timezone);
+  const period = reportPeriod(await searchParams, local.toPlainDate());
+  const header = (
+    <FinanceHeader
+      workspaceId={workspaceId}
+      userId={principal.userId}
+      current="development-cost-report"
+    />
+  );
+  const layout = "grid min-w-0 grid-cols-1 gap-5 text-sm wrap-anywhere";
+  if (!period)
+    return (
+      <main id="main-content" tabIndex={-1} className={layout}>
+        {header}
+        <p>
+          Check both dates. Select up to 366 days. The end date must be on or after the start date.
+        </p>
+        <a className="w-fit underline" href={reportPath}>
+          Back to this month
+        </a>
+      </main>
+    );
+  const { from, to } = period.dates;
+  const query = { start: from, end: to, dates: "local" } as const;
+  const report = await loadProjectPage(async () => {
     try {
-      const result = await getDevelopmentCostReport(principal, workspaceId, dates);
-      return parsed.success
-        ? { report: result }
-        : { notice: "Enter a valid start date and end date." };
+      return await getDevelopmentCostReport(principal, workspaceId, query);
     } catch (error) {
-      if (!(error instanceof ApiError)) throw error;
-      if (error.code === "DEVELOPMENT_COST_REPORT_LIMIT") return { notice: error.message };
-      if (error.code !== "VALIDATION_ERROR") throw error;
-      return {
-        notice:
-          error.details?.[0]?.code === "reversed_range"
-            ? "Enter an end date on or after the start date."
-            : `Select a range of up to ${MAX_SAVED_ENTRY_RANGE_DAYS} days.`,
-      };
+      if (error instanceof ApiError && error.code === "DEVELOPMENT_COST_REPORT_LIMIT") return null;
+      throw error;
     }
   });
-
   return (
-    <main id="main-content" tabIndex={-1} className="grid min-w-0 grid-cols-1 gap-5">
-      <FinanceHeader
-        workspaceId={workspaceId}
-        userId={principal.userId}
-        current="development-cost-report"
+    <main id="main-content" tabIndex={-1} className={layout}>
+      {header}
+      <PeriodControls
+        report
+        path={reportPath}
+        period={period}
+        now={clock.now}
+        zone={{
+          timeZone: report?.timeZone ?? local.timeZoneId,
+          timeZoneFallback: report?.timeZoneFallback ?? timeZoneFallback,
+        }}
       />
-      <OverviewLink className="w-fit text-sm underline underline-offset-4">
-        Back to overview
-      </OverviewLink>
-      <form method="get" className="flex flex-wrap items-end gap-3">
-        <label className="grid min-w-0 gap-1 text-sm font-medium">
-          Start date (UTC)
-          <Input name="start" type="date" defaultValue={dates.start} required />
-        </label>
-        <label className="grid min-w-0 gap-1 text-sm font-medium">
-          End date (UTC)
-          <Input name="end" type="date" defaultValue={dates.end} required />
-        </label>
-        <Button type="submit">Show report</Button>
-      </form>
-      {notice ? <p role="status">{notice}</p> : null}
-      {report ? (
-        <>
-          <p className="text-sm text-muted-foreground">
-            Both dates are included. Time uses the saved entry start date. Balances cover only
-            invoices finalized in this range. They include payments dated through{" "}
-            <time className="whitespace-nowrap" dateTime={report.end}>
-              {report.end}
-            </time>{" "}
-            and reversals recorded by the end of that UTC date.
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p>
+          Reports cover the whole workspace. Use{" "}
+          <a className="underline" href={path + "/finances?" + new URLSearchParams(period.dates)}>
+            Overview filters
+          </a>{" "}
+          for a project, client or currency.
+        </p>
+        {report && (
+          <DownloadCsv
+            href={`/api/v1/workspaces/${workspaceId}/development-cost-report.csv?${new URLSearchParams(query)}`}
+          />
+        )}
+      </div>
+      {!report ? (
+        <p role="status">More than 500 projects match these dates. Select a shorter range.</p>
+      ) : report.projects.length ? (
+        <section className="grid min-w-0 grid-cols-1 gap-3">
+          <h2 id="projects" className="text-lg font-semibold">
+            Projects
+          </h2>
+          <p>
+            Paid and open amounts cover only invoices finalized in this period. They include
+            payments and reversals through{" "}
+            <time className="whitespace-nowrap" dateTime={to}>
+              {to}
+            </time>
+            . Overview shows payments by payment date and open amounts for all time.
           </p>
-          {report.projects.length ? (
-            <ul className="grid min-w-0 gap-4">
-              {report.projects.map((project) => (
-                <li key={project.projectId} className="grid min-w-0 gap-3 rounded-lg border p-4">
-                  <div>
-                    <h2 className="font-semibold wrap-anywhere">
-                      <ProjectMark
-                        id={project.projectId}
-                        name={project.projectLabel}
-                        color={project.projectColor}
-                        icon={project.projectIcon}
-                      />
-                    </h2>
-                    {project.duplicateName ? (
-                      <p className="text-sm wrap-anywhere text-muted-foreground">
-                        Project ID {project.projectId}
-                      </p>
-                    ) : null}
-                    {project.archived ? (
-                      <p className="text-sm text-muted-foreground">Archived</p>
-                    ) : null}
-                  </div>
-                  <dl className="grid gap-2 text-sm sm:grid-cols-2">
-                    <div>
-                      <dt className="text-muted-foreground">Total tracked time</dt>
-                      <dd>{duration(project.trackedSeconds)}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-muted-foreground">Billable time without a rate</dt>
-                      <dd>{duration(project.unratedBillableSeconds)}</dd>
-                    </div>
-                  </dl>
-                  {project.currencies.length ? (
-                    <ul className="divide-y border-t" aria-label="Amounts by currency">
-                      {project.currencies.map((row) => (
-                        <li
-                          key={row.currency}
-                          className="grid gap-2 py-3 last:pb-0 sm:grid-cols-[4rem_1fr]"
-                        >
-                          <h3 className="text-sm font-semibold">{row.currency}</h3>
-                          <dl className="grid min-w-0 grid-cols-2 gap-3 text-sm wrap-anywhere tabular-nums lg:grid-cols-3">
-                            <div>
-                              <dt className="text-muted-foreground">Priced billable time</dt>
-                              <dd>{duration(row.pricedBillableSeconds)}</dd>
-                            </div>
-                            <div>
-                              <dt className="text-muted-foreground">Billable amount</dt>
-                              <dd>
-                                {row.billableAmount} {row.currency}
-                              </dd>
-                            </div>
-                            <div>
-                              <dt className="text-muted-foreground">Finalized invoices</dt>
-                              <dd>
-                                {row.finalizedInvoiceTotal} {row.currency}
-                              </dd>
-                            </div>
-                            <div>
-                              <dt className="text-muted-foreground">
-                                Net paid on selected invoices
-                              </dt>
-                              <dd>
-                                {row.netPaid} {row.currency}
-                              </dd>
-                            </div>
-                            <div>
-                              <dt className="text-muted-foreground">
-                                Outstanding on selected invoices
-                              </dt>
-                              <dd>
-                                {row.outstanding} {row.currency}
-                              </dd>
-                            </div>
-                            {row.budget ? (
-                              <div>
-                                <dt className="text-muted-foreground">
-                                  Period usage against the current budget
-                                </dt>
-                                <dd>
-                                  {row.budget.usagePercent}% of {row.budget.amount} {row.currency}
-                                </dd>
-                              </div>
-                            ) : null}
-                          </dl>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>No saved time or finalized invoices match these dates.</p>
-          )}
-        </>
-      ) : null}
+          <Projects path={path} projects={report.projects} />
+        </section>
+      ) : (
+        <p>No saved time or finalized invoices match these dates.</p>
+      )}
+      <div className="flex flex-wrap justify-between gap-3 text-muted-foreground">
+        <p>
+          <a className="underline" href={path + "/time#timesheet-export"}>
+            Timesheet export
+          </a>{" "}
+          uses UTC dates.
+        </p>
+        <OverviewLink className="underline">Back to overview</OverviewLink>
+      </div>
     </main>
   );
 }

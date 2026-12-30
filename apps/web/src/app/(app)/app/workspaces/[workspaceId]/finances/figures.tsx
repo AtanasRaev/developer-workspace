@@ -14,7 +14,7 @@ const panel = "grid min-w-0 grid-cols-1 gap-3 rounded-xl border bg-card p-4";
 const title = "text-base font-semibold";
 const muted = "text-muted-foreground";
 const line = "grid min-w-0 gap-2 border-t pt-3 tabular-nums sm:grid-cols-3";
-const duration = (seconds: number) => formatDuration(seconds) || "0 s";
+export const duration = (seconds: number) => formatDuration(seconds) || "0 s";
 
 export function Metrics({
   history,

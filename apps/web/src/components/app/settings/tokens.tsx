@@ -8,7 +8,7 @@ import { ProjectMark } from "@/components/ui/project-mark";
 import { Select } from "@/components/ui/select";
 import { Badge } from "@/components/ui/surfaces";
 import type { PersonalTokens } from "@/modules/terminal-tokens/settings";
-import { projectNames } from "../projects/project-names";
+import { historyLabels } from "../herdr-labels";
 import { changeToken } from "../projects/token-change";
 import { SESSION_EXPIRED } from "../session-keep-alive";
 import { useHydrated } from "../use-hydrated";
@@ -67,13 +67,10 @@ function refusal(code?: string) {
 }
 
 export function TokenList({ workspaceId, projects, tokens, hasMore }: PersonalTokens) {
-  const names = useMemo(() => {
-    const byId = new Map(projects.map((project) => [project.id, project]));
-    for (const { project } of tokens) {
-      if (!byId.has(project.id)) byId.set(project.id, project);
-    }
-    return projectNames([...byId.values()]);
-  }, [projects, tokens]);
+  const names = useMemo(
+    () => historyLabels([...tokens.map(({ project }) => project), ...projects], "token"),
+    [projects, tokens],
+  );
   const ready = useHydrated();
   const router = useRouter();
   const [refreshing, refresh] = useTransition();
