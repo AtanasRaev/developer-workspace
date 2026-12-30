@@ -17,6 +17,15 @@ import { InvoicePayments } from "./invoice-payments";
 type Props = { initial: Detail; endpoint: string; list: string; zone: string; today: string };
 const warning = "You will lose your unsaved invoice changes.";
 
+// A temporary selection change keeps Chromium from grouping insertText with adjacent typing.
+function endTypingGroup(input: HTMLInputElement) {
+  const { selectionStart: start, selectionEnd: end, selectionDirection: direction } = input;
+  if (start === null || end === null) return;
+  const away = start > 0 ? start - 1 : 1;
+  input.setSelectionRange(away, away);
+  input.setSelectionRange(start, end, direction ?? "none");
+}
+
 function pasteLine(event: ClipboardEvent<HTMLInputElement>) {
   const text = event.clipboardData.getData("text/plain");
   const { value, selectionStart, selectionEnd } = event.currentTarget;
@@ -32,8 +41,13 @@ function pasteLine(event: ClipboardEvent<HTMLInputElement>) {
       return "";
     return " ";
   });
-  // Although deprecated, insertText emits an input event and preserves native undo and redo.
-  if (line !== text && document.execCommand("insertText", false, line)) event.preventDefault();
+  if (line === text) return;
+  const input = event.currentTarget;
+  endTypingGroup(input);
+  if (document.execCommand("insertText", false, line)) {
+    event.preventDefault();
+    endTypingGroup(input);
+  }
 }
 
 export function InvoiceEditor({ initial, endpoint, list, zone, today }: Props) {

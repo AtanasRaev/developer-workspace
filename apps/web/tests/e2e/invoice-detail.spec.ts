@@ -1010,3 +1010,53 @@ test("a pasted line keeps words separate across the selection, undo, redo and sa
     ]);
   }
 });
+
+test("typing and consecutive multiline pastes have separate undo and redo steps", async ({
+  page,
+}) => {
+  const { make } = await setup(page, E2E_USERS.billingPaste);
+  const { path, api } = await make();
+  await page.goto(path);
+  await page
+    .context()
+    .grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE_URL });
+  const first = line(page);
+  const second = page.getByLabel("Line 2 text");
+  await expect(first).toBeEditable();
+  await first.selectText();
+  await page.keyboard.type("Revised fee 52");
+  await second.press("End");
+  const original = "Design session 2";
+  const typed = original + " fee";
+  const planning = typed + " Planning";
+  const review = planning + " Review notes";
+  const final = review + " done";
+  await page.keyboard.type(" fee");
+  await expect(second).toHaveValue(typed);
+  for (const [text, expected] of [
+    ["\nPlanning\n", planning],
+    ["\nReview\nnotes\n", review],
+  ] as const) {
+    await page.evaluate((value) => navigator.clipboard.writeText(value), text);
+    await page.keyboard.press("Control+v");
+    await expect(second).toHaveValue(expected);
+  }
+  await page.keyboard.type(" done");
+  await expect(second).toHaveValue(final);
+  for (const [keys, steps] of [
+    ["Control+z", [review, planning, typed, original]],
+    ["Control+Shift+z", [typed, planning, review, final]],
+  ] as const) {
+    for (const expected of steps) {
+      await page.keyboard.press(keys);
+      await expect(second).toHaveValue(expected);
+      await expect(first).toHaveValue("Revised fee 52");
+    }
+  }
+  await second.press("Enter");
+  await expect(page.getByText("Draft saved.")).toBeVisible();
+  expect((await (await page.request.get(api)).json()).data.lines).toMatchObject([
+    { text: "Revised fee 52" },
+    { text: final },
+  ]);
+});
