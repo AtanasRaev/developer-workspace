@@ -74,7 +74,7 @@ test("Team client and budget figures agree with both reports and keep saved invo
   await expectPageCsp(page, await page.goto(clients));
   await expect(
     main.getByRole("navigation", { name: "Finance views" }).getByRole("link"),
-  ).toHaveText(["Overview", "Clients", "Budgets", "Reports"]);
+  ).toHaveText(["Overview", "Invoices", "Clients", "Budgets", "Reports"]);
   const totals: ClientTotals = (await (await page.request.get(api + "/client-totals")).json()).data;
   await expect(rows).toHaveCount(totals.rows.length);
   for (const [index, r] of totals.rows.entries()) {

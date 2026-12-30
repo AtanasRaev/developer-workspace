@@ -37,9 +37,11 @@ const titles: Record<string, string> = {
   print: "Print invoice",
 };
 
+const workspaceInvoices = /^(\/app\/workspaces\/[^/]+)\/invoices$/;
 const sessionPath = /^(\/app\/workspaces\/[^/]+)\/projects\/[^/]+\/sessions\/[^/]+$/;
 
 function pageTitle(path: string) {
+  if (workspaceInvoices.test(path)) return "Finances";
   if (path.endsWith("/time/new")) return "Add time";
   if (path.includes("/herdr-monitoring/agents/")) return "Agent details";
   if (sessionPath.test(path)) return "Work session";
@@ -76,6 +78,7 @@ export function HeaderTitle() {
 export function NavigationLink({ href, children }: { href: string; children: ReactNode }) {
   const path = usePathname();
   const section = path
+    .replace(workspaceInvoices, "$1/finances")
     .replace(sessionPath, "$1/time")
     .replace(/\/(clients(?:\/[^/]+)?|budgets|development-cost-report)$/, "/finances")
     .replace(/\/herdr-devices$/, "/herdr-monitoring");

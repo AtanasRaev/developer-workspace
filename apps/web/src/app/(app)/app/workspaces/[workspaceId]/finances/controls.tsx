@@ -14,6 +14,32 @@ function hidden(values: Record<string, string>) {
   ));
 }
 
+export function FinanceFilterLabels({
+  filters,
+  projectLabels,
+  clientLabels,
+}: {
+  filters: Period["filters"];
+  projectLabels: Map<string, string>;
+  clientLabels: Map<string, string>;
+}) {
+  return (
+    <>
+      {filters.projectId && (
+        <>
+          Project · <bdi>{projectLabels.get(filters.projectId)}</bdi> ·{" "}
+        </>
+      )}
+      {filters.clientId && (
+        <>
+          Client · <bdi>{clientLabels.get(filters.clientId)}</bdi> ·{" "}
+        </>
+      )}
+      {filters.currency && <>{filters.currency} · </>}
+    </>
+  );
+}
+
 export function Controls({
   path,
   period,
@@ -66,17 +92,7 @@ export function Controls({
         </a>
       </form>
       <p className="text-muted-foreground">
-        {filters.projectId && (
-          <>
-            Project · <bdi>{projectLabels.get(filters.projectId)}</bdi> ·{" "}
-          </>
-        )}
-        {filters.clientId && (
-          <>
-            Client · <bdi>{clientLabels.get(filters.clientId)}</bdi> ·{" "}
-          </>
-        )}
-        {filters.currency && <>{filters.currency} · </>}
+        <FinanceFilterLabels {...{ filters, projectLabels, clientLabels }} />
         Work uses the current project client. Invoices and payments use the saved invoice client.
       </p>
     </PeriodControls>

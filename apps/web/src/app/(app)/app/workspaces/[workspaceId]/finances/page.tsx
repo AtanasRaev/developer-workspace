@@ -1,3 +1,4 @@
+import { financeChoices } from "../finance-choices";
 import { financePeriod, firstDue } from "@/components/app/finance-data";
 import { historyLabels } from "@/components/app/herdr-labels";
 import type { Params } from "@/components/app/work-history/query";
@@ -6,9 +7,7 @@ import { localCalendar } from "@/lib/calendar-range";
 import { requirePageSession } from "@/lib/page-session";
 import { getDevelopmentCostReport } from "@/modules/finance/development-cost-report";
 import { getFinanceHistory } from "@/modules/finance/finance-history";
-import { ownerRead } from "@/modules/finance/owner-read";
 import { getUninvoicedWork } from "@/modules/finance/uninvoiced-work";
-import { invoiceClock } from "@/modules/invoices/clock";
 import { searchWorkspaceInvoices } from "@/modules/invoices/search";
 import { FinanceHeader } from "../finance-header";
 import { loadProjectPage } from "../projects/page-data";
@@ -40,25 +39,7 @@ export default async function FinancesPage({
     <FinanceHeader workspaceId={workspaceId} userId={principal.userId} current="finances" />
   );
   const layout = "grid min-w-0 grid-cols-1 gap-5 text-sm wrap-anywhere";
-  const { clock, projects, clients } = await loadProjectPage(() =>
-    ownerRead(principal, workspaceId, async (db, id, userId) => {
-      const where = { workspaceId: id };
-      const orderBy = [{ name: "asc" }, { id: "asc" }] as const;
-      return {
-        clock: await invoiceClock(db, userId, "read"),
-        projects: await db.project.findMany({
-          where,
-          orderBy: [...orderBy],
-          select: { id: true, name: true, archivedAt: true, clientId: true },
-        }),
-        clients: await db.client.findMany({
-          where,
-          orderBy: [...orderBy],
-          select: { id: true, name: true },
-        }),
-      };
-    }),
-  );
+  const { clock, projects, clients } = await financeChoices(principal, workspaceId);
   const { local } = localCalendar(clock.now, clock.timezone);
   const period = financePeriod(await searchParams, local.toPlainDate());
   const projectLabels = historyLabels(projects.map((p) => ({ ...p, archived: !!p.archivedAt })));
@@ -134,8 +115,12 @@ export default async function FinancesPage({
             return series && <Earnings key={code} {...{ series, history }} />;
           })}
           <ProjectWork {...{ rows, work, currency, path, projectLabels, codes }} />
-          <Invoices items={latest.items} path={path} recent />
-          <Invoices items={firstDue([...unpaid.items, ...partial.items])} path={path} />
+          <Invoices filters={filters} items={latest.items} path={path} recent />
+          <Invoices
+            filters={filters}
+            items={firstDue([...unpaid.items, ...partial.items])}
+            path={path}
+          />
         </>
       )}
     </main>

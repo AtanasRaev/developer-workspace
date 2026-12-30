@@ -3,6 +3,7 @@ import { Tabs } from "@/components/ui/surfaces";
 
 const tabs = {
   finances: "Overview",
+  invoices: "Invoices",
   clients: "Clients",
   budgets: "Budgets",
   "development-cost-report": "Reports",

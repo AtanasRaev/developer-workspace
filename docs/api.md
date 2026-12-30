@@ -803,7 +803,7 @@ Each row gives the project name, project ID, currency, tracked seconds, priced b
 
 ### Invoice CSV (Implemented)
 
-Send `POST /api/v1/workspaces/{id}/invoices/search.csv` with the exact Origin. Use the [workspace invoice search](#workspace-invoices-implemented-f3) JSON body and sort order. Omit `cursor` and `limit`. The server rejects both fields. Keep search text in the body. More than 10,000 matches give `400 INVOICE_EXPORT_LIMIT`.
+Send `POST /api/v1/workspaces/{id}/invoices/search.csv` with the exact Origin. Use the [workspace invoice search](#workspace-invoices-implemented-f3) JSON body and sort order. Omit `cursor` and `limit`. The server rejects both fields. Keep search text in the body. If more than 10,000 invoices match or the complete UTF-8 file exceeds 4,000,000 bytes, the server returns `400 INVOICE_EXPORT_LIMIT` without an attachment.
 
 Each row in `invoices.csv` gives the number, status, overdue flag, saved client and project names, currency, total, net paid, outstanding, UTC creation and finalization times, due date and invoice ID. A draft has status `draft`, an overdue flag of `false` and empty number, payment balance and finalization cells. A finalized invoice has status `unpaid`, `partially_paid` or `paid`. The file has no totals row. Amounts in different currencies stay separate.
 
@@ -862,7 +862,7 @@ Error:
 | Code                     | HTTP status | Use                                                                                                                                |
 | ------------------------ | ----------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | `VALIDATION_ERROR`       | 400         | Path parameter, query, or request body is not valid                                                                                |
-| `INVOICE_EXPORT_LIMIT`   | 400         | More than 10,000 invoices match the filters.                                                                                       |
+| `INVOICE_EXPORT_LIMIT`   | 400         | More than 10,000 invoices match or the file exceeds 4,000,000 bytes.                                                               |
 | `TIMESHEET_EXPORT_LIMIT` | 400         | The export range exceeds 366 UTC calendar days, or the result exceeds 10,000 rows                                                  |
 | `CLIENT_TOTALS_LIMIT`    | 400         | The workspace has more than 500 clients. See [Client totals](#client-totals).                                                      |
 | `DATA_EXPORT_LIMIT`      | 400         | The export exceeds a size or record limit. See [Data export](#data-export-implemented-v08).                                        |

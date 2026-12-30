@@ -48,10 +48,12 @@ export function Filters({
 export function Figures({
   label,
   columns,
+  equalWidths = false,
   rows,
 }: {
   label: string;
   columns: string[];
+  equalWidths?: boolean;
   rows: { key: string; heading: ReactNode; values: ReactNode[] }[];
 }) {
   return (
@@ -67,7 +69,13 @@ export function Figures({
               key={column}
               role="columnheader"
               scope="col"
-              className={i ? "px-2 py-3 text-right" : "w-1/5 px-3 py-3 text-left"}
+              className={
+                i
+                  ? "px-2 py-3 text-right"
+                  : equalWidths
+                    ? "px-3 py-3 text-left"
+                    : "w-1/5 px-3 py-3 text-left"
+              }
             >
               {column}
             </th>

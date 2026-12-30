@@ -180,8 +180,18 @@ test("Personal overview agrees with the four finance reads", async ({ page }, in
     }
   }
   const latest = section("Latest invoices");
-  await expect(latest.getByRole("link")).toHaveText(["INV-3", "INV-2", "INV-1", "Draft"]);
-  await expect(section("Outstanding invoices").getByRole("link")).toHaveText(["INV-1", "INV-3"]);
+  await expect(latest.getByRole("link")).toHaveText([
+    "INV-3",
+    "INV-2",
+    "INV-1",
+    "Draft",
+    "All invoices",
+  ]);
+  await expect(section("Outstanding invoices").getByRole("link")).toHaveText([
+    "INV-1",
+    "INV-3",
+    "All invoices",
+  ]);
   for (const i of invoices.items) {
     const row = latest
       .locator(":scope > div")
@@ -460,6 +470,13 @@ test("Team Owner filters, document history, limits and sign-out", async ({ page 
       [id],
     );
   });
+  await open(path.replace("/finances", "/invoices"));
+  await main.locator("summary").click();
+  await expect(main.locator("details")).toContainText("More than 500 projects");
+  await expect(main.locator("details").getByRole("link")).toHaveAttribute(
+    "href",
+    path.replace("/finances", "/projects"),
+  );
   await open(period);
   await expect(main).toContainText(
     "Time without a rate is unavailable. More than 500 projects. Select a shorter range.",

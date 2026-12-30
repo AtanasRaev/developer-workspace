@@ -262,6 +262,15 @@ Use the arrows to change the month. Select **This month** or **Today** to use th
 - Outstanding and overdue balances cover all dates. The latest invoices use the selected period and the creation date for drafts. The outstanding list shows up to five invoices in due date order.
 - If the report covers more than 500 projects before filters, select a shorter period. For invoice preparation, you can also select a project. A missing amount means that the service supplied no value.
 
+Select **Invoices** to see all workspace invoices, newest first. Only the Personal or Team Owner can open this page. The two **All invoices** links on **Overview** keep the project, client and currency. The link from outstanding invoices selects due date order. **All invoices of this client** selects the client saved on each invoice.
+
+- Select a status, client, project, currency or order. Enter both dates or leave both blank. Select **Apply**. The address keeps these settings. Dates use the account time zone and include both days. The date is the finalization date or the creation date for a draft. Due dates stay as saved.
+- Enter 2 to 100 characters in **Search invoices**. The server searches the saved names and invoice numbers. The request body contains the search text. A new document clears the search. **More invoices** gets the next group of up to 50. If the server refuses the next page, select **Start again**.
+- Check the applied filters above **Search invoices**. The project and client labels distinguish records with the same name. The page shows a message if the controls differ from the applied filters. Search and download use the applied filters until you select **Apply**.
+- All-time totals use the applied project, client and currency. Status, dates and search do not change these totals. Outstanding and overdue amounts use the open balances. Drafts use the invoice totals.
+- Open **Prepare an invoice** to see work ready to invoice for all time. Select a project. If the project has no client, assign a client first. Restore an archived project before you assign a client. If the archived project already has a client, you can prepare an invoice directly. If more than 500 projects have work in the report, open the project from **Projects**.
+- **Download CSV** uses the applied filters, order and confirmed search for all matching invoices. The page checks the time zone and date range before it saves the file. If you change the search during a download, the page cancels the download and shows a message. If the export exceeds a limit, select fewer invoices.
+
 On **Clients** and **Budgets**, search applies to the loaded list. The address contains the currency filter. Search text stays in the browser. After a save, the page shows the confirmed name or budget immediately. If the next read fails, select **Refresh figures**. If the server does not confirm a change, copy the entry before you reload. Check the result before you try again.
 
 If the server confirms that you lost access, the page clears the names and amounts. Select **Back to overview**. The report limits apply to the full list after each save, before the search and currency filters.

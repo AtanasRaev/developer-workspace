@@ -10,7 +10,7 @@ import { invoiceClock } from "@/modules/invoices/clock";
 import { FinanceHeader } from "../finance-header";
 import { PeriodControls } from "../finances/controls";
 import { loadProjectPage } from "../projects/page-data";
-import { DownloadCsv } from "./download";
+import { DownloadCsv } from "../download";
 import { Projects } from "./projects";
 
 export const metadata = { title: "Development cost report · DevAxis" };
