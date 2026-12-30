@@ -33,12 +33,11 @@ const titles: Record<string, string> = {
   "time-entries": "Time",
   reports: "Received reports",
   invoices: "Invoices",
-  new: "Prepare invoice",
   print: "Print invoice",
 };
 
 const workspaceInvoices =
-  /^(\/app\/workspaces\/[^/]+)(?:\/projects\/[^/]+\/invoices\/(?!new$)[^/]+(?:\/print)?|\/invoices)$/;
+  /^(\/app\/workspaces\/[^/]+)(?:\/projects\/[^/]+\/invoices\/[^/]+(?:\/print)?|\/invoices)$/;
 const sessionPath = /^(\/app\/workspaces\/[^/]+)\/projects\/[^/]+\/sessions\/[^/]+$/;
 
 function pageTitle(path: string) {

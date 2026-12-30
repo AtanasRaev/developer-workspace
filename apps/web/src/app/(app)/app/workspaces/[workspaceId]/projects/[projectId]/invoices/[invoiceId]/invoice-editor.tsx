@@ -10,6 +10,7 @@ import { checkInvoice, snapshot, type Detail } from "@/components/app/invoices/i
 import { useLeaveWarning } from "@/components/app/work-history/use-leave-warning";
 import { SAVE_NO_SCRIPT } from "@/components/app/resource-mutation";
 import { useHydrated } from "@/components/app/use-hydrated";
+import { DraftDueDate } from "../draft-due-date";
 import { InvoiceDialog } from "./invoice-dialog";
 import { InvoiceHeading, InvoiceLines } from "./invoice-document";
 import { InvoicePayments } from "./invoice-payments";
@@ -47,6 +48,11 @@ function pasteLine(event: ClipboardEvent<HTMLInputElement>) {
   if (document.execCommand("insertText", false, line)) {
     event.preventDefault();
     endTypingGroup(input);
+    // Keep Chromium's native scroll position inside a line. At the end, reveal the last character.
+    if (input.selectionEnd === input.value.length) {
+      input.scrollLeft =
+        getComputedStyle(input).direction === "rtl" ? -input.scrollWidth : input.scrollWidth;
+    }
   }
 }
 
@@ -229,18 +235,7 @@ export function InvoiceEditor({ initial, endpoint, list, zone, today }: Props) {
         }}
       >
         <div className="flex flex-wrap items-end gap-3 print:hidden">
-          <label className="grid gap-1">
-            Draft due date
-            <Input
-              id="due"
-              type="date"
-              min="0001-01-01"
-              max="9999-12-31"
-              disabled={blocked}
-              value={due}
-              onChange={(event) => setDue(event.target.value)}
-            />
-          </label>
+          <DraftDueDate disabled={blocked} due={due} setDue={setDue} />
           <Button type="submit" disabled={blocked || !dirty || !!other}>
             Save changes
           </Button>

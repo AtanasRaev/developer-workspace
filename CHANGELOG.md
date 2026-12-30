@@ -8,6 +8,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 <!-- api-breaking-change-approved: sha256:f3ef9990e0decca876c2b71355a122123c78934b4a8b206961a8d5799646e0b2 Optional expected values on invoice updates and finalization. Existing requests need no changes. -->
 
+- Project invoice links open **Invoices** in **Finances** with the project filter. Owners can check line text, local work times, rates and the draft total before they create an invoice. The eligible entries API includes the proposed text, rate parts and amount for each entry.
+- After a paste with line breaks, the invoice line field scrolls to the caret in Chromium.
 - Owners can edit draft lines and the due date. The invoice page checks for changes before it saves or finalizes a draft. It shows payments, reversals and overdue balances in Finances.
 - Invoice lines keep the full text and show a warning above 200 characters. Pasted line breaks keep words separate. In Chromium, undo and redo apply only to the edited line. Payment and reversal errors move focus to the message. Cancel returns focus to the action button or **Payment history**. Escape asks once before it discards payment or budget input. If a payment result is unknown, **Retry payment** keeps the original request. The warning stays visible and the values stay locked until the server confirms the payment or you confirm cancellation. A new payment gets a new request ID. The confirmation shows if the payment was already reversed.
 - Workspace owners can open **Finances** to check earnings, work ready to invoice, draft work, payments and open balances by currency.

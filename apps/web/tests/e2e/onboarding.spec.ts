@@ -158,7 +158,10 @@ test("a new verified user completes the core checklist and can hide and show it"
   await page.getByRole("button", { name: "Add link" }).press("Enter");
   await expect(page.getByText("Link added.")).toBeVisible();
   await page.getByRole("link", { name: "Invoices", exact: true }).press("Enter");
-  await expect(page.getByText("No invoices.", { exact: false })).toBeVisible();
+  await expect(page).toHaveURL(projectPath.replace("/projects/", "/invoices?projectId="));
+  await expect(
+    page.getByText("No invoices match these filters or search.", { exact: false }),
+  ).toBeVisible();
   await expect(page.getByRole("link", { name: "Prepare invoice" })).toBeVisible();
 
   await page.goto(projectPath);

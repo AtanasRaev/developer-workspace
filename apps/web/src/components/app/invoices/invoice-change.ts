@@ -1,4 +1,5 @@
-import type { InvoiceItem } from "@devws/contracts";
+import type { CreateInvoiceInput, InvoiceItem } from "@devws/contracts";
+import { isId } from "../directory-read";
 import { sendChange } from "../projects/send-change";
 import { readIssueCode } from "../resource-mutation";
 
@@ -71,6 +72,34 @@ export function change(
             ? "The saved draft differs from the version you saw. Check the saved values."
             : "The invoice changed elsewhere. Check whether it is final.",
       };
+    },
+  );
+}
+
+export function createDraft(endpoint: string, input: CreateInvoiceInput) {
+  return sendChange<{ id: string }>(
+    endpoint,
+    "POST",
+    input,
+    "The result is unknown. Check the drafts before you try again.",
+    async (response) => {
+      if (response.status === 409)
+        return {
+          kind: "refused",
+          conflict: true,
+          message:
+            "The project client or the available entries changed. Check the selection before you try again.",
+        };
+      if (response.status === 201) {
+        const { data } = await response.json();
+        if (
+          isId(data?.id) &&
+          data.number === null &&
+          data.clientId === input.clientId &&
+          data.lines?.length === input.entryIds.length
+        )
+          return { kind: "confirmed", id: data.id };
+      }
     },
   );
 }

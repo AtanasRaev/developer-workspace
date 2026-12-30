@@ -24,16 +24,16 @@
     "/app/workspaces/[workspaceId]/herdr-monitoring/alerts": 665389,
     "/app/workspaces/[workspaceId]/herdr-monitoring/history": 649668,
     "/app/workspaces/[workspaceId]/herdr-monitoring/names": 666875,
-    "/app/workspaces/[workspaceId]/invoices": 771148,
+    "/app/workspaces/[workspaceId]/invoices": 772501,
     "/app/workspaces/[workspaceId]/members": 651591,
     "/app/workspaces/[workspaceId]/presence": 649230,
     "/app/workspaces/[workspaceId]/projects": 795678,
-    "/app/workspaces/[workspaceId]/projects/[projectId]": 797331,
+    "/app/workspaces/[workspaceId]/projects/[projectId]": 801838,
     "/app/workspaces/[workspaceId]/projects/[projectId]/github": 669805,
-    "/app/workspaces/[workspaceId]/projects/[projectId]/invoices": 643108,
-    "/app/workspaces/[workspaceId]/projects/[projectId]/invoices/[invoiceId]": 779386,
-    "/app/workspaces/[workspaceId]/projects/[projectId]/invoices/[invoiceId]/print": 652051,
-    "/app/workspaces/[workspaceId]/projects/[projectId]/invoices/new": 766328,
+    "/app/workspaces/[workspaceId]/projects/[projectId]/invoices": 647367,
+    "/app/workspaces/[workspaceId]/projects/[projectId]/invoices/[invoiceId]": 782381,
+    "/app/workspaces/[workspaceId]/projects/[projectId]/invoices/[invoiceId]/print": 652021,
+    "/app/workspaces/[workspaceId]/projects/[projectId]/invoices/new": 774043,
     "/app/workspaces/[workspaceId]/projects/[projectId]/reports": 643108,
     "/app/workspaces/[workspaceId]/projects/[projectId]/sessions/[sessionId]": 670059,
     "/app/workspaces/[workspaceId]/projects/[projectId]/tasks": 766361,
@@ -53,5 +53,5 @@
     "/sign-up": 623690,
     "/verify-email": 624346
   },
-  "total": 1828754
+  "total": 1839796
 }

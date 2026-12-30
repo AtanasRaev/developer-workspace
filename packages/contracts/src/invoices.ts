@@ -83,15 +83,11 @@ const sourceInterval = z.object({
   durationSeconds: z.int().positive(),
 });
 
-export const InvoiceRateBreakdown = z
-  .array(
-    z.object({
-      hourlyRate: z.string().regex(/^(?:0|[1-9][0-9]{0,14})\.[0-9]{4}$/),
-      billableSeconds: z.int().positive(),
-      amount,
-    }),
-  )
-  .min(1);
+const ratePart = z.object({
+  hourlyRate: z.string().regex(/^(?:0|[1-9][0-9]{0,14})\.[0-9]{4}$/),
+  billableSeconds: z.int().positive(),
+});
+export const InvoiceRateBreakdown = z.array(ratePart.extend({ amount })).min(1);
 
 export const InvoiceItem = InvoiceFields.extend({
   lines: z.array(
@@ -106,7 +102,13 @@ export const InvoiceItem = InvoiceFields.extend({
 });
 export type InvoiceItem = z.infer<typeof InvoiceItem>;
 
-export const InvoicePickerItem = sourceInterval.extend({ id: z.uuid(), currency: ProjectCurrency });
+export const InvoicePickerItem = sourceInterval.extend({
+  id: z.uuid(),
+  currency: ProjectCurrency,
+  text: lineText.unwrap(),
+  rateParts: z.array(ratePart).min(1),
+  amount,
+});
 export type InvoicePickerItem = z.infer<typeof InvoicePickerItem>;
 
 export const InvoicePicker = z.object({

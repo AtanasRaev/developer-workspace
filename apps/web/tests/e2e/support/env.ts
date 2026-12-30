@@ -16,6 +16,14 @@ export const BASE_URL = `http://localhost:${E2E_PORT}`;
 
 /** The E2E users. Only these emails are in the allowlist of the E2E server. */
 export const E2E_USERS = {
+  prepareRates: { name: "Dale Lake", email: "prepare-rates@example.test" },
+  preparePages: { name: "Dale Lake", email: "prepare-pages@example.test" },
+  prepareConflict: { name: "Dale Lake", email: "prepare-conflict@example.test" },
+  prepareLost: { name: "Dale Lake", email: "prepare-lost@example.test" },
+  prepareGuard: { name: "Dale Lake", email: "prepare-guard@example.test" },
+  prepareNext: { name: "Dale Lake", email: "prepare-next@example.test" },
+  prepareViews: { name: "Dale Lake", email: "prepare-views@example.test" },
+  prepareLinks: { name: "Dale Lake", email: "prepare-links@example.test" },
   billingRetryErrors: { name: "Dale Lake", email: "billing-retryerrors@example.test" },
   billingRetryAccess: { name: "Dale Lake", email: "billing-retryaccess@example.test" },
   billingDelayed: { name: "Dale Lake", email: "billing-delayed@example.test" },
@@ -23,6 +31,7 @@ export const E2E_USERS = {
   billingEscape: { name: "Dale Lake", email: "billing-escape@example.test" },
   billingBoundary: { name: "Dale Lake", email: "billing-boundary@example.test" },
   billingPaste: { name: "Dale Lake", email: "billing-paste@example.test" },
+  billingCaret: { name: "Dale Lake", email: "billing-caret@example.test" },
   billingUndo: { name: "Dale Lake", email: "billing-undo@example.test" },
   billingErrorFocus: { name: "Dale Lake", email: "billing-errorfocus@example.test" },
   billingTabs: { name: "Dale Lake", email: "billing-tabs@example.test" },
