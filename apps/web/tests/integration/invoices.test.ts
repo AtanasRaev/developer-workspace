@@ -947,18 +947,19 @@ describe("Invoice preparation", () => {
     expect((await create(project, [eur.id])).status).toBe(409);
   });
 
-  it("bounds and pages the picker without repeating entries", async () => {
-    const { project } = await setup();
+  async function seedPicker(project: Project, count: number) {
     const { workspaceId, projectId } = project;
-    const rows = Array.from({ length: 101 }, (_, index) => ({
-      id: randomUUID(),
-      workspaceId,
-      projectId,
-      creationKey: randomUUID(),
-      startsAt: new Date(at(index)),
-      endsAt: new Date(at(index + 1)),
-      billable: true,
-    }));
+    const rows = Array.from({ length: count }, () => randomUUID())
+      .sort()
+      .map((id, index) => ({
+        id,
+        workspaceId,
+        projectId,
+        creationKey: randomUUID(),
+        startsAt: new Date(at(index + 1)),
+        endsAt: new Date(at(index + 2)),
+        billable: true,
+      }));
     await db.$transaction(async (tx) => {
       await tx.timeEntry.createMany({ data: rows });
       await tx.timeEntryPriceSegment.createMany({
@@ -973,12 +974,67 @@ describe("Invoice preparation", () => {
         })),
       });
     });
+    return rows.map(({ id }) => id).reverse();
+  }
+
+  it.each([0, 105])(
+    "keeps all 103 entries once after the page boundary moves to second %i",
+    async (start) => {
+      const { project } = await setup();
+      const { workspaceId, projectId, cookie } = project;
+      await rate(project, 1, 0, "0", "EUR");
+      const ids = await seedPicker(project, 103);
+      const read = async (after = "") =>
+        InvoicePicker.parse(
+          await data(
+            await request(project, picker, "GET", {
+              suffix: "/eligible-entries" + (after ? "?after=" + after : ""),
+            }),
+            200,
+          ),
+        );
+      const first = await read();
+      expect(first.entries).toHaveLength(100);
+      const entryId = ids[99]!;
+      expect(first.nextAfter).toBe(entryId);
+      await data(
+        await apiRequest(
+          correctEntry,
+          `/workspaces/${workspaceId}/projects/${projectId}/time-entries/${entryId}`,
+          {
+            method: "PATCH",
+            cookie,
+            params: { id: workspaceId, projectId, entryId },
+            headers,
+            body: JSON.stringify({
+              revision: 0,
+              startsAt: at(start),
+              endsAt: at(start + 1),
+              billable: true,
+            }),
+          },
+        ),
+        200,
+      );
+      const second = await read(entryId);
+      expect(second.nextAfter).toBeNull();
+      expect([...first.entries, ...second.entries].map((row) => row.id)).toEqual(ids);
+      expect((await read()).entries.map((row) => row.id)).toEqual(ids.slice(0, 100));
+    },
+  );
+
+  it("bounds and pages the picker without repeating entries", async () => {
+    const { project } = await setup();
+    await seedPicker(project, 101);
     const first = InvoicePicker.parse(
       await data(await request(project, picker, "GET", { suffix: "/eligible-entries" }), 200),
     );
     expect(first.entries).toHaveLength(100);
     expect(first).toMatchObject({ projectColor: null, projectIcon: null });
-    await db.project.update({ where: { id: projectId }, data: { color: "mint", icon: "orbit" } });
+    await db.project.update({
+      where: { id: project.projectId },
+      data: { color: "mint", icon: "orbit" },
+    });
     const second = InvoicePicker.parse(
       await data(
         await request(project, picker, "GET", {

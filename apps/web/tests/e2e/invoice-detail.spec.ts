@@ -576,6 +576,52 @@ test("payment dialogs keep Tab and Shift+Tab inside the dialog", async ({ page }
   }
 });
 
+test("a multiline paste keeps the caret in view inside a narrow English or Hebrew line", async ({
+  page,
+}) => {
+  const { make } = await setup(page, E2E_USERS.billingCaret);
+  const { path } = await make();
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto(path);
+  await page
+    .context()
+    .grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE_URL });
+  const field = line(page);
+  for (const [direction, original, paste] of [
+    [
+      "ltr",
+      "Technical support and documentation for the delivery team. ".repeat(2),
+      "Documentation of the workflow\nand delivery to the client",
+    ],
+    [
+      "rtl",
+      "תמיכה טכנית ותיעוד של תהליך העבודה עבור צוות המסירה. ".repeat(2),
+      "תיעוד מלא של תהליך העבודה\nומסירת התוצאות הסופיות ללקוח",
+    ],
+  ] as const) {
+    await field.fill(original);
+    await field.evaluate((input: HTMLInputElement) => input.setSelectionRange(45, 45));
+    await page.evaluate((value) => navigator.clipboard.writeText(value), paste);
+    await page.keyboard.press("Control+v");
+    await expect(field).toHaveValue(
+      original.slice(0, 45) + paste.replace("\n", " ") + original.slice(45),
+    );
+    await expect(field).toHaveCSS("direction", direction);
+    await expect(field).toBeFocused();
+    expect(await field.evaluate((input: HTMLInputElement) => input.selectionStart)).toBe(
+      45 + paste.length,
+    );
+    // Chromium scrolls on an arrow key if the caret was outside the field.
+    const offset = () => field.evaluate((input) => input.scrollLeft);
+    const before = await offset();
+    expect(direction === "rtl" ? -before : before).toBeGreaterThan(0);
+    await page.keyboard.press(direction === "ltr" ? "ArrowRight" : "ArrowLeft");
+    expect.soft(await offset(), direction).toBe(before);
+    await page.keyboard.press("Control+z");
+    await expect(field).toHaveValue(original);
+  }
+});
+
 test("the draft keeps 201 code points for correction and finalizes all 200", async ({ page }) => {
   const { make } = await setup(page, E2E_USERS.billingLength);
   const { path, api } = await make();

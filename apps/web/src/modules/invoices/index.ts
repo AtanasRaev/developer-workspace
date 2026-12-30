@@ -58,11 +58,7 @@ async function authorize(
 async function getProject(db: Prisma.TransactionClient, scope: Scope) {
   const project = await db.project.findUnique({
     where: { workspaceId_id: { workspaceId: scope.workspaceId, id: scope.projectId } },
-    select: {
-      ...projectDisplaySelect,
-      archivedAt: true,
-      client: { select: { id: true, name: true } },
-    },
+    select: { ...projectDisplaySelect, client: { select: { id: true, name: true } } },
   });
   if (!project) throw new ApiError("NOT_FOUND");
   return project;
@@ -130,18 +126,18 @@ function defaultLineText(title: string | null | undefined, projectName: string) 
 function eligibleEntries(
   db: Prisma.TransactionClient,
   scope: Scope,
-  selection: { ids: string[] } | { after: { id: string; startsAt: Date } | null },
+  selection: { ids: string[] } | { after: string | undefined },
 ) {
   const filter =
     "ids" in selection
       ? Prisma.sql`AND e.id IN (${Prisma.join(selection.ids.map((id) => Prisma.sql`${id}::uuid`))})`
       : selection.after
-        ? Prisma.sql`AND (e."startsAt", e.id) < (${selection.after.startsAt}, ${selection.after.id}::uuid)`
+        ? Prisma.sql`AND e.id < ${selection.after}::uuid`
         : Prisma.empty;
   const order =
     "ids" in selection
       ? Prisma.sql`ORDER BY e."startsAt", e.id`
-      : Prisma.sql`ORDER BY e."startsAt" DESC, e.id DESC LIMIT ${INVOICE_ENTRY_LIMIT + 1}`;
+      : Prisma.sql`ORDER BY e.id DESC LIMIT ${INVOICE_ENTRY_LIMIT + 1}`;
   return db.$queryRaw<EligibleEntry[]>`
     SELECT e.id, e.revision, e."startsAt", e."endsAt", price."durationSeconds",
            price.currency, price."rateSegments",
@@ -212,54 +208,30 @@ export function checkInvoiceProject(principal: Principal, requested: Scope) {
 
 export function getInvoicePicker(principal: Principal, requested: Scope, after?: string) {
   return getDb().$transaction(async (db) => {
-    const { picker } = await readPicker(db, principal, requested, after);
-    return picker;
-  }, readTransaction);
-}
-
-export function loadInvoicePicker(principal: Principal, requested: Scope, after?: string) {
-  return getDb().$transaction(
-    async (db) => ({
-      ...(await readPicker(db, principal, requested, after)),
-      clock: await invoiceClock(db, principal.userId, "read"),
-    }),
-    readTransaction,
-  );
-}
-
-async function readPicker(
-  db: Prisma.TransactionClient,
-  principal: Principal,
-  requested: Scope,
-  cursor?: string,
-) {
-  const scope = await authorize(db, principal, requested);
-  const project = await getProject(db, scope);
-  const after = cursor
-    ? await db.timeEntry.findUnique({
-        where: { ...scope, id: cursor },
-        select: { id: true, startsAt: true },
-      })
-    : null;
-  if (cursor && !after) throw invalidPageBoundary();
-  const rows = project.client ? await eligibleEntries(db, scope, { after }) : [];
-  const entries = rows.slice(0, INVOICE_ENTRY_LIMIT).map((row) => ({
-    id: row.id,
-    currency: row.currency,
-    text: defaultLineText(row.taskTitle, project.name),
-    rateParts: row.rateSegments,
-    amount: invoicePricing(row.currency).addLine(row.rateSegments).amount,
-    ...interval(row),
-  }));
-  return {
-    archived: !!project.archivedAt,
-    picker: {
+    const scope = await authorize(db, principal, requested);
+    const project = await getProject(db, scope);
+    if (
+      after &&
+      !(await db.timeEntry.findUnique({ where: { ...scope, id: after }, select: { id: true } }))
+    ) {
+      throw invalidPageBoundary();
+    }
+    const rows = project.client ? await eligibleEntries(db, scope, { after }) : [];
+    const entries = rows.slice(0, INVOICE_ENTRY_LIMIT).map((row) => ({
+      id: row.id,
+      currency: row.currency,
+      text: defaultLineText(row.taskTitle, project.name),
+      rateParts: row.rateSegments,
+      amount: invoicePricing(row.currency).addLine(row.rateSegments).amount,
+      ...interval(row),
+    }));
+    return {
       ...flatProjectDisplay(project),
       client: project.client,
       entries,
       nextAfter: rows.length > INVOICE_ENTRY_LIMIT ? (entries.at(-1)?.id ?? null) : null,
-    },
-  };
+    };
+  }, readTransaction);
 }
 
 export function getInvoice(principal: Principal, requested: Scope, id: string) {

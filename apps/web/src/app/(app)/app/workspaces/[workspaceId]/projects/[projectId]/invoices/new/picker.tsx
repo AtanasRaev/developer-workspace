@@ -1,7 +1,7 @@
 "use client";
 import type { InvoicePickerItem } from "@devws/contracts";
 import { useRouter } from "next/navigation";
-import { useRef, useState, useTransition } from "react";
+import { useMemo, useRef, useState, useTransition } from "react";
 import { flushSync } from "react-dom";
 import { SavedNotice, useFinanceDenial } from "@/components/app/finance-feedback";
 import { createDraft } from "@/components/app/invoices/invoice-change";
@@ -11,7 +11,7 @@ import { useHydrated } from "@/components/app/use-hydrated";
 import { useLeaveWarning } from "@/components/app/work-history/use-leave-warning";
 import { Button } from "@/components/ui/button";
 import { invoicePricing } from "@/modules/invoices/pricing";
-import { WorkTime } from "../[invoiceId]/invoice-document";
+import { WorkTime, workTimeFormatter } from "../[invoiceId]/invoice-document";
 import { DraftDueDate } from "../draft-due-date";
 
 type Picker = {
@@ -19,6 +19,26 @@ type Picker = {
   client: { id: string; name: string } | null;
   entries: InvoicePickerItem[];
 };
+
+// Two intervals can have identical local times when the clocks change.
+function duplicateEntries(entries: InvoicePickerItem[], zone: string) {
+  const format = workTimeFormatter(zone);
+  const seen = new Map<string, string>();
+  const duplicates = new Set<string>();
+  for (const entry of entries) {
+    const key = JSON.stringify([
+      entry.text.replace(/\s+/g, " "),
+      format.format(new Date(entry.startsAt)),
+      format.format(new Date(entry.endsAt)),
+    ]);
+    const previous = seen.get(key);
+    if (previous) {
+      duplicates.add(previous);
+      duplicates.add(entry.id);
+    } else seen.set(key, entry.id);
+  }
+  return duplicates;
+}
 
 function totals(selected: InvoicePickerItem[]) {
   const currency = selected[0]?.currency;
@@ -67,6 +87,7 @@ export function InvoicePickerForm({
   after?: string;
 }) {
   const { client, entries } = picker;
+  const duplicates = useMemo(() => duplicateEntries(entries, zone), [entries, zone]);
   const router = useRouter();
   const ready = useHydrated();
   const deny = useFinanceDenial("invoice");
@@ -178,7 +199,7 @@ export function InvoicePickerForm({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="font-semibold">Select entries in one currency</h3>
-              <p>Work time ({zone}) · Newest first</p>
+              <p>Work time ({zone}) · Newest first on this page</p>
               <p className="text-muted-foreground">
                 Your selection applies only to this page of up to 100 entries.
               </p>
@@ -218,7 +239,7 @@ export function InvoicePickerForm({
               </tr>
             </thead>
             <tbody role="rowgroup">
-              {entries.map((entry) => {
+              {entries.map((entry, index) => {
                 const checked = ids.includes(entry.id);
                 const unavailable = !!currency && currency !== entry.currency;
                 return (
@@ -251,7 +272,12 @@ export function InvoicePickerForm({
                             <WorkTime value={entry.startsAt} zone={zone} /> –{" "}
                             <WorkTime value={entry.endsAt} zone={zone} />
                           </span>
-                          <span className="block text-xs">Entry {entry.id}</span>
+                          {duplicates.has(entry.id) && (
+                            <span className="block text-xs">
+                              Entry {entry.id.slice(-8)}
+                              <span className="sr-only"> · Row {index + 1}</span>
+                            </span>
+                          )}
                         </span>
                       </label>
                     </td>

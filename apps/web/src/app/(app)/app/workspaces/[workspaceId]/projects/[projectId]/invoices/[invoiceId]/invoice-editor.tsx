@@ -27,23 +27,6 @@ function endTypingGroup(input: HTMLInputElement) {
   input.setSelectionRange(start, end, direction ?? "none");
 }
 
-// Chromium inserts the text into its undo history but leaves the field at the old scroll position.
-function revealCaret(input: HTMLInputElement) {
-  const end = input.selectionEnd;
-  if (end === null || input.scrollWidth <= input.clientWidth) return;
-  const style = getComputedStyle(input);
-  const direction = style.direction === "rtl" ? -1 : 1;
-  if (end === input.value.length) {
-    input.scrollLeft = direction * input.scrollWidth;
-    return;
-  }
-  const context = document.createElement("canvas").getContext("2d");
-  if (!context) return;
-  context.font = style.font;
-  const width = context.measureText(input.value.slice(0, end)).width;
-  input.scrollLeft = direction * Math.max(0, width - input.clientWidth / 2);
-}
-
 function pasteLine(event: ClipboardEvent<HTMLInputElement>) {
   const text = event.clipboardData.getData("text/plain");
   const { value, selectionStart, selectionEnd } = event.currentTarget;
@@ -65,7 +48,11 @@ function pasteLine(event: ClipboardEvent<HTMLInputElement>) {
   if (document.execCommand("insertText", false, line)) {
     event.preventDefault();
     endTypingGroup(input);
-    revealCaret(input);
+    // Keep Chromium's native scroll position inside a line. At the end, reveal the last character.
+    if (input.selectionEnd === input.value.length) {
+      input.scrollLeft =
+        getComputedStyle(input).direction === "rtl" ? -input.scrollWidth : input.scrollWidth;
+    }
   }
 }
 

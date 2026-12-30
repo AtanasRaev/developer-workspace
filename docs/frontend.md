@@ -517,7 +517,7 @@ Open **Projects** in a Personal or Team workspace. **Active** and **Archived** s
 
 1. As the workspace owner, open **Invoices** on a project. This opens **Finances** with the project filter. Old project invoice links open the first page of the same list.
 2. Select **Prepare invoice**. If the project has no client, assign a client on the project page first. Restore an archived project before you assign a client.
-3. Select up to 100 entries in one currency on the same page. **Select all** applies to that currency on this page. The newest work comes first. Work times use your account time zone. Full IDs distinguish projects, clients and entries with the same labels.
+3. Select up to 100 entries in one currency on the same page. **Select all** applies to that currency on this page. Pages follow the order in which you recorded the work, newest first. Each page shows the latest start time first. Work times use your account time zone. Project and client names use the same labels as the invoice list. Only entries with the same text and work times show the last eight characters of the entry ID.
 4. Check the line text, rates, duration and total. Each row shows the amount for that entry alone. The total uses the rates and seconds for all selected entries. Rounding can change individual line amounts on the draft.
 5. If necessary, enter a due date. A draft can have a past due date. You cannot finalize it until you change or remove that date.
 6. Select **Create draft**. If the client or entries changed, check the selection again. If the result is unknown, check the project drafts before you try again. A draft holds the work until you discard or finalize it. Finalization assigns the work to the invoice permanently.

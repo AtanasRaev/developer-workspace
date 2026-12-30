@@ -65,14 +65,24 @@ test("equal sessions stay distinct and the rounded selection matches the draft a
   await page.goto(path);
   await expect(main(page)).toContainText(zone);
   await expect(main(page)).not.toContainText("Private entry note");
-  const yenBox = page.getByRole("checkbox", { name: new RegExp(yen!) });
+  const ordered = [...ids, yen!].sort().reverse();
+  await expect(main(page)).not.toContainText(project);
+  for (const [index, id] of ordered.entries()) {
+    await expect(boxes(page).nth(index)).toHaveValue(id);
+    await expect(boxes(page).nth(index)).toHaveAccessibleName(
+      new RegExp("Entry " + id.slice(-8) + " · Row " + (index + 1) + "$"),
+    );
+    await expect(main(page)).not.toContainText(id);
+  }
+  await expect(main(page).getByText(/^Entry /)).toHaveCount(3);
+  const yenBox = page.getByRole("checkbox", { name: new RegExp("Entry " + yen!.slice(-8)) });
   await yenBox.check();
   await expect(select(page)).toBeDisabled();
   await expect(main(page)).toContainText("only one currency");
   await yenBox.uncheck();
   for (const id of ids) {
     const box = page.getByRole("checkbox", {
-      name: new RegExp("Harbour.*2026-03-04 23:59:59.*2026-03-05 00:00:00.*" + id),
+      name: new RegExp("Harbour.*2026-03-04 23:59:59.*2026-03-05 00:00:00.*Entry " + id.slice(-8)),
     });
     await expect(box).toHaveValue(id);
     await box.press("Space");
@@ -116,10 +126,21 @@ test("100 and 101 entries use work order and a selection on one page", async ({ 
   await expect(boxes(page).first()).toHaveValue(added[0]!);
   const more = page.getByRole("link", { name: "More entries" });
   await expect(more).toHaveCount(0);
-  await entries(project, 1, "EUR", true);
+  const pageIds = () =>
+    boxes(page).evaluateAll((inputs) => inputs.map((input) => (input as HTMLInputElement).value));
+  await expect(boxes(page).last()).toHaveAccessibleName(/2025-03-03 02:00:00/);
+  const firstIds = await pageIds();
+  expect(firstIds.slice(0, 97)).toEqual(added);
+  const paging = "Pages follow the order in which the work was recorded, newest first.";
+  await expect(main(page)).not.toContainText(paging);
+  const [extra] = await entries(project, 1, "EUR", true);
+  const byId = [...firstIds, extra!].sort().reverse();
   await page.reload();
   await expect(boxes(page)).toHaveCount(100);
   await expect(main(page)).toContainText("only to this page");
+  await expect(main(page)).toContainText(paging);
+  expect((await pageIds()).sort().reverse()).toEqual(byId.slice(0, 100));
+  await expect(more).toHaveAttribute("href", path + "?after=" + byId[99]);
   await select(page).click();
   await expect(page.getByRole("checkbox", { checked: true })).toHaveCount(100);
   await expect(main(page)).toContainText("100 selected");
@@ -130,7 +151,10 @@ test("100 and 101 entries use work order and a selection on one page", async ({ 
   await more.click();
   await expect(boxes(page)).toHaveCount(1);
   await expect(boxes(page)).not.toBeChecked();
-  await expect(boxes(page)).toHaveAccessibleName(/2025-03-03 02:00:00/);
+  await expect(main(page)).toContainText(paging);
+  await expect(boxes(page)).toHaveValue(byId[100]!);
+  await expect(boxes(page)).toHaveAccessibleName(/Harbour.*202[56]-/);
+  await expect(main(page).getByText(/^Entry /)).toHaveCount(0);
   await page.getByRole("link", { name: "First entries" }).click();
   await expect(page).toHaveURL(path);
   await expect(boxes(page)).toHaveCount(100);
@@ -149,12 +173,12 @@ test("other tab claims an entry, edits another, deletes it and changes the clien
   const taken = await boxes(page).first().inputValue();
   const changed = await boxes(page).nth(1).inputValue();
   const kept = await boxes(page).last().inputValue();
-  const selected = page.getByRole("checkbox", { name: new RegExp(kept) });
+  const selected = page.locator(`input[type=checkbox][value="${kept}"]`);
   // Claim it after the browser checks the entries, before the POST gets the lock.
   await page.route(
     api,
     async (route) => {
-      await tab.getByRole("checkbox", { name: new RegExp(taken) }).check();
+      await tab.locator(`input[type=checkbox][value="${taken}"]`).check();
       await create(tab).click();
       await expect(tab.getByRole("heading", { name: "Draft invoice" })).toBeVisible();
       await route.continue();
@@ -195,7 +219,7 @@ test("other tab claims an entry, edits another, deletes it and changes the clien
     await create(page).click();
     if (clientId) {
       await expect(main(page)).toContainText("Check the selection");
-      await expect(main(page)).toContainText(other);
+      await expect(main(page).locator("dd").last()).toHaveText("vale");
       await expect(selected).toBeChecked();
     } else {
       await expect(main(page)).toContainText("No client assigned");
@@ -323,6 +347,8 @@ test("project mark, rates, archive and empty reasons in both themes and widths",
   );
   await expect(page.getByRole("banner")).toContainText("Finances");
   await expect(main(page).locator("dd svg")).toHaveCount(1);
+  await expect(main(page).locator("dd")).toHaveText(["Harbour", "Vale · " + client.slice(-8)]);
+  await expect(main(page).getByText(/^Entry /)).toHaveCount(0);
   await expect(main(page)).toContainText("45.1234 EUR · 1 h");
   await expect(main(page)).toContainText("36.0000 EUR · 1 h");
   await select(page).press("Enter");
@@ -360,7 +386,9 @@ test("project mark, rates, archive and empty reasons in both themes and widths",
   await expect(boxes(page)).toHaveCount(0);
   await capture("empty");
   await page.goto(archivePath + "/invoices/new");
-  await expect(main(page)).toContainText("Archived");
+  await expect(main(page).locator("dd").first()).toHaveText(
+    "harbour · Archived · " + archived.slice(-8),
+  );
   await expect(boxes(page)).toHaveCount(1);
   await withTestDatabase(async (db) => {
     await db.query('UPDATE "Project" SET "clientId"=null WHERE id IN ($1,$2)', [project, archived]);
@@ -393,6 +421,6 @@ test("project mark, rates, archive and empty reasons in both themes and widths",
   await page.reload();
   await expect(boxes(page)).toHaveAccessibleName(new RegExp("T".repeat(200)));
   await expect(main(page)).toContainText("P".repeat(200));
-  await expect(main(page)).toContainText("C".repeat(200));
+  await expect(main(page).locator("dd").last()).toHaveText("C".repeat(200));
   await expectNoHorizontalScroll(page);
 });

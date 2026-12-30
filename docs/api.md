@@ -1114,7 +1114,7 @@ Use a browser session for every request. Only the current workspace owner with t
 | `PATCH /{invoiceId}`    | `{ action: "finalize", expected? }`                 | `200` with the finalized invoice. A retry returns the same saved invoice.                |
 | `DELETE /{invoiceId}`   | `{ action: "discard" }`                             | `200` with the discarded draft ID.                                                       |
 
-`GET /eligible-entries` returns the latest work first. It sorts by start time and then by entry ID, both in descending order. Each entry includes the proposed line `text`, the `rateParts` in work time order and the `amount` for that entry alone. The text uses the same task title or project name as a new draft. It never includes a private session description.
+Each entry from `GET /eligible-entries` includes the proposed line `text`, the `rateParts` in work time order and the `amount` for that entry alone. The text uses the same task title or project name as a new draft. It never includes a private session description.
 
 Each rate part has an `hourlyRate` string with four decimal places and an integer `billableSeconds`. To calculate the draft total, add the products of each rate and its seconds. Divide by 3,600 and round once to the currency precision. Do not add the rounded entry amounts. The server assigns differences in the rounded running total to the draft lines in ascending work order.
 

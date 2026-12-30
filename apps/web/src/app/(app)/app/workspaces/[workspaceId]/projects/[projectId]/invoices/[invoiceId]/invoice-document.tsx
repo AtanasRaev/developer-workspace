@@ -5,14 +5,18 @@ import "./invoice.css";
 
 type DocumentProps = { invoice: InvoiceItem; zone: string };
 
+export function workTimeFormatter(zone: string) {
+  return new Intl.DateTimeFormat("sv-SE", {
+    timeZone: zone,
+    dateStyle: "short",
+    timeStyle: "medium",
+  });
+}
+
 export function WorkTime({ value, zone }: { value: string; zone: string }) {
   return (
     <time className="whitespace-nowrap" dateTime={value}>
-      {new Intl.DateTimeFormat("sv-SE", {
-        timeZone: zone,
-        dateStyle: "short",
-        timeStyle: "medium",
-      }).format(new Date(value))}
+      {workTimeFormatter(zone).format(new Date(value))}
     </time>
   );
 }

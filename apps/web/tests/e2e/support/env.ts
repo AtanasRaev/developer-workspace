@@ -31,6 +31,7 @@ export const E2E_USERS = {
   billingEscape: { name: "Dale Lake", email: "billing-escape@example.test" },
   billingBoundary: { name: "Dale Lake", email: "billing-boundary@example.test" },
   billingPaste: { name: "Dale Lake", email: "billing-paste@example.test" },
+  billingCaret: { name: "Dale Lake", email: "billing-caret@example.test" },
   billingUndo: { name: "Dale Lake", email: "billing-undo@example.test" },
   billingErrorFocus: { name: "Dale Lake", email: "billing-errorfocus@example.test" },
   billingTabs: { name: "Dale Lake", email: "billing-tabs@example.test" },

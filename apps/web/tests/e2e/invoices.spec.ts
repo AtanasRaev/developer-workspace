@@ -115,15 +115,29 @@ test("the owner prepares billing from saved time and reconciles the report", asy
     expect(collisionEntry.status()).toBe(201);
 
     await page.goto(`${collision.path}/invoices/new`);
-    await expect(page.getByText(collision.clientId, { exact: false })).toBeVisible();
-    await expect(page.getByText(collision.projectId, { exact: false })).toBeVisible();
+    const nameLabel = (name: string, id: string) => name + " · " + id.slice(-8);
+    await expect(
+      page.getByText(nameLabel(clientName, collision.clientId), { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(nameLabel(projectName, collision.projectId), { exact: true }),
+    ).toBeVisible();
     await page.goto(project.path);
     await page.getByRole("link", { name: "Invoices", exact: true }).press("Enter");
     await page.getByRole("link", { name: "Prepare invoice" }).press("Enter");
-    await expect(page.getByText(project.clientId, { exact: false })).toBeVisible();
-    await expect(page.getByText(project.projectId, { exact: false })).toBeVisible();
-    await expect(page.getByText(collision.clientId, { exact: false })).toHaveCount(0);
-    const checkbox = page.getByRole("checkbox", { name: new RegExp(sourceId) });
+    await expect(
+      page.getByText(nameLabel(clientName, project.clientId), { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(nameLabel(projectName, project.projectId), { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(nameLabel(clientName, collision.clientId), { exact: true }),
+    ).toHaveCount(0);
+    const checkbox = page.getByRole("checkbox", {
+      name: `${projectName} ${workDate} 00:00:01 – ${workDate} 00:00:05`,
+      exact: true,
+    });
     await expect(checkbox).toHaveValue(sourceId);
     await checkbox.press("Space");
     await expectNoHorizontalScroll(page);
@@ -271,7 +285,8 @@ test("the owner prepares billing from saved time and reconciles the report", asy
     await expect(page.getByRole("main")).toBeFocused();
     await expect(page.getByRole("heading", { name: "Invoices" })).toBeVisible();
     await page.getByRole("link", { name: "Prepare invoice" }).press("Enter");
-    await page.getByRole("checkbox", { name: new RegExp(sourceId) }).check();
+    await expect(checkbox).toHaveValue(sourceId);
+    await checkbox.check();
     await page.getByRole("button", { name: "Create draft" }).press("Enter");
     await page.getByRole("button", { name: "Finalize invoice" }).press("Enter");
     const confirmation = page.getByRole("button", { name: "Confirm finalization" });

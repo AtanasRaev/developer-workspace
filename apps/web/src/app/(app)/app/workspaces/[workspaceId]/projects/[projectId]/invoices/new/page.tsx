@@ -1,11 +1,13 @@
 import { InvoiceListQuery } from "@devws/contracts";
 import { notFound } from "next/navigation";
+import { historyLabels } from "@/components/app/herdr-labels";
 import { formatDuration } from "@/components/app/time-entries/duration";
 import { ProjectMark } from "@/components/ui/project-mark";
 import { localCalendar } from "@/lib/calendar-range";
 import { requirePageSession } from "@/lib/page-session";
 import { getUninvoicedWork } from "@/modules/finance/uninvoiced-work";
-import { loadInvoicePicker } from "@/modules/invoices";
+import { getInvoicePicker } from "@/modules/invoices";
+import { financeChoices } from "../../../../finance-choices";
 import { FinanceHeader } from "../../../../finance-header";
 import { loadProjectPage } from "../../../page-data";
 import { InvoicePickerForm } from "./picker";
@@ -21,14 +23,27 @@ export default async function InvoicePickerPage({
 }) {
   const principal = await requirePageSession({ readOnly: true });
   const scope = await params;
-  const { workspaceId, projectId } = scope;
+  const { workspaceId } = scope;
+  const projectId = scope.projectId.toLowerCase();
   const query = InvoiceListQuery.safeParse(await searchParams);
   if (!query.success) notFound();
   const { after } = query.data;
-  const { picker, archived, clock } = await loadProjectPage(() =>
-    loadInvoicePicker(principal, scope, after),
-  );
+  const [picker, { projects, clients, clock }] = await Promise.all([
+    loadProjectPage(() => getInvoicePicker(principal, scope, after)),
+    financeChoices(principal, workspaceId),
+  ]);
   const { projectName, projectIcon, projectColor, client, entries, nextAfter } = picker;
+  const current = projects.find((p) => p.id === projectId);
+  if (!current) notFound();
+  const archived = !!current.archivedAt;
+  // Use the names from the picker if a rename occurred between the two reads.
+  const projectLabels = historyLabels([
+    ...projects.map((p) => ({ ...p, archived: !!p.archivedAt })),
+    { id: projectId, name: projectName, archived },
+  ]);
+  const clientLabels = client && historyLabels([...clients, client]);
+  // Pages use stable IDs. Only the visible rows follow work time.
+  entries.sort((a, b) => b.startsAt.localeCompare(a.startsAt) || b.id.localeCompare(a.id));
   const { local, timeZoneFallback } = localCalendar(clock.now, clock.timezone);
   const root = "/app/workspaces/" + workspaceId;
   const project = root + "/projects/" + projectId;
@@ -56,29 +71,19 @@ export default async function InvoicePickerPage({
         </div>
         <dl className="grid gap-3 sm:grid-cols-2 [&_dd]:font-medium [&_dt]:text-xs [&_dt]:text-muted-foreground">
           <div>
-            <dt>Project{archived && " · Archived"}</dt>
+            <dt>Project</dt>
             <dd>
               <ProjectMark
                 id={projectId}
-                name={projectName}
+                name={projectLabels.get(projectId)!}
                 color={projectColor}
                 icon={projectIcon}
               />
-              <span className="text-xs text-muted-foreground">{projectId}</span>
             </dd>
           </div>
           <div>
             <dt>Client</dt>
-            <dd>
-              {client ? (
-                <>
-                  <bdi className="block">{client.name}</bdi>
-                  <span className="text-xs text-muted-foreground">{client.id}</span>
-                </>
-              ) : (
-                "No client assigned"
-              )}
-            </dd>
+            <dd>{client ? <bdi>{clientLabels?.get(client.id)}</bdi> : "No client assigned"}</dd>
           </div>
         </dl>
       </div>
@@ -94,6 +99,9 @@ export default async function InvoicePickerPage({
         </p>
       )}
       {timeZoneFallback && <p>The account time zone is unknown. Times use UTC.</p>}
+      {(after || nextAfter) && (
+        <p>Pages follow the order in which the work was recorded, newest first.</p>
+      )}
       <InvoicePickerForm
         key={after ?? "first"}
         {...{ project, list, picker, after }}
