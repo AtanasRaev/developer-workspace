@@ -304,7 +304,7 @@ In a Personal workspace, the Owner can open **AI agents** and select **History**
 
 Select **Day**, **Week** or **Month**. Select a date from the last 13 months through today. A week starts on Monday. Select a group and any combination of device, name, role, project and agent type. Select **Apply**. The address keeps these settings. **Clear filters** keeps the period, date and group. Select a date in the table to open that day. The first week or month can include dates before the limit. You cannot open those dates separately.
 
-If devices, names or projects have the same label, the list adds the last part of each ID. The group table uses the same ID suffix.
+The line below the form shows each applied filter in full. The filter list, group table and timeline use the same label for each device, name and project. The label includes **Revoked** or **Archived** when applicable. If two labels match, or a label matches **All** or **Unassigned**, the page adds an ID suffix. The page extends the suffix if necessary.
 
 **Checked at** gives the server check time in the time zone of the response. The page reads history when it opens. **Refresh** keeps the displayed date. **Today** gets the current date from the server in your account time zone. Both keep the period, group and filters. There is no automatic check.
 

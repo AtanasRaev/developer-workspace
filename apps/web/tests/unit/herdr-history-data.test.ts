@@ -7,9 +7,61 @@ import {
   strip,
   incompleteFigures,
   formatFigure,
+  historyLabels,
+  reportLabel,
 } from "@/components/app/herdr-history-data";
 
 const zone = "Europe/Sofia";
+it("keeps reserved words and copied suffixes distinct even when only the full ID differs", () => {
+  const first = "10000000-0000-4000-8000-000000000001";
+  const second = "20000000-0000-4000-8000-000000000001";
+  const labels = historyLabels([
+    { id: first, name: "Harbour" },
+    { id: second, name: "Harbour" },
+    { id: "00000002", name: "All" },
+    { id: "00000003", name: "Unassigned" },
+    { id: "00000004", name: "Lake" },
+    { id: "00000005", name: "Lake" },
+    { id: "00000006", name: "Lake · 00000004" },
+  ]);
+  expect(new Set(["All", "Unassigned", ...labels.values()]).size).toBe(9);
+  expect(labels.get(first)).toBe("Harbour · " + first);
+  expect(labels.get(second)).toBe("Harbour · " + second);
+  expect(labels.get("00000002")).toBe("All · 00000002");
+  expect(labels.get("00000003")).toBe("Unassigned · 00000003");
+  expect(labels.get("00000006")).toBe("Lake · 00000004 · 00000006");
+});
+
+it("uses the status in the choice and gives a new report entry its own suffix", () => {
+  const labels = historyLabels([
+    { id: "a", name: "North" },
+    { id: "c", name: "North" },
+    { id: "b", name: "North", revoked: true },
+    { id: "c", name: "East", archived: true },
+  ]);
+  expect([...labels.values()]).toEqual(["North", "East · Archived", "North · Revoked"]);
+  expect(reportLabel(labels, { id: "b", name: "North" })).toBe("North · Revoked");
+  expect(reportLabel(labels, { id: "100000007", name: "East", archived: true })).toBe(
+    "East · Archived · 00000007",
+  );
+});
+
+it("adds a stroke only to the short interval between two long idle intervals", () => {
+  const at = (seconds: number) => new Date(Date.UTC(2026, 9, 5, 0, 0, seconds)).toISOString();
+  const lane: Pick<HistoryLane, "intervals" | "marks"> = {
+    intervals: [
+      { start: at(0), end: at(3601), state: "idle" },
+      { start: at(3601), end: at(3604), state: "working" },
+      { start: at(3604), end: at(4000), state: "idle" },
+    ],
+    marks: [],
+  };
+  const { paths } = strip(lane, axis("2026-10-05", "UTC", []).position);
+  expect(paths.idle.match(/M/g)).toHaveLength(2);
+  expect(paths.short.idle).toBe("");
+  expect(paths.short.working).toBe("M416.956 6v12");
+});
+
 it("limits unknown figures to incomplete dates, their period and the device limit", () => {
   const missing = [
     { date: "2026-10-05", reason: "tooLarge" as const },

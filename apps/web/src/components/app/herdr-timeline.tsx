@@ -3,12 +3,20 @@ import { ProjectMark } from "@/components/ui/project-mark";
 import { agentNames, agentPath } from "./herdr-agent-labels";
 import { formatHerdrDuration as duration, shortHerdrId } from "./herdr-format";
 import { LaneChart } from "./history-charts";
-import { axis, durations, strip } from "./herdr-history-data";
+import { axis, durations, strip, reportLabel, type HistoryLabels } from "./herdr-history-data";
 
 const marks = { finished: "Finished turn", attention: "Input request" };
 const labels = Object.fromEntries(durations.map(([key, label]) => [key, label]));
 
-export function Timeline({ report, workspaceId }: { report: HerdrHistory; workspaceId: string }) {
+export function Timeline({
+  report,
+  workspaceId,
+  choices,
+}: {
+  report: HerdrHistory;
+  workspaceId: string;
+  choices: HistoryLabels;
+}) {
   const { from, timeZone, lanes, detailAvailable } = report;
   if (!detailAvailable) return <p>Exact times are not available for this day.</p>;
   if (!lanes?.length) return null;
@@ -55,9 +63,12 @@ export function Timeline({ report, workspaceId }: { report: HerdrHistory; worksp
       {lanes.map((lane) => {
         const { device, agentSessionId, streamId, profile, agentType, projects, intervals } = lane;
         const { working, paths } = strip(lane, position);
-        const name = profile?.name ?? "Unassigned";
+        const name = profile ? reportLabel(choices.profile, profile) : "Unassigned";
         const run = name + " · " + agentNames[agentType] + " " + shortHerdrId(agentSessionId);
-        const machine = device.name || shortHerdrId(device.id);
+        const machine = reportLabel(choices.device, {
+          ...device,
+          name: device.name || shortHerdrId(device.id),
+        });
         const stream = streamId ? " · Stream " + shortHerdrId(streamId) : "";
         const lines = [
           ...intervals.map((i) => ({
@@ -84,12 +95,8 @@ export function Timeline({ report, workspaceId }: { report: HerdrHistory; worksp
                 ) : (
                   run + stream
                 )}
-                {profile?.archived && " · Archived"}
               </h3>
-              <span>
-                {machine}
-                {device.revoked && " · Revoked"}
-              </span>
+              <span>{machine}</span>
               <strong className="ml-auto">Working · {duration(working)}</strong>
             </div>
             {profile?.releasedAt && <p>Name released at {time(profile.releasedAt)}</p>}
@@ -97,7 +104,7 @@ export function Timeline({ report, workspaceId }: { report: HerdrHistory; worksp
               <ul className="flex flex-wrap gap-3">
                 {projects.map((p) => (
                   <li key={p.id}>
-                    <ProjectMark {...p} name={p.name + (p.archived ? " · Archived" : "")} />
+                    <ProjectMark {...p} name={reportLabel(choices.project, p)} />
                   </li>
                 ))}
               </ul>

@@ -8,11 +8,14 @@ import { Select } from "@/components/ui/select";
 import { agentNames } from "./herdr-agent-labels";
 import { roles } from "./herdr-name-labels";
 import { AgentTabs, type Summary } from "./herdr-navigation";
-import { distinctNames } from "./task-directory/choices";
 import {
   barParts,
   durations,
   formatFigure,
+  historyLabels,
+  reportLabel,
+  type HistoryChoice,
+  type HistoryLabels,
   incompleteFigures,
   navigation,
 } from "./herdr-history-data";
@@ -20,14 +23,6 @@ import { Bars } from "./history-charts";
 import { Timeline } from "./herdr-timeline";
 
 type Choices = [string, string][];
-function distinctChoices(items: Choices) {
-  const options = distinctNames(items.map(([id, name]) => ({ id, name })));
-  const renamed = options.filter(({ name }, i) => name !== items[i]![1]);
-  return {
-    options: options.map(({ id, name }): [string, string] => [id, name]),
-    renamed: new Map(renamed.map(({ id, name }) => [id, name])),
-  };
-}
 
 type Props = {
   path: string;
@@ -35,9 +30,9 @@ type Props = {
   unread: Summary["unread"];
   report: HerdrHistory;
   query: HerdrHistoryQuery;
-  devices: Choices;
-  profiles: Choices;
-  projects: Choices;
+  devices: HistoryChoice[];
+  profiles: HistoryChoice[];
+  projects: HistoryChoice[];
 };
 const periods = { day: "Day", week: "Week", month: "Month" };
 const groups = {
@@ -134,21 +129,18 @@ function Figures({
 function groupRows(
   rows: HerdrHistory["groups"],
   by: HerdrHistoryQuery["groupBy"],
-  choices: Record<"project" | "profile" | "device", ReturnType<typeof distinctChoices>>,
+  choices: HistoryLabels,
 ) {
   const sorted = [...rows].sort((a, b) => b.totals.workingMs - a.totals.workingMs);
-  // Keep the filter suffix even when only one of the choices has observations.
-  // Group labels can also coincide when the filter includes a device status.
-  const labels = distinctNames(
-    sorted.map(({ key: id, label, archived }) => {
-      if (by === "agentType")
-        return { id, name: agentNames[id as (typeof herdrAgentTypes)[number]] };
-      if (by === "role") return { id, name: roles[id] ?? label };
-      return { id, name: choices[by].renamed.get(id) ?? label + (archived ? " · Archived" : "") };
-    }),
-  );
-  return sorted.map(({ key, totals, projectColor, projectIcon }, i) => {
-    const name = labels[i]!.name;
+  function groupName({ key, label, archived }: HerdrHistory["groups"][number]) {
+    if (key === "unassigned") return "Unassigned";
+    if (by === "agentType") return agentNames[key as (typeof herdrAgentTypes)[number]];
+    if (by === "role") return roles[key] ?? label;
+    return reportLabel(choices[by], { id: key, name: label, archived });
+  }
+  return sorted.map((row) => {
+    const { key, totals, projectColor, projectIcon } = row;
+    const name = groupName(row);
     return {
       key,
       totals,
@@ -187,10 +179,17 @@ export function AgentHistory({
   const limited = devices.length > 20 && !query.deviceId;
   const partial = incompleteFigures(incomplete, limited);
   const choices = {
-    device: distinctChoices(devices),
-    profile: distinctChoices(profiles),
-    project: distinctChoices(projects),
+    device: historyLabels(devices),
+    profile: historyLabels(profiles),
+    project: historyLabels(projects),
   };
+  const applied = Object.entries({
+    Device: filters.deviceId && choices.device.get(filters.deviceId),
+    Name: filters.profileId && choices.profile.get(filters.profileId),
+    Role: filters.role && roles[filters.role],
+    Project: filters.projectId && choices.project.get(filters.projectId),
+    "Agent type": filters.agentType && agentNames[filters.agentType],
+  }).filter(([, value]) => value);
   function choice(key: keyof HerdrHistoryQuery, label: string, options: Choices) {
     return (
       <label className="grid min-w-0 gap-1">
@@ -234,10 +233,10 @@ export function AgentHistory({
           </label>
           {choice("period", "Period", Object.entries(periods))}
           {choice("groupBy", "Group by", Object.entries(groups))}
-          {choice("deviceId", "Device", choices.device.options)}
-          {choice("profileId", "Name", choices.profile.options)}
+          {choice("deviceId", "Device", [...choices.device])}
+          {choice("profileId", "Name", [...choices.profile])}
           {choice("role", "Role", Object.entries(roles))}
-          {choice("projectId", "Project", choices.project.options)}
+          {choice("projectId", "Project", [...choices.project])}
           {choice(
             "agentType",
             "Agent type",
@@ -274,6 +273,17 @@ export function AgentHistory({
           </div>
         </div>
       </form>
+      {applied.length > 0 && (
+        <p>
+          Filters:{" "}
+          {applied.map(([key, value], i) => (
+            <span key={key}>
+              {i > 0 && ", "}
+              {key} <bdi>{value}</bdi>
+            </span>
+          ))}
+        </p>
+      )}
       {(!complete || truncated) && (
         <div className="grid gap-1 rounded-xl border p-4 text-warning">
           {!complete && <strong>Incomplete history. Totals can be incomplete.</strong>}
@@ -351,7 +361,7 @@ export function AgentHistory({
           rows={groupRows(report.groups, groupBy, choices)}
         />
       )}
-      {period === "day" && <Timeline report={report} workspaceId={workspaceId} />}
+      {period === "day" && <Timeline report={report} workspaceId={workspaceId} choices={choices} />}
     </main>
   );
 }

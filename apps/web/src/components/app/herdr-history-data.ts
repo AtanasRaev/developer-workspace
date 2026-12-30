@@ -5,6 +5,44 @@ import { formatHerdrDuration } from "./herdr-format";
 import { durations } from "./history-labels";
 export { durations } from "./history-labels";
 
+export type HistoryChoice = { id: string; name: string; archived?: boolean; revoked?: boolean };
+export type HistoryLabels = Record<"project" | "profile" | "device", Map<string, string>>;
+
+function baseLabel({ name, archived, revoked }: HistoryChoice) {
+  return name + (revoked ? " · Revoked" : archived ? " · Archived" : "");
+}
+
+export function historyLabels(items: HistoryChoice[]) {
+  // A project can move between pages while the choices load.
+  const unique = new Map(items.map((item) => [item.id, item]));
+  const entries = Array.from(unique.values(), (item) => ({
+    item,
+    label: baseLabel(item),
+    width: 0,
+  }));
+  // A name can copy a generated label. Recheck the whole list after each
+  // change. Distinct UUIDs of the same length guarantee a unique last step.
+  for (;;) {
+    const seen = new Set(["All", "Unassigned"]);
+    const collisions = new Set<string>();
+    for (const { label } of entries) {
+      if (seen.has(label)) collisions.add(label);
+      seen.add(label);
+    }
+    if (!collisions.size) return new Map(entries.map(({ item, label }) => [item.id, label]));
+    for (const entry of entries) {
+      if (!collisions.has(entry.label)) continue;
+      entry.width = entry.width ? entry.width + 1 : 8;
+      entry.label = baseLabel(entry.item) + " · " + entry.item.id.slice(-entry.width);
+    }
+  }
+}
+
+export function reportLabel(labels: Map<string, string>, item: HistoryChoice) {
+  // The report can contain an entry created after the filter choices loaded.
+  return labels.get(item.id) ?? baseLabel(item) + " · " + item.id.slice(-8);
+}
+
 export function incompleteFigures(
   missing: HerdrHistory["incomplete"],
   deviceLimit: boolean,
@@ -77,20 +115,29 @@ export function axis(date: string, zone: string, lanes: HistoryLane[]) {
   };
 }
 
-export function strip(lane: HistoryLane, position: ReturnType<typeof axis>["position"]) {
-  const paths = {
+// At a viewport width of 360 px the lane spans 294 CSS pixels on a 10000-unit axis.
+const onePixel = 10000 / 294;
+
+export function strip(
+  lane: Pick<HistoryLane, "intervals" | "marks">,
+  position: ReturnType<typeof axis>["position"],
+) {
+  const fills = {
     working: "",
     waiting: "",
     idle: "",
     done: "",
     noData: "",
-    finished: "",
-    attention: "",
   };
+  const paths = { ...fills, short: { ...fills }, finished: "", attention: "" };
   let working = 0;
   for (const { start, end, state } of lane.intervals) {
     if (state === "working") working += Date.parse(end) - Date.parse(start);
-    paths[state] += `M${position(start)} 6H${position(end)}V18H${position(start)}Z`;
+    const left = position(start);
+    const right = position(end);
+    paths[state] += `M${left} 6H${right}V18H${left}Z`;
+    if (+right - +left < onePixel)
+      paths.short[state] += `M${((+left + +right) / 2).toFixed(3)} 6v12`;
   }
   for (const { time, kind } of lane.marks)
     paths[kind] += `M${position(time)} ${kind === "finished" ? 0 : 14}v10`;

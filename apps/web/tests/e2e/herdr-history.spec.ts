@@ -200,6 +200,22 @@ test("shows parallel runs, marks, gaps, name release and a separate legacy run",
   const lanes = page.getByRole("article");
   await expect(lanes).toHaveCount(3);
   const named = lanes.filter({ hasText: "Orion" });
+  const layers = await named
+    .locator("svg[viewBox='0 0 10000 24'] path")
+    .evaluateAll((paths) =>
+      paths
+        .slice(1)
+        .map((p) =>
+          p.getAttribute("stroke-width") === "3"
+            ? "mark"
+            : p.hasAttribute("stroke")
+              ? "short"
+              : "fill",
+        ),
+    );
+  expect(layers).toContain("fill");
+  expect(layers.lastIndexOf("fill")).toBeLessThan(layers.indexOf("short"));
+  expect(layers.lastIndexOf("short")).toBeLessThan(layers.indexOf("mark"));
   await expect(named.getByRole("link")).toHaveAttribute(
     "href",
     live + "/agents/" + deviceId + "/" + id + "?durable=true",
@@ -240,7 +256,7 @@ test("shows parallel runs, marks, gaps, name release and a separate legacy run",
 test("keeps all filters and groups in documents, including before scripts and after Back", async ({
   page,
   browser,
-}) => {
+}, info) => {
   const name = "W".repeat(60);
   const { live, path, deviceId, profileId, projectId, read, post } = await sample(
     page,
@@ -303,6 +319,18 @@ test("keeps all filters and groups in documents, including before scripts and af
   await totals(page, await read(search.toString()));
   await expect(page.locator("article")).toHaveCount(1);
   await expect(page.locator("article strong")).toHaveText("Working · 35 min");
+  const summary = page.locator("main form + p").filter({ hasText: /^Filters:/ });
+  await expect(summary).toHaveText(
+    `Filters: Device North station, Name ${name} · Archived, Role Unspecified, Project Harbour, Agent type Codex`,
+  );
+  await expect(summary.locator("bdi")).toHaveText([
+    "North station",
+    name + " · Archived",
+    "Unspecified",
+    "Harbour",
+    "Codex",
+  ]);
+  await expectNoHorizontalScroll(page);
   await expect(page.locator("article details p")).not.toContainText("Input request");
   for (const [key, value] of Object.entries(filters))
     expect(new URL(page.url()).searchParams.get(key)).toBe(value);
@@ -315,6 +343,7 @@ test("keeps all filters and groups in documents, including before scripts and af
   await page.reload();
   await expect(field(page, "Name")).toHaveValue(profileId);
   await link(page, "Clear filters").click();
+  await expect(page.getByText(/^Filters:/)).toHaveCount(0);
   await expect(field(page, "Group by")).toHaveValue("profile");
   await expect(page.locator("article")).toHaveCount(3);
   for (const [by, label] of [
@@ -337,10 +366,37 @@ test("keeps all filters and groups in documents, including before scripts and af
     await field(page, "Project").selectOption(id);
     await apply(page).click();
     await expect(field(page, "Project").locator("option:checked")).toHaveText(label);
+    await expect(summary).toHaveText("Filters: Project " + label);
     if (id === projectId) {
       await expect(page.locator("tbody th")).toHaveText([label]);
       await expect(page.locator("article")).toHaveCount(1);
+      await expect(page.locator("article")).toContainText(label);
     } else await expect(page.getByText("No observations", { exact: true })).toBeVisible();
+  }
+  const copy = await post("/projects", {
+    name: "Harbour · " + projectId.slice(-8),
+    creationKey: randomUUID(),
+  });
+  await post("/projects", { name: "All", creationKey: randomUUID() });
+  await page.reload();
+  const projects = field(page, "Project");
+  const options = await projects.locator("option").allTextContents();
+  expect(new Set(options).size).toBe(options.length);
+  for (const id of [copy, projectId]) {
+    await projects.selectOption(id);
+    await apply(page).click();
+    const text = await projects.locator("option:checked").innerText();
+    await expect(summary.locator("bdi")).toHaveText(text);
+    await expect(page.locator("article")).toHaveCount(id === copy ? 0 : 1);
+    if (id === projectId) await expect(page.locator("tbody th")).toHaveText([text]);
+  }
+  for (const colorScheme of ["dark", "light"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expectNoHorizontalScroll(page);
+    await page.screenshot({
+      path: info.outputPath("filtered-day-360-" + colorScheme + ".png"),
+      fullPage: true,
+    });
   }
   for (const [key, value] of Object.entries({
     profileId: await post("/herdr-profiles", { name: "Vega" }),
@@ -455,14 +511,24 @@ test("handles empty history, date limits, bad filters and both Sofia clock chang
     .sort(Temporal.PlainDate.compare);
   await receipts(async (db) => {
     for (const day of changes) {
+      const adjacent = day === changes[0];
       const { send, base } = await stream(
         db,
         device,
-        day.toZonedDateTime(zone).epochMilliseconds + 3601000,
+        day.toZonedDateTime(zone).epochMilliseconds + (adjacent ? 3422000 : 3601000),
         undefined,
-        { heartbeat: 0 },
+        { heartbeat: 0, status: adjacent ? "idle" : "working" },
       );
-      await send(3, [{ ...base.observations[0]!, status: "unknown" }]);
+      const observation = base.observations[0]!;
+      if (adjacent) {
+        await send(60);
+        await send(120);
+        await send(179, [{ ...observation, status: "working" }]);
+        await send(180);
+        await send(182, [observation]);
+        for (const second of [242, 302, 362, 422]) await send(second);
+      }
+      await send(adjacent ? 439 : 3, [{ ...observation, status: "unknown" }]);
     }
   });
   for (const day of changes) {
@@ -471,6 +537,17 @@ test("handles empty history, date limits, bad filters and both Sofia clock chang
       page.getByRole("heading", { name: "Timeline · " + (day.month === 3 ? 23 : 25) + " h" }),
     ).toBeVisible();
     await checkAxis(page);
+    if (day === changes[0]) {
+      await expect(page.locator("article details p")).toContainText(
+        /00:57:02 .*Idle.*01:00:01 .*01:00:04 .*Working.*01:04:21 .*Idle/s,
+      );
+      await inspectIntervals(page, info, "adjacent");
+      const svg = page.locator("article svg");
+      await expect(svg.locator("path").last()).toHaveAttribute(
+        "class",
+        (await svg.locator('path[fill="currentColor"]').first().getAttribute("class"))!,
+      );
+    }
   }
   await expect(page.locator("article details p")).toContainText(/01:00:01 .*01:00:04 .*Working/);
   await inspectIntervals(page, info, "short");
@@ -488,8 +565,12 @@ async function inspectIntervals(page: Page, info: TestInfo, example: string) {
   await page.setViewportSize({ width: 360, height: 800 });
   const lane = page.locator("article").first();
   const paths = lane.locator('svg path[fill="currentColor"]');
-  await expect(paths).toHaveCount(example === "short" ? 1 : 3);
-  for (const path of await paths.all()) {
+  const states = example === "short" ? 1 : example === "adjacent" ? 2 : 3;
+  await expect(paths).toHaveCount(states);
+  for (const path of await paths.all()) await expect(path).not.toHaveAttribute("stroke");
+  const strokes = lane.locator('svg path[fill="none"]');
+  await expect(strokes).toHaveCount(states);
+  for (const path of await strokes.all()) {
     await expect(path).toHaveAttribute("stroke", "currentColor");
     await expect(path).toHaveAttribute("vector-effect", "non-scaling-stroke");
     await expect(path).toHaveCSS("stroke-width", "1px");
@@ -549,7 +630,7 @@ test("refresh continues pending days and explains missing detail, oversized date
   const heading = (name: string) => page.getByRole("heading", { name, exact: true });
   await expect(heading("Agent time · Incomplete")).toBeVisible();
   await expect(heading("By device · Incomplete")).toBeVisible();
-  await expect(page.getByRole("rowheader", { name: "North", exact: true })).toBeVisible();
+  await expect(page.getByRole("rowheader", { name: "North · Revoked", exact: true })).toBeVisible();
   await expect(page.locator("dd").nth(1)).toHaveText("Unknown");
   await expect(dayRow(saturday)).toContainText("Incomplete");
   await expect(dayRow(saturday).locator("td")).toHaveText(incompleteIdle, { useInnerText: true });
@@ -568,6 +649,16 @@ test("refresh continues pending days and explains missing detail, oversized date
     );
   }
   await views(page, info, "incomplete-week");
+  await withTestDatabase(async (db) => {
+    await db.query('UPDATE "HerdrDevice" SET name=$1 WHERE id=$2', ["North", second]);
+  });
+  await page.reload();
+  for (const label of ["North", "North · Revoked"]) {
+    await expect(
+      field(page, "Device").getByRole("option", { name: label, exact: true }),
+    ).toHaveCount(1);
+    await expect(page.getByRole("rowheader", { name: label, exact: true })).toBeVisible();
+  }
   await page.setViewportSize({ width: 1440, height: 900 });
   await withTestDatabase(async (db) => {
     // Isolate the device limit from the oversized date.
@@ -643,7 +734,7 @@ test("keeps 3000 intervals in 60 keyboard-accessible lanes", async ({ page }, in
   expect((await ready).ok()).toBe(true);
   await totals(page, result);
   await expect(page.locator("article")).toHaveCount(60);
-  expect(await page.locator("article svg path").count()).toBeLessThanOrEqual(60 * 5);
+  await expect(page.locator("article svg path")).toHaveCount(60 * 7);
   const last = page.locator("article").last();
   await expect(last.locator("summary")).toBeVisible();
   await last.locator("summary").scrollIntoViewIfNeeded();

@@ -19,7 +19,7 @@
     "/app/workspaces/[workspaceId]/herdr-monitoring": 682558,
     "/app/workspaces/[workspaceId]/herdr-monitoring/agents/[deviceId]/[agentSessionId]": 706343,
     "/app/workspaces/[workspaceId]/herdr-monitoring/alerts": 664823,
-    "/app/workspaces/[workspaceId]/herdr-monitoring/history": 649124,
+    "/app/workspaces/[workspaceId]/herdr-monitoring/history": 649227,
     "/app/workspaces/[workspaceId]/herdr-monitoring/names": 666234,
     "/app/workspaces/[workspaceId]/members": 651591,
     "/app/workspaces/[workspaceId]/presence": 649230,
@@ -49,5 +49,5 @@
     "/sign-up": 623690,
     "/verify-email": 624346
   },
-  "total": 1697899
+  "total": 1698002
 }

@@ -88,15 +88,21 @@ export default async function HistoryPage({
       <AgentHistory
         {...{ workspaceId, path, report, query }}
         unread={summary.unread}
-        devices={devices.map(({ id, name, revokedAt }) => [
+        devices={devices.map(({ id, name, revokedAt }) => ({
           id,
-          (name || shortHerdrId(id)) + (revokedAt ? " · Revoked" : ""),
-        ])}
-        profiles={profiles.data.map(({ id, name, archivedAt }) => [
+          name: name || shortHerdrId(id),
+          revoked: !!revokedAt,
+        }))}
+        profiles={profiles.data.map(({ id, name, archivedAt }) => ({
           id,
-          name + (archivedAt ? " · Archived" : ""),
-        ])}
-        projects={projects.map(({ id, name }) => [id, name])}
+          name,
+          archived: !!archivedAt,
+        }))}
+        projects={projects.map(({ id, name, archived }) => ({
+          id,
+          archived,
+          name: archived ? name.replace(/ \(archived\)$/, "") : name,
+        }))}
       />
     </>
   );
