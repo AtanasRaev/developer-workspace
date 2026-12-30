@@ -1,9 +1,10 @@
-import { protectCredentials } from "./support/protect-credentials";
+import { interceptEnrollment } from "./support/enrollment";
 import { openCreatedProject } from "./support/new-project";
 import { E2E_USERS } from "./support/env";
 import { expect, signUp, test } from "./support/fixtures";
 
-protectCredentials();
+// API requests in the test process can include the server credential.
+test.use({ trace: "off", screenshot: "off" });
 
 test("the getting started guide gives full repository links", async ({ request }) => {
   const guide = await request.get("/getting-started");
@@ -172,10 +173,13 @@ test("a new verified user completes the core checklist and can hide and show it"
   await checklist.getByRole("link", { name: "Open device enrollment" }).press("Enter");
   await expect(page.locator("#enroll-device")).toBeInViewport();
   await expect(page.getByText("No enrolled devices.", { exact: true })).toBeVisible();
+  const enrollment = await interceptEnrollment(page);
   const enrollButton = page.getByRole("button", { name: "Enroll device", exact: true });
   await expect(enrollButton).toBeEnabled();
   await enrollButton.press("Enter");
   await expect(page.getByRole("list", { name: "Herdr device list" })).toBeVisible();
+  const field = page.getByLabel("New device credential", { exact: true });
+  expect((await field.inputValue()) === enrollment().marker).toBe(true);
   await page.getByRole("button", { name: "Hide credential" }).press("Enter");
   await overview.press("Enter");
   await expect(done).toHaveCount(6);

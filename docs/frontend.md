@@ -286,7 +286,7 @@ The monitoring request keeps the device ID and alert cursor from the address. If
 
 ### Devices (Implemented)
 
-In a Personal workspace, the Owner can open **AI agents** > **Devices**. The address stays at `/herdr-devices`. The page reads the device list, the monitoring summary and the unread count when it opens, after a change and when you select **Refresh**. There is no automatic check. **Checked at** shows the server time in UTC. If a read fails, the page keeps your text and the last list. Select **Refresh** before you make a change.
+In a Personal workspace, the Owner can open **AI agents** > **Devices**. The address stays at `/herdr-devices`. The page reads the device list, the monitoring summary and the unread count when it opens, after a change and when you select **Refresh**. There is no automatic check. **Checked at** shows the server time in UTC. The page shows a confirmed rename or revocation immediately. If a read fails, the page keeps your text and the last confirmed device data. Select **Refresh** before you make a change.
 
 The list shows active devices first, newest first. The monitoring summary covers the latest 20 devices, including revoked devices. **Not checked** means that the summary has no entry for the device. **Offline** does not mean that access was revoked. **Details** shows the full device ID. **History** opens the current week for that device.
 
@@ -294,9 +294,11 @@ Select **Rename** to set a name or **Remove name** to clear it. A name must have
 
 Select **Revoke device**. Check the name. Select **Confirm revoke device** to stop new uploads. Saved history stays. You cannot undo the change. To connect again, enroll the device again.
 
-The page checks the device before it sends a rename or revocation request. If the name or revocation time changed, cancel the open edit or question. A concurrent change can still occur after the check. The last saved name applies.
+The page checks the device before it sends a rename or revocation request. If the list shows that the device is revoked, the page closes the revocation question. It opens **Revoked** and shows the result in the device row. For other changes to the name or revocation time, cancel the open edit or question. A concurrent change can still occur after the check. The last saved name applies.
 
 To enroll a device, you can enter a name. Read the consent statement. Select **Enroll device** to agree. Select **Copy** or copy the credential by hand. Enter it only at the hidden prompt. See [Herdr Core setup](herdr-core.md#setup-implemented). After you hide the credential or leave the page, you cannot see it again.
+
+If the list shows that the device is revoked, its credential no longer works. The field stays visible until you hide it or leave. The page removes **Copy** and the connection instructions.
 
 The page does not repeat a change if the reply is lost. Check the list. Revoke a new device if you did not save its credential.
 

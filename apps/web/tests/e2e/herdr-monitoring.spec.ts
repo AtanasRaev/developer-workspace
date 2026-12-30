@@ -1,4 +1,4 @@
-import { protectCredentials } from "./support/protect-credentials";
+import { interceptEnrollment } from "./support/enrollment";
 import { herdrTargetSearchMaxLength } from "@devws/contracts/herdr-target-values";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -21,7 +21,8 @@ import { ageGitHubE2eTimer, seedAlertEvents, seedHerdrAlertFixtureLinks } from "
 
 test.use({ viewport: { width: 320, height: 640 } });
 
-protectCredentials();
+// API requests in the test process can include the server credential.
+test.use({ trace: "off", screenshot: "off" });
 
 test("shows the empty device message for each filter", async ({ page }) => {
   await signUp(page, E2E_USERS.herdrEmptyDevices);
@@ -159,10 +160,14 @@ test("monitors a private device and manages exact links with the keyboard", asyn
   const { id: projectId } = (await project.json()).data as ProjectItem;
 
   await page.getByRole("link", { name: "Herdr devices" }).press("Enter");
+  const enrollment = await interceptEnrollment(page);
   const enrollButton = page.getByRole("button", { name: "Enroll device", exact: true });
   await expect(enrollButton).toBeEnabled();
   await enrollButton.press("Enter");
-  const credential = await page.getByLabel("New device credential", { exact: true }).inputValue();
+  const field = page.getByLabel("New device credential", { exact: true });
+  await expect(field).toBeVisible();
+  const { credential, marker } = enrollment();
+  expect((await field.inputValue()) === marker && marker !== credential).toBe(true);
   const [, deviceId, secret] = credential.split(".");
   const digest = createHash("sha256").update(secret!).digest("hex");
   await page.getByRole("button", { name: "Hide credential" }).press("Enter");

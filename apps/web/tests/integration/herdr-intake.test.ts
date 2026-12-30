@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import {
   HERDR_INTAKE_PATH,
   HERDR_MAX_BODY_BYTES,
+  HerdrCredential,
   HerdrSubmissionInput,
 } from "@devws/contracts/herdr-values";
 import { PrismaPg } from "@prisma/adapter-pg";
@@ -319,6 +320,8 @@ it("limits browser actions to the Personal owner and exposes the credential only
   expect((await enroll(browser("POST", outsider.cookie), context())).status).toBe(404);
   const first = await device();
   const second = await device();
+  expect(HerdrCredential.safeParse(first.credential).success).toBe(true);
+  expect(first.credential.split(".")[1] === first.id).toBe(true);
   const stored = await db.herdrDevice.findUniqueOrThrow({ where: { id: first.id } });
   const digest = createHash("sha256").update(first.credential.split(".")[2]!).digest("hex");
   expect(Buffer.from(stored.credentialDigest).toString("hex")).toBe(digest);

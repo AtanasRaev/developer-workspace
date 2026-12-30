@@ -14,7 +14,7 @@ import {
   type Snapshot,
   deviceLabels,
   readDevices,
-  readPage,
+  readStatus,
   unchanged,
   validDevice,
 } from "./herdr-device-data";
@@ -44,6 +44,8 @@ export function HerdrDevices({ initial, workspaceId, userId, children }: Props) 
   const [edit, setEdit] = useState<Edit>();
   const [name, setName] = useState("");
   const [issued, setIssued] = useState("");
+  const credential = useRef<((value: string) => void) | null>(null);
+  const credentialRevoked = devices.some((device) => device.id === issued && device.revokedAt);
   const [result, tell] = useState<Result>();
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -52,7 +54,10 @@ export function HerdrDevices({ initial, workspaceId, userId, children }: Props) 
   const deny = useContext(AccessDenied);
   const ready = useHydrated();
   const blocked = !ready || busy || failed;
-  useLeaveWarning(!!issued, "Save the credential first. You cannot see it again after sign-out.");
+  useLeaveWarning(
+    !!issued && !credentialRevoked,
+    "Save the credential first. You cannot see it again after sign-out.",
+  );
   useLeaveWarning(!!name || (!!edit && edit.name !== (edit.device.name ?? "")));
   useHerdrVisibility(userId, "", false, () => {});
   useLayoutEffect(() => {
@@ -96,7 +101,7 @@ export function HerdrDevices({ initial, workspaceId, userId, children }: Props) 
     (document.getElementById(edit.action + id) ?? document.getElementById("rename" + id))?.focus();
   }
 
-  async function save(change: Change, signal: AbortSignal) {
+  async function save(change: Change, signal: AbortSignal): Promise<string | Device> {
     const { method, name } = change;
     const enrolling = method === "POST";
     const id = enrolling ? "" : change.edit.device.id;
@@ -143,17 +148,10 @@ export function HerdrDevices({ initial, workspaceId, userId, children }: Props) 
         setIssued(data.id);
         setName("");
       });
-      const field = document.getElementById("herdr-credential") as HTMLInputElement;
-      field.value = data.credential;
-      field.focus();
+      credential.current!(data.credential);
       return "";
     }
-    setEdit(undefined);
-    return method === "DELETE"
-      ? "Device revoked."
-      : name === null
-        ? "Name removed."
-        : "Name saved.";
+    return data;
   }
 
   async function refresh(change?: Change) {
@@ -164,45 +162,92 @@ export function HerdrDevices({ initial, workspaceId, userId, children }: Props) 
     setBusy(true);
     let text = "";
     const target = change && change.method !== "POST" ? change.edit : undefined;
+    const subject = target ?? edit;
+    const id = subject?.device.id;
+
+    let announced = false;
+    function showResult() {
+      if (!text || announced) return;
+      announced = true;
+      flushSync(() => tell({ id, label: subject?.label, text }));
+      const heading = id ? document.getElementById("device-" + id) : null;
+      const message = document.getElementById("device-result");
+      (heading || message)?.focus();
+      message?.scrollIntoView({ block: "nearest" });
+    }
+
+    function applyDevices(rows: Device[], message?: string) {
+      const confirmed =
+        subject?.action === "revoke" && rows.some((d) => d.id === id && d.revokedAt)
+          ? "Device revoked."
+          : message;
+      flushSync(() => {
+        setPage((previous) => ({ ...previous, devices: rows }));
+        if (confirmed) setEdit(undefined);
+      });
+      const heading = id ? document.getElementById("device-" + id) : null;
+      const group = heading?.closest("details");
+      if (group) group.open = true;
+      if (confirmed) {
+        text = confirmed;
+        showResult();
+      }
+    }
+
     if (change) tell(undefined);
     try {
       // The API has no revision field. Check the original row just before a write.
-      if (target && !unchanged(target, await readDevices(directoryReader(signal(), deny), path))) {
-        text = stale;
-      } else if (change) {
+      if (target) {
+        const rows = await readDevices(directoryReader(signal(), deny), path);
+        if (controller.signal.aborted) return;
+        if (!unchanged(target, rows)) {
+          text = stale;
+          applyDevices(rows);
+        }
+      }
+      if (change && !text) {
         try {
-          text = await save(change, signal());
+          const saved = await save(change, signal());
+          if (typeof saved === "string") text = saved;
+          else {
+            const message =
+              change.method === "DELETE"
+                ? "Device revoked."
+                : change.name === null
+                  ? "Name removed."
+                  : "Name saved.";
+            applyDevices(
+              // DELETE omits the name. Keep the one we checked before the request.
+              devices.map((row) => (row.id === saved.id ? { ...row, ...saved } : row)),
+              message,
+            );
+          }
         } catch {
           text =
             "The server did not confirm the change. Check the device list." +
             (target ? "" : " Revoke any new device if you did not save its credential.");
         }
       }
-      const page = await readPage(directoryReader(signal(), deny), workspaceId);
+      // A failed summary must not discard a device list that confirms revocation.
+      const read = directoryReader(signal(), deny);
+      const [list, status] = await Promise.allSettled([
+        readDevices(read, path),
+        readStatus(read, workspaceId),
+      ]);
       if (controller.signal.aborted) return;
-      flushSync(() => {
-        setPage(page);
-        setFailed(false);
-      });
+      if (list.status === "rejected") throw list.reason;
+      applyDevices(list.value);
+      if (status.status === "rejected") throw status.reason;
+      setPage((previous) => ({ ...previous, ...status.value }));
+      setFailed(false);
     } catch {
       setFailed(true);
       if (target && !text) text = "Could not check the device. No change was sent.";
     } finally {
       running.current = null;
       if (!controller.signal.aborted) {
-        const id = target?.device.id ?? edit?.device.id;
-        const heading = id && document.getElementById("device-" + id);
-        const group = heading && heading.closest("details");
-        if (group) group.open = true;
-        flushSync(() => {
-          setBusy(false);
-          if (text) tell({ id, label: target?.label, text });
-        });
-        if (text) {
-          const message = document.getElementById("device-result");
-          (heading || message)?.focus();
-          message?.scrollIntoView({ block: "nearest" });
-        }
+        flushSync(() => setBusy(false));
+        showResult();
       }
     }
   }
@@ -476,6 +521,8 @@ export function HerdrDevices({ initial, workspaceId, userId, children }: Props) 
         </p>
         {issued ? (
           <Credential
+            ref={credential}
+            revoked={credentialRevoked}
             id={issued}
             hide={() => {
               flushSync(() => setIssued(""));

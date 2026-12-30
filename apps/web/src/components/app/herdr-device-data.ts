@@ -65,10 +65,12 @@ export async function readDevices(read: Read, path: string): Promise<Device[]> {
   return items;
 }
 
-export async function readPage(read: Read, workspaceId: string): Promise<Snapshot> {
+export async function readStatus(
+  read: Read,
+  workspaceId: string,
+): Promise<Omit<Snapshot, "devices">> {
   const api = "/api/v1/workspaces/" + workspaceId + "/";
-  const [devices, monitoring, alerts] = await Promise.all([
-    readDevices(read, api + "herdr-devices"),
+  const [monitoring, alerts] = await Promise.all([
     get(read, api + "herdr-monitoring?deviceLimit=20") as Promise<HerdrMonitoringSummary>,
     readSummary(read, workspaceId),
   ]);
@@ -84,5 +86,5 @@ export async function readPage(read: Read, workspaceId: string): Promise<Snapsho
     )
   )
     throw new Error();
-  return { devices, monitoring, unread: alerts.unread };
+  return { monitoring, unread: alerts.unread };
 }

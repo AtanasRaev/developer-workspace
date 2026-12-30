@@ -1,27 +1,22 @@
 import { useLayoutEffect } from "react";
 
-let unsaved = 0;
-const warnings = new Set<string>();
+const entries = new Set<{ warning: string }>();
+const listeners = new Set<() => void>();
 
-export function signOutWarning() {
-  return warnings.values().next().value ?? "Unsaved entries will be lost.";
+export function signOutWarnings() {
+  return [...new Set(Array.from(entries, (entry) => entry.warning))];
 }
-const cleared = new Set<() => void>();
+
+export function onWarningsChanged(update: () => void) {
+  listeners.add(update);
+  return () => {
+    listeners.delete(update);
+  };
+}
 
 function warn(event: BeforeUnloadEvent) {
   event.preventDefault();
   event.returnValue = true;
-}
-
-export function hasUnsavedEntries() {
-  return unsaved > 0;
-}
-
-export function onEntriesCleared(close: () => void) {
-  cleared.add(close);
-  return () => {
-    cleared.delete(close);
-  };
 }
 
 function reload() {
@@ -29,17 +24,17 @@ function reload() {
   location.reload();
 }
 
-export function useLeaveWarning(edited: boolean, warning?: string) {
+export function useLeaveWarning(edited: boolean, warning = "Unsaved entries will be lost.") {
   useLayoutEffect(() => {
     if (!edited) return;
-    if (warning) warnings.add(warning);
-    if (++unsaved === 1) window.addEventListener("beforeunload", warn);
+    const entry = { warning };
+    entries.add(entry);
+    if (entries.size === 1) window.addEventListener("beforeunload", warn);
+    for (const update of listeners) update();
     return () => {
-      if (warning) warnings.delete(warning);
-      if (--unsaved === 0) {
-        window.removeEventListener("beforeunload", warn);
-        for (const close of cleared) close();
-      }
+      entries.delete(entry);
+      if (!entries.size) window.removeEventListener("beforeunload", warn);
+      for (const update of listeners) update();
     };
   }, [edited, warning]);
 
