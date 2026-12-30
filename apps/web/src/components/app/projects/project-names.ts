@@ -12,11 +12,11 @@ export function projectNames(projects: readonly Project[]) {
   }
 
   const names = new Map<string, string>();
-  for (const group of groups.values()) {
+  for (const [key, group] of groups) {
     // In ID order, only the adjacent projects can share the longest prefix.
     group.sort((a, b) => a.id.localeCompare(b.id));
     for (const [index, { id, name }] of group.entries()) {
-      if (group.length === 1) {
+      if (key && group.length === 1) {
         names.set(id, name);
         continue;
       }

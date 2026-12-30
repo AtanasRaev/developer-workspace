@@ -13,8 +13,9 @@ import { SESSION_EXPIRED } from "../session-keep-alive";
 import { Tooltip } from "@/components/ui/tooltip";
 
 const titles: Record<string, string> = {
-  clients: "Clients",
-  "development-cost-report": "Development cost report",
+  finances: "Finances",
+  clients: "Finances",
+  "development-cost-report": "Finances",
   "herdr-devices": "AI agents",
   "herdr-monitoring": "AI agents",
   alerts: "AI agents",
@@ -74,6 +75,7 @@ export function NavigationLink({ href, children }: { href: string; children: Rea
   const path = usePathname();
   const section = path
     .replace(sessionPath, "$1/time")
+    .replace(/\/(clients|development-cost-report)$/, "/finances")
     .replace(/\/herdr-devices$/, "/herdr-monitoring");
   const current = section === href || (href !== "/app" && section.startsWith(href + "/"));
   return (

@@ -35,8 +35,7 @@ test("keyboard navigation, long names and a second page of Teams", async ({ page
     "Tasks",
     "Projects",
     "Time overview",
-    "Clients",
-    "Development cost report",
+    "Finances",
     "AI agents",
     "Workspace settings",
   ]);
@@ -103,8 +102,7 @@ test("keyboard navigation, long names and a second page of Teams", async ({ page
     "Tasks",
     "Projects",
     "Time overview",
-    "Clients",
-    "Development cost report",
+    "Finances",
     "Team members",
     "Work status",
     "Online presence",
@@ -494,7 +492,7 @@ for (const hasTouch of [false, true]) {
           const destinations = await links.evaluateAll((items) =>
             items.map((item) => item.getAttribute("href")!),
           );
-          expect(destinations).toHaveLength(count ? 11 : 9);
+          expect(destinations).toHaveLength(count ? 10 : 8);
           for (const href of destinations) {
             if (page.url() !== start) {
               await page.goto(start);
@@ -595,7 +593,7 @@ test("long names wrap and invoice figures stay intact in a scrolling table", asy
   const invoice = await create(project + "/invoices", { clientId, entryIds: [entry] });
   await page.goto("/app" + team + "/development-cost-report");
   const header = page.getByRole("banner");
-  const title = header.getByText("Development cost report", { exact: true });
+  const title = header.getByText("Finances", { exact: true });
   const name = header.getByText("T".repeat(200), { exact: true });
   await scanFrame(page, "cost report");
   for (const width of [390, 640, 1024, 1280]) {
@@ -614,7 +612,7 @@ test("long names wrap and invoice figures stay intact in a scrolling table", asy
         return range.getClientRects().length;
       });
     });
-    expect(lines).toEqual([1, 1, 1]);
+    expect(lines).toEqual([1]);
     if (width >= 640)
       expect(
         await title.evaluate(
@@ -647,7 +645,6 @@ test("long names wrap and invoice figures stay intact in a scrolling table", asy
       await title.evaluate((el) => {
         const range = document.createRange();
         range.selectNodeContents(el.firstChild!);
-        range.setEnd(el.firstChild!, "Development".length);
         return range.getClientRects().length;
       }),
     ).toBe(1);

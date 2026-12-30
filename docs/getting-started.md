@@ -37,6 +37,10 @@ chmod 600 .env
 6. Return to the project. Open **Time**. Select **Start timer**. When you finish, select **Stop timer** to save the time.
 7. Open **Developer Workspace** to return to the overview. **Get started** shows the completed steps. Select **Hide checklist** to hide it. Select **Help / Get started** to show it again.
 
+## Check finances (Implemented)
+
+If you own the workspace, open **Finances**. **Overview** shows estimates for billable work with a rate, invoices and payments. Select **Clients** to manage clients. Select **Reports** to open the development cost report.
+
 ## Use the CLI on Linux (Implemented, v0.2 to v0.8, optional)
 
 You need Node.js 24 and pnpm. Run these commands in your Developer Workspace source checkout. Keep this checkout to use the installed command.

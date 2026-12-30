@@ -1,3 +1,8 @@
 export function nameKey(name: string) {
-  return name.trim().replace(/\s+/g, " ").normalize().toLowerCase();
+  return name
+    .replace(/\p{Default_Ignorable_Code_Point}/gu, "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .normalize()
+    .toLowerCase();
 }

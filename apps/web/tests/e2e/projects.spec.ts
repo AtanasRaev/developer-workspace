@@ -87,7 +87,7 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
   await expect(page.getByLabel("Client", { exact: true })).toHaveValue("");
   await page.getByRole("link", { name: "Back to projects" }).press("Enter");
   await page.getByRole("link", { name: "Clients", exact: true }).press("Enter");
-  await expect(page.getByRole("heading", { name: "Clients", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Finances", exact: true })).toBeVisible();
   await page.getByLabel("New client name").fill("First client");
   await page.getByRole("button", { name: "Create client" }).press("Enter");
   const clientName = page.getByLabel("Client name", { exact: true });
