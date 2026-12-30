@@ -1,3 +1,4 @@
+import { goBackAndSignOut } from "./support/go-back-and-sign-out";
 import { seed } from "./support/finance";
 import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
@@ -481,11 +482,9 @@ test("Team Owner filters, document history, limits and sign-out", async ({ page 
   await open(period + "&projectId=" + project);
   await expect(main).toContainText("Ready to invoice");
   await expect(main).toContainText("More than 500 projects");
-  const restored = page.waitForResponse("/api/v1/me");
-  await page.goBack();
-  expect((await restored).ok()).toBe(true);
-  await expect(main.locator("dl")).toContainText("300.00 EUR");
-  expect((await page.request.post("/api/auth/sign-out", { headers, data: {} })).ok()).toBe(true);
+  await goBackAndSignOut(page, {
+    check: () => expect(main.locator("dl")).toContainText("300.00 EUR"),
+  });
   await page.goForward();
   await expect(page).toHaveURL(/\/sign-in/);
   await expect(page.locator("body")).not.toContainText("300.00 EUR");
@@ -786,9 +785,7 @@ test("Reports reconciles each project row with local dates and the downloaded CS
   await page.goto(path + march);
   await link(page, "Refresh").click();
   await page.goto(path + dates);
-  await page.goBack();
-  await expect(table).toBeVisible();
-  expect((await page.request.post("/api/auth/sign-out", { headers, data: {} })).ok()).toBe(true);
+  await goBackAndSignOut(page, { check: () => expect(table).toBeVisible() });
   for (const navigate of [() => page.goForward(), () => page.goBack(), () => page.reload()]) {
     await navigate();
     await expect(page).toHaveURL(/\/sign-in/);

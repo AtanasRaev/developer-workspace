@@ -1,3 +1,4 @@
+import { goBackAndSignOut } from "./support/go-back-and-sign-out";
 import { herdrBaseline, herdrSignal } from "../fixtures/herdr-monitoring";
 import { createHash } from "node:crypto";
 import { scanAccessibility } from "./support/scan-accessibility";
@@ -327,10 +328,7 @@ test("clears credentials on Back and Forward and hides private data after sign-o
   await page.goBack();
   await expect(row(page, "Private station")).toBeVisible();
   await expect(field(page)).toHaveCount(0);
-  const session = page.waitForResponse("/api/v1/me");
-  await page.goBack();
-  expect((await session).ok()).toBe(true);
-  expect((await page.request.post("/api/auth/sign-out", { headers, data: {} })).ok()).toBe(true);
+  await goBackAndSignOut(page);
   await page.goForward();
   await expect(page).toHaveURL(/sign-in/);
   await expect(page.locator("body")).not.toContainText("Private station");

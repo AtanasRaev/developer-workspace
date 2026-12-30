@@ -1,3 +1,4 @@
+import { goBackAndSignOut } from "./support/go-back-and-sign-out";
 import { interceptEnrollment, enrollDevice, sendObservation } from "./support/enrollment";
 import { herdrTargetSearchMaxLength } from "@devws/contracts/herdr-target-values";
 import { execFile } from "node:child_process";
@@ -1227,12 +1228,7 @@ test("live agents show confirmed profiles, scoped links and lost coverage", asyn
   await link.click();
   await navigation;
   expect((await liveSession).ok()).toBe(true);
-  // Finish the dashboard session check before sign-out can redirect it during Forward.
-  const dashboardSession = page.waitForResponse("/api/v1/me");
-  await page.goBack();
-  expect((await dashboardSession).ok()).toBe(true);
-  await expect(link).toHaveAttribute("href", path);
-  expect((await page.request.post("/api/auth/sign-out", { headers, data: {} })).ok()).toBe(true);
+  await goBackAndSignOut(page, { check: () => expect(link).toHaveAttribute("href", path) });
   await page.goForward();
   await expect(page).toHaveURL(/sign-in/);
   await expect(page.locator("body")).not.toContainText("Orion");
