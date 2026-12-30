@@ -27,14 +27,18 @@ export function change(path: string, body: object, id?: string) {
           saved: true,
           message: "This request was already saved. Reload the projects to see the result.",
         };
+      if ("budget" in body)
+        return {
+          kind: "refused",
+          conflict: true,
+          message: "The project changed elsewhere, was archived, or reached its revision limit.",
+        };
       const timer = (await readIssueCode(response)) === "timer_unfinished";
       return {
         kind: "refused",
         message: timer
           ? "Unfinished timer. Finish all running and paused timers on this project before archiving. Pausing a timer keeps the session open."
-          : "budget" in body
-            ? "The project changed elsewhere, was archived, or reached its revision limit."
-            : "The project changed elsewhere or reached its revision limit. Reload the projects to check it.",
+          : "The project changed elsewhere or reached its revision limit. Reload the projects to check it.",
       };
     },
   );

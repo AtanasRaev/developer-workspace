@@ -18,6 +18,7 @@ export type Row = Pick<ProjectItem, "id" | "name" | "color" | "icon" | "revision
   archived: boolean;
   budget?: Totals["budget"];
   totals?: Totals;
+  blocked?: "unknown" | "conflict";
 };
 
 function Share({ percent }: { percent?: string | null }) {
@@ -121,6 +122,26 @@ export function Budgets({
     .filter((p) => p.budget && (!currency || p.budget.currency === currency))
     .sort(byUsage);
   const active = matches.filter((p) => !p.archived && !p.budget);
+  const reload = path + "/budgets" + (currency ? "?currency=" + currency : "");
+  function actions(row: Row) {
+    if (row.blocked)
+      return (
+        <div className="grid gap-2">
+          {row.blocked === "unknown" ? "Not confirmed" : "Changed elsewhere"}
+          <a className="underline" href={reload}>
+            Reload budgets
+          </a>
+        </div>
+      );
+    if (row.archived) return "Read only";
+    if (!row.budget) return action(row);
+    return (
+      <div className="grid gap-2">
+        {action(row)}
+        {action(row, true)}
+      </div>
+    );
+  }
   function action(row: Row, remove = false) {
     const text = remove ? "Remove budget" : row.budget ? "Change budget" : "Set budget";
     return (
@@ -182,6 +203,12 @@ export function Budgets({
             "Actions",
           ]}
           rows={funded.map((row) => {
+            if (row.blocked === "unknown")
+              return {
+                key: row.id,
+                heading: project(row),
+                values: ["Unknown", "Unknown", "Unknown", "Unknown", "Unknown", actions(row)],
+              };
             const { budget, totals } = row;
             const money = (amount?: string) =>
               amount ? amount + " " + budget!.currency : "Unknown";
@@ -207,22 +234,11 @@ export function Budgets({
                     <p>{formatDuration(totals.unratedSeconds) || "0 s"} without a rate</p>
                   </div>
                 ) : (
-                  <a
-                    key="reload"
-                    href={path + "/budgets" + (currency ? "?currency=" + currency : "")}
-                    className="underline"
-                  >
+                  <a key="reload" href={reload} className="underline">
                     Unknown. Refresh figures
                   </a>
                 ),
-                row.archived ? (
-                  "Read only"
-                ) : (
-                  <div key="actions" className="grid gap-2">
-                    {action(row)}
-                    {action(row, true)}
-                  </div>
-                ),
+                actions(row),
               ],
             };
           })}
@@ -236,7 +252,7 @@ export function Budgets({
           {active.map((row) => (
             <li key={row.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
               {project(row)}
-              {action(row)}
+              {actions(row)}
             </li>
           ))}
         </ul>
@@ -248,7 +264,14 @@ export function Budgets({
           {...editing}
           api={api}
           preferred={preferred}
-          close={() => edit(undefined)}
+          sending={() => setNotice(undefined)}
+          close={(blocked) => {
+            if (blocked)
+              setRows((current) =>
+                current.map((row) => (row.id === editing.row.id ? { ...row, blocked } : row)),
+              );
+            edit(undefined);
+          }}
           saved={saved}
         />
       )}

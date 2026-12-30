@@ -22,6 +22,7 @@ export function BudgetDialog({
   remove,
   api,
   preferred,
+  sending,
   close,
   saved,
 }: {
@@ -29,13 +30,18 @@ export function BudgetDialog({
   remove: boolean;
   api: string;
   preferred?: ProjectCurrency;
-  close: () => void;
+  sending: () => void;
+  close: (blocked?: Row["blocked"]) => void;
   saved: (row: Row) => void;
 }) {
   const modal = useRef<HTMLDialogElement>(null);
   const deny = useFinanceDenial("budget");
   const [pending, setPending] = useState(false);
-  const [issue, setIssue] = useState<{ message: string; blocked?: boolean }>();
+  const [issue, setIssue] = useState<{
+    message: string;
+    blocked?: boolean;
+    reason?: Row["blocked"];
+  }>();
   const alert = useRef<HTMLDivElement>(null);
   useEffect(() => {
     alert.current?.focus();
@@ -50,7 +56,7 @@ export function BudgetDialog({
   function dismiss() {
     if (dirty && !window.confirm("Discard the unsaved budget?")) return;
     modal.current?.close();
-    close();
+    close(issue?.reason);
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -66,6 +72,7 @@ export function BudgetDialog({
       budget = { amount: value, currency: parsed.data };
     }
     setIssue(undefined);
+    sending();
     setPending(true);
     const result = await change(
       api + "/projects",
@@ -80,6 +87,7 @@ export function BudgetDialog({
       setPending(false);
       setIssue({
         blocked: true,
+        reason: result.kind === "unknown" ? "unknown" : result.conflict ? "conflict" : undefined,
         message:
           result.kind === "unknown"
             ? "The server did not confirm the change. Check the budget before you try again."

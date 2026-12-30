@@ -366,10 +366,10 @@ test("Personal creation and rename keep confirmed names and never repeat an unkn
   expect(writes).toBe(6);
 });
 
-async function addProject(page: Page, api: string) {
+async function addProject(page: Page, api: string, name = "Oak") {
   const response = await page.request.post(api + "/projects", {
     headers,
-    data: { name: "Oak", creationKey: randomUUID() },
+    data: { name, creationKey: randomUUID() },
   });
   expect(response.status()).toBe(201);
   return api + "/projects/" + (await response.json()).data.id;
@@ -519,6 +519,147 @@ test("budget edits use the displayed revision, preserve drafts and recover from 
   await expect(page.getByRole("main")).toContainText("No matching active projects");
   await expect(page.getByRole("main")).not.toContainText("Oak");
   expect(writes).toBe(10);
+});
+
+async function submitBudget(page: Page, action: string, amount: string) {
+  await button(page, action).click();
+  await page.getByLabel("Budget currency").selectOption("EUR");
+  await page.getByLabel("Budget amount").fill(amount);
+  await button(page, "Save budget").click();
+}
+
+async function checkUnknown(page: Page, name: string) {
+  const row = page.getByRole("row").filter({ has: link(page, name) });
+  await expect(row.locator("td > div")).toHaveText([
+    "Unknown",
+    "Unknown",
+    "Unknown",
+    "Unknown",
+    "Unknown",
+    /Not confirmed.*Reload budgets/,
+  ]);
+  await expect(row.getByRole("button")).toHaveCount(0);
+}
+
+test("Team removal with a lost reply hides the previous budget until reload", async ({ page }) => {
+  const { path, api } = await start(page, E2E_USERS.budgetRemoval, true);
+  const oak = await addProject(page, api);
+  await page.goto(path + "/budgets?currency=EUR");
+  await submitBudget(page, "Set budget for Oak", "7900");
+  await savedNotice(page, "Budget saved.");
+  await expect(page.getByRole("table")).toContainText("0.00%");
+  await page.route(
+    "**" + oak,
+    async (route) => {
+      await expect(page.locator('main [role="status"]', { hasText: "Budget saved." })).toHaveCount(
+        0,
+      );
+      await loseAnswer(route);
+    },
+    { times: 1 },
+  );
+  await button(page, "Remove budget for Oak").click();
+  await button(page, "Remove budget").click();
+  await expect(page.getByRole("dialog").getByRole("alert")).toContainText("did not confirm");
+  await button(page, "Cancel").click();
+  await expect(page.getByRole("main").getByRole("status")).toHaveCount(0);
+  await checkUnknown(page, "Oak");
+  await expect(link(page, "Reload budgets")).toHaveAttribute(
+    "href",
+    path + "/budgets?currency=EUR",
+  );
+  await link(page, "Reload budgets").click();
+  await expect(button(page, "Set budget for Oak")).toBeEnabled();
+  await expect(page.getByRole("main")).not.toContainText("7900");
+});
+
+test("Personal budget rows remember failed attempts across search and other edits", async ({
+  page,
+}) => {
+  const { path, api } = await start(page, E2E_USERS.budgetRecovery);
+  const oak = await addProject(page, api);
+  const elm = await addProject(page, api, "Elm");
+  await page.goto(path + "/budgets");
+  const main = page.getByRole("main");
+  const search = main.getByRole("searchbox");
+  const status = main.getByRole("status");
+  const set = "Set budget for Oak";
+  const change = "Change budget for Elm";
+  const elmRow = page.getByRole("row").filter({ has: link(page, "Elm") });
+  const oakItem = main.getByRole("listitem").filter({ has: link(page, "Oak") });
+  await submitBudget(page, "Set budget for Elm", "1250");
+  await expect(status).toContainText("Budget saved.");
+  await expect(elmRow).toContainText("0.00%");
+  const requests: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes(api + "/project")) requests.push(r.method());
+  });
+  await page.route("**" + oak, (route) => route.abort(), { times: 1 });
+  await submitBudget(page, set, "20");
+  await expect(page.getByRole("dialog").getByRole("alert")).toContainText("did not confirm");
+  await question(page, () => button(page, "Cancel").click(), true, "confirm");
+  await expect(status).toHaveCount(0);
+  await search.fill("Elm");
+  await expect(oakItem).toHaveCount(0);
+  await search.clear();
+  await expect(oakItem).toContainText("Not confirmed");
+  await expect(oakItem.getByRole("button")).toHaveCount(0);
+  await expect(oakItem.getByRole("link", { name: "Reload budgets" })).toBeVisible();
+  expect(requests).toEqual(["PATCH"]);
+
+  await submitBudget(page, change, "1300");
+  await expect(status).toContainText("Budget saved.");
+  await expect(elmRow).toContainText("0.00%");
+  await expect(oakItem).toContainText("Not confirmed");
+  requests.length = 0;
+  await page.route("**" + elm, loseAnswer, { times: 1 });
+  await submitBudget(page, change, "1600");
+  await expect(page.getByRole("dialog").getByRole("alert")).toContainText("did not confirm");
+  await question(page, () => page.keyboard.press("Escape"), true, "confirm");
+  await expect(status).toHaveCount(0);
+  await search.fill("Oak");
+  await expect(elmRow).toHaveCount(0);
+  await search.clear();
+  await checkUnknown(page, "Elm");
+  await expect(oakItem).toContainText("Not confirmed");
+  expect(requests).toEqual(["PATCH"]);
+  await oakItem.getByRole("link", { name: "Reload budgets" }).click();
+  await expect(button(page, set)).toBeEnabled();
+  await expect(elmRow).toContainText("1600.00 EUR");
+  await expect(button(page, change)).toBeEnabled();
+
+  const revision = (await (await page.request.get(elm)).json()).data.revision;
+  expect(
+    (
+      await page.request.patch(elm, {
+        headers,
+        data: { revision, budget: { amount: "1700", currency: "EUR" } },
+      })
+    ).ok(),
+  ).toBe(true);
+  requests.length = 0;
+  await submitBudget(page, change, "1800");
+  await expect(page.getByRole("dialog").getByRole("alert")).toContainText("changed elsewhere");
+  await question(page, () => page.keyboard.press("Escape"), true, "confirm");
+  await expect(elmRow).toContainText("Changed elsewhere");
+  await expect(elmRow.getByRole("button")).toHaveCount(0);
+  expect(requests).toEqual(["PATCH"]);
+  await link(page, "Reload budgets").click();
+  await expect(elmRow).toContainText("1700.00 EUR");
+  await expect(button(page, change)).toBeEnabled();
+  const oakRevision = (await (await page.request.get(oak)).json()).data.revision;
+  expect(
+    (
+      await page.request.patch(oak, { headers, data: { revision: oakRevision, archive: true } })
+    ).ok(),
+  ).toBe(true);
+  await submitBudget(page, set, "7");
+  await expect(page.getByRole("dialog").getByRole("alert")).toContainText("archived");
+  await question(page, () => page.keyboard.press("Escape"), true, "confirm");
+  await expect(oakItem).toContainText("Changed elsewhere");
+  await expect(button(page, set)).toHaveCount(0);
+  await link(page, "Reload budgets").click();
+  await expect(main).not.toContainText("Oak");
 });
 
 test("client and budget writes clear protected content when the session or role changes", async ({

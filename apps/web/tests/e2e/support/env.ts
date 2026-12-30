@@ -18,6 +18,8 @@ export const BASE_URL = `http://localhost:${E2E_PORT}`;
 export const E2E_USERS = {
   reports: { name: "Alex Lane", email: "reports@example.test" },
   ledger: { name: "Ellis Ford", email: "ledger@example.test" },
+  budgetRecovery: { name: "Ellis Ford", email: "budget-recovery@example.test" },
+  budgetRemoval: { name: "Ellis Ford", email: "budget-removal@example.test" },
   budgetWrites: { name: "Ellis Ford", email: "budgetwrites@example.test" },
   clientWrites: { name: "Ellis Ford", email: "clientwrites@example.test" },
   financeLimits: { name: "Ellis Ford", email: "financelimits@example.test" },

@@ -280,6 +280,8 @@ If the server confirms that you lost access, the page clears the names and amoun
 - Open **Finances**. Select **Budgets**. Projects with the highest percentage of the budget used come first. The currency filter applies to the budget. **Other work** shows amounts in other currencies and time without a rate. Select **Project rates** to open the project.
 - Select **Set budget** or **Change budget**. A new budget uses the account currency if available. Enter an amount with up to 15 digits before the decimal point. Select **Save budget**.
 - To remove a budget, select **Remove budget**. Check the project name. Confirm the removal. The project keeps its work and invoices.
+- The next budget request clears the previous confirmation. If the server does not confirm the change, the row shows **Not confirmed** when you close the dialog. The budget and figures in the table show **Unknown**. If the project changed or was archived, the row shows **Changed elsewhere**.
+- Select **Reload budgets** to check the saved result before you edit that project again. Search keeps the warning. You can still edit other active projects.
 - If more than 500 projects have budgets, use the project page for each budget.
 
 - Open an active project in a Personal or Team workspace that you own. Enter a positive **Budget amount**. Select a **Budget currency**. Select **Save budget**.
