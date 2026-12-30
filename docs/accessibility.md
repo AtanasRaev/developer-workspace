@@ -100,7 +100,9 @@ The **Live**, **Alerts** and **Names** links on **AI agents** identify the curre
 
 On **Names**, press Space to select a suggestion. The row tells you if you already selected the same name or reached the limit. Press Enter on **Confirm selected** to assign the names. The button gives the number of selected runs. Focus moves to **Names** if the last suggestion disappears. Use **Active** and **Archived** to change the list. The browser asks before you leave with an unsaved edit.
 
-Each action button in a name row has the entry name in its accessible name. **Cancel** returns focus to the button that opened the question. The row shows the result. If the row disappears, the result appears above the list. Focus moves to the next name, the previous name or the **Names** heading. After the list changes, the row buttons and **Confirm selected** ignore pointer clicks for half a second. You can use the keyboard immediately.
+Each action button in a name row has the entry name in its accessible name. **Cancel** returns focus to the button that opened the question. The result includes the entry name. If the row disappears, focus moves to the next row or to the previous row if there is no next row. That row shows the result. If no rows remain, the result appears above the **Names** heading. Focus moves to the heading. The result scrolls with the page.
+
+After the list changes, wait half a second before you press a row button or **Confirm selected** with the pointer. The page ignores a press that started before the change or during the delay, even if you release the button later. You can use the keyboard immediately.
 
 On forms that warn you before you leave, **Sign out** also asks about unsaved entries. Focus moves to **Stay**. Select **Stay** to keep your entries. Select **Sign out anyway** to discard them and sign out.
 

@@ -212,6 +212,10 @@ test("keeps unchanged choices after an atomic refusal and checks a lost reply", 
   await page.clock.fastForward(499);
   await confirm(page, 2).click();
   await expect(confirm(page, 2)).toBeEnabled();
+  await page.mouse.down();
+  await page.clock.fastForward(11);
+  await page.mouse.up();
+  await expect(confirm(page, 2)).toBeEnabled();
   await confirm(page, 2).press("Enter");
   await expect(page.getByText(/did not confirm.*Check the list/)).toBeVisible();
   await expect(page.getByRole("checkbox")).toHaveCount(1);
@@ -243,7 +247,7 @@ test("creates without assignment, edits, filters, archives, handles restore conf
   await page.getByRole("combobox", { name: "Role", exact: true }).selectOption("ORCHESTRATOR");
   await button(page, "Save name").click();
   await expect(row(page, "Orion")).toContainText("Orchestrator");
-  await expect(row(page, "Orion").getByRole("status")).toHaveText("Name saved.");
+  await expect(row(page, "Orion").getByRole("status")).toHaveText("Orion: Name saved.");
   await page.getByLabel("Search names").fill("riO");
   await expect(row(page, "Orion")).toBeVisible();
   await page.getByLabel("Search names").fill("nova");
@@ -277,7 +281,7 @@ test("creates without assignment, edits, filters, archives, handles restore conf
   await expect(button(page, "Delete name Orion")).toHaveCount(0);
   await button(page, "Delete Orion").click();
   await button(page, "Delete name Orion").click();
-  await expect(page.getByText("Name deleted.")).toBeVisible();
+  await expect(page.getByRole("status")).toHaveText("Orion: Name deleted.");
   await page.reload();
   await expect(page.getByLabel("Filter by role")).toHaveValue("");
   await expect(button(page, "Active")).toHaveAttribute("aria-pressed", "true");
@@ -420,7 +424,7 @@ async function archiveNames(page: Page, user: { name: string; email: string }, l
   }
   await page.goto(path);
   await button(page, "Archived").click();
-  return { ids, api };
+  return { ids, api, post };
 }
 
 test("a double-click restores only the pressed name after the list moves", async ({ page }) => {
@@ -433,27 +437,53 @@ test("a double-click restores only the pressed name after the list moves", async
     if (r.method() === "PATCH" && r.url().includes(profiles))
       writes.push(r.url().split("/").at(-1)!);
   });
+  await page.clock.pauseAt(new Date(Date.now() + 2000));
   await restore("Alfa").press("Enter");
   await expect(page.getByText("Name saved.")).toBeVisible();
   await page.clock.fastForward(501);
   await restore("Bora").dblclick({ delay: 90 });
   await expect(row(page, "Bora")).toHaveCount(0);
   await expect(page.getByText("Name saved.")).toBeVisible();
-  expect(writes).toEqual(ids.slice(0, 2));
-  const active = await page.request.get(api + profiles);
-  expect((await active.json()).data.map((p: { id: string }) => p.id)).toEqual(ids.slice(0, 2));
-  await expect(restore("Cera")).toBeVisible();
+  async function checkSaved() {
+    await expect(restore("Cera")).toBeEnabled();
+    expect(writes).toEqual(ids.slice(0, 2));
+    const active = await page.request.get(api + profiles);
+    expect((await active.json()).data.map((p: { id: string }) => p.id)).toEqual(ids.slice(0, 2));
+    await expect(restore("Cera")).toBeVisible();
+  }
+  await checkSaved();
+  await page.clock.fastForward(425);
+  await restore("Cera").hover();
+  await page.mouse.down();
+  await page.clock.fastForward(85);
+  await page.mouse.up();
+  await checkSaved();
 });
 
 test("keeps the result and keyboard focus in view at the end of a narrow list", async ({
   page,
 }, info) => {
   await page.setViewportSize({ width: 360, height: 720 });
-  await archiveNames(
+  await page.clock.install();
+  const { api, post } = await archiveNames(
     page,
     E2E_USERS.namesRows,
     Array.from({ length: 24 }, (_, i) => "Star " + (100 + i)),
   );
+  // Keep the pressed row mounted while the filter changes the list.
+  await page.clock.fastForward(501);
+  const first = button(page, "Restore Star 100");
+  await first.hover();
+  await page.mouse.down();
+  const search = page.getByLabel("Search names");
+  await search.fill("Star 100");
+  await expect(row(page, "Star 101")).toHaveCount(0);
+  await page.clock.fastForward(501);
+  await first.hover();
+  await page.mouse.up();
+  await expect(first).toBeEnabled();
+  expect((await (await page.request.get(api + profiles)).json()).data).toEqual([]);
+  await search.clear();
   const last = row(page, "Star 123");
   await page.route(
     "**" + profiles + "/*",
@@ -464,7 +494,10 @@ test("keeps the result and keyboard focus in view at the end of a narrow list", 
   const restore = last.getByRole("button", { name: /^Restore/ });
   await restore.press("Enter");
   const limit = /100 active names/;
-  await expect(last.getByText(limit)).toBeInViewport();
+  await expect(last.getByText(limit)).toBeInViewport({ ratio: 1 });
+  await expect(last.getByRole("status")).toHaveText(
+    /^Star 123: Nothing was saved.*100 active names/,
+  );
   await expect(page.getByRole("status").filter({ hasText: limit })).toHaveCount(1);
   await expect(restore).toBeFocused();
   await expect(restore).toBeInViewport();
@@ -482,8 +515,10 @@ test("keeps the result and keyboard focus in view at the end of a narrow list", 
     await button(page, "Delete name Star " + name).press("Enter");
     const heading = page.getByRole("heading", { name: "Star " + next });
     await expect(heading).toBeFocused();
-    await expect(heading).toBeInViewport();
-    await expect(page.getByText("Name deleted.")).toBeInViewport();
+    await expect(heading).toBeInViewport({ ratio: 1 });
+    const result = row(page, "Star " + next).getByRole("status");
+    await expect(result).toHaveText("Star " + name + ": Name deleted.");
+    await expect(result).toBeInViewport({ ratio: 1 });
   }
   await button(page, "Restore Star 122").press("Enter");
   await expect(page.getByRole("heading", { name: "Star 120" })).toBeFocused();
@@ -496,7 +531,36 @@ test("keeps the result and keyboard focus in view at the end of a narrow list", 
   await expect(button(page, "Archive Star 122")).toBeFocused();
   await button(page, "Archive Star 122").press("Enter");
   await button(page, "Archive name Star 122").press("Enter");
-  await expect(page.getByRole("heading", { name: "Names", exact: true })).toBeFocused();
+  const names = page.getByRole("heading", { name: "Names", exact: true });
+  await expect(names).toBeFocused();
+  await expect(names).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("status")).toHaveText("Star 122: Name saved.");
+  await expect(page.getByRole("status")).toBeInViewport({ ratio: 1 });
+
+  for (let n = 100; n < 120; n++) await post(profiles, { name: "Star " + n });
+  await button(page, "Refresh").press("Enter");
+  await button(page, "Delete Star 118").press("Enter");
+  await button(page, "Delete name Star 118").press("Enter");
+  const next = page.getByRole("heading", { name: "Star 119" });
+  await expect(next).toBeFocused();
+  await expect(next).toBeInViewport({ ratio: 1 });
+  const result = row(page, "Star 119").getByRole("status");
+  await expect(result).toHaveText("Star 118: Name deleted.");
+  await expect(result).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("status").filter({ hasText: "Name deleted." })).toHaveCount(1);
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.press("Shift+Tab");
+    const focused = page.locator("[data-name-row] button:focus");
+    await expect(focused).toBeInViewport({ ratio: 1 });
+    expect(
+      await focused.evaluate((node) => {
+        const { left, right, top, bottom } = node.getBoundingClientRect();
+        return [top + 1, bottom - 1].every((y) =>
+          node.contains(document.elementFromPoint((left + right) / 2, y)),
+        );
+      }),
+    ).toBe(true);
+  }
 });
 
 test("asks before sign-out with a name edit in the collapsed sidebar", async ({ page }, info) => {

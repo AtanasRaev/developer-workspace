@@ -66,7 +66,7 @@ function focusNames() {
   document.getElementById("names")?.focus();
 }
 
-// A fast refresh can move the next action under the second click of a double-click.
+// A refresh can move another action under the pointer. A press can span the whole delay.
 const pointerDelayMs = 500;
 
 const roleOptions = Object.entries(roles).map(([code, text]) => (
@@ -90,8 +90,13 @@ export function AgentNames({ initial, workspaceId, userId }: Props) {
   const [discard, setDiscard] = useState(false);
   const [question, ask] = useState<Question>();
   const [message, tell] = useState("");
-  const [resultId, setResultId] = useState<string>();
-  const pendingFocus = useRef<{ id: string; next?: string; previous?: string } | null>(null);
+  const [target, setTarget] = useState<{
+    id: string;
+    name: string;
+    next?: string;
+    previous?: string;
+  }>();
+  const pendingFocus = useRef(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const running = useRef(false);
@@ -128,38 +133,49 @@ export function AgentNames({ initial, workspaceId, userId }: Props) {
   ]);
   const previousList = useRef(list);
   const allowPointerAt = useRef(0);
+  const pressedAt = useRef(0);
   useLayoutEffect(() => {
     if (previousList.current === list) return;
     previousList.current = list;
     allowPointerAt.current = performance.now() + pointerDelayMs;
   }, [list]);
 
-  function guardPointer(event: MouseEvent<HTMLElement>) {
-    if (
-      event.detail &&
-      performance.now() < allowPointerAt.current &&
-      (event.target as Element).closest("button")
-    )
-      event.stopPropagation();
-  }
+  const pointerGuard = {
+    onPointerDownCapture() {
+      pressedAt.current = performance.now();
+    },
+    onClickCapture(event: MouseEvent<HTMLElement>) {
+      if (
+        event.detail &&
+        pressedAt.current < allowPointerAt.current &&
+        (event.target as Element).closest("button")
+      )
+        event.stopPropagation();
+    },
+  };
 
-  const resultRow = results.find((p) => p.id === resultId);
+  const resultRow =
+    target &&
+    (results.find((p) => p.id === target.id) ??
+      results.find((p) => p.id === target.next) ??
+      results.find((p) => p.id === target.previous) ??
+      results[0]);
+  const rowResult = target && (
+    <p id="name-result" role="status" className="basis-full scroll-my-2 empty:hidden">
+      {!busy && message && (
+        <>
+          <bdi>{target.name}</bdi>: {message}
+        </>
+      )}
+    </p>
+  );
   useLayoutEffect(() => {
-    const target = pendingFocus.current;
-    if (busy || !target) return;
-    pendingFocus.current = null;
-    const heading = (id?: string) => document.getElementById("name-" + id);
-    const current = heading(target.id);
-    if (!current) {
-      const neighbor =
-        heading(target.next) ?? heading(target.previous) ?? document.getElementById("names");
-      neighbor?.focus();
-      neighbor?.scrollIntoView({ block: "nearest" });
-    } else if (!current.closest("[data-name-row]")?.contains(document.activeElement)) {
-      current.focus();
-    }
+    if (busy || !pendingFocus.current) return;
+    pendingFocus.current = false;
+    const heading = document.getElementById(resultRow ? "name-" + resultRow.id : "names");
+    if (!heading?.closest("[data-name-row]")?.contains(document.activeElement)) heading?.focus();
     document.getElementById("name-result")?.scrollIntoView({ block: "nearest" });
-  }, [busy, page, message]);
+  }, [busy, resultRow, message]);
 
   async function save(change: Change) {
     const { method, suffix, body } = requestFor(change);
@@ -196,6 +212,7 @@ export function AgentNames({ initial, workspaceId, userId }: Props) {
       !confirmed(change, data)
     )
       throw new Error();
+    if (change.action === "edit") setTarget((t) => t && { ...t, name: data.name });
     if (change.action === "edit" || change.action === "create") close();
     if (change.action === "confirm") select([]);
     tell(
@@ -236,16 +253,13 @@ export function AgentNames({ initial, workspaceId, userId }: Props) {
     ask(undefined);
     if (change) {
       tell("");
-      const id =
-        change.action === "create" || change.action === "confirm" ? undefined : change.entry.id;
-      setResultId(id);
-      if (id) {
+      if (change.action === "create" || change.action === "confirm") {
+        setTarget(undefined);
+      } else {
+        const { id, name } = change.entry;
         const index = results.findIndex((p) => p.id === id);
-        pendingFocus.current = {
-          id,
-          next: results[index + 1]?.id,
-          previous: results[index - 1]?.id,
-        };
+        setTarget({ id, name, next: results[index + 1]?.id, previous: results[index - 1]?.id });
+        pendingFocus.current = true;
       }
       try {
         await save(change);
@@ -308,22 +322,14 @@ export function AgentNames({ initial, workspaceId, userId }: Props) {
           Refresh
         </Button>
       </div>
-      <div
-        role="status"
-        id={resultRow ? undefined : "name-result"}
-        className={
-          resultId && !resultRow && !busy
-            ? "sticky top-0 z-10 bg-background py-2 empty:hidden"
-            : "empty:hidden"
-        }
-      >
-        {busy ? "Checking…" : !resultRow && message}
+      <div role="status" className="empty:hidden">
+        {busy ? "Checking…" : !target && message}
       </div>
       {failed && (
         <p role="alert">The list may be out of date. Select Refresh before you make a change.</p>
       )}
       {!!offers.length && (
-        <section className={panel} ref={returnFocus}>
+        <section className={panel} ref={returnFocus} {...pointerGuard}>
           <h2 className={heading} tabIndex={-1}>
             Same agent as before?
           </h2>
@@ -371,7 +377,6 @@ export function AgentNames({ initial, workspaceId, userId }: Props) {
             },
           )}
           <Button
-            onClickCapture={guardPointer}
             className="justify-self-start"
             aria-disabled={blocked || !chosen.length}
             onClick={() => {
@@ -384,8 +389,9 @@ export function AgentNames({ initial, workspaceId, userId }: Props) {
         </section>
       )}
       <section className={panel}>
+        {!resultRow && rowResult}
         <div className={control + " justify-between"}>
-          <h2 id="names" tabIndex={-1} className={heading + " scroll-mt-24"}>
+          <h2 id="names" tabIndex={-1} className={heading}>
             Names
           </h2>
           <Button aria-disabled={blocked || !!draft} onClick={() => open()}>
@@ -540,10 +546,10 @@ export function AgentNames({ initial, workspaceId, userId }: Props) {
             }
           }
           return (
-            <div data-name-row onClickCapture={guardPointer} className={rowStyle} key={id}>
+            <div data-name-row {...pointerGuard} className={rowStyle} key={id}>
               <Avatar name={name} />
               <div className="min-w-0 flex-1 basis-40">
-                <h3 id={"name-" + id} tabIndex={-1} className="scroll-mt-24 font-semibold">
+                <h3 id={"name-" + id} tabIndex={-1} className="font-semibold">
                   <bdi>{name}</bdi>
                 </h3>
                 <p className="text-muted-foreground">{roles[role]}</p>
@@ -636,11 +642,7 @@ export function AgentNames({ initial, workspaceId, userId }: Props) {
                   )}
                 </div>
               )}
-              {resultRow === entry && (
-                <p id="name-result" role="status" className="basis-full empty:hidden">
-                  {!busy && message}
-                </p>
-              )}
+              {resultRow === entry && rowResult}
             </div>
           );
         })}
