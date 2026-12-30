@@ -563,6 +563,12 @@ export function AgentNames({ initial, workspaceId, userId }: Props) {
                   </p>
                 )}
               </div>
+              <a
+                className="underline underline-offset-4"
+                href={`/app/workspaces/${workspaceId}/herdr-monitoring/history?period=month&profileId=${id}`}
+              >
+                History<span className="sr-only"> for {name}</span>
+              </a>
               {action ? (
                 <div className="grid basis-full gap-3 rounded-lg bg-muted p-3">
                   <p ref={focusInput} tabIndex={-1}>

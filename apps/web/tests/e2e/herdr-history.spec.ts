@@ -1,0 +1,477 @@
+import { randomUUID } from "node:crypto";
+import { Temporal } from "@js-temporal/polyfill";
+import type { Page, TestInfo } from "@playwright/test";
+import type { HerdrHistory } from "@devws/contracts/herdr-history";
+import type { Client } from "pg";
+import { formatHerdrDuration } from "../../src/components/app/herdr-format";
+import { herdrBaseline } from "../fixtures/herdr-monitoring";
+import { installHerdrReceiptClock } from "../fixtures/herdr-receipt-clock";
+import { BASE_URL, E2E_USERS, testDatabaseUrl } from "./support/env";
+import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
+import { scanAccessibility } from "./support/scan-accessibility";
+import { setE2eTimeZone, withTestDatabase } from "./support/test-db";
+
+const headers = { origin: BASE_URL };
+const today = Temporal.Now.plainDateISO("UTC");
+const month = today.subtract({ months: 2 }).with({ day: 1 });
+const monday = month.add({ days: 8 - month.dayOfWeek });
+const date = monday.toString();
+const link = (page: Page, name: string) => page.getByRole("link", { name, exact: true });
+const field = (page: Page, name: string) =>
+  name === "Date"
+    ? page.getByLabel(name, { exact: true })
+    : page.getByRole("combobox", { name, exact: true });
+const apply = (page: Page) => page.getByRole("button", { name: "Apply", exact: true });
+
+async function setup(page: Page, user: { name: string; email: string }) {
+  await signUp(page, user);
+  await setE2eTimeZone(user.email, "UTC");
+  const live = (await page
+    .locator("main")
+    .getByRole("link", { name: "AI agents" })
+    .getAttribute("href"))!;
+  const api = live.replace("/app/", "/api/v1/").replace("/herdr-monitoring", "");
+  async function post(url: string, data: object): Promise<string> {
+    const res = await page.request.post(api + url, { headers, data });
+    expect(res.status()).toBe(201);
+    return (await res.json()).data.id;
+  }
+  async function read(search: string): Promise<HerdrHistory> {
+    const response = await page.request.get(api + "/herdr-history?" + search);
+    expect(response.status()).toBe(200);
+    return (await response.json()).data;
+  }
+  return { live, path: live + "/history", post, read };
+}
+
+async function receipts(seed: (db: Client) => Promise<void>) {
+  await withTestDatabase(async (db) => {
+    const restore = await installHerdrReceiptClock(db, testDatabaseUrl());
+    try {
+      await seed(db);
+    } finally {
+      await db.query(restore);
+    }
+  });
+}
+
+async function stream(
+  db: Client,
+  device: string,
+  at: number,
+  ids = [randomUUID()],
+  durable = false,
+) {
+  const base = herdrBaseline(ids, new Date(at).toISOString());
+  for (const [i, o] of base.observations.entries()) {
+    if (durable) o.slotId = i.toString(16).padStart(64, "0");
+    if (i === 1 && durable) o.agentType = "claude";
+    o.status = "working";
+  }
+  let sequence = 0;
+  async function send(seconds: number, observations: typeof base.observations = []) {
+    const time = new Date(at + seconds * 1000).toISOString();
+    await db.query(
+      `INSERT INTO "HerdrSubmission" ("workspaceId","deviceId","submissionId","streamId",
+      sequence,kind,"sentAt",digest,observations,"gapBeforeBaseline","durableSessions")
+      SELECT d."workspaceId",d.id,gen_random_uuid(),$2,$3,$4,$5::text::timestamptz,$6,$7,false,$8
+      FROM "HerdrDevice" d CROSS JOIN set_config('herdr_test.received_at',$5::text,true) WHERE d.id=$1`,
+      [
+        device,
+        base.streamId,
+        sequence,
+        sequence === 0 ? "baseline" : observations.length ? "observations" : "heartbeat",
+        time,
+        Buffer.alloc(32),
+        JSON.stringify(
+          observations.map((o) => ({ ...o, observationId: randomUUID(), observedAt: time })),
+        ),
+        sequence === 0 && durable,
+      ],
+    );
+    sequence++;
+  }
+  await send(0, base.observations);
+  await send(1);
+  return { base, send };
+}
+
+async function sample(
+  page: Page,
+  user: typeof E2E_USERS.agentDay | typeof E2E_USERS.agentFilter,
+  name: string,
+) {
+  const fixture = await setup(page, user);
+  const { post } = fixture;
+  const deviceId = await post("/herdr-devices", { name: "North station", enroll: true });
+  const profileId = await post("/herdr-profiles", { name });
+  const projectId = await post("/projects", { name: "Harbour", creationKey: randomUUID() });
+  const id = randomUUID();
+  await receipts(async (db) => {
+    const at = Date.parse(date) + 8 * 3600000;
+    await stream(db, deviceId, at - 3600000, [id]);
+    const { base, send } = await stream(db, deviceId, at, [id, randomUUID()], true);
+    const [a, b] = base.observations;
+    for (let i = 1; i <= 180; i++) {
+      await send(i * 60);
+      if (i === 35)
+        await send(i * 60 + 1, [
+          { ...a!, status: "done" },
+          { ...b!, status: "idle" },
+        ]);
+      if (i === 50) await send(i * 60 + 1, [{ ...a!, status: "unknown" }]);
+      if (i === 85)
+        await send(i * 60 + 1, [
+          { ...a!, status: "working" },
+          { ...b!, status: "working" },
+        ]);
+      if (i === 110) await send(i * 60 + 1, [{ ...a!, status: "blocked" }]);
+    }
+    await db.query(
+      'UPDATE "HerdrAgentSession" SET "profileId"=$1,"releasedAt"=$2 WHERE "deviceId"=$3 AND "agentSessionId"=$4',
+      [profileId, new Date(at + 3600000), deviceId, id],
+    );
+    await db.query('UPDATE "HerdrAgentProfile" SET "archivedAt"=now() WHERE id=$1', [profileId]);
+    await db.query(
+      `INSERT INTO "HerdrAssociation" ("workspaceId","userId","deviceId","streamId","agentSessionId","projectId")
+      SELECT "workspaceId","userId",id,$2,$3,$4 FROM "HerdrDevice" WHERE id=$1`,
+      [deviceId, base.streamId, id, projectId],
+    );
+  });
+  return { ...fixture, deviceId, profileId, projectId, id };
+}
+
+async function views(page: Page, info: TestInfo, period: string) {
+  for (const width of [1440, 360]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const colorScheme of ["dark", "light"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await expectNoHorizontalScroll(page);
+      expect(await scanAccessibility(page)).toEqual([]);
+      await page.screenshot({
+        path: info.outputPath(period + "-" + width + "-" + colorScheme + ".png"),
+        fullPage: true,
+      });
+    }
+  }
+}
+
+async function totals(page: Page, report: HerdrHistory) {
+  const {
+    workingMs,
+    waitingMs,
+    idleMs,
+    doneMs,
+    noDataMs,
+    sessions,
+    finishedTurns,
+    attentionEvents,
+  } = report.totals;
+  await expect(page.locator("main dd")).toHaveText([
+    ...[workingMs, waitingMs, idleMs, doneMs, noDataMs].map(formatHerdrDuration),
+    ...[sessions, finishedTurns, attentionEvents].map(String),
+  ]);
+  await expect(page.locator("main time")).toHaveAttribute("datetime", /Z$/);
+}
+
+test("shows parallel runs, marks, gaps, name release and a separate legacy run", async ({
+  page,
+}, info) => {
+  const { read, path, live, deviceId, id } = await sample(page, E2E_USERS.agentDay, "Orion");
+  const query = "date=" + date + "&groupBy=role";
+  await expectPageCsp(page, await page.goto(path + "?" + query));
+  await totals(page, await read(query));
+  await expect(link(page, "History")).toHaveAttribute("aria-current", "page");
+  await expect(page.locator("tbody th")).toHaveText(["Unassigned", "Unspecified"]);
+  const lanes = page.getByRole("article");
+  await expect(lanes).toHaveCount(3);
+  const named = lanes.filter({ hasText: "Orion" });
+  await expect(named.getByRole("link")).toHaveAttribute(
+    "href",
+    live + "/agents/" + deviceId + "/" + id + "?durable=true",
+  );
+  await expect(named).toContainText("Name released at");
+  await expect(lanes.filter({ hasText: "Stream" }).getByRole("link")).toHaveCount(0);
+  await expect(lanes.filter({ hasText: "Stream" })).toContainText(id.slice(0, 8));
+  await expect(named.locator("details p")).toBeHidden();
+  await views(page, info, "day");
+  const show = named.locator("summary");
+  await expect(show).toHaveAccessibleName(/^Show times for Orion/);
+  await show.press("Enter");
+  for (const text of ["Finished turn", "Input request", "Working", "Blocked", "No observations"])
+    await expect(named.locator("details p")).toContainText(text);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(path + "?" + query + "&period=week");
+  await totals(page, await read(query + "&period=week"));
+  await expect(page.locator("tbody").first().locator("tr")).toHaveCount(7);
+  await expect(page.getByRole("table", { name: "Days" }).locator("svg")).toHaveCount(7);
+  await expect(page.locator("tbody tr").first().locator("td")).toHaveText(
+    await page.locator("main dd").allTextContents(),
+    { useInnerText: true },
+  );
+  await expect(page.locator("tbody").first().locator("tr").nth(1).locator("td")).toHaveText([
+    "No observations",
+  ]);
+  await views(page, info, "week");
+});
+
+test("keeps all filters and groups in documents, including before scripts and after Back", async ({
+  page,
+  browser,
+}) => {
+  const name = "W".repeat(60);
+  const { live, path, deviceId, profileId, projectId, read, post } = await sample(
+    page,
+    E2E_USERS.agentFilter,
+    name,
+  );
+  const filters = { deviceId, profileId, projectId, role: "UNSPECIFIED", agentType: "codex" };
+  const search = new URLSearchParams({ date, ...filters });
+  const off = await browser.newPage({
+    storageState: await page.context().storageState(),
+
+    baseURL: BASE_URL,
+  });
+  try {
+    await off.route("**/*.js*", (route) => route.abort());
+    await off.goto(path);
+    await field(off, "Period").selectOption("week");
+    await field(off, "Date").fill(date);
+    await apply(off).click();
+    await expect(link(off, date)).toBeVisible();
+  } finally {
+    await off.close();
+  }
+  await page.setViewportSize({ width: 360, height: 700 });
+  const hydrated = page.waitForResponse("/api/v1/me");
+  await page.goto(path + "?date=" + date);
+  expect((await hydrated).ok()).toBe(true);
+  await expect(link(page, "Refresh")).toBeVisible();
+  await expect(page.locator("tbody th")).toHaveText(["Claude Code", "Codex"]);
+  await expect(page.locator("main form")).toHaveAttribute("autocomplete", "off");
+  await link(page, "Refresh").focus();
+  for (let i = 0; i < 24; i++) {
+    await page.keyboard.press("Tab");
+    // The native calendar button has focus inside the date input's shadow tree.
+    const focused = await page.evaluate(() => {
+      const el = document.activeElement!;
+      const rects = Array.from(el.getClientRects());
+      const visible = rects.some((r) =>
+        el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)),
+      );
+      return { tag: el.tagName, visible: Boolean(visible && el.closest("main")) };
+    });
+    expect(focused).toMatchObject({ visible: true });
+    if (focused.tag === "SUMMARY") break;
+  }
+  await expect(page.locator("article summary").first()).toBeFocused();
+  for (const [key, value] of Object.entries(filters))
+    await page.locator('[name="' + key + '"]').selectOption(value);
+  await field(page, "Group by").selectOption("profile");
+  await field(page, "Period").selectOption("month");
+  await apply(page).press("Enter");
+  await expect(page.getByRole("table", { name: "By name" }).locator("tbody th")).toHaveText([
+    name + " · Archived",
+  ]);
+  await expectNoHorizontalScroll(page);
+  await expect(link(page, month.toString()).locator("../..").locator("..")).toContainText(
+    "No observations",
+  );
+  await link(page, date).click();
+  await totals(page, await read(search.toString()));
+  await expect(page.locator("article")).toHaveCount(1);
+  await expect(page.locator("article strong")).toHaveText("Working · 35 min");
+  await expect(page.locator("article details p")).not.toContainText("Input request");
+  for (const [key, value] of Object.entries(filters))
+    expect(new URL(page.url()).searchParams.get(key)).toBe(value);
+  await expect(field(page, "Period")).toHaveValue("day");
+  await field(page, "Role").selectOption("WORKER");
+  await apply(page).click();
+  await expect(page.getByText("No observations", { exact: true })).toBeVisible();
+  await page.goBack();
+  await expect(field(page, "Role")).toHaveValue("UNSPECIFIED");
+  await page.reload();
+  await expect(field(page, "Name")).toHaveValue(profileId);
+  await link(page, "Clear filters").click();
+  await expect(field(page, "Group by")).toHaveValue("profile");
+  await expect(page.locator("article")).toHaveCount(3);
+  for (const [by, label] of [
+    ["device", "North station"],
+    ["project", "Harbour"],
+  ] as const) {
+    await field(page, "Group by").selectOption(by);
+    await apply(page).click();
+    await expect(page.locator("tbody th").filter({ hasText: label })).toHaveCount(1);
+    if (by === "project") await expect(page.locator("tbody th").first()).toHaveText("Unassigned");
+  }
+  await expect(page.locator("tbody th svg").first()).toBeVisible();
+  for (const [key, value] of Object.entries({
+    profileId: await post("/herdr-profiles", { name: "Vega" }),
+    deviceId: await post("/herdr-devices", { name: "Other", enroll: true }),
+    projectId: await post("/projects", { name: "Lake", creationKey: randomUUID() }),
+    agentType: "pi",
+  })) {
+    await page.goto(path + "?date=" + date + "&" + key + "=" + value);
+    await expect(page.getByText("No observations", { exact: true })).toBeVisible();
+    await expect(page.locator("article, main dd")).toHaveCount(0);
+  }
+  await page.goto(live + "/names");
+  await page.getByRole("button", { name: "Archived", exact: true }).click();
+  const doc = page.waitForResponse(
+    (r) => r.request().isNavigationRequest() && r.url().includes("/history?"),
+  );
+  const historyReady = page.waitForResponse("/api/v1/me");
+  await link(page, "History for " + name).press("Enter");
+  expect((await doc).ok()).toBe(true);
+  expect((await historyReady).ok()).toBe(true);
+  await expect(field(page, "Period")).toHaveValue("month");
+  await expect(field(page, "Name")).toHaveValue(profileId);
+  await expect(field(page, "Date")).toHaveValue(today.toString());
+  const check = page.waitForResponse("/api/v1/me");
+  await page.goBack();
+  expect((await check).ok()).toBe(true);
+  expect((await page.request.post("/api/auth/sign-out", { headers, data: {} })).ok()).toBe(true);
+  await page.goForward();
+  await expect(page).toHaveURL(/\/sign-in/);
+  await expect(page.locator("body")).not.toContainText(name);
+});
+
+test("handles empty history, date limits, bad filters and both Sofia clock changes", async ({
+  page,
+}) => {
+  const { path, post } = await setup(page, E2E_USERS.agentDates);
+  await page.goto(path);
+  await expect(page.getByText("No observations", { exact: true })).toBeVisible();
+  await expect(page.locator("main dd")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Next" })).toBeDisabled();
+  const earliest = today.subtract({ months: 13 });
+  await page.goto(path + "?date=" + earliest.toString());
+  await expect(page.getByRole("button", { name: "Previous" })).toBeDisabled();
+  await link(page, "Next").click();
+  await expect(field(page, "Date")).toHaveValue(earliest.add({ days: 1 }).toString());
+  for (const period of ["week", "month"]) {
+    await page.goto(path + "?period=" + period + "&date=" + date);
+    await link(page, "Today").click();
+    await expect(link(page, today.toString())).toBeVisible();
+    await expect(page.getByRole("button", { name: "Next" })).toBeDisabled();
+    await link(page, "Previous").click();
+    await expect(link(page, "Next")).toBeVisible();
+  }
+  for (const item of [
+    "deviceId=" + randomUUID(),
+    "profileId=" + randomUUID(),
+    "projectId=" + randomUUID(),
+    "role=BAD",
+    "agentType=bad",
+    "deviceId=no",
+    "groupBy=x",
+    "period=day&period=week",
+    "date=" + today.add({ days: 1 }).toString(),
+    "date=" + earliest.subtract({ days: 1 }).toString(),
+  ]) {
+    await page.goto(path + "?" + item);
+    await expect(link(page, "Back to History")).toHaveAttribute("href", path);
+    await expect(page.locator("main form,main time")).toHaveCount(0);
+  }
+  const device = await post("/herdr-devices", { name: "West", enroll: true });
+  const zone = "Europe/Sofia";
+  await setE2eTimeZone(E2E_USERS.agentDates.email, zone);
+  const changes = [3, 10]
+    .map((m) => {
+      let last = today.with({ month: m, day: 31 });
+      if (Temporal.PlainDate.compare(last, today) >= 0) last = last.subtract({ years: 1 });
+      return last.subtract({ days: last.dayOfWeek % 7 });
+    })
+    .sort(Temporal.PlainDate.compare);
+  await receipts(async (db) => {
+    for (const day of changes)
+      await stream(db, device, day.toZonedDateTime(zone).epochMilliseconds + 10000);
+  });
+  for (const day of changes) {
+    await page.goto(path + "?date=" + day.toString());
+    await expect(
+      page.getByRole("heading", { name: "Timeline · " + (day.month === 3 ? 23 : 25) + " h" }),
+    ).toBeVisible();
+  }
+  await setE2eTimeZone(E2E_USERS.agentDates.email, "UTC");
+  await link(page, "Refresh").click();
+  await expect(page.getByText(/extends beyond this day/)).toBeVisible();
+  await expect(page.locator("main time").locator("..")).toContainText("UTC");
+});
+
+test("refresh continues pending days and explains missing detail, oversized dates and device limits", async ({
+  page,
+}) => {
+  const { path, post } = await setup(page, E2E_USERS.agentLimits);
+  const device = await post("/herdr-devices", { name: "South", enroll: true });
+  await receipts(async (db) => {
+    for (let i = 0; i < 5; i++) await stream(db, device, Date.parse(date) + 86400000 * i);
+  });
+  await page.goto(path + "?period=week&date=" + date);
+  const pending = page.getByText(monday.add({ days: 2 }).toString() + " · Refresh to continue.");
+  await expect(pending).toBeVisible();
+  await link(page, "Refresh").click();
+  await expect(pending).toHaveCount(0);
+  await withTestDatabase(async (db) => {
+    await db.query('DELETE FROM "HerdrSubmission" WHERE "deviceId"=$1', [device]);
+    await db.query(
+      `INSERT INTO "HerdrHistoryDay" ("workspaceId","deviceId","startAt","endAt",date,"timeZone",complete)
+      SELECT "workspaceId",id,$2::date,$2::date+1,$2::date,'UTC',false FROM "HerdrDevice" WHERE id=$1`,
+      [device, monday.add({ days: 6 }).toString()],
+    );
+  });
+  await link(page, date).click();
+  await expect(page.getByText("Exact times are not available for this day.")).toBeVisible();
+  await expect(page.locator("dd").first()).toHaveText("1 min 30 s");
+  await page.goto(path + "?period=week&date=" + date);
+  await expect(
+    page.getByText(monday.add({ days: 6 }).toString() + " · This day is too large to calculate."),
+  ).toBeVisible();
+  await withTestDatabase(async (db) => {
+    await db.query(
+      `INSERT INTO "HerdrDevice" ("workspaceId","userId","credentialDigest")
+      SELECT "workspaceId","userId",$2 FROM "HerdrDevice",generate_series(1,20) WHERE id=$1`,
+      [device, Buffer.alloc(32)],
+    );
+  });
+  await page.reload();
+  await expect(page.getByText(/Choose one device/)).toBeVisible();
+  await expect(page.getByText(/not shown/)).toBeVisible();
+  await field(page, "Device").selectOption(device);
+  await apply(page).click();
+  await expect(page.getByText(/Choose one device|not shown/)).toHaveCount(0);
+});
+
+test("keeps 3000 intervals in 60 keyboard-accessible lanes", async ({ page }) => {
+  const { path, post, read } = await setup(page, E2E_USERS.agentLarge);
+  const device = await post("/herdr-devices", { name: "East", enroll: true });
+  await receipts(async (db) => {
+    const { base, send } = await stream(
+      db,
+      device,
+      Date.parse(date),
+      Array.from({ length: 60 }, () => randomUUID()),
+    );
+    for (let i = 2; i <= 49; i++)
+      await send(
+        i,
+        base.observations.map((o) => ({ ...o, status: i % 2 ? "working" : "idle" })),
+      );
+  });
+  const result = await read("date=" + date + "&detail=true");
+  expect(result.lanes!.reduce((sum, l) => sum + l.intervals.length, 0)).toBe(3000);
+  const ready = page.waitForResponse("/api/v1/me");
+  await page.goto(path + "?date=" + date);
+  expect((await ready).ok()).toBe(true);
+  await totals(page, result);
+  await expect(page.locator("article")).toHaveCount(60);
+  expect(await page.locator("article svg path").count()).toBeLessThanOrEqual(60 * 5);
+  const last = page.locator("article").last();
+  await expect(last.locator("summary")).toBeVisible();
+  await last.locator("summary").scrollIntoViewIfNeeded();
+  await last.locator("summary").focus();
+  await expect(last.locator("summary")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(last.locator("details p")).toBeVisible();
+  expect((await last.locator("details p").innerText()).split("\n")).toHaveLength(50);
+});

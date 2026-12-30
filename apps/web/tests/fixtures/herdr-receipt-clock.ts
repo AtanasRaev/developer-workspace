@@ -1,5 +1,5 @@
 import type { Client } from "pg";
-import { expect } from "vitest";
+import { notStrictEqual } from "node:assert";
 import { assertConnectedToTestDatabase, databaseIdentity } from "../../prisma/db-target-guard";
 
 // Change the receipt clock only in an isolated test database. Restore the original function.
@@ -17,7 +17,7 @@ export async function installHerdrReceiptClock(operator: Client, testUrl: string
     'NEW."receivedAt" := clock_timestamp();',
     `NEW."receivedAt" := coalesce(nullif(current_setting('herdr_test.received_at', true), '')::timestamptz, clock_timestamp());`,
   );
-  expect(testClock).not.toBe(original);
+  notStrictEqual(testClock, original);
   await operator.query(testClock);
   return original;
 }

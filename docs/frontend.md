@@ -298,6 +298,20 @@ Use the search field and role filter on the **Active** or **Archived** list. The
 
 The result of a row action shows the name of the entry. If the entry leaves the list, the row that gets focus shows the result. If the list is empty, the result appears above **Names**.
 
+### Agent history (Implemented)
+
+In a Personal workspace, the Owner can open **AI agents** and select **History**. Select **History** beside an active or archived name to see that name in the current month.
+
+Select **Day**, **Week** or **Month**. Select a date from the last 13 months through today. A week starts on Monday. Select a group and any combination of device, name, role, project and agent type. Select **Apply**. The address keeps these settings. **Clear filters** keeps the period, date and group. Select a date in the table to open that day. The first week or month can include dates before the limit. You cannot open those dates separately.
+
+**Checked at** gives the server check time in the time zone of the response. The page reads history when it opens. Select **Refresh** to read it again. There is no automatic check.
+
+The server supplies the totals. Simultaneous runs add time separately. Use these figures only for agent activity. They do not measure your work time. Do not use them for billing. Each linked project includes the full session. The period total counts each session once. **Unspecified** is a role. **Unassigned** indicates a missing name or project.
+
+**No observations** identifies a gap or a day without data. Blank space outside the intervals does not indicate idle time. **Finished** gives the duration of a state. **Finished turns** counts transitions into that state. It gives no information about task completion.
+
+The server renders the tables, bars and timeline. The page uses the shared access check when you return to it. The JavaScript budget includes this check, the workspace frame and small chart components. Each component renders a complete SVG. This prevents inline styles when the server sends the page in parts. The filters use a native form.
+
 ### Agent details
 
 Select the name or **Unassigned** in **Live**. In **Alerts**, only an alert for an existing durable run has this link. The browser loads a new document for the device and agent session. Only the Personal workspace Owner can open it. The state is **Unknown** if the server no longer receives observations for this run. If the current reading is missing, **Last observed** shows the newest observation for the same run in the response.
