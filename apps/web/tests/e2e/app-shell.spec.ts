@@ -492,7 +492,7 @@ for (const hasTouch of [false, true]) {
           const destinations = await links.evaluateAll((items) =>
             items.map((item) => item.getAttribute("href")!),
           );
-          expect(destinations).toHaveLength(count ? 11 : 9);
+          expect(destinations).toHaveLength(count ? 10 : 8);
           for (const href of destinations) {
             if (page.url() !== start) {
               await page.goto(start);

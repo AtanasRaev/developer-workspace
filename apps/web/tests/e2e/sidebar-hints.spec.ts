@@ -97,6 +97,8 @@ test("Collapsed hints follow the control at both edges, on scroll and on resize"
     await aligned(account);
     await page.setViewportSize({ width: 1280, height: 520 });
     await aligned(account);
+    // The shorter navigation needs a smaller viewport to scroll Time past the top.
+    await page.setViewportSize({ width: 1280, height: 460 });
     await time.focus();
     await time.evaluate((el) =>
       el.closest("aside")!.scrollBy(0, el.getBoundingClientRect().top + 18),
@@ -113,6 +115,7 @@ test("Collapsed hints follow the control at both edges, on scroll and on resize"
       });
       expect(await scanAccessibility(page)).toEqual([]);
     }
+    await page.setViewportSize({ width: 1280, height: 520 });
   }
 
   const off = await browser.newPage({
