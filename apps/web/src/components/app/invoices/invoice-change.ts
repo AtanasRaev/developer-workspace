@@ -60,7 +60,6 @@ export function change(
         return {
           kind: "refused",
           conflict: true,
-          field: "amount",
           message: "The amount exceeds the open balance. Check the payments.",
         };
       return {

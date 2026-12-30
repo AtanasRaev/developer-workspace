@@ -1,7 +1,7 @@
 "use client";
 import { PROJECT_NAME_MAX_LENGTH } from "@devws/contracts/project-values";
 import { useRouter } from "next/navigation";
-import { useRef, useState } from "react";
+import { type ClipboardEvent, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useFinanceDenial, SavedNotice } from "@/components/app/finance-feedback";
@@ -16,6 +16,26 @@ import { InvoicePayments } from "./invoice-payments";
 
 type Props = { initial: Detail; endpoint: string; list: string; zone: string; today: string };
 const warning = "You will lose your unsaved invoice changes.";
+
+function pasteLine(event: ClipboardEvent<HTMLInputElement>) {
+  const text = event.clipboardData.getData("text/plain");
+  const { value, selectionStart, selectionEnd } = event.currentTarget;
+  if (selectionStart === null || selectionEnd === null) return;
+  const line = text.replace(/[\r\n\u2028\u2029]+/g, (breaks, start: number) => {
+    const end = start + breaks.length;
+    if (start === 0 && (!selectionStart || value[selectionStart - 1] === " " || text[end] === " "))
+      return "";
+    if (
+      end === text.length &&
+      (selectionEnd === value.length || value[selectionEnd] === " " || text[start - 1] === " ")
+    )
+      return "";
+    return " ";
+  });
+  // Although deprecated, insertText emits an input event and preserves native undo and redo.
+  if (line !== text && document.execCommand("insertText", false, line)) event.preventDefault();
+}
+
 export function InvoiceEditor({ initial, endpoint, list, zone, today }: Props) {
   const router = useRouter();
   const [invoice, setInvoice] = useState(initial);
@@ -262,6 +282,7 @@ export function InvoiceEditor({ initial, endpoint, list, zone, today }: Props) {
                     aria-describedby={invalid ? errorId : undefined}
                     pattern="\S(?:.*\S)?"
                     value={value}
+                    onPaste={pasteLine}
                     onChange={(event) => changeText(event.target.value)}
                   />
                 </label>

@@ -31,7 +31,6 @@ export function InvoicePayments({
   const whole = projectCurrencyMinorUnitDigits(currency) === 0;
   const [summary, setSummary] = useState(initial.payments);
   const [notice, setNotice] = useState<{ message: string } | null>(null);
-  const [issue, setIssue] = useState<{ message: string } | null>(null);
   const alert = useRef<HTMLParagraphElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
   const historyHeading = useRef<HTMLHeadingElement>(null);
@@ -40,25 +39,25 @@ export function InvoicePayments({
   const [amount, setAmount] = useState("");
   const [date, setDate] = useState(today);
   const busy = useRef(false);
-  const [attempt, setAttempt] = useState<{
-    body: RecordInvoicePaymentInput;
-    unknown: boolean;
-  } | null>(null);
-  const retry = attempt?.unknown ?? false;
+  const [operation, setOperation] = useState<{
+    request?: RecordInvoicePaymentInput;
+    unknown?: boolean;
+    message?: string;
+  }>({});
+  const retry = !!operation.unknown;
   const modal = useRef<HTMLDialogElement>(null);
   const deny = useFinanceDenial("invoice");
   const dirty = target === "record" && (!!amount || date !== today);
   useLeaveWarning(dirty, warning);
   useLayoutEffect(() => {
-    if (!pending && issue) alert.current?.focus();
-  }, [pending, issue]);
+    if (!pending && operation.message) alert.current?.focus();
+  }, [pending, operation]);
   const reversed = new Set(
     summary?.history.flatMap((r) => (r.kind === "reversal" ? [r.paymentId] : [])),
   );
   function close() {
     setTarget(null);
-    setAttempt(null);
-    setIssue(null);
+    setOperation({});
     setDate(today);
     setAmount("");
   }
@@ -72,43 +71,39 @@ export function InvoicePayments({
     setSummary(current);
     return current;
   }
-  async function record() {
-    const previous = attempt?.body;
-    const body =
-      previous && (retry || (previous.amount === amount && previous.paymentDate === date))
-        ? previous
-        : { requestId: crypto.randomUUID(), amount, paymentDate: date };
-    const result = await change(endpoint, initial, "payment", body);
-    if (result.kind === "unknown" || result.kind === "refused") {
-      // Only overpayment proves that the server did not find this request ID.
-      const overpayment = result.kind === "refused" && result.field === "amount";
-      setAttempt({ body, unknown: result.kind === "unknown" || (retry && !overpayment) });
-    }
-    return result;
-  }
   async function submit() {
     if (busy.current || !target) return;
     busy.current = true;
     setPending(true);
     setNotice(null);
     try {
+      let request: RecordInvoicePaymentInput | undefined;
+      let result;
       if (target === "record") {
         if (
           !/^(?:0|[1-9][0-9]{0,27})(?:\.[0-9]{1,2})?$/.test(amount) ||
           !/[1-9]/.test(amount) ||
           (whole && amount.includes("."))
         ) {
-          setIssue({
+          setOperation({
             message: whole
               ? "Enter a positive whole amount."
               : "Enter a positive amount with up to two decimal places.",
           });
           return;
         }
+        const previous = operation.request;
+        request =
+          previous && (retry || (previous.amount === amount && previous.paymentDate === date))
+            ? previous
+            : { requestId: crypto.randomUUID(), amount, paymentDate: date };
+        setOperation({ request, unknown: retry });
+        result = await change(endpoint, initial, "payment", request);
       } else {
+        setOperation({});
         const latest = await refresh();
         if (!latest) {
-          setIssue({ message: "Could not check the payment. Try again." });
+          setOperation({ message: "Could not check the payment. Try again." });
           return;
         }
         if (latest.history.some((row) => row.kind === "reversal" && row.paymentId === target.id)) {
@@ -116,21 +111,22 @@ export function InvoicePayments({
           setNotice({ message: "This payment is already reversed." });
           return;
         }
+        result = await change(endpoint, initial, "reversal", { action: "reverse" }, target.id);
       }
-      const result =
-        target === "record"
-          ? await record()
-          : await change(endpoint, initial, "reversal", { action: "reverse" }, target.id);
       if (result.kind === "expired" || result.kind === "denied") return deny(result.kind);
+      if (result.kind !== "confirmed") {
+        setOperation({
+          request,
+          unknown: retry || (!!request && result.kind === "unknown"),
+          message: result.message,
+        });
+      }
       let latest = null;
       if (result.kind !== "refused" || result.conflict) {
         setSummary(null);
         latest = await refresh();
       }
-      if (result.kind !== "confirmed") {
-        setIssue({ message: result.message });
-        return;
-      }
+      if (result.kind !== "confirmed") return;
       const reversedPayment = latest?.history.some(
         (row) => row.kind === "reversal" && row.paymentId === result.paymentId,
       );
@@ -297,11 +293,11 @@ export function InvoicePayments({
               {target.paymentDate} (payment {target.id.slice(-8)})?
             </p>
           )}
-          {issue && (
+          {(operation.message || retry) && (
             <p role="alert" ref={alert} tabIndex={-1}>
-              {issue.message}{" "}
+              {operation.message}{" "}
               {retry &&
-                "The payment may already be recorded. Select Retry payment to send the same request again. Check the history before you start another payment."}
+                "The payment may already be recorded. Retry payment sends the same request. To change the values, select Cancel and check the history before you start another payment."}
             </p>
           )}
         </InvoiceDialog>

@@ -504,6 +504,7 @@ test("cancel ends a lost payment operation and equal payments get separate rows"
     await press(page, "Confirm payment");
     if (lost) {
       await expect(page.getByRole("dialog").getByRole("alert")).toContainText("unknown");
+      await expect(page.getByRole("dialog").getByRole("alert")).toBeFocused();
       page.once("dialog", (d) => d.dismiss());
       await press(page, "Cancel");
       await expect(page.getByRole("dialog")).toBeVisible();
@@ -730,27 +731,80 @@ test("a retry after expiry or loss of access hides the payment", async ({ page }
   }
 });
 
-test("overpayment on the original ID unlocks an unsaved payment", async ({ page }) => {
+test("a corrected payment clears the old error and keeps its warning during history reads", async ({
+  page,
+}) => {
+  const { make } = await setup(page, E2E_USERS.billingDelayed);
+  const { path, api } = await make(true);
+  await page.goto(path);
+  const dialog = page.getByRole("dialog");
+  const alert = dialog.getByRole("alert");
+  await startPayment(page, "201");
+  await expect(alert).toContainText("exceeds");
+  await expect(alert).toBeFocused();
+  await dialog.getByLabel("Amount (JPY)").fill("20");
+
+  async function holdNext(url: string) {
+    let hold!: (route: Route) => void;
+    const request = new Promise<Route>((resolve) => {
+      hold = resolve;
+    });
+    await page.route(url, (route) => hold(route), { times: 1 });
+    return { request };
+  }
+
+  for (const retry of [false, true]) {
+    const payment = await holdNext(api + "/payments");
+    const history = await holdNext(api);
+    await press(page, retry ? "Retry payment" : "Confirm payment");
+    const write = await payment.request;
+    await expect(dialog.getByText("Working…")).toBeVisible();
+    if (retry) {
+      await expect(alert).toContainText("may already be recorded");
+      await write.continue();
+    } else {
+      await expect(alert).toHaveCount(0);
+      await lose(write);
+    }
+    const read = await history.request;
+    await expect(alert).toContainText("may already be recorded");
+    await expect(alert).not.toContainText("exceeds");
+    await expect(dialog.getByLabel("Amount (JPY)")).toHaveAttribute("readonly");
+    await read.continue();
+    if (!retry) await expect(alert).toBeFocused();
+    else await expect(page.getByText("Payment recorded.")).toBeVisible();
+    await expectBalance(page, api, "JPY", ["20"], "20", "180");
+  }
+});
+
+test("overpayment on a retry keeps the payment locked until confirmed cancellation", async ({
+  page,
+}) => {
   const { make } = await setup(page, E2E_USERS.billingOverpayment);
   const { path, api } = await make(true);
   await page.goto(path);
-  const ids: string[] = [];
+  const requests: RecordInvoicePaymentInput[] = [];
   await page.route(api + "/payments", (route) => {
-    ids.push(route.request().postDataJSON().requestId);
-    return ids.length === 1 ? route.abort() : route.continue();
+    requests.push(route.request().postDataJSON());
+    return requests.length === 1 ? route.abort() : route.continue();
   });
   await startPayment(page, "201");
   await press(page, "Retry payment");
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("alert")).toContainText("exceeds");
-  await expect(dialog).not.toContainText("may already be recorded");
-  await expect(dialog.getByLabel("Date received")).toBeEditable();
+  await expect(dialog.getByRole("alert")).toContainText("may already be recorded");
+  await expect(dialog.getByLabel("Amount (JPY)")).toHaveAttribute("readonly");
+  await expect(dialog.getByLabel("Date received")).toHaveAttribute("readonly");
+  await expect(button(page, "Retry payment")).toBeEnabled();
   await expectBalance(page, api, "JPY", [], "0", "200");
-  await dialog.getByLabel("Amount (JPY)").fill("12");
-  await press(page, "Confirm payment");
+  page.once("dialog", (d) => d.accept());
+  await press(page, "Cancel");
+  await expect(dialog).toHaveCount(0);
+  await startPayment(page, "12");
   await expect(page.getByText("Payment recorded.")).toBeVisible();
-  expect(ids[0]).toBe(ids[1]);
-  expect(ids[2]).not.toBe(ids[0]);
+  expect(requests).toHaveLength(3);
+  expect(requests[1]).toEqual(requests[0]);
+  expect(requests[2]!.requestId).not.toBe(requests[0]!.requestId);
   await expectBalance(page, api, "JPY", ["12"], "12", "188");
 });
 
@@ -878,6 +932,10 @@ test("undo removes only the multiline paste and preserves a separate draft edit"
   await expect(page.getByText("Draft saved.")).toBeVisible();
   const saved = async () => (await (await page.request.get(api)).json()).data.lines;
   expect(await saved()).toMatchObject([{ text: "Revised fee 52" }, { text: "Design session 2" }]);
+  // If insertText is unavailable, native paste must still reach the field.
+  await page.evaluate(() => {
+    document.execCommand = () => false;
+  });
   for (const separator of ["\u2028", "\u2029"]) {
     const text = "Meeting" + separator + "notes";
     await paste(text);
@@ -887,5 +945,68 @@ test("undo removes only the multiline paste and preserves a separate draft edit"
     await expect(second).toBeFocused();
     await expect(second).toHaveValue(text);
     expect(await saved()).toMatchObject([{ text: "Revised fee 52" }, { text: "Design session 2" }]);
+  }
+});
+
+test("a pasted line keeps words separate across the selection, undo, redo and save", async ({
+  page,
+}) => {
+  const { make } = await setup(page, E2E_USERS.billingBoundary);
+  const { path, api } = await make();
+  await page.goto(path);
+  await page
+    .context()
+    .grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE_URL });
+  const first = line(page);
+  const second = page.getByLabel("Line 2 text");
+  await first.fill("Revised fee 52");
+  const original = "Design session 2";
+  await second.selectText();
+  await page.evaluate(() => navigator.clipboard.writeText("Plain text"));
+  await second.evaluate((el) => {
+    el.addEventListener(
+      "input",
+      (event) => {
+        el.dataset.inputType = (event as InputEvent).inputType;
+      },
+      { once: true },
+    );
+  });
+  await page.keyboard.press("Control+v");
+  await expect(second).toHaveAttribute("data-input-type", "insertFromPaste");
+  await expect(second).toHaveValue("Plain text");
+  const cases = [
+    ["Planning\n", 0, 7, "Planning session 2"],
+    ["Billing\nreview\n", 0, 7, "Billing review session 2"],
+    ["Planning\r\n", 0, 7, "Planning session 2"],
+    ["\nPlanning\n", 0, 0, "Planning Design session 2"],
+    ["\nPlanning\n", 7, 14, "Design Planning 2"],
+    ["\rreview\r", 16, 16, "Design session 2 review"],
+    ["\nPlanning\n", 6, 15, "Design Planning 2"],
+    ["\n review \n", 6, 15, "Design review 2"],
+    ["\u2028Plan\u2029\n\r\nreview\u2028notes\u2029", 0, 16, "Plan review notes"],
+  ] as const;
+  for (const [text, start, end, expected] of cases) {
+    await second.fill(original);
+    await second.focus();
+    await second.evaluate(
+      (el: HTMLInputElement, { start, end }) => el.setSelectionRange(start, end),
+      { start, end },
+    );
+    await page.evaluate((value) => navigator.clipboard.writeText(value), text);
+    await page.keyboard.press("Control+v");
+    await expect(second).toHaveValue(expected);
+    await page.keyboard.press("Control+z");
+    await expect(second).toHaveValue(original);
+    await expect(first).toHaveValue("Revised fee 52");
+    await page.keyboard.press("Control+Shift+z");
+    await expect(second).toHaveValue(expected);
+    await expect(first).toHaveValue("Revised fee 52");
+    await second.press("Enter");
+    await expect(page.getByText("Draft saved.")).toBeVisible();
+    expect((await (await page.request.get(api)).json()).data.lines).toMatchObject([
+      { text: "Revised fee 52" },
+      { text: expected },
+    ]);
   }
 });
