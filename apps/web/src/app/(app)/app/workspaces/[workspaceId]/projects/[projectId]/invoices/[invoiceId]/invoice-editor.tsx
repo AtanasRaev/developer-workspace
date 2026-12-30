@@ -246,7 +246,9 @@ export function InvoiceEditor({ initial, endpoint, list, zone, today }: Props) {
             const reset = !!restore[id];
             const count = [...value].length;
             const tooLong = !reset && count > PROJECT_NAME_MAX_LENGTH;
-            const errorId = `line-${index}-length`;
+            const lineBreak = !reset && /[\u2028\u2029]/.test(value);
+            const invalid = tooLong || lineBreak;
+            const errorId = `line-${index}-error`;
             const changeText = (next: string) => setEdits({ ...edits, [id]: next });
             return (
               <div className="mt-2 grid gap-2 print:hidden">
@@ -256,30 +258,18 @@ export function InvoiceEditor({ initial, endpoint, list, zone, today }: Props) {
                     dir="auto"
                     disabled={blocked || reset}
                     required={text !== null}
-                    aria-invalid={tooLong || undefined}
-                    aria-describedby={tooLong ? errorId : undefined}
+                    aria-invalid={invalid || undefined}
+                    aria-describedby={invalid ? errorId : undefined}
                     pattern="\S(?:.*\S)?"
                     value={value}
-                    onPaste={(event) => {
-                      const pasted = event.clipboardData.getData("text/plain");
-                      const singleLine = pasted.replace(/\r\n|[\r\n\u2028\u2029]/g, " ");
-                      if (pasted === singleLine) return;
-                      event.preventDefault();
-                      const input = event.currentTarget;
-                      input.setRangeText(
-                        singleLine,
-                        input.selectionStart!,
-                        input.selectionEnd!,
-                        "end",
-                      );
-                      changeText(event.currentTarget.value);
-                    }}
                     onChange={(event) => changeText(event.target.value)}
                   />
                 </label>
-                {tooLong && (
+                {invalid && (
                   <p id={errorId} role="alert" className="text-sm text-destructive">
-                    This line has {count} characters. Use up to {PROJECT_NAME_MAX_LENGTH}.
+                    {tooLong &&
+                      `This line has ${count} characters. Use up to ${PROJECT_NAME_MAX_LENGTH}. `}
+                    {lineBreak && "Use one line. Replace the line break with a space."}
                   </p>
                 )}
                 {reset && <p>The server will copy the task title when you save.</p>}

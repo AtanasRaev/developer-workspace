@@ -1,6 +1,6 @@
 import { goBackAndSignOut } from "./support/go-back-and-sign-out";
 import { randomUUID } from "node:crypto";
-import type { Page, Route } from "@playwright/test";
+import type { Dialog, Page, Route } from "@playwright/test";
 import type { ClientTotals, ProjectBudgets } from "@devws/contracts";
 import { formatDuration } from "../../src/components/app/time-entries/duration";
 import { BASE_URL, E2E_USERS } from "./support/env";
@@ -407,6 +407,30 @@ test("budget edits use the displayed revision, preserve drafts and recover from 
   const alert = dialog.getByRole("alert");
   await button(page, set).press("Enter");
   await expect(currency).toHaveValue("USD");
+  await amount.fill("37");
+  const questions: string[] = [];
+  const answer = async (prompt: Dialog) => {
+    questions.push(prompt.message());
+    if (questions.length === 1) await prompt.dismiss();
+    else await prompt.accept();
+  };
+  page.on("dialog", answer);
+  await amount.press("Escape");
+  await expect(amount).toHaveValue("37");
+  expect(questions).toEqual(["Discard the unsaved budget?"]);
+  await amount.fill("38");
+  await amount.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  page.off("dialog", answer);
+  expect(questions).toEqual(["Discard the unsaved budget?", "Discard the unsaved budget?"]);
+  await expect(button(page, set)).toBeFocused();
+  await button(page, set).press("Enter");
+  await expect(amount).toHaveValue("");
+  // A native close can occur even when the parent has not dismissed the dialog.
+  await amount.fill("39");
+  await dialog.evaluate((node: HTMLDialogElement) => node.close());
+  await expect(dialog).toBeVisible();
+  await expect(amount).toHaveValue("39");
   for (const [code, value] of [
     ["JPY", "1.1"],
     ["KRW", "1.00"],

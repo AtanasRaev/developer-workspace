@@ -49,24 +49,28 @@ export function change(
         };
       if (response.status !== 409) return;
       const code = await readIssueCode(response);
-      if (code === "due_date_past")
+      if (!payment && code === "due_date_past")
         return {
           kind: "refused",
           field: "dueDate",
           message:
             "The due date is before today in your account time zone. Change or remove the due date.",
         };
+      if (action === "payment" && code === "overpayment")
+        return {
+          kind: "refused",
+          conflict: true,
+          field: "amount",
+          message: "The amount exceeds the open balance. Check the payments.",
+        };
       return {
         kind: "refused",
         conflict: true,
-        message:
-          code === "overpayment"
-            ? "The amount exceeds the open balance. Check the payments."
-            : payment
-              ? "The invoice or payment request changed. Check the payments."
-              : code === "invoice_changed"
-                ? "The saved draft differs from the version you saw. Check the saved values."
-                : "The invoice changed elsewhere. Check whether it is final.",
+        message: payment
+          ? "The invoice or payment request changed. Check the payments."
+          : code === "invoice_changed"
+            ? "The saved draft differs from the version you saw. Check the saved values."
+            : "The invoice changed elsewhere. Check whether it is final.",
       };
     },
   );

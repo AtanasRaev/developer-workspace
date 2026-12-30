@@ -1,6 +1,6 @@
 import type { InvoicePaymentSummary, RecordInvoicePaymentInput } from "@devws/contracts";
 import { projectCurrencyMinorUnitDigits } from "@devws/contracts/project-values";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useFinanceDenial, SavedNotice } from "@/components/app/finance-feedback";
@@ -31,7 +31,10 @@ export function InvoicePayments({
   const whole = projectCurrencyMinorUnitDigits(currency) === 0;
   const [summary, setSummary] = useState(initial.payments);
   const [notice, setNotice] = useState<{ message: string } | null>(null);
-  const [issue, setIssue] = useState("");
+  const [issue, setIssue] = useState<{ message: string } | null>(null);
+  const alert = useRef<HTMLParagraphElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const historyHeading = useRef<HTMLHeadingElement>(null);
   const [target, setTarget] = useState<"record" | Payment | null>(null);
   const [pending, setPending] = useState(false);
   const [amount, setAmount] = useState("");
@@ -46,13 +49,16 @@ export function InvoicePayments({
   const deny = useFinanceDenial("invoice");
   const dirty = target === "record" && (!!amount || date !== today);
   useLeaveWarning(dirty, warning);
+  useLayoutEffect(() => {
+    if (!pending && issue) alert.current?.focus();
+  }, [pending, issue]);
   const reversed = new Set(
     summary?.history.flatMap((r) => (r.kind === "reversal" ? [r.paymentId] : [])),
   );
   function close() {
     setTarget(null);
     setAttempt(null);
-    setIssue("");
+    setIssue(null);
     setDate(today);
     setAmount("");
   }
@@ -69,12 +75,14 @@ export function InvoicePayments({
   async function record() {
     const previous = attempt?.body;
     const body =
-      previous && previous.amount === amount && previous.paymentDate === date
+      previous && (retry || (previous.amount === amount && previous.paymentDate === date))
         ? previous
         : { requestId: crypto.randomUUID(), amount, paymentDate: date };
     const result = await change(endpoint, initial, "payment", body);
     if (result.kind === "unknown" || result.kind === "refused") {
-      setAttempt({ body, unknown: result.kind === "unknown" });
+      // Only overpayment proves that the server did not find this request ID.
+      const overpayment = result.kind === "refused" && result.field === "amount";
+      setAttempt({ body, unknown: result.kind === "unknown" || (retry && !overpayment) });
     }
     return result;
   }
@@ -90,17 +98,17 @@ export function InvoicePayments({
           !/[1-9]/.test(amount) ||
           (whole && amount.includes("."))
         ) {
-          setIssue(
-            whole
+          setIssue({
+            message: whole
               ? "Enter a positive whole amount."
               : "Enter a positive amount with up to two decimal places.",
-          );
+          });
           return;
         }
       } else {
         const latest = await refresh();
         if (!latest) {
-          setIssue("Could not check the payment. Try again.");
+          setIssue({ message: "Could not check the payment. Try again." });
           return;
         }
         if (latest.history.some((row) => row.kind === "reversal" && row.paymentId === target.id)) {
@@ -120,11 +128,7 @@ export function InvoicePayments({
         latest = await refresh();
       }
       if (result.kind !== "confirmed") {
-        setIssue(
-          result.kind === "unknown" && target === "record"
-            ? "The result is unknown. The payment may already be recorded. Select Retry payment to send the same request again. Check the history before you start another payment."
-            : result.message,
-        );
+        setIssue({ message: result.message });
         return;
       }
       const reversedPayment = latest?.history.some(
@@ -177,9 +181,15 @@ export function InvoicePayments({
         </p>
       )}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h3 className="font-semibold">Payment history</h3>
+        <h3 ref={historyHeading} tabIndex={-1} className="font-semibold">
+          Payment history
+        </h3>
         {summary && summary.status !== "paid" && (
-          <Button disabled={!ready} onClick={() => setTarget("record")}>
+          <Button
+            ref={target === "record" ? opener : undefined}
+            disabled={!ready}
+            onClick={() => setTarget("record")}
+          >
             Record payment
           </Button>
         )}
@@ -213,7 +223,14 @@ export function InvoicePayments({
                   (reversed.has(row.id) ? (
                     <strong>Reversed</strong>
                   ) : (
-                    <Button disabled={!ready} variant="outline" onClick={() => setTarget(row)}>
+                    <Button
+                      ref={
+                        target && target !== "record" && target.id === row.id ? opener : undefined
+                      }
+                      disabled={!ready}
+                      variant="outline"
+                      onClick={() => setTarget(row)}
+                    >
                       Reverse payment
                     </Button>
                   ))}
@@ -230,7 +247,10 @@ export function InvoicePayments({
           }
           pending={pending}
           dismiss={() => {
-            if (!dirty || window.confirm(warning)) close();
+            if (dirty && !window.confirm(warning)) return;
+            modal.current?.close();
+            (opener.current ?? historyHeading.current)?.focus();
+            close();
           }}
           submit={(e) => {
             e.preventDefault();
@@ -277,7 +297,13 @@ export function InvoicePayments({
               {target.paymentDate} (payment {target.id.slice(-8)})?
             </p>
           )}
-          {issue && <p role="alert">{issue}</p>}
+          {issue && (
+            <p role="alert" ref={alert} tabIndex={-1}>
+              {issue.message}{" "}
+              {retry &&
+                "The payment may already be recorded. Select Retry payment to send the same request again. Check the history before you start another payment."}
+            </p>
+          )}
         </InvoiceDialog>
       )}
     </section>

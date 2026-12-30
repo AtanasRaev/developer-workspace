@@ -632,3 +632,260 @@ test("clearing a previously blank line sends only the changed date", async ({ pa
   expect((await request).postDataJSON()).not.toHaveProperty("lines");
   expect((await (await page.request.get(api)).json()).data.lines[0].text).toBeNull();
 });
+
+async function startPayment(page: Page, amount: string) {
+  await press(page, "Record payment");
+  await page
+    .getByRole("dialog")
+    .getByLabel(/^Amount/)
+    .fill(amount);
+  await press(page, "Confirm payment");
+}
+
+test("a lost payment stays locked through refused and inconclusive retries", async ({ page }) => {
+  const { make } = await setup(page, E2E_USERS.billingRetryErrors);
+  const { path, api } = await make();
+  expect((await page.request.patch(api, { headers, data: { action: "finalize" } })).ok()).toBe(
+    true,
+  );
+  await page.goto(path);
+  await startPayment(page, "20");
+  await expect(page.getByText("Payment recorded.")).toBeVisible();
+  const endpoint = api + "/payments";
+  const requests: RecordInvoicePaymentInput[] = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith(endpoint)) requests.push(r.postDataJSON());
+  });
+  await page.route(endpoint, lose, { times: 1 });
+  await startPayment(page, "10");
+  const dialog = page.getByRole("dialog");
+  const alert = dialog.getByRole("alert");
+  await expect(alert).toContainText("may already be recorded");
+  const original = requests[0]!;
+  const unknown = "Check the invoice before you try again.";
+  // sendChange refusals, invoice conflicts, and indeterminate responses.
+  const retries = [
+    [429, {}, "Request limit reached"],
+    [400, {}, "Check the values"],
+    [403, {}, "You cannot make this change"],
+    [404, {}, "You cannot make this change"],
+    [404, { error: { code: "NOT_FOUND" } }, "no longer available"],
+    [409, { error: { details: [{ code: "request_conflict" }] } }, "request changed"],
+    [409, { error: { details: [{ code: "due_date_past" }] } }, "request changed"],
+    [503, {}, unknown],
+    [200, {}, unknown],
+    [200, { data: { kind: "reversal", id: randomUUID() } }, unknown],
+    [0, {}, unknown],
+  ] as const;
+  for (const [status, json, message] of retries) {
+    await page.route(endpoint, (r) => (status ? r.fulfill({ status, json }) : r.abort()), {
+      times: 1,
+    });
+    await press(page, "Retry payment");
+    await expect(alert).toContainText(message);
+    await expect(alert).toContainText("may already be recorded");
+    await expect(alert).toBeFocused();
+    const amount = dialog.getByLabel("Amount (EUR)");
+    await expect(amount).toHaveAttribute("readonly");
+    await expect(dialog.getByLabel("Date received")).toHaveAttribute("readonly");
+    await amount.press("Control+a");
+    await page.keyboard.type("10.00");
+    await expect(amount).toHaveValue("10");
+    await expect(dialog.getByLabel("Date received")).toHaveValue(original.paymentDate);
+    await expect(button(page, "Retry payment")).toBeEnabled();
+    await expectBalance(page, api, "EUR", ["20.00", "10.00"], "30.00", "170.00");
+  }
+  await press(page, "Retry payment");
+  await expect(page.getByText("Payment recorded.")).toBeVisible();
+  expect(requests).toEqual(Array(retries.length + 2).fill(original));
+  await expectBalance(page, api, "EUR", ["20.00", "10.00"], "30.00", "170.00");
+});
+
+test("a retry after expiry or loss of access hides the payment", async ({ page }) => {
+  const { make } = await setup(page, E2E_USERS.billingRetryAccess);
+  const { path, api } = await make(true);
+  for (const [status, code] of [
+    [401, "UNAUTHORIZED"],
+    [403, "FORBIDDEN"],
+    [404, "WORKSPACE_NOT_FOUND"],
+  ] as const) {
+    await page.goto(path);
+    await page.route(api + "/payments", (r) => r.abort(), { times: 1 });
+    await startPayment(page, "10");
+    await expect(button(page, "Retry payment")).toBeVisible();
+    await page.route(api + "/payments", (r) => r.fulfill({ status, json: { error: { code } } }), {
+      times: 1,
+    });
+    await press(page, "Retry payment");
+    await expect(page.getByRole("main").getByRole("alert")).toContainText(
+      status === 401 ? "Your session ended" : "no longer have permission",
+    );
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByText("Payment history")).toHaveCount(0);
+    expect((await (await page.request.get(api)).json()).data.payments).toMatchObject({
+      history: [],
+      netPaid: "0",
+      outstanding: "200",
+    });
+  }
+});
+
+test("overpayment on the original ID unlocks an unsaved payment", async ({ page }) => {
+  const { make } = await setup(page, E2E_USERS.billingOverpayment);
+  const { path, api } = await make(true);
+  await page.goto(path);
+  const ids: string[] = [];
+  await page.route(api + "/payments", (route) => {
+    ids.push(route.request().postDataJSON().requestId);
+    return ids.length === 1 ? route.abort() : route.continue();
+  });
+  await startPayment(page, "201");
+  await press(page, "Retry payment");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("alert")).toContainText("exceeds");
+  await expect(dialog).not.toContainText("may already be recorded");
+  await expect(dialog.getByLabel("Date received")).toBeEditable();
+  await expectBalance(page, api, "JPY", [], "0", "200");
+  await dialog.getByLabel("Amount (JPY)").fill("12");
+  await press(page, "Confirm payment");
+  await expect(page.getByText("Payment recorded.")).toBeVisible();
+  expect(ids[0]).toBe(ids[1]);
+  expect(ids[2]).not.toBe(ids[0]);
+  await expectBalance(page, api, "JPY", ["12"], "12", "188");
+});
+
+test("Escape in Date received asks once and keeps the open payment usable", async ({ page }) => {
+  const { make } = await setup(page, E2E_USERS.billingEscape);
+  const { path, api } = await make(true);
+  await page.goto(path);
+  const questions: string[] = [];
+  let accept = false;
+  page.on("dialog", async (d) => {
+    questions.push(d.message());
+    if (accept) await d.accept();
+    else await d.dismiss();
+  });
+  await press(page, "Record payment");
+  const amount = page.getByLabel("Amount (JPY)");
+  const date = page.getByLabel("Date received");
+  await amount.fill("10");
+  await date.fill("2025-03-10");
+  for (const count of [1, 2]) {
+    await date.press("Escape");
+    await expect(date).toBeVisible();
+    await expect(amount).toHaveValue("10");
+    await expect(date).toHaveValue("2025-03-10");
+    expect(questions).toHaveLength(count);
+  }
+  await amount.fill("20");
+  await page.route(api + "/payments", lose, { times: 1 });
+  await press(page, "Confirm payment");
+  await expect(page.getByRole("dialog").getByRole("alert")).toBeFocused();
+  for (const control of [button(page, "Cancel"), button(page, "Retry payment"), amount, date]) {
+    await page.keyboard.press("Tab");
+    await expect(control).toBeFocused();
+  }
+  await page.keyboard.press("Escape");
+  await expect(button(page, "Retry payment")).toBeVisible();
+  expect(questions).toHaveLength(3);
+  await expect(amount).toHaveValue("20");
+  await expect(date).toHaveValue("2025-03-10");
+  await press(page, "Retry payment");
+  await expect(page.getByText("Payment recorded.")).toBeVisible();
+  await expectBalance(page, api, "JPY", ["20"], "20", "180");
+  await press(page, "Record payment");
+  await amount.fill("19");
+  accept = true;
+  await date.press("Escape");
+  await expect(button(page, "Record payment")).toBeFocused();
+  expect(questions).toHaveLength(4);
+  await expectBalance(page, api, "JPY", ["20"], "20", "180");
+});
+
+test("payment and reversal errors focus the message and Cancel finds the current control", async ({
+  page,
+}) => {
+  const { make } = await setup(page, E2E_USERS.billingErrorFocus);
+  const { path, api } = await make(true);
+  await page.goto(path);
+  const alert = page.getByRole("dialog").getByRole("alert");
+  page.on("dialog", (d) => d.accept());
+  await startPayment(page, "201");
+  await expect(alert).toBeFocused();
+  await press(page, "Cancel");
+  await expect(button(page, "Record payment")).toBeFocused();
+  await expectBalance(page, api, "JPY", [], "0", "200");
+  await page.route(api + "/payments", lose, { times: 1 });
+  await startPayment(page, "30");
+  await expect(alert).toBeFocused();
+  await press(page, "Cancel");
+  await expect(button(page, "Record payment")).toBeFocused();
+  await expectBalance(page, api, "JPY", ["30"], "30", "170");
+  await page.route(api + "/payments", lose, { times: 1 });
+  await startPayment(page, "170");
+  await expect(alert).toBeFocused();
+  await press(page, "Cancel");
+  const heading = page.getByRole("heading", { name: "Payment history" });
+  await expect(heading).toBeFocused();
+  await expectBalance(page, api, "JPY", ["30", "170"], "200", "0");
+  const reverse = button(page, "Reverse payment").last();
+  await reverse.press("Enter");
+  await page.route("**/reversal", refuse, { times: 1 });
+  await press(page, "Confirm reversal");
+  await expect(alert).toBeFocused();
+  await press(page, "Cancel");
+  await expect(reverse).toBeFocused();
+  await reverse.press("Enter");
+  await page.route("**/reversal", (r) => r.abort(), { times: 1 });
+  await press(page, "Confirm reversal");
+  await expect(alert).toBeFocused();
+  await press(page, "Cancel");
+  await expect(reverse).toBeFocused();
+  await expectBalance(page, api, "JPY", ["30", "170"], "200", "0");
+  await reverse.press("Enter");
+  await page.route("**/reversal", lose, { times: 1 });
+  await press(page, "Confirm reversal");
+  await expect(alert).toBeFocused();
+  await press(page, "Cancel");
+  await expect(heading).toBeFocused();
+  await expectBalance(page, api, "JPY", ["30", "170", "-170"], "30", "170");
+});
+
+test("undo removes only the multiline paste and preserves a separate draft edit", async ({
+  page,
+}) => {
+  const { make } = await setup(page, E2E_USERS.billingUndo);
+  const { path, api } = await make();
+  await page.goto(path);
+  await page
+    .context()
+    .grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE_URL });
+  const first = line(page);
+  const second = page.getByLabel("Line 2 text");
+  await first.selectText();
+  await page.keyboard.type("Revised fee 52");
+  async function paste(value: string) {
+    await page.evaluate((text) => navigator.clipboard.writeText(text), value);
+    await second.selectText();
+    await page.keyboard.press("Control+v");
+  }
+  await paste("Meeting\nnotes");
+  await expect(second).toHaveValue("Meeting notes");
+  await page.keyboard.press("Control+z");
+  await expect(second).toHaveValue("Design session 2");
+  await expect(first).toHaveValue("Revised fee 52");
+  await second.press("Enter");
+  await expect(page.getByText("Draft saved.")).toBeVisible();
+  const saved = async () => (await (await page.request.get(api)).json()).data.lines;
+  expect(await saved()).toMatchObject([{ text: "Revised fee 52" }, { text: "Design session 2" }]);
+  for (const separator of ["\u2028", "\u2029"]) {
+    const text = "Meeting" + separator + "notes";
+    await paste(text);
+    await expect(second).toHaveValue(text);
+    await expect(second).toHaveAccessibleDescription(/one line/);
+    await press(page, "Save changes");
+    await expect(second).toBeFocused();
+    await expect(second).toHaveValue(text);
+    expect(await saved()).toMatchObject([{ text: "Revised fee 52" }, { text: "Design session 2" }]);
+  }
+});
