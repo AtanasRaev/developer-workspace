@@ -1,16 +1,21 @@
 import "server-only";
 import type { DevelopmentCostReport, WorkspaceInvoices } from "@devws/contracts";
+import { ApiError } from "@/lib/api/errors";
 import { csvTextCell } from "@/lib/csv";
+
+function csvBody(lines: string[]) {
+  return lines.join("\r\n") + "\r\n";
+}
 
 function download(
   filename: string,
-  lines: string[],
+  body: string,
   timeZone: string,
   fallback: boolean,
   start: string | null,
   end: string | null,
 ) {
-  return new Response(`${lines.join("\r\n")}\r\n`, {
+  return new Response(body, {
     headers: {
       "content-type": "text/csv; charset=utf-8",
       "content-disposition": `attachment; filename="${filename}"`,
@@ -63,7 +68,14 @@ export function costReportCsv(report: DevelopmentCostReport) {
     }
   }
   const filename = `development-cost-report-${start}-to-${end}${timeZone ? "-local" : ""}.csv`;
-  return download(filename, lines, timeZone ?? "UTC", timeZoneFallback ?? false, start, end);
+  return download(
+    filename,
+    csvBody(lines),
+    timeZone ?? "UTC",
+    timeZoneFallback ?? false,
+    start,
+    end,
+  );
 }
 
 export function invoiceCsv(result: Omit<WorkspaceInvoices, "nextCursor" | "allTimeTotals">) {
@@ -106,9 +118,11 @@ export function invoiceCsv(result: Omit<WorkspaceInvoices, "nextCursor" | "allTi
       ].join(","),
     );
   }
+  const body = csvBody(lines);
+  if (Buffer.byteLength(body, "utf8") > 4_000_000) throw new ApiError("INVOICE_EXPORT_LIMIT");
   return download(
     "invoices.csv",
-    lines,
+    body,
     result.timeZone,
     result.timeZoneFallback,
     result.from,

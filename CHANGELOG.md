@@ -7,6 +7,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 ### Finances
 
 - Workspace owners can open **Finances** to check earnings, work ready to invoice, draft work, payments and open balances by currency.
+- **Invoices** lists invoices from all projects for the workspace owner. Filter by status, client, project, currency or dates. Search saved names and invoice numbers. Check all-time balances, open a project to prepare an invoice or download matching invoices as CSV.
+- The server refuses invoice CSV files that exceed the file size limit. Select fewer invoices to try again.
 - **Clients** shows totals by currency for all time. Open a client to rename it or to check current projects and recent invoices.
 - **Budgets** shows project spending, amounts over budget and work outside the budget currency. Owners can set, change and remove budgets on active projects.
 - **Clients** and **Budgets** clear private data after loss of access. They ask before they discard unsaved changes. Each save moves focus to the confirmation and applies the report limit to the updated list.

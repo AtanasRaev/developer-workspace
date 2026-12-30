@@ -76,7 +76,7 @@ export default async function ClientPage({
           </a>
         )}
       </section>
-      <Invoices items={invoices.items} path={path} client />
+      <Invoices filters={{ clientId }} items={invoices.items} path={path} client />
     </main>
   );
 }

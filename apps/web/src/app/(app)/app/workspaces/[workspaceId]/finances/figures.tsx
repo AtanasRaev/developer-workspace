@@ -297,14 +297,18 @@ export function Earnings({ series, history }: { series: Series; history: Finance
 export function Invoices({
   items,
   path,
+  filters,
   recent = false,
   client = false,
 }: {
   items: WorkspaceInvoices["items"];
   path: string;
+  filters: Record<string, string>;
   recent?: boolean;
   client?: boolean;
 }) {
+  const query = new URLSearchParams(filters);
+  if (!recent && !client) query.set("sort", "due");
   return (
     <section className={panel}>
       <h2 className={title}>
@@ -349,6 +353,9 @@ export function Invoices({
           </div>
         </div>
       ))}
+      <a className="w-fit underline" href={path + "/invoices" + (query.size ? "?" + query : "")}>
+        {client ? "All invoices of this client" : "All invoices"}
+      </a>
     </section>
   );
 }

@@ -465,7 +465,24 @@ it("downloads exactly 10,000 matching invoices and rejects 10,001 without a part
   expect(tooMany.headers.get("cache-control")).toBe("no-store");
   expect((await tooMany.json()).error).toMatchObject({
     code: "INVOICE_EXPORT_LIMIT",
-    message: "Select fewer invoices. The export limit is 10,000 invoices.",
+    message: "Select fewer invoices. The export exceeds the invoice count or file size limit.",
+  });
+});
+
+it("rejects the finished UTF-8 invoice CSV above the file limit without an attachment", async () => {
+  const { id, csv } = await fixture();
+  const p = await project(id);
+  // The names alone need 4,800,000 bytes but only 1,600,000 characters.
+  await db.$executeRaw`INSERT INTO "Invoice" (id,"workspaceId","projectId","clientId","projectName","clientName",currency,total)
+    SELECT gen_random_uuid(),${id}::uuid,${p.projectId}::uuid,${p.clientId}::uuid,repeat('港',200),repeat('森',200),'EUR',1
+    FROM generate_series(1,4000)`;
+  const result = await csv();
+  expect(result.status).toBe(400);
+  expect(result.headers.has("content-disposition")).toBe(false);
+  expect(result.headers.get("cache-control")).toBe("no-store");
+  expect((await result.json()).error).toMatchObject({
+    code: "INVOICE_EXPORT_LIMIT",
+    message: "Select fewer invoices. The export exceeds the invoice count or file size limit.",
   });
 });
 

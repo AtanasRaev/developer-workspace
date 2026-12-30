@@ -48,7 +48,8 @@ export const ERROR_STATUS: Readonly<Record<ErrorCode, number>> = {
 /** Fixed error messages. A response never contains request-derived text. */
 export const ERROR_MESSAGES: Readonly<Record<ErrorCode, string>> = {
   VALIDATION_ERROR: "The request is not valid.",
-  INVOICE_EXPORT_LIMIT: "Select fewer invoices. The export limit is 10,000 invoices.",
+  INVOICE_EXPORT_LIMIT:
+    "Select fewer invoices. The export exceeds the invoice count or file size limit.",
   TIMESHEET_EXPORT_LIMIT:
     "Choose a shorter date range. The export limit is 366 days and 10,000 entries.",
   CLIENT_TOTALS_LIMIT: `The report limit is ${MAX_TOTALS_CLIENTS} clients.`,
