@@ -4,6 +4,7 @@ import { herdrBaseline } from "../fixtures/herdr-monitoring";
 import { BASE_URL, E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
 import { scanAccessibility } from "./support/scan-accessibility";
+import { checkUnsavedSignOut } from "./support/unsaved-sign-out";
 
 const headers = { origin: BASE_URL };
 const button = (page: Page | Locator, name: string) =>
@@ -132,21 +133,21 @@ test("confirms two durable suggestions once and archives an assigned name", asyn
   await expect(link).toHaveAttribute("href", href);
   for (const name of ["Orion", "Nova"]) {
     await expect(row(page, name)).toContainText("In use");
-    await expect(button(row(page, name), "Delete")).toHaveCount(0);
+    await expect(row(page, name).getByRole("button", { name: /^Delete/ })).toHaveCount(0);
   }
-  await button(row(page, "Orion"), "Archive").click();
+  await button(row(page, "Orion"), "Archive Orion").press("Enter");
   await expect(page.getByText(/Earlier history keeps the name/)).toBeFocused();
-  await button(page, "Archive name").click();
+  await button(page, "Archive name Orion").press("Enter");
   await expect(row(page, "Orion")).toHaveCount(0);
   await button(page, "Archived").click();
   await expect(row(page, "Orion")).toContainText("Archived since");
   await expect(row(page, "Orion")).toContainText("Not in use");
-  await button(page, "Delete").click();
+  await button(page, "Delete Orion").press("Enter");
   await expect(page.getByText(/cannot be undone/)).toBeVisible();
   await views(page, info, "archived");
-  await button(page, "Delete name").press("Enter");
+  await button(page, "Delete name Orion").press("Enter");
   await expect(page.getByText(/only archive a name with history/)).toBeVisible();
-  await button(page, "Restore").click();
+  await button(page, "Restore Orion").press("Enter");
   await expect(row(page, "Orion")).toHaveCount(0);
   await button(page, "Active").click();
   await expect(row(page, "Orion")).toContainText("Not in use");
@@ -188,6 +189,8 @@ test("keeps unchanged choices after an atomic refusal and checks a lost reply", 
   ]);
   await page.goto(path);
   for (const name of ids.keys()) await box(page, name).check();
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 2000));
   expect(
     (
       await page.request.patch(api + profiles + "/" + ids.get("Mira"), {
@@ -206,7 +209,10 @@ test("keeps unchanged choices after an atomic refusal and checks a lost reply", 
     expect((await route.fetch()).ok()).toBe(true);
     await route.abort();
   });
+  await page.clock.fastForward(499);
   await confirm(page, 2).click();
+  await expect(confirm(page, 2)).toBeEnabled();
+  await confirm(page, 2).press("Enter");
   await expect(page.getByText(/did not confirm.*Check the list/)).toBeVisible();
   await expect(page.getByRole("checkbox")).toHaveCount(1);
   await expect(row(page, "Aster")).toContainText("In use");
@@ -216,6 +222,7 @@ test("creates without assignment, edits, filters, archives, handles restore conf
   page,
 }) => {
   const { path, post } = await setup(page, E2E_USERS.namesEdit);
+  await page.clock.install();
   await page.goto(path);
   await expect(page.getByText(/No names yet/)).toBeVisible();
   await button(page, "New name").press("Enter");
@@ -225,12 +232,18 @@ test("creates without assignment, edits, filters, archives, handles restore conf
   await button(page, "Save name").press("Enter");
   await expect(row(page, "Nova")).toContainText("Worker");
   await expect(row(page, "Nova")).toContainText("Not in use");
-  await button(page, "Edit").click();
-  await expect(page.getByText(/earlier alerts and history/)).toBeVisible();
+  await page.clock.fastForward(501);
+  await button(page, "Edit Nova").click();
+  await expect(
+    page.getByText("The new name appears everywhere, including earlier alerts and history.", {
+      exact: true,
+    }),
+  ).toBeVisible();
   await field(page).fill("Orion");
   await page.getByRole("combobox", { name: "Role", exact: true }).selectOption("ORCHESTRATOR");
   await button(page, "Save name").click();
   await expect(row(page, "Orion")).toContainText("Orchestrator");
+  await expect(row(page, "Orion").getByRole("status")).toHaveText("Name saved.");
   await page.getByLabel("Search names").fill("riO");
   await expect(row(page, "Orion")).toBeVisible();
   await page.getByLabel("Search names").fill("nova");
@@ -239,12 +252,14 @@ test("creates without assignment, edits, filters, archives, handles restore conf
   await page.getByLabel("Filter by role").selectOption("WORKER");
   await expect(row(page, "Orion")).toHaveCount(0);
   await page.getByLabel("Filter by role").selectOption("ORCHESTRATOR");
-  await button(page, "Archive").click();
-  await button(page, "Archive name").click();
+  await page.clock.fastForward(501);
+  await button(page, "Archive Orion").click();
+  await button(page, "Archive name Orion").click();
   await expect(page.getByText(/No names match/)).toBeVisible();
   await post(profiles, { name: "ORION" });
   await button(page, "Archived").click();
-  await button(page, "Restore").click();
+  await page.clock.fastForward(501);
+  await button(page, "Restore Orion").click();
   await expect(page.getByText(/name is taken/)).toBeVisible();
   await page.route(
     "**" + profiles + "/*",
@@ -255,13 +270,13 @@ test("creates without assignment, edits, filters, archives, handles restore conf
       }),
     { times: 1 },
   );
-  await button(page, "Restore").click();
+  await button(page, "Restore Orion").click();
   await expect(page.getByText(/100 active names.*Archive/)).toBeVisible();
-  await button(page, "Delete").click();
+  await button(page, "Delete Orion").click();
   await button(page, "Cancel").click();
-  await expect(button(page, "Delete name")).toHaveCount(0);
-  await button(page, "Delete").click();
-  await button(page, "Delete name").click();
+  await expect(button(page, "Delete name Orion")).toHaveCount(0);
+  await button(page, "Delete Orion").click();
+  await button(page, "Delete name Orion").click();
   await expect(page.getByText("Name deleted.")).toBeVisible();
   await page.reload();
   await expect(page.getByLabel("Filter by role")).toHaveValue("");
@@ -277,7 +292,9 @@ test("queues Refresh, blocks stale choices after a failed read and protects a dr
 }) => {
   const { path, api } = await seed(page, request, E2E_USERS.namesRefresh, ["West", "East"]);
   await page.clock.install();
+  const session = page.waitForResponse("/api/v1/me");
   await page.goto(path);
+  expect((await session).ok()).toBe(true);
   await box(page, "West").check();
   const checked = page.locator("main time").first();
   const time = await checked.getAttribute("datetime");
@@ -289,9 +306,9 @@ test("queues Refresh, blocks stale choices after a failed read and protects a dr
   await page.clock.fastForward(61000);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(checked).toHaveAttribute("datetime", time!);
-  await button(row(page, "West"), "Edit").click();
+  await button(row(page, "West"), "Edit West").click();
   await field(page).fill("North");
-  await expect(button(row(page, "East"), "Edit")).toBeDisabled();
+  await expect(button(row(page, "East"), "Edit East")).toBeDisabled();
   const refresh = button(page, "Refresh");
   await page.route("**/herdr-devices", (r) => r.abort(), { times: 1 });
   expect(backgroundReads).toEqual([]);
@@ -321,7 +338,7 @@ test("queues Refresh, blocks stale choices after a failed read and protects a dr
   await expect(checked).not.toHaveAttribute("datetime", time!);
   const tab = await page.context().newPage();
   await tab.goto(path);
-  await button(row(tab, "West"), "Edit").click();
+  await button(row(tab, "West"), "Edit West").click();
   await field(tab).fill("South");
   await button(tab, "Save name").click();
   await expect(row(tab, "South")).toBeVisible();
@@ -341,11 +358,16 @@ test("queues Refresh, blocks stale choices after a failed read and protects a dr
   });
   await page.getByRole("link", { name: "Live", exact: true }).click({ noWaitAfter: true });
   expect(await dialog).toBe("beforeunload");
+  await button(page, "Sign out").click();
+  await expect(button(page, "Stay")).toBeVisible();
   await button(page, "Cancel").click();
   await button(page, "Discard changes").click();
-  await button(row(page, "South"), "Archive").click();
+  await expect(button(page, "Stay")).toHaveCount(0);
+  await button(row(page, "South"), "Archive South").press("Enter");
   await refresh.click();
-  await expect(button(page, "Archive name")).toHaveCount(0);
+  await expect(button(page, "Archive name South")).toHaveCount(0);
+  await button(page, "Sign out").click();
+  await expect(page).toHaveURL(/\/sign-in/);
 });
 
 test("uses document navigation, resets filters and hides names on Forward after sign-out", async ({
@@ -379,4 +401,111 @@ test("uses document navigation, resets filters and hides names on Forward after 
   await page.goForward();
   await expect(page).toHaveURL(/sign-in/);
   await expect(page.locator("body")).not.toContainText("Private Orbit");
+});
+
+async function archiveNames(page: Page, user: { name: string; email: string }, labels: string[]) {
+  const { api, path, post } = await setup(page, user);
+  const ids = [];
+  for (const name of labels) {
+    const { id, revision } = await post(profiles, { name });
+    ids.push(id);
+    expect(
+      (
+        await page.request.patch(api + profiles + "/" + id, {
+          headers,
+          data: { revision, archived: true },
+        })
+      ).ok(),
+    ).toBe(true);
+  }
+  await page.goto(path);
+  await button(page, "Archived").click();
+  return { ids, api };
+}
+
+test("a double-click restores only the pressed name after the list moves", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.clock.install();
+  const { ids, api } = await archiveNames(page, E2E_USERS.namesDouble, ["Alfa", "Bora", "Cera"]);
+  const restore = (name: string) => row(page, name).getByRole("button", { name: /^Restore/ });
+  const writes: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "PATCH" && r.url().includes(profiles))
+      writes.push(r.url().split("/").at(-1)!);
+  });
+  await restore("Alfa").press("Enter");
+  await expect(page.getByText("Name saved.")).toBeVisible();
+  await page.clock.fastForward(501);
+  await restore("Bora").dblclick({ delay: 90 });
+  await expect(row(page, "Bora")).toHaveCount(0);
+  await expect(page.getByText("Name saved.")).toBeVisible();
+  expect(writes).toEqual(ids.slice(0, 2));
+  const active = await page.request.get(api + profiles);
+  expect((await active.json()).data.map((p: { id: string }) => p.id)).toEqual(ids.slice(0, 2));
+  await expect(restore("Cera")).toBeVisible();
+});
+
+test("keeps the result and keyboard focus in view at the end of a narrow list", async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 360, height: 720 });
+  await archiveNames(
+    page,
+    E2E_USERS.namesRows,
+    Array.from({ length: 24 }, (_, i) => "Star " + (100 + i)),
+  );
+  const last = row(page, "Star 123");
+  await page.route(
+    "**" + profiles + "/*",
+    (r) =>
+      r.fulfill({ status: 409, json: { error: { details: [{ code: "active_profile_limit" }] } } }),
+    { times: 1 },
+  );
+  const restore = last.getByRole("button", { name: /^Restore/ });
+  await restore.press("Enter");
+  const limit = /100 active names/;
+  await expect(last.getByText(limit)).toBeInViewport();
+  await expect(page.getByRole("status").filter({ hasText: limit })).toHaveCount(1);
+  await expect(restore).toBeFocused();
+  await expect(restore).toBeInViewport();
+  await page.screenshot({ path: info.outputPath("restore-limit.png") });
+  const remove = button(last, "Delete Star 123");
+  await remove.press("Enter");
+  await button(last, "Cancel").press("Enter");
+  await expect(remove).toBeFocused();
+  await expect(remove).toBeInViewport();
+  for (const [name, next] of [
+    ["123", "122"],
+    ["121", "122"],
+  ] as const) {
+    await button(page, "Delete Star " + name).press("Enter");
+    await button(page, "Delete name Star " + name).press("Enter");
+    const heading = page.getByRole("heading", { name: "Star " + next });
+    await expect(heading).toBeFocused();
+    await expect(heading).toBeInViewport();
+    await expect(page.getByText("Name deleted.")).toBeInViewport();
+  }
+  await button(page, "Restore Star 122").press("Enter");
+  await expect(page.getByRole("heading", { name: "Star 120" })).toBeFocused();
+  await button(page, "Active").click();
+  for (const action of ["Edit", "Archive", "Delete"]) {
+    await expect(button(page, action + " Star 122")).toHaveText(action);
+  }
+  await button(page, "Archive Star 122").press("Enter");
+  await button(page, "Cancel").press("Enter");
+  await expect(button(page, "Archive Star 122")).toBeFocused();
+  await button(page, "Archive Star 122").press("Enter");
+  await button(page, "Archive name Star 122").press("Enter");
+  await expect(page.getByRole("heading", { name: "Names", exact: true })).toBeFocused();
+});
+
+test("asks before sign-out with a name edit in the collapsed sidebar", async ({ page }, info) => {
+  const { path, post } = await setup(page, E2E_USERS.namesLeave);
+  await post(profiles, { name: "Star" });
+  const session = page.waitForResponse("/api/v1/me");
+  await page.goto(path);
+  expect((await session).ok()).toBe(true);
+  await row(page, "Star").getByRole("button", { name: /^Edit/ }).press("Enter");
+  await field(page).fill("New star");
+  await checkUnsavedSignOut(page, field(page), false, info);
 });

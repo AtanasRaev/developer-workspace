@@ -4,11 +4,16 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Sign-out
+
+- Forms that warn you before you leave also ask before you sign out with unsaved entries.
+
 ### AI agents
 
 <!-- api-breaking-change-approved: sha256:53ac076a93c29702c9113c2d962ea00905bf5a821c02ab88ce14d015bbc7cfe0 Only optional profile checks for assign and dismiss were added. Existing requests need no changes. -->
 
 - Personal workspace Owners can manage names and roles in **AI agents** > **Names**. They can confirm up to ten suggestions together. The server identifies missing fields in assignment requests.
+- **Names** identifies each action by name and keeps the result and keyboard focus in view. A double-click cannot restore the next name when the list moves.
 - Personal workspace Owners can open agent details from **Live** or from **Alerts** for an existing durable run. They can assign a name and role, answer a suggestion, manage links and see alerts for that run.
 - Agent details show the last observation for the same run if the current reading is missing. The page checks the selected profile before assignment and the suggestion before dismissal.
 - Agent details keep your text and open questions if an automatic check fails. Select **Show latest** to see a change to the agent name or suggestion.

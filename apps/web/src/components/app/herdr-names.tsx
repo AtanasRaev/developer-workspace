@@ -1,5 +1,6 @@
 "use client";
-import { useContext, useRef, useState } from "react";
+import { useContext, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
+import { flushSync } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -62,8 +63,11 @@ function returnFocus(node: HTMLElement | null) {
     };
 }
 function focusNames() {
-  document.getElementById("names")?.focus({ preventScroll: true });
+  document.getElementById("names")?.focus();
 }
+
+// A fast refresh can move the next action under the second click of a double-click.
+const pointerDelayMs = 500;
 
 const roleOptions = Object.entries(roles).map(([code, text]) => (
   <option key={code} value={code}>
@@ -86,6 +90,8 @@ export function AgentNames({ initial, workspaceId, userId }: Props) {
   const [discard, setDiscard] = useState(false);
   const [question, ask] = useState<Question>();
   const [message, tell] = useState("");
+  const [resultId, setResultId] = useState<string>();
+  const pendingFocus = useRef<{ id: string; next?: string; previous?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const running = useRef(false);
@@ -115,6 +121,45 @@ export function AgentNames({ initial, workspaceId, userId }: Props) {
   const stale =
     draft?.entry &&
     !names.some((p) => p.id === draft.entry?.id && p.revision === draft.entry.revision);
+
+  const list = JSON.stringify([
+    offers.map((o) => o.key),
+    results.map((p) => [p.id, p.revision, p.liveSession]),
+  ]);
+  const previousList = useRef(list);
+  const allowPointerAt = useRef(0);
+  useLayoutEffect(() => {
+    if (previousList.current === list) return;
+    previousList.current = list;
+    allowPointerAt.current = performance.now() + pointerDelayMs;
+  }, [list]);
+
+  function guardPointer(event: MouseEvent<HTMLElement>) {
+    if (
+      event.detail &&
+      performance.now() < allowPointerAt.current &&
+      (event.target as Element).closest("button")
+    )
+      event.stopPropagation();
+  }
+
+  const resultRow = results.find((p) => p.id === resultId);
+  useLayoutEffect(() => {
+    const target = pendingFocus.current;
+    if (busy || !target) return;
+    pendingFocus.current = null;
+    const heading = (id?: string) => document.getElementById("name-" + id);
+    const current = heading(target.id);
+    if (!current) {
+      const neighbor =
+        heading(target.next) ?? heading(target.previous) ?? document.getElementById("names");
+      neighbor?.focus();
+      neighbor?.scrollIntoView({ block: "nearest" });
+    } else if (!current.closest("[data-name-row]")?.contains(document.activeElement)) {
+      current.focus();
+    }
+    document.getElementById("name-result")?.scrollIntoView({ block: "nearest" });
+  }, [busy, page, message]);
 
   async function save(change: Change) {
     const { method, suffix, body } = requestFor(change);
@@ -191,6 +236,17 @@ export function AgentNames({ initial, workspaceId, userId }: Props) {
     ask(undefined);
     if (change) {
       tell("");
+      const id =
+        change.action === "create" || change.action === "confirm" ? undefined : change.entry.id;
+      setResultId(id);
+      if (id) {
+        const index = results.findIndex((p) => p.id === id);
+        pendingFocus.current = {
+          id,
+          next: results[index + 1]?.id,
+          previous: results[index - 1]?.id,
+        };
+      }
       try {
         await save(change);
       } catch {
@@ -252,8 +308,16 @@ export function AgentNames({ initial, workspaceId, userId }: Props) {
           Refresh
         </Button>
       </div>
-      <div role="status" className="empty:hidden">
-        {busy ? "Checking…" : message}
+      <div
+        role="status"
+        id={resultRow ? undefined : "name-result"}
+        className={
+          resultId && !resultRow && !busy
+            ? "sticky top-0 z-10 bg-background py-2 empty:hidden"
+            : "empty:hidden"
+        }
+      >
+        {busy ? "Checking…" : !resultRow && message}
       </div>
       {failed && (
         <p role="alert">The list may be out of date. Select Refresh before you make a change.</p>
@@ -307,6 +371,7 @@ export function AgentNames({ initial, workspaceId, userId }: Props) {
             },
           )}
           <Button
+            onClickCapture={guardPointer}
             className="justify-self-start"
             aria-disabled={blocked || !chosen.length}
             onClick={() => {
@@ -320,7 +385,7 @@ export function AgentNames({ initial, workspaceId, userId }: Props) {
       )}
       <section className={panel}>
         <div className={control + " justify-between"}>
-          <h2 id="names" tabIndex={-1} className={heading}>
+          <h2 id="names" tabIndex={-1} className={heading + " scroll-mt-24"}>
             Names
           </h2>
           <Button aria-disabled={blocked || !!draft} onClick={() => open()}>
@@ -335,7 +400,7 @@ export function AgentNames({ initial, workspaceId, userId }: Props) {
             </h3>
             <p>
               {draft.entry
-                ? "The new name and role appear everywhere, including earlier alerts and history."
+                ? "The new name appears everywhere, including earlier alerts and history."
                 : "The new name will not be assigned to an agent."}
             </p>
             <label>
@@ -475,10 +540,10 @@ export function AgentNames({ initial, workspaceId, userId }: Props) {
             }
           }
           return (
-            <div ref={returnFocus} className={rowStyle} key={id}>
+            <div data-name-row onClickCapture={guardPointer} className={rowStyle} key={id}>
               <Avatar name={name} />
               <div className="min-w-0 flex-1 basis-40">
-                <h3 className="font-semibold">
+                <h3 id={"name-" + id} tabIndex={-1} className="scroll-mt-24 font-semibold">
                   <bdi>{name}</bdi>
                 </h3>
                 <p className="text-muted-foreground">{roles[role]}</p>
@@ -508,15 +573,16 @@ export function AgentNames({ initial, workspaceId, userId }: Props) {
                     <Button
                       variant="outline"
                       onClick={() => {
-                        ask(undefined);
-                        focusNames();
+                        flushSync(() => ask(undefined));
+                        document.getElementById(action + "-" + id)?.focus();
                       }}
                     >
                       Cancel
                     </Button>
                     <Button
+                      aria-label={(action === "archive" ? "Archive name " : "Delete name ") + name}
                       onClick={() => {
-                        focusNames();
+                        document.getElementById("name-" + id)?.focus();
                         void refresh({ action, entry });
                       }}
                     >
@@ -526,11 +592,17 @@ export function AgentNames({ initial, workspaceId, userId }: Props) {
                 </div>
               ) : (
                 <div className={control}>
-                  <Button variant="outline" aria-disabled={locked} onClick={() => open(entry)}>
+                  <Button
+                    aria-label={"Edit " + name}
+                    variant="outline"
+                    aria-disabled={locked}
+                    onClick={() => open(entry)}
+                  >
                     Edit
                   </Button>
                   {archivedAt ? (
                     <Button
+                      aria-label={"Restore " + name}
                       variant="outline"
                       aria-disabled={locked}
                       onClick={() => {
@@ -541,6 +613,8 @@ export function AgentNames({ initial, workspaceId, userId }: Props) {
                     </Button>
                   ) : (
                     <Button
+                      id={"archive-" + id}
+                      aria-label={"Archive " + name}
                       variant="outline"
                       aria-disabled={locked}
                       onClick={() => prompt("archive")}
@@ -550,6 +624,8 @@ export function AgentNames({ initial, workspaceId, userId }: Props) {
                   )}
                   {!liveSession && (
                     <Button
+                      id={"delete-" + id}
+                      aria-label={"Delete " + name}
                       variant="outline"
                       aria-disabled={locked}
                       ref={returnFocus}
@@ -559,6 +635,11 @@ export function AgentNames({ initial, workspaceId, userId }: Props) {
                     </Button>
                   )}
                 </div>
+              )}
+              {resultRow === entry && (
+                <p id="name-result" role="status" className="basis-full empty:hidden">
+                  {!busy && message}
+                </p>
               )}
             </div>
           );

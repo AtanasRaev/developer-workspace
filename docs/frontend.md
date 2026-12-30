@@ -292,7 +292,7 @@ In a Personal workspace, the Owner can open **AI agents** and select **Names**. 
 
 Under **Same agent as before?**, compare the device and agent type with the previous run. Select up to ten runs with different names. Select **Confirm selected**. The server assigns all the names in one operation. If the server refuses the request, it saves no assignments. Only unchanged suggestions stay selected. If you get no reply, check the list before you try again. To dismiss one suggestion, open the agent with its short ID.
 
-Use the search field and role filter on the **Active** or **Archived** list. The filters use the names on the page. Select **New name** to save a name without an assignment. A role gives no access rights. Select **Edit** to change one entry. Earlier alerts and history also show the new name and role.
+Use the search field and role filter on the **Active** or **Archived** list. The filters use the names on the page. Select **New name** to save a name without an assignment. A role gives no access rights. Select **Edit** to change one entry. Earlier alerts and history also show the new name.
 
 **Archive** releases the name from its current run. Earlier history keeps the name. **Restore** makes a name available again. You can have up to 100 active names and 500 names in all. Only a name without history can be deleted. You cannot undo a deletion.
 
