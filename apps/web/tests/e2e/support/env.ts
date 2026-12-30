@@ -290,6 +290,7 @@ export const E2E_USERS = {
     email: "e2e-herdr-duplicate-targets@example.com",
     name: "E2E Herdr Duplicate Targets",
   },
+  devicesPreSave: { email: "devices-presave@example.com", name: "Synthetic Owner" },
   devicesWarnings: { email: "devices-warnings@example.com", name: "Synthetic Owner" },
   devicesConfirmed: { email: "devices-confirmed@example.com", name: "Synthetic Owner" },
   devicesOutside: { email: "devices-outside@example.com", name: "Synthetic Owner" },

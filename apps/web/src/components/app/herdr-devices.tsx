@@ -197,12 +197,13 @@ export function HerdrDevices({ initial, workspaceId, userId, children }: Props) 
     if (change) tell(undefined);
     try {
       // The API has no revision field. Check the original row just before a write.
+      let checked = devices;
       if (target) {
-        const rows = await readDevices(directoryReader(signal(), deny), path);
+        checked = await readDevices(directoryReader(signal(), deny), path);
         if (controller.signal.aborted) return;
-        if (!unchanged(target, rows)) {
+        if (!unchanged(target, checked)) {
           text = stale;
-          applyDevices(rows);
+          applyDevices(checked);
         }
       }
       if (change && !text) {
@@ -218,7 +219,7 @@ export function HerdrDevices({ initial, workspaceId, userId, children }: Props) 
                   : "Name saved.";
             applyDevices(
               // DELETE omits the name. Keep the one we checked before the request.
-              devices.map((row) => (row.id === saved.id ? { ...row, ...saved } : row)),
+              checked.map((row) => (row.id === saved.id ? { ...row, ...saved } : row)),
               message,
             );
           }

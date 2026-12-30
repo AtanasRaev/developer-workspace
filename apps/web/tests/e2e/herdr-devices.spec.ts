@@ -6,16 +6,19 @@ import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from ".
 
 import type { Page, Locator } from "@playwright/test";
 import { herdrConsent } from "@devws/contracts/herdr-consent";
-import { interceptEnrollment } from "./support/enrollment";
+import {
+  interceptEnrollment,
+  enrollDevice,
+  sendObservation,
+  checkDeviceListDenied,
+} from "./support/enrollment";
 import { checkUnsavedSignOut } from "./support/unsaved-sign-out";
 
-// API requests in the test process can include the server credential.
-test.use({ trace: "off", screenshot: "off" });
+test.use({ screenshot: "off" });
 test.use({ viewport: { width: 320, height: 640 } });
 
 test("enrolls and revokes a Herdr device without exposing the credential in raw reads", async ({
   page,
-  playwright,
 }) => {
   await signUp(page, E2E_USERS.herdrDevices);
   await page.getByRole("link", { name: "Herdr devices" }).press("Enter");
@@ -73,86 +76,72 @@ test("enrolls and revokes a Herdr device without exposing the credential in raw 
   await expectPageCsp(page, await page.reload());
   await expect(field).toHaveCount(0);
 
-  const connector = await playwright.request.newContext({ baseURL: new URL(page.url()).origin });
-  try {
-    const headers = { authorization: `Bearer ${token}` };
-    const intake = "/api/v1/herdr/intake";
-    const baseline = herdrBaseline([]);
-    expect((await connector.post(intake, { headers, data: baseline })).status()).toBe(204);
-    expect(
-      (await connector.post(intake, { headers, data: herdrSignal(baseline, 1) })).status(),
-    ).toBe(204);
-    expect((await connector.get(issued.url(), { headers })).status()).toBe(401);
-    // A second device proves the accessible names identify the individual device.
-    const second = await page.request.post(issued.url(), {
-      headers: { origin: new URL(page.url()).origin },
-      data: { enroll: true },
-    });
-    expect(second.status()).toBe(201);
-    const secondId = (await second.json()).data.id as string;
-    await page.reload();
-    const label = "Unnamed device · " + deviceId.slice(0, 8);
-    const row = page
-      .getByRole("listitem")
-      .filter({ has: page.getByRole("heading", { name: label }) });
-    const revoke = row.getByRole("button", {
-      name: `Revoke device ${label}`,
+  const baseline = herdrBaseline([]);
+  await sendObservation(token, baseline);
+  await sendObservation(token, herdrSignal(baseline, 1));
+  await checkDeviceListDenied(token, issued.url());
+  // A second device proves the accessible names identify the individual device.
+  const { id: secondId } = await enrollDevice(page, issued.url());
+  await page.reload();
+  const label = "Unnamed device · " + deviceId.slice(0, 8);
+  const row = page
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("heading", { name: label }) });
+  const revoke = row.getByRole("button", {
+    name: `Revoke device ${label}`,
+    exact: true,
+  });
+  await expect(
+    page.getByRole("button", {
+      name: `Revoke device Unnamed device · ${secondId.slice(0, 8)}`,
       exact: true,
-    });
-    await expect(
-      page.getByRole("button", {
-        name: `Revoke device Unnamed device · ${secondId.slice(0, 8)}`,
-        exact: true,
-      }),
-    ).toBeVisible();
-    await expect(row.locator("details")).not.toHaveAttribute("open");
-    await row.locator("summary").press("Enter");
-    await expect(row.getByText(deviceId, { exact: true })).toBeVisible();
-    await expect(row.getByText("Device ID", { exact: true })).toBeVisible();
-    await expect(row.getByText("Enrolled", { exact: true })).toBeVisible();
-    await expect(row.getByText("State", { exact: true })).toBeVisible();
-    await expect(row.getByText("Online", { exact: true })).toBeVisible();
-    await expect(row.getByText("Current stream")).toBeVisible();
-    await expect(row.locator("time")).toHaveText([/UTC$/, /UTC$/]);
-    await expect(row.locator("time").last()).toHaveAttribute("datetime", /T.*\.\d{3}Z$/);
-    await expect(revoke).toBeVisible();
-    expect(await scanAccessibility(page)).toEqual([]);
-    for (let step = 0; step < 15; step++) {
-      if (await revoke.evaluate((button) => button === document.activeElement)) break;
-      await page.keyboard.press("Tab");
-    }
-    await expect(revoke).toBeFocused();
-    await page.keyboard.press("Enter");
-    const cancel = row.getByRole("button", {
-      name: `Cancel revoke device ${label}`,
-      exact: true,
-    });
-    const confirm = row.getByRole("button", {
-      name: `Confirm revoke device ${label}`,
-    });
-    await expect(
-      row.getByText(/New uploads stop.*Saved history stays.*cannot undo.*new enrollment/),
-    ).toContainText(label);
-    await expect(cancel).toBeFocused();
-    await expect(confirm).toBeVisible();
-    expect(await scanAccessibility(page)).toEqual([]);
-    await page.keyboard.press("Enter");
-    await expect(revoke).toBeFocused();
-    await expect(confirm).toHaveCount(0);
-    expect((await connector.post(intake, { headers, data: baseline })).status()).toBe(204);
-    await page.keyboard.press("Enter");
-    await expect(cancel).toBeFocused();
+    }),
+  ).toBeVisible();
+  await expect(row.locator("details")).not.toHaveAttribute("open");
+  await row.locator("summary").press("Enter");
+  await expect(row.getByText(deviceId, { exact: true })).toBeVisible();
+  await expect(row.getByText("Device ID", { exact: true })).toBeVisible();
+  await expect(row.getByText("Enrolled", { exact: true })).toBeVisible();
+  await expect(row.getByText("State", { exact: true })).toBeVisible();
+  await expect(row.getByText("Online", { exact: true })).toBeVisible();
+  await expect(row.getByText("Current stream")).toBeVisible();
+  await expect(row.locator("time")).toHaveText([/UTC$/, /UTC$/]);
+  await expect(row.locator("time").last()).toHaveAttribute("datetime", /T.*\.\d{3}Z$/);
+  await expect(revoke).toBeVisible();
+  expect(await scanAccessibility(page)).toEqual([]);
+  for (let step = 0; step < 15; step++) {
+    if (await revoke.evaluate((button) => button === document.activeElement)) break;
     await page.keyboard.press("Tab");
-    await expect(confirm).toBeFocused();
-    await page.keyboard.press("Enter");
-    await expect(row.getByText("Revoked", { exact: true })).toBeVisible();
-    await expect(row.getByRole("heading")).toBeFocused();
-    await expect(row.locator("time")).toHaveCount(2);
-    await expectNoHorizontalScroll(page);
-    expect((await connector.post(intake, { headers, data: baseline })).status()).toBe(401);
-  } finally {
-    await connector.dispose();
   }
+  await expect(revoke).toBeFocused();
+  await page.keyboard.press("Enter");
+  const cancel = row.getByRole("button", {
+    name: `Cancel revoke device ${label}`,
+    exact: true,
+  });
+  const confirm = row.getByRole("button", {
+    name: `Confirm revoke device ${label}`,
+  });
+  await expect(
+    row.getByText(/New uploads stop.*Saved history stays.*cannot undo.*new enrollment/),
+  ).toContainText(label);
+  await expect(cancel).toBeFocused();
+  await expect(confirm).toBeVisible();
+  expect(await scanAccessibility(page)).toEqual([]);
+  await page.keyboard.press("Enter");
+  await expect(revoke).toBeFocused();
+  await expect(confirm).toHaveCount(0);
+  await sendObservation(token, baseline);
+  await page.keyboard.press("Enter");
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(confirm).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(row.getByText("Revoked", { exact: true })).toBeVisible();
+  await expect(row.getByRole("heading")).toBeFocused();
+  await expect(row.locator("time")).toHaveCount(2);
+  await expectNoHorizontalScroll(page);
+  await sendObservation(token, baseline, 401);
 });
 
 const headers = { origin: BASE_URL };
@@ -178,9 +167,7 @@ async function setup(
     .getAttribute("href"))!;
   const api = path.replace("/app/", "/api/v1/");
   async function add(name: string) {
-    const response = await page.request.post(api, { headers, data: { enroll: true, name } });
-    expect(response.status()).toBe(201);
-    return (await response.json()).data.id as string;
+    return (await enrollDevice(page, api, name)).id;
   }
   const ids: string[] = [];
   for (const name of names) ids.push(await add(name));
@@ -523,6 +510,38 @@ test("keeps confirmed changes when the next summary fails and retires the creden
   await button(page, "Open menu").click();
   await button(page, "Sign out").click();
   await expect(page).toHaveURL(/sign-in/);
+});
+
+test("keeps a revocation from the pre-save list if the next list fails", async ({ page }) => {
+  const { api, enrollment } = await setup(page, E2E_USERS.devicesPreSave, ["Desk"]);
+  await page.getByLabel("Device name (optional)").fill("New");
+  await button(page, "Enroll device").press("Enter");
+  await expect(button(page, "Rename Desk")).toBeEnabled();
+  const other = await page.context().newPage();
+  const id = enrollment().marker.split(".")[1];
+  expect((await other.request.delete(api + "/" + id, { headers, data: {} })).ok()).toBe(true);
+  await other.close();
+  await button(page, "Rename Desk").press("Enter");
+  await rename(page).fill("West");
+  let reads = 0;
+  await page.route("**/herdr-devices", (route) =>
+    ++reads === 2 ? route.abort() : route.continue(),
+  );
+  await button(page, "Save Desk").press("Enter");
+  await expect(page.getByText(/list may be out of date/)).toBeVisible();
+  expect(reads).toBe(2);
+  await expect(row(page, "West").getByRole("status")).toHaveText("Desk · Name saved.");
+  await expect(button(page, "Revoke device New")).toHaveCount(0);
+  await expect(
+    page.getByText(
+      "This device is revoked. Its credential no longer works. Enroll the device again.",
+    ),
+  ).toBeVisible();
+  await expect(button(page, "Copy")).toHaveCount(0);
+  await expect(page.getByText("Connect Herdr Core")).toHaveCount(0);
+  await expect(field(page)).toBeVisible();
+  await page.getByText("Revoked (1)", { exact: true }).press("Enter");
+  await expect(row(page, "New").getByText("Revoked at")).toBeVisible();
 });
 
 test("closes a revoke question when another tab revokes the device", async ({ page }) => {

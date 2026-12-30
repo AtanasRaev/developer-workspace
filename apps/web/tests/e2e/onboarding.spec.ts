@@ -3,8 +3,7 @@ import { openCreatedProject } from "./support/new-project";
 import { E2E_USERS } from "./support/env";
 import { expect, signUp, test } from "./support/fixtures";
 
-// API requests in the test process can include the server credential.
-test.use({ trace: "off", screenshot: "off" });
+test.use({ screenshot: "off" });
 
 test("the getting started guide gives full repository links", async ({ request }) => {
   const guide = await request.get("/getting-started");
