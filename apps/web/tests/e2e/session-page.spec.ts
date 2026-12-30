@@ -1,3 +1,4 @@
+import { goBackAndSignOut } from "./support/go-back-and-sign-out";
 import { shortenPaste } from "./support/work-description";
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
@@ -90,9 +91,10 @@ test("Forward from project Time requires sign-in after sign-out in another tab",
   page,
 }) => {
   const { time } = await openFromProjectTime(page, "sessionForward");
-  await page.goBack();
-  await expect(page).toHaveURL(time);
-  await signOutInAnotherTab(page);
+  await goBackAndSignOut(page, {
+    check: () => expect(page).toHaveURL(time),
+    signOut: () => signOutInAnotherTab(page),
+  });
   await page.goForward();
   await expect(page).toHaveURL(/\/sign-in/);
   await expect(page.locator("body")).not.toContainText("Night survey");

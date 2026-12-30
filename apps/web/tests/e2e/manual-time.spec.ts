@@ -1,3 +1,4 @@
+import { goBackAndSignOut } from "./support/go-back-and-sign-out";
 import { shortenPaste } from "./support/work-description";
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
@@ -471,13 +472,16 @@ test("Forward after sign-out checks access to Add time again", async ({ page }) 
   await start(page).clear();
   await end(page).clear();
   expect(await canLeave(page)).toBe(true);
-  await page.goBack();
-  await expect(page).toHaveURL(time(id));
-  const tab = await page.context().newPage();
-  await tab.goto("/app");
-  await button(tab, "Sign out").click();
-  await expect(tab).toHaveURL("/sign-in");
-  await tab.close();
+  await goBackAndSignOut(page, {
+    check: () => expect(page).toHaveURL(time(id)),
+    signOut: async () => {
+      const tab = await page.context().newPage();
+      await tab.goto("/app");
+      await button(tab, "Sign out").click();
+      await expect(tab).toHaveURL("/sign-in");
+      await tab.close();
+    },
+  });
   await page.goForward();
   await expect(page).toHaveURL(/\/sign-in/);
   await expect(button(page, create)).toHaveCount(0);

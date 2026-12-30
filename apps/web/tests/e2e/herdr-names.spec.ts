@@ -1,3 +1,4 @@
+import { goBackAndSignOut } from "./support/go-back-and-sign-out";
 import { enrollDevice, sendObservation } from "./support/enrollment";
 import { randomUUID } from "node:crypto";
 import type { Page, Locator, TestInfo } from "@playwright/test";
@@ -385,10 +386,7 @@ test("uses document navigation, resets filters and hides names on Forward after 
   expect((await session).ok()).toBe(true);
   await expect(page.getByLabel("Search names")).toHaveValue("");
   await expect(row(page, "Private Orbit")).toBeVisible();
-  const liveSession = page.waitForResponse("/api/v1/me");
-  await page.goBack();
-  expect((await liveSession).ok()).toBe(true);
-  expect((await page.request.post("/api/auth/sign-out", { headers, data: {} })).ok()).toBe(true);
+  await goBackAndSignOut(page);
   await page.goForward();
   await expect(page).toHaveURL(/sign-in/);
   await expect(page.locator("body")).not.toContainText("Private Orbit");

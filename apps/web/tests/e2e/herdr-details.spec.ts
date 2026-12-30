@@ -1,3 +1,4 @@
+import { goBackAndSignOut } from "./support/go-back-and-sign-out";
 import { enrollDevice, sendObservation } from "./support/enrollment";
 import { randomUUID } from "node:crypto";
 import type { Page, TestInfo } from "@playwright/test";
@@ -526,8 +527,7 @@ test("legacy run, fixed links, offline and revoked devices, missing IDs and Forw
   await expect(title(page)).toHaveText("Page not found");
   await page.goto(path);
   await expect(page.getByText(/North station.*Revoked/)).toBeVisible();
-  await page.goBack();
-  expect((await page.request.post("/api/auth/sign-out", { headers, data: {} })).ok()).toBe(true);
+  await goBackAndSignOut(page);
   await page.goForward();
   await expect(page).toHaveURL(/sign-in/);
   await expect(page.locator("body")).not.toContainText("North station");

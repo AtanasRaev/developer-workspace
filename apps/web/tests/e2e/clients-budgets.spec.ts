@@ -1,3 +1,4 @@
+import { goBackAndSignOut } from "./support/go-back-and-sign-out";
 import { randomUUID } from "node:crypto";
 import type { Page, Route } from "@playwright/test";
 import type { ClientTotals, ProjectBudgets } from "@devws/contracts";
@@ -720,12 +721,15 @@ test("client and budget writes clear protected content when the session or role 
   await page.goto(path + "/clients/" + client);
   await page.goto(path + "/budgets");
   await expect(main).toContainText("Oak");
-  await page.goBack();
-  await expect(main).toContainText("300.00");
   const other = await page.context().newPage();
-  await other.goto("/app");
-  await button(other, "Sign out").click();
-  await expect(other).toHaveURL(/\/sign-in/);
+  await goBackAndSignOut(page, {
+    check: () => expect(main).toContainText("300.00"),
+    signOut: async () => {
+      await other.goto("/app");
+      await button(other, "Sign out").click();
+      await expect(other).toHaveURL(/\/sign-in/);
+    },
+  });
   const privateData = /Vale|Valley|Oak|300\.00/;
   for (const visit of [() => page.goForward(), () => page.goBack()]) {
     await visit();
