@@ -15,7 +15,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 const titles: Record<string, string> = {
   clients: "Clients",
   "development-cost-report": "Development cost report",
-  "herdr-devices": "Herdr devices",
+  "herdr-devices": "AI agents",
   "herdr-monitoring": "AI agents",
   alerts: "AI agents",
   names: "AI agents",
@@ -72,7 +72,9 @@ export function HeaderTitle() {
 
 export function NavigationLink({ href, children }: { href: string; children: ReactNode }) {
   const path = usePathname();
-  const section = path.replace(sessionPath, "$1/time");
+  const section = path
+    .replace(sessionPath, "$1/time")
+    .replace(/\/herdr-devices$/, "/herdr-monitoring");
   const current = section === href || (href !== "/app" && section.startsWith(href + "/"));
   return (
     <a

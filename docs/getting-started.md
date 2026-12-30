@@ -67,4 +67,4 @@ The start records CLI use for **Get started**. Stop this timer in the browser.
 ## Connect a repository or device (Implemented, v0.3 and v0.7, optional)
 
 - To save a GitHub repository link, open **Repository links** on the project page. Enter the repository URL in **GitHub URL**. Select **Add link**.
-- To enroll a device, open **Herdr devices** in your Personal workspace. Select **Enroll device**. Copy the credential into the hidden prompt during [Herdr connector setup](https://github.com/AtanasRaev/developer-workspace/blob/main/docs/v0.7-herdr.md).
+- In your Personal workspace, open **AI agents**. Select **Devices**. Read the consent statement. Select **Enroll device**. Copy the credential into the hidden prompt during [Herdr connector setup](https://github.com/AtanasRaev/developer-workspace/blob/main/docs/v0.7-herdr.md).

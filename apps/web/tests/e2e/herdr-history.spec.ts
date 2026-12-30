@@ -1,3 +1,4 @@
+import { enrollDevice } from "./support/enrollment";
 import { randomUUID } from "node:crypto";
 import { Temporal } from "@js-temporal/polyfill";
 import type { Page, TestInfo } from "@playwright/test";
@@ -41,7 +42,9 @@ async function setup(page: Page, user: { name: string; email: string }) {
     expect(response.status()).toBe(200);
     return (await response.json()).data;
   }
-  return { live, path: live + "/history", post, read };
+  const enroll = async (name: string) =>
+    (await enrollDevice(page, api + "/herdr-devices", name)).id;
+  return { live, path: live + "/history", post, read, enroll };
 }
 
 async function receipts(seed: (db: Client) => Promise<void>) {
@@ -112,8 +115,8 @@ async function sample(
   name: string,
 ) {
   const fixture = await setup(page, user);
-  const { post } = fixture;
-  const deviceId = await post("/herdr-devices", { name: "North station", enroll: true });
+  const { post, enroll } = fixture;
+  const deviceId = await enroll("North station");
   const profileId = await post("/herdr-profiles", { name });
   const projectId = await post("/projects", { name: "Harbour", creationKey: randomUUID() });
   const id = randomUUID();
@@ -258,7 +261,7 @@ test("keeps all filters and groups in documents, including before scripts and af
   browser,
 }, info) => {
   const name = "W".repeat(60);
-  const { live, path, deviceId, profileId, projectId, read, post } = await sample(
+  const { live, path, deviceId, profileId, projectId, read, post, enroll } = await sample(
     page,
     E2E_USERS.agentFilter,
     name,
@@ -416,7 +419,7 @@ test("keeps all filters and groups in documents, including before scripts and af
   }
   for (const [key, value] of Object.entries({
     profileId: await post("/herdr-profiles", { name: "Vega" }),
-    deviceId: await post("/herdr-devices", { name: "Other", enroll: true }),
+    deviceId: await enroll("Other"),
     projectId: await post("/projects", { name: "Lake", creationKey: randomUUID() }),
     agentType: "pi",
   })) {
@@ -466,7 +469,7 @@ async function checkAxis(page: Page) {
 test("handles empty history, date limits, bad filters and both Sofia clock changes", async ({
   page,
 }, info) => {
-  const { path, post, read } = await setup(page, E2E_USERS.agentDates);
+  const { path, enroll, read } = await setup(page, E2E_USERS.agentDates);
   await page.goto(path);
   await expect(page.getByText("No observations", { exact: true })).toBeVisible();
   await expect(page.locator("main dd")).toHaveCount(0);
@@ -500,7 +503,7 @@ test("handles empty history, date limits, bad filters and both Sofia clock chang
     await expect(link(page, "Back to History")).toHaveAttribute("href", path);
     await expect(page.locator("main form,main time")).toHaveCount(0);
   }
-  const device = await post("/herdr-devices", { name: "West", enroll: true });
+  const device = await enroll("West");
   const params = { period: "week", groupBy: "device", agentType: "codex", deviceId: device };
   await setE2eTimeZone(E2E_USERS.agentDates.email, "Pacific/Pago_Pago");
   await page.goto(path + "?" + new URLSearchParams(params));
@@ -600,10 +603,10 @@ async function inspectIntervals(page: Page, info: TestInfo, example: string) {
 test("refresh continues pending days and explains missing detail, oversized dates and device limits", async ({
   page,
 }, info) => {
-  const { path, post } = await setup(page, E2E_USERS.agentLimits);
-  const device = await post("/herdr-devices", { name: "South", enroll: true });
-  const second = await post("/herdr-devices", { name: "South", enroll: true });
-  const revoked = await post("/herdr-devices", { name: "North", enroll: true });
+  const { path, enroll } = await setup(page, E2E_USERS.agentLimits);
+  const device = await enroll("South");
+  const second = await enroll("South");
+  const revoked = await enroll("North");
   const saturday = monday.add({ days: 5 }).toString();
   const sunday = monday.add({ days: 6 }).toString();
   await receipts(async (db) => {
@@ -728,8 +731,8 @@ test("refresh continues pending days and explains missing detail, oversized date
 });
 
 test("keeps 3000 intervals in 60 keyboard-accessible lanes", async ({ page }, info) => {
-  const { path, post, read } = await setup(page, E2E_USERS.agentLarge);
-  const device = await post("/herdr-devices", { name: "East", enroll: true });
+  const { path, enroll, read } = await setup(page, E2E_USERS.agentLarge);
+  const device = await enroll("East");
   await receipts(async (db) => {
     const { base, send } = await stream(
       db,
@@ -760,7 +763,7 @@ test("keeps 3000 intervals in 60 keyboard-accessible lanes", async ({ page }, in
   await expect(last.locator("details p")).toBeVisible();
   expect((await last.locator("details p").innerText()).split("\n")).toHaveLength(50);
   await inspectIntervals(page, info, "capacity");
-  const other = await post("/herdr-devices", { name: "Extra", enroll: true });
+  const other = await enroll("Extra");
   await receipts(async (db) => {
     await stream(db, other, Date.parse(date));
   });

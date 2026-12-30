@@ -81,11 +81,8 @@ export async function AppFrame({
         ["work-status", "Work status", "activity"],
         ["presence", "Online presence", "orbit"],
       );
-    } else {
-      destinations.push(
-        ["herdr-monitoring", "AI agents", "activity"],
-        ["herdr-devices", "Herdr devices", "device"],
-      );
+    } else if (owner) {
+      destinations.push(["herdr-monitoring", "AI agents", "activity"]);
     }
     if (owner || workspace.role === "ADMIN")
       destinations.push(["settings", "Workspace settings", "settings"]);

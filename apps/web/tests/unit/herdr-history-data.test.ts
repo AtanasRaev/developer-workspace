@@ -44,6 +44,17 @@ it("uses the same short ID for an unnamed device in the list, group and lane", (
   expect(deviceChoice({ key: id, label: "North" }).name).toBe("North");
 });
 
+it("uses the lane status for a device group missing from the list", () => {
+  const id = "abcd1234-0000-4000-8000-0000deadbeef";
+  const device = { id, name: null, revoked: true };
+  const group = deviceChoice({ key: id, label: id }, [
+    { device: { ...device, id: "other", revoked: false } },
+    { device },
+  ]);
+  expect(reportLabel(new Map(), group)).toBe("abcd1234 · Revoked · deadbeef");
+  expect(group).toEqual(deviceChoice(device));
+});
+
 it("keeps reserved words and copied suffixes distinct even when only the full ID differs", () => {
   const first = "10000000-0000-4000-8000-000000000001";
   const second = "20000000-0000-4000-8000-000000000001";

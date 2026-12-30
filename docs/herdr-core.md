@@ -18,14 +18,14 @@ Use Linux with Node 24, pnpm, Linux Secret Service, `secret-tool`, `flock` and a
    node apps/cli/src/workspace.ts herdr check --provider herdr-core
    ```
 
-3. Open **Herdr devices** in your Personal workspace. Read the consent statement. Select **Enroll device**. Copy the device ID and the credential.
+3. In your Personal workspace, open **AI agents**. Select **Devices**. You can enter a device name. Read the consent statement. Select **Enroll device**. Copy the device ID and the credential.
 4. Replace `<https-origin>` and `<id>` with your server origin and device ID. Check both values in the login prompt. For the first login, enter the credential at the hidden prompt. For a saved login, type `AGREE` to confirm legacy mode. See [durable mode](#durable-sessions-implemented-b2-part-2) to keep links across streams.
 
    ```sh
    node apps/cli/src/workspace.ts herdr login --provider herdr-core --server <https-origin> --device <id>
    ```
 
-5. Start collection. Open **Herdr monitoring** to see the readings.
+5. Start collection. Open **AI agents** > **Live** to see the readings.
 
    ```sh
    node apps/cli/src/workspace.ts herdr run --provider herdr-core --server <https-origin> --device <id> --state "$HOME/.devaxis-core"
@@ -160,7 +160,7 @@ To change the mode, follow the [update and rollback procedure](v0.7-herdr.md#upd
 
 ## Stop and revoke (Implemented)
 
-For a terminal run, press Ctrl+C to stop the connector and clear the local queue. A normal stop gives exit code 0, even if the CLI cannot read the approval. If the output pipe closes, the next write stops collection and clears the queue. A request in progress can still reach the server. Select **Revoke device** and **Confirm revoke device** on **Herdr devices** to prevent new uploads. Remove the saved login with this command.
+For a terminal run, press Ctrl+C to stop the connector and clear the local queue. A normal stop gives exit code 0, even if the CLI cannot read the approval. If the output pipe closes, the next write stops collection and clears the queue. A request in progress can still reach the server. Select **Revoke device** and **Confirm revoke device** on **AI agents** > **Devices** to prevent new uploads. Remove the saved login with this command.
 
 ```sh
 node apps/cli/src/workspace.ts herdr logout --provider herdr-core --server <https-origin> --device <id>

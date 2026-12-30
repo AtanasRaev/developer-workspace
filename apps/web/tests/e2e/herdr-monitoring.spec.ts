@@ -1,3 +1,4 @@
+import { interceptEnrollment, enrollDevice, sendObservation } from "./support/enrollment";
 import { herdrTargetSearchMaxLength } from "@devws/contracts/herdr-target-values";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -5,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { ProjectItem, TaskItem } from "@devws/contracts";
-import type { APIRequest, Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import {
   herdrBaseline,
   herdrObservation,
@@ -20,42 +21,34 @@ import { ageGitHubE2eTimer, seedAlertEvents, seedHerdrAlertFixtureLinks } from "
 
 test.use({ viewport: { width: 320, height: 640 } });
 
+test.use({ screenshot: "off" });
+
 test("shows the empty device message for each filter", async ({ page }) => {
   await signUp(page, E2E_USERS.herdrEmptyDevices);
   const path = (await page.getByRole("link", { name: "AI agents" }).getAttribute("href"))!;
-  const origin = new URL(page.url()).origin;
 
   await page.goto(path);
   await expect(page.getByText("No enrolled devices.", { exact: true })).toBeVisible();
   await page.goto(`${path}?deviceLimit=1`);
   await expect(page.getByText("No matching device.", { exact: true })).toBeVisible();
 
-  const enrollment = await page.request.post(
+  await enrollDevice(
+    page,
     path.replace("/app/", "/api/v1/").replace("/herdr-monitoring", "/herdr-devices"),
-    { headers: { origin }, data: { enroll: true } },
   );
-  expect(enrollment.status()).toBe(201);
   await page.goto(`${path}?deviceId=${randomUUID()}`);
   await expect(page.getByText("No matching device.", { exact: true })).toBeVisible();
 });
 
-test("MCP reports history truncation only when the server omits entries", async ({
-  page,
-  request,
-}) => {
+test("MCP reports history truncation only when the server omits entries", async ({ page }) => {
   await signUp(page, E2E_USERS.herdrHistory);
   const path = (await page.getByRole("link", { name: "AI agents" }).getAttribute("href"))!;
   const workspaceId = path.split("/").at(-2)!;
   const origin = new URL(page.url()).origin;
-  const enrolled = await page.request.post(`/api/v1/workspaces/${workspaceId}/herdr-devices`, {
-    headers: { origin },
-    data: { enroll: true },
-  });
-  expect(enrolled.status()).toBe(201);
-  const { id: deviceId, credential } = (await enrolled.json()).data as {
-    id: string;
-    credential: string;
-  };
+  const { id: deviceId, credential } = await enrollDevice(
+    page,
+    "/api/v1/workspaces/" + workspaceId + "/herdr-devices",
+  );
   const session = (await page.context().cookies()).find(
     ({ name }) => name === "better-auth.session_token",
   );
@@ -98,13 +91,7 @@ test("MCP reports history truncation only when the server omits entries", async 
     return response.result.structuredContent.device.history;
   }
 
-  async function submit(data: unknown) {
-    const response = await request.post(`${origin}/api/v1/herdr/intake`, {
-      headers: { authorization: `Bearer ${credential}` },
-      data,
-    });
-    expect(response.status()).toBe(204);
-  }
+  const submit = (data: unknown) => sendObservation(credential, data);
 
   const { observations, ...envelope } = herdrBaseline(
     Array.from({ length: 49 }, () => randomUUID()),
@@ -139,10 +126,7 @@ test("MCP reports history truncation only when the server omits entries", async 
   await expect(history.getByText("Shows the latest 50 history entries.")).toBeVisible();
 });
 
-test("monitors a private device and manages exact links with the keyboard", async ({
-  page,
-  playwright,
-}) => {
+test("monitors a private device and manages exact links with the keyboard", async ({ page }) => {
   await signUp(page, E2E_USERS.herdrMonitoring);
   const monitoring = page.getByRole("link", { name: "AI agents" });
   const path = (await monitoring.getAttribute("href"))!;
@@ -156,207 +140,185 @@ test("monitors a private device and manages exact links with the keyboard", asyn
   const { id: projectId } = (await project.json()).data as ProjectItem;
 
   await page.getByRole("link", { name: "Herdr devices" }).press("Enter");
-  await page.getByRole("button", { name: "Enroll device" }).press("Enter");
-  const credential = await page.getByLabel("New device credential", { exact: true }).inputValue();
+  const enrollment = await interceptEnrollment(page);
+  const enrollButton = page.getByRole("button", { name: "Enroll device", exact: true });
+  await expect(enrollButton).toBeEnabled();
+  await enrollButton.press("Enter");
+  const field = page.getByLabel("New device credential", { exact: true });
+  await expect(field).toBeVisible();
+  const { credential, marker } = enrollment();
+  expect((await field.inputValue()) === marker && marker !== credential).toBe(true);
   const [, deviceId, secret] = credential.split(".");
   const digest = createHash("sha256").update(secret!).digest("hex");
+  await page.getByRole("button", { name: "Hide credential" }).press("Enter");
   await page.goBack();
   await monitoring.press("Enter");
   await expect(page.getByRole("heading", { name: "AI agents" })).toBeVisible();
   await expect(page.getByText("Awaiting baseline", { exact: true })).toBeVisible();
   await expect(page.getByText("Agent state unknown.", { exact: true })).toBeVisible();
-  const connector = await playwright.request.newContext({ baseURL: new URL(page.url()).origin });
   const base = herdrBaseline();
   const rawPath = "/SENSITIVE_local/path";
   const host = "SENSITIVE_private_host";
   const refresh = page.getByRole("button", { name: "Refresh observations" });
-  try {
-    const headers = { authorization: `Bearer ${credential}` };
-    const intake = "/api/v1/herdr/intake";
-    expect(
-      (
-        await connector.post(intake, {
-          headers,
-          data: {
-            ...base,
-            observations: [{ ...base.observations[0], cwd: rawPath, hostname: host }],
-          },
-        })
-      ).status(),
-    ).toBe(400);
-    expect((await connector.post(intake, { headers, data: base })).status()).toBe(204);
-    await refresh.press("Enter");
-    await expect(page.getByText("Offline", { exact: true })).toBeVisible();
-    await expect(page.getByText("Stale observations", { exact: true })).toBeVisible();
-    await expect(page.getByText(/Last observed Working/)).toBeVisible();
-    expect((await connector.post(intake, { headers, data: herdrSignal(base, 1) })).status()).toBe(
-      204,
-    );
-    await refresh.press("Enter");
-    await expect(page.getByText("Online", { exact: true })).toBeVisible();
-    await expect(page.getByText("Current stream", { exact: true })).toBeVisible();
-    await expectNoHorizontalScroll(page);
+  await sendObservation(
+    credential,
+    { ...base, observations: [{ ...base.observations[0], cwd: rawPath, hostname: host }] },
+    400,
+  );
+  await sendObservation(credential, base);
+  await refresh.press("Enter");
+  await expect(page.getByText("Offline", { exact: true })).toBeVisible();
+  await expect(page.getByText("Stale observations", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Last observed Working/)).toBeVisible();
+  await sendObservation(credential, herdrSignal(base, 1));
+  await refresh.press("Enter");
+  await expect(page.getByText("Online", { exact: true })).toBeVisible();
+  await expect(page.getByText("Current stream", { exact: true })).toBeVisible();
+  await expectNoHorizontalScroll(page);
 
-    const agent = page.getByRole("combobox", { name: "Agent session", exact: true });
-    const target = page.getByRole("combobox", { name: "Target", exact: true });
-    await expect(target.locator("option")).toHaveCount(2);
-    await agent.press("ArrowDown");
-    await agent.press("Tab");
-    await expect(target).toBeFocused();
-    await target.press("ArrowDown");
-    const save = page.getByRole("button", { name: "Link agent session" });
-    await target.press("Tab");
-    await expect(save).toBeFocused();
-    await save.press("Enter");
-    const links = page.getByRole("list", { name: "Saved agent links" });
-    await expect(links.getByRole("listitem")).toHaveCount(1);
-    await expect(
-      links.getByText(`Project · ${projectName} · ID ${projectId}`, { exact: true }),
-    ).toBeVisible();
-    await expect(links.locator("b")).toHaveCount(0);
-    await expect(links.getByRole("button")).toHaveAccessibleName(/for codex /);
+  const agent = page.getByRole("combobox", { name: "Agent session", exact: true });
+  const target = page.getByRole("combobox", { name: "Target", exact: true });
+  await expect(target.locator("option")).toHaveCount(2);
+  await agent.press("ArrowDown");
+  await agent.press("Tab");
+  await expect(target).toBeFocused();
+  await target.press("ArrowDown");
+  const save = page.getByRole("button", { name: "Link agent session" });
+  await target.press("Tab");
+  await expect(save).toBeFocused();
+  await save.press("Enter");
+  const links = page.getByRole("list", { name: "Saved agent links" });
+  await expect(links.getByRole("listitem")).toHaveCount(1);
+  await expect(
+    links.getByText(`Project · ${projectName} · ID ${projectId}`, { exact: true }),
+  ).toBeVisible();
+  await expect(links.locator("b")).toHaveCount(0);
+  await expect(links.getByRole("button")).toHaveAccessibleName(/for codex /);
 
-    await agent.press("End");
-    await expect(save).toBeEnabled();
-    await save.press("Enter");
-    await expect(links.getByRole("listitem")).toHaveCount(2);
-    await links.getByRole("button", { name: "Remove link" }).first().press("Enter");
-    await expect(links.getByRole("listitem")).toHaveCount(1);
+  await agent.press("End");
+  await expect(save).toBeEnabled();
+  await save.press("Enter");
+  await expect(links.getByRole("listitem")).toHaveCount(2);
+  await links.getByRole("button", { name: "Remove link" }).first().press("Enter");
+  await expect(links.getByRole("listitem")).toHaveCount(1);
 
-    const blocked = herdrObservation(
-      base,
-      base.observations[0]!,
-      2,
-      "blocked",
-      new Date().toISOString(),
-    );
-    expect((await connector.post(intake, { headers, data: blocked })).status()).toBe(204);
-    await refresh.press("Enter");
-    await expect(
-      page.getByRole("list", { name: "Herdr notifications" }).getByText("Needs attention"),
-    ).toBeVisible();
-    await page.locator("summary").filter({ hasText: "Recent observed activity" }).press("Enter");
-    await expect(
-      page.getByText("2 sessions · 3 observations · 1 attention event", { exact: true }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("heading", { name: "Activity by agent type", level: 4 }),
-    ).toBeVisible();
-    await expect(page.getByRole("heading", { name: "codex", level: 5 })).toBeVisible();
-    await expect(
-      page.getByRole("heading", { name: "Activity by project", level: 4 }),
-    ).toBeVisible();
-    await expect(page.getByRole("heading", { name: projectName, level: 5 })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "codex", level: 6 })).toBeVisible();
-    await expectNoHorizontalScroll(page);
+  const blocked = herdrObservation(
+    base,
+    base.observations[0]!,
+    2,
+    "blocked",
+    new Date().toISOString(),
+  );
+  await sendObservation(credential, blocked);
+  await refresh.press("Enter");
+  await expect(
+    page.getByRole("list", { name: "Herdr notifications" }).getByText("Needs attention"),
+  ).toBeVisible();
+  await page.locator("summary").filter({ hasText: "Recent observed activity" }).press("Enter");
+  await expect(
+    page.getByText("2 sessions · 3 observations · 1 attention event", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Activity by agent type", level: 4 }),
+  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "codex", level: 5 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Activity by project", level: 4 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: projectName, level: 5 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "codex", level: 6 })).toBeVisible();
+  await expectNoHorizontalScroll(page);
 
-    const changed = herdrObservationBatch(
-      base,
-      base.observations.flatMap((observation, index) => [
-        { ...observation, agentType: "unknown" as const, order: 2 * index + 1 },
-        { ...observation, agentType: "claude" as const, order: 2 * index + 2 },
-      ]),
-      3,
-      "working",
-    );
-    expect((await connector.post(intake, { headers, data: changed })).status()).toBe(204);
-    await refresh.press("Enter");
-    const removeLink = links.getByRole("button", { name: /^Remove link/ });
-    const currentAgentLabel = new RegExp(`^claude .*stream ${base.streamId.slice(0, 8)}`);
-    await expect(links.getByText(currentAgentLabel)).toBeVisible();
-    await expect(removeLink).toHaveAccessibleName(
-      new RegExp(`ID ${projectId.slice(-8)} for claude`),
-    );
+  const changed = herdrObservationBatch(
+    base,
+    base.observations.flatMap((observation, index) => [
+      { ...observation, agentType: "unknown" as const, order: 2 * index + 1 },
+      { ...observation, agentType: "claude" as const, order: 2 * index + 2 },
+    ]),
+    3,
+    "working",
+  );
+  await sendObservation(credential, changed);
+  await refresh.press("Enter");
+  const removeLink = links.getByRole("button", { name: /^Remove link/ });
+  const currentAgentLabel = new RegExp(`^claude .*stream ${base.streamId.slice(0, 8)}`);
+  await expect(links.getByText(currentAgentLabel)).toBeVisible();
+  await expect(removeLink).toHaveAccessibleName(new RegExp(`ID ${projectId.slice(-8)} for claude`));
 
-    expect(
-      (await connector.post(intake, { headers, data: herdrSignal(base, 4, "gap") })).status(),
-    ).toBe(204);
-    await refresh.press("Enter");
-    await expect(page.getByText("Stale observations", { exact: true })).toBeVisible();
-    await expect(
-      page.getByRole("list", { name: "Herdr notifications" }).getByText("Needs attention"),
-    ).toHaveCount(0);
-    await page.locator("summary").filter({ hasText: "Recent history" }).press("Enter");
-    await expect(page.getByText(/Observation gap/)).toBeVisible();
-    const reconnect = herdrBaseline(
-      [base.observations[0]!.agentSessionId],
-      new Date().toISOString(),
-    );
-    expect((await connector.post(intake, { headers, data: reconnect })).status()).toBe(204);
-    expect(
-      (await connector.post(intake, { headers, data: herdrSignal(reconnect, 1) })).status(),
-    ).toBe(204);
-    await refresh.press("Enter");
-    await expect(page.getByText("Current stream", { exact: true })).toBeVisible();
-    await expect(links.getByRole("listitem")).toHaveCount(1);
-    const savedAgentLabel = new RegExp(`^codex .*stream ${base.streamId.slice(0, 8)}`);
-    await expect(links.getByText(savedAgentLabel)).toBeVisible();
-    await expect(removeLink).toHaveAccessibleName(
-      new RegExp(`ID ${projectId.slice(-8)} for codex`),
-    );
-    await expect(removeLink).not.toHaveAccessibleName(new RegExp(projectId));
-    const history = page
-      .locator("details")
-      .filter({ has: page.locator("summary", { hasText: "Recent history" }) });
-    await expect(history.getByRole("heading", { level: 4 })).toHaveText([
-      `Stream ${reconnect.streamId.slice(0, 8)}`,
-      `Stream ${base.streamId.slice(0, 8)}`,
-    ]);
-    await expect(history.getByRole("listitem").first()).toContainText("Baseline accepted");
-    await expect(history.locator("time").first()).toHaveAttribute("datetime", /T.*\.\d{3}Z$/);
-    await expect(history.locator("time").first()).toHaveText(/UTC$/);
-    expect(await scanAccessibility(page)).toEqual([]);
-    // The old link still has its type when its observations are outside the 50-entry view.
-    const newerBaseline = herdrBaseline(
-      Array.from({ length: 50 }, () => randomUUID()),
-      new Date().toISOString(),
-    );
-    expect((await connector.post(intake, { headers, data: newerBaseline })).status()).toBe(204);
-    await refresh.press("Enter");
-    await expect(history.getByRole("heading", { level: 4 })).toHaveText([
-      `Stream ${newerBaseline.streamId.slice(0, 8)}`,
-    ]);
-    await expect(history.getByRole("listitem")).toHaveCount(50);
-    await expect(links.getByText(savedAgentLabel)).toBeVisible();
-    await expectNoHorizontalScroll(page);
+  await sendObservation(credential, herdrSignal(base, 4, "gap"));
+  await refresh.press("Enter");
+  await expect(page.getByText("Stale observations", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("list", { name: "Herdr notifications" }).getByText("Needs attention"),
+  ).toHaveCount(0);
+  await page.locator("summary").filter({ hasText: "Recent history" }).press("Enter");
+  await expect(page.getByText(/Observation gap/)).toBeVisible();
+  const reconnect = herdrBaseline([base.observations[0]!.agentSessionId], new Date().toISOString());
+  await sendObservation(credential, reconnect);
+  await sendObservation(credential, herdrSignal(reconnect, 1));
+  await refresh.press("Enter");
+  await expect(page.getByText("Current stream", { exact: true })).toBeVisible();
+  await expect(links.getByRole("listitem")).toHaveCount(1);
+  const savedAgentLabel = new RegExp(`^codex .*stream ${base.streamId.slice(0, 8)}`);
+  await expect(links.getByText(savedAgentLabel)).toBeVisible();
+  await expect(removeLink).toHaveAccessibleName(new RegExp(`ID ${projectId.slice(-8)} for codex`));
+  await expect(removeLink).not.toHaveAccessibleName(new RegExp(projectId));
+  const history = page
+    .locator("details")
+    .filter({ has: page.locator("summary", { hasText: "Recent history" }) });
+  await expect(history.getByRole("heading", { level: 4 })).toHaveText([
+    `Stream ${reconnect.streamId.slice(0, 8)}`,
+    `Stream ${base.streamId.slice(0, 8)}`,
+  ]);
+  await expect(history.getByRole("listitem").first()).toContainText("Baseline accepted");
+  await expect(history.locator("time").first()).toHaveAttribute("datetime", /T.*\.\d{3}Z$/);
+  await expect(history.locator("time").first()).toHaveText(/UTC$/);
+  expect(await scanAccessibility(page)).toEqual([]);
+  // The old link still has its type when its observations are outside the 50-entry view.
+  const newerBaseline = herdrBaseline(
+    Array.from({ length: 50 }, () => randomUUID()),
+    new Date().toISOString(),
+  );
+  await sendObservation(credential, newerBaseline);
+  await refresh.press("Enter");
+  await expect(history.getByRole("heading", { level: 4 })).toHaveText([
+    `Stream ${newerBaseline.streamId.slice(0, 8)}`,
+  ]);
+  await expect(history.getByRole("listitem")).toHaveCount(50);
+  await expect(links.getByText(savedAgentLabel)).toBeVisible();
+  await expectNoHorizontalScroll(page);
 
-    await links.getByRole("button", { name: "Remove link" }).press("Enter");
-    await expect(links.getByRole("listitem")).toHaveCount(0);
-    const html = await page.request.get(page.url());
-    const flight = await page.request.get(page.url(), { headers: { RSC: "1" } });
-    const json = await page.request.get(api);
-    const options = await page.request.get(`${api}/targets?type=project`);
-    expect(json.headers()["cache-control"]).toBe("no-store");
-    expect(flight.headers()["content-type"]).toContain("text/x-component");
-    const bodies = await Promise.all(
-      [html, flight, json, options].map(async (response) => {
-        expect(response.ok()).toBe(true);
-        return response.text();
-      }),
-    );
-    expect(bodies[0]).toContain("AI agents");
-    expect(bodies[1]).toContain(deviceId);
-    expect(bodies[2]).toContain(deviceId);
-    for (const body of bodies.slice(0, 3)) {
-      expect(body).not.toContain(projectId);
-      expect(body).not.toContain(blocked.observations[0].observationId);
-      expect(body).not.toContain(blocked.submissionId);
-    }
-    const serverLog = await readFile(process.env[SERVER_LOG_KEY]!, "utf8");
-    for (const body of [...bodies, serverLog]) {
-      for (const value of [credential, digest, rawPath, host, "credentialDigest"]) {
-        expect(body.includes(value)).toBe(false);
-      }
-    }
-    await expectPageCsp(page, await page.reload());
-  } finally {
-    await connector.dispose();
+  await links.getByRole("button", { name: "Remove link" }).press("Enter");
+  await expect(links.getByRole("listitem")).toHaveCount(0);
+  const html = await page.request.get(page.url());
+  const flight = await page.request.get(page.url(), { headers: { RSC: "1" } });
+  const json = await page.request.get(api);
+  const options = await page.request.get(`${api}/targets?type=project`);
+  expect(json.headers()["cache-control"]).toBe("no-store");
+  expect(flight.headers()["content-type"]).toContain("text/x-component");
+  const bodies = await Promise.all(
+    [html, flight, json, options].map(async (response) => {
+      expect(response.ok()).toBe(true);
+      return response.text();
+    }),
+  );
+  expect(bodies[0]).toContain("AI agents");
+  expect(bodies[1]).toContain(deviceId);
+  expect(bodies[2]).toContain(deviceId);
+  for (const body of bodies.slice(0, 3)) {
+    expect(body).not.toContain(projectId);
+    expect(body).not.toContain(blocked.observations[0].observationId);
+    expect(body).not.toContain(blocked.submissionId);
   }
+  const serverLog = await readFile(process.env[SERVER_LOG_KEY]!, "utf8");
+  for (const body of [...bodies, serverLog]) {
+    for (const value of [credential, digest, rawPath, host, "credentialDigest"]) {
+      expect(body.includes(value)).toBe(false);
+    }
+  }
+  await expectPageCsp(page, await page.reload());
 });
 
 async function openLinkPicker(
   page: Page,
-  request: APIRequest,
   user: { email: string; name: string },
   provider: "herdr" | "herdr-core" = "herdr",
 ) {
@@ -366,27 +328,11 @@ async function openLinkPicker(
   const projects = `${workspaceApi}/projects`;
   const origin = new URL(page.url()).origin;
   const headers = { origin };
-  const enrolled = await page.request.post(`${workspaceApi}/herdr-devices`, {
-    headers,
-    data: { enroll: true },
-  });
-  expect(enrolled.status()).toBe(201);
-  const { credential, id: deviceId } = (await enrolled.json()).data as {
-    credential: string;
-    id: string;
-  };
-  const connector = await request.newContext({
-    baseURL: origin,
-    extraHTTPHeaders: { authorization: `Bearer ${credential}` },
-  });
+  const { credential, id: deviceId } = await enrollDevice(page, workspaceApi + "/herdr-devices");
   const baseline = herdrBaseline([randomUUID()]);
-  try {
-    baseline.observations[0]!.provider = provider;
-    for (const data of [baseline, herdrSignal(baseline, 1)]) {
-      expect((await connector.post("/api/v1/herdr/intake", { data })).status()).toBe(204);
-    }
-  } finally {
-    await connector.dispose();
+  baseline.observations[0]!.provider = provider;
+  for (const data of [baseline, herdrSignal(baseline, 1)]) {
+    await sendObservation(credential, data);
   }
   await page.goto(path);
   await page.getByRole("combobox", { name: "Agent session", exact: true }).press("ArrowDown");
@@ -409,10 +355,9 @@ async function openLinkPicker(
   };
 }
 
-test("the monitor shows a herdr-core agent after refresh", async ({ page, playwright }) => {
+test("the monitor shows a herdr-core agent after refresh", async ({ page }) => {
   const { projects, createProject, headers, deviceId, baseline } = await openLinkPicker(
     page,
-    playwright.request,
     E2E_USERS.herdrCore,
     "herdr-core",
   );
@@ -448,11 +393,9 @@ test("the monitor shows a herdr-core agent after refresh", async ({ page, playwr
 
 test("refresh clears a renamed or archived target and keeps a target with the same ID and label", async ({
   page,
-  playwright,
 }) => {
   const { target, save, projects, headers, createProject } = await openLinkPicker(
     page,
-    playwright.request,
     E2E_USERS.herdrRefresh,
   );
   const refresh = page.getByRole("button", { name: "Refresh observations" });
@@ -496,12 +439,10 @@ test("refresh clears a renamed or archived target and keeps a target with the sa
 
 test("a failed device read cannot preserve a renamed project as a link target", async ({
   page,
-  playwright,
 }) => {
   await page.clock.install();
   const { target, save, projects, headers, createProject, deviceId } = await openLinkPicker(
     page,
-    playwright.request,
     E2E_USERS.herdrStaleTarget,
   );
   const refresh = page.getByRole("button", { name: "Refresh observations" });
@@ -567,12 +508,10 @@ test("a failed device read cannot preserve a renamed project as a link target", 
 
 test("automatic updates keep focus when a link action becomes unavailable or disappears", async ({
   page,
-  playwright,
-  request,
 }) => {
   await page.clock.install();
   const { target, save, projects, headers, createProject, baseline, credential } =
-    await openLinkPicker(page, playwright.request, E2E_USERS.herdrFocus);
+    await openLinkPicker(page, E2E_USERS.herdrFocus);
   const project = await createProject("Harbor");
   await page.getByRole("button", { name: "Refresh observations" }).click();
   await target.selectOption(project.id);
@@ -590,14 +529,7 @@ test("automatic updates keep focus when a link action becomes unavailable or dis
   await expect(page.getByRole("heading", { name: "Agent links" })).toBeFocused();
 
   await save.focus();
-  expect(
-    (
-      await request.post("/api/v1/herdr/intake", {
-        headers: { authorization: "Bearer " + credential },
-        data: herdrSignal(baseline, 2, "gap"),
-      })
-    ).status(),
-  ).toBe(204);
+  await sendObservation(credential, herdrSignal(baseline, 2, "gap"));
   await page.clock.fastForward(60001);
   await expect(save).toBeDisabled();
   await expect(save).toBeFocused();
@@ -612,13 +544,9 @@ test("automatic updates keep focus when a link action becomes unavailable or dis
   expect(writes).toEqual([]);
 });
 
-test("refreshes target options after a save, removal, or rejected write", async ({
-  page,
-  playwright,
-}) => {
+test("refreshes target options after a save, removal, or rejected write", async ({ page }) => {
   const { target, save, projects, createProject } = await openLinkPicker(
     page,
-    playwright.request,
     E2E_USERS.herdrLinkRefresh,
   );
   const linked = await createProject("Linked project");
@@ -673,11 +601,9 @@ test("refreshes target options after a save, removal, or rejected write", async 
 
 test("shows distinct project and task references as the keyboard selection changes", async ({
   page,
-  playwright,
 }) => {
   const { target, save, projects, headers, createProject } = await openLinkPicker(
     page,
-    playwright.request,
     E2E_USERS.herdrDuplicateTargets,
   );
   const projectName = "Monthly customer billing reconciliation for the Western region";
@@ -735,13 +661,9 @@ test("shows distinct project and task references as the keyboard selection chang
   await expect(links.getByRole("listitem")).toHaveCount(2);
 });
 
-test("finds one target when a displayed reference is copied and pasted", async ({
-  page,
-  playwright,
-}) => {
+test("finds one target when a displayed reference is copied and pasted", async ({ page }) => {
   const { target, projects, headers, createProject } = await openLinkPicker(
     page,
-    playwright.request,
     E2E_USERS.herdrTargetSearch,
   );
   const projectName = "Alpha  East";
@@ -798,102 +720,86 @@ for (const [count, owner, clearNewer] of [
   const title = clearNewer
     ? "review 240 hides Newer alerts after all 20 newer alerts clear"
     : `returns to the correct page after the oldest of ${count} alerts clears`;
-  test(title, async ({ page, playwright }) => {
+  test(title, async ({ page }) => {
     await signUp(page, owner);
     const path = (await page.getByRole("link", { name: "AI agents" }).getAttribute("href"))!;
-    const origin = new URL(page.url()).origin;
-    const enrolled = await page.request.post(
+    const { credential } = await enrollDevice(
+      page,
       path.replace("/app/", "/api/v1/").replace("/herdr-monitoring", "/herdr-devices"),
-      { headers: { origin }, data: { enroll: true } },
     );
-    expect(enrolled.status()).toBe(201);
-    const { credential } = (await enrolled.json()).data as { credential: string };
-    const connector = await playwright.request.newContext({
-      baseURL: origin,
-      extraHTTPHeaders: { authorization: `Bearer ${credential}` },
-    });
     const ids = Array.from({ length: count }, () => randomUUID());
     const base = herdrBaseline(ids);
     base.observations = base.observations.map((observation) => ({
       ...observation,
       status: "working",
     }));
-    try {
-      async function send(data: unknown) {
-        expect((await connector.post("/api/v1/herdr/intake", { data })).status()).toBe(204);
-      }
-      await send(base);
-      await send(herdrSignal(base, 1));
-      await send(herdrObservationBatch(base, base.observations, 2, "blocked"));
+    const send = (data: unknown) => sendObservation(credential, data);
+    await send(base);
+    await send(herdrSignal(base, 1));
+    await send(herdrObservationBatch(base, base.observations, 2, "blocked"));
 
-      await page.goto(path);
-      const alerts = page.getByRole("list", { name: "Herdr notifications" }).getByRole("listitem");
-      const older = page.getByRole("link", { name: "Older alerts" });
-      const newer = page.getByRole("link", { name: "Newer alerts" });
-      if (clearNewer) {
-        const notice = page.getByText("More attention alerts are available.");
-        const alertLabels = alerts.locator("p");
-        const labels = (agents: string[]) =>
-          agents.reverse().map((id) => `codex ${id.slice(0, 8)} · Observed Blocked`);
-        await expect(alertLabels).toHaveText(labels(ids.slice(21)));
-        const savedOlder = (await older.getAttribute("href"))!;
+    await page.goto(path);
+    const alerts = page.getByRole("list", { name: "Herdr notifications" }).getByRole("listitem");
+    const older = page.getByRole("link", { name: "Older alerts" });
+    const newer = page.getByRole("link", { name: "Newer alerts" });
+    if (clearNewer) {
+      const notice = page.getByText("More attention alerts are available.");
+      const alertLabels = alerts.locator("p");
+      const labels = (agents: string[]) =>
+        agents.reverse().map((id) => `codex ${id.slice(0, 8)} · Observed Blocked`);
+      await expect(alertLabels).toHaveText(labels(ids.slice(21)));
+      const savedOlder = (await older.getAttribute("href"))!;
 
-        await send(herdrObservationBatch(base, base.observations.slice(21), 3, "idle"));
-        await expect(older).toHaveAttribute("href", savedOlder);
-        await older.press("Enter");
-        await expect(alertLabels).toHaveText(labels(ids.slice(1, 21)));
-        await expect(notice).toBeVisible();
-        await expect(older).toBeVisible();
-        await expect(newer).toHaveCount(0);
-        await expectNoHorizontalScroll(page);
-
-        await older.press("Enter");
-        await expect(alertLabels).toHaveText(labels(ids.slice(0, 1)));
-        await expect(older).toHaveCount(0);
-        await expect(newer).toBeVisible();
-
-        await send(herdrObservationBatch(base, base.observations.slice(0, 1), 4, "idle"));
-        await page.reload();
-        await expect(alerts).toHaveCount(0);
-        await expect(newer).toBeVisible();
-
-        await send(herdrObservationBatch(base, base.observations.slice(1, 21), 5, "idle"));
-        await page.reload();
-        await expect(alerts).toHaveCount(0);
-        await expect(older).toHaveCount(0);
-        await expect(newer).toHaveCount(0);
-        return;
-      }
+      await send(herdrObservationBatch(base, base.observations.slice(21), 3, "idle"));
+      await expect(older).toHaveAttribute("href", savedOlder);
       await older.press("Enter");
-      if (count === 21) {
-        await expect(alerts).toHaveCount(1);
-        await expect(alerts.first()).toContainText(ids[0]!.slice(0, 8));
-      } else {
-        await expect(alerts.first()).toContainText(ids[20]!.slice(0, 8));
-      }
-      await send(
-        herdrObservation(base, base.observations[0]!, 3, "idle", new Date().toISOString()),
-      );
-      if (count === 41) {
-        await older.press("Enter");
-        await expect(alerts).toHaveCount(0);
-      }
-      await newer.press("Enter");
-      await expect(alerts).toHaveCount(20);
-      await expect(alerts.first()).toContainText(ids[20]!.slice(0, 8));
-      await expect(alerts.last()).toContainText(ids[1]!.slice(0, 8));
-      await expect(older).toHaveCount(0);
-      await expect(page.getByText("More attention alerts are available.")).toHaveCount(0);
+      await expect(alertLabels).toHaveText(labels(ids.slice(1, 21)));
+      await expect(notice).toBeVisible();
+      await expect(older).toBeVisible();
+      await expect(newer).toHaveCount(0);
       await expectNoHorizontalScroll(page);
-    } finally {
-      await connector.dispose();
+
+      await older.press("Enter");
+      await expect(alertLabels).toHaveText(labels(ids.slice(0, 1)));
+      await expect(older).toHaveCount(0);
+      await expect(newer).toBeVisible();
+
+      await send(herdrObservationBatch(base, base.observations.slice(0, 1), 4, "idle"));
+      await page.reload();
+      await expect(alerts).toHaveCount(0);
+      await expect(newer).toBeVisible();
+
+      await send(herdrObservationBatch(base, base.observations.slice(1, 21), 5, "idle"));
+      await page.reload();
+      await expect(alerts).toHaveCount(0);
+      await expect(older).toHaveCount(0);
+      await expect(newer).toHaveCount(0);
+      return;
     }
+    await older.press("Enter");
+    if (count === 21) {
+      await expect(alerts).toHaveCount(1);
+      await expect(alerts.first()).toContainText(ids[0]!.slice(0, 8));
+    } else {
+      await expect(alerts.first()).toContainText(ids[20]!.slice(0, 8));
+    }
+    await send(herdrObservation(base, base.observations[0]!, 3, "idle", new Date().toISOString()));
+    if (count === 41) {
+      await older.press("Enter");
+      await expect(alerts).toHaveCount(0);
+    }
+    await newer.press("Enter");
+    await expect(alerts).toHaveCount(20);
+    await expect(alerts.first()).toContainText(ids[20]!.slice(0, 8));
+    await expect(alerts.last()).toContainText(ids[1]!.slice(0, 8));
+    await expect(older).toHaveCount(0);
+    await expect(page.getByText("More attention alerts are available.")).toHaveCount(0);
+    await expectNoHorizontalScroll(page);
   });
 }
 
 test("keeps monitoring data in scope when paging alerts or rejecting invalid queries", async ({
   page,
-  request,
 }) => {
   await signUp(page, E2E_USERS.herdrFilteredAlerts);
   const path = (await page.getByRole("link", { name: "AI agents" }).getAttribute("href"))!;
@@ -901,28 +807,13 @@ test("keeps monitoring data in scope when paging alerts or rejecting invalid que
   const origin = new URL(page.url()).origin;
   const headers = { origin };
 
-  async function enroll() {
-    const response = await page.request.post(api.replace("/herdr-monitoring", "/herdr-devices"), {
-      headers,
-      data: { enroll: true },
-    });
-    expect(response.status()).toBe(201);
-    return (await response.json()).data as { id: string; credential: string };
-  }
-
-  async function submit(credential: string, data: unknown) {
-    const response = await request.post(`${origin}/api/v1/herdr/intake`, {
-      headers: { authorization: `Bearer ${credential}` },
-      data,
-    });
-    expect(response.status()).toBe(204);
-  }
+  const enroll = () => enrollDevice(page, api.replace("/herdr-monitoring", "/herdr-devices"));
 
   const olderDevice = await enroll();
   const linkedAgents = Array.from({ length: 76 }, () => randomUUID());
   const olderBaseline = herdrBaseline(linkedAgents);
-  await submit(olderDevice.credential, olderBaseline);
-  await submit(olderDevice.credential, herdrSignal(olderBaseline, 1));
+  await sendObservation(olderDevice.credential, olderBaseline);
+  await sendObservation(olderDevice.credential, herdrSignal(olderBaseline, 1));
   const project = await page.request.post(api.replace("/herdr-monitoring", "/projects"), {
     headers,
     data: { name: "Project linked to the older device", creationKey: randomUUID() },
@@ -934,9 +825,9 @@ test("keeps monitoring data in scope when paging alerts or rejecting invalid que
   const newerDevice = await enroll();
   const newerBaseline = herdrBaseline(Array.from({ length: 21 }, () => randomUUID()));
   for (const observation of newerBaseline.observations) observation.status = "working";
-  await submit(newerDevice.credential, newerBaseline);
-  await submit(newerDevice.credential, herdrSignal(newerBaseline, 1));
-  await submit(
+  await sendObservation(newerDevice.credential, newerBaseline);
+  await sendObservation(newerDevice.credential, herdrSignal(newerBaseline, 1));
+  await sendObservation(
     newerDevice.credential,
     herdrObservationBatch(newerBaseline, newerBaseline.observations, 2, "blocked"),
   );
@@ -998,23 +889,15 @@ test("keeps monitoring data in scope when paging alerts or rejecting invalid que
   }
 });
 
-test("shows both limits and links an alerting agent outside the agent list", async ({
-  page,
-  playwright,
-}) => {
+test("shows both limits and links an alerting agent outside the agent list", async ({ page }) => {
   await signUp(page, E2E_USERS.herdrAlerts);
   const path = (await page.getByRole("link", { name: "AI agents" }).getAttribute("href"))!;
   const api = path.replace("/app/", "/api/v1/");
   const origin = new URL(page.url()).origin;
-  const enrolled = await page.request.post(api.replace("/herdr-monitoring", "/herdr-devices"), {
-    headers: { origin },
-    data: { enroll: true },
-  });
-  expect(enrolled.status()).toBe(201);
-  const { id: deviceId, credential } = (await enrolled.json()).data as {
-    id: string;
-    credential: string;
-  };
+  const { id: deviceId, credential } = await enrollDevice(
+    page,
+    api.replace("/herdr-monitoring", "/herdr-devices"),
+  );
   const created = await page.request.post(api.replace("/herdr-monitoring", "/projects"), {
     headers: { origin },
     data: { name: "Alert project", creationKey: randomUUID() },
@@ -1029,32 +912,22 @@ test("shows both limits and links an alerting agent outside the agent list", asy
     status: "working",
   }));
   const overflow = herdrBaseline([ids[256]!]).observations[0]!;
-  const connector = await playwright.request.newContext({
-    baseURL: origin,
-    extraHTTPHeaders: { authorization: `Bearer ${credential}` },
+  const send = (data: unknown) => sendObservation(credential, data);
+  await send(base);
+  await send(herdrSignal(base, 1));
+  await send(herdrObservation(base, overflow, 2, "working", new Date().toISOString()));
+  const blocked = herdrSignal(base, 3);
+  await send({
+    ...blocked,
+    kind: "observations",
+    observations: base.observations.map((observation) => ({
+      ...observation,
+      status: "blocked",
+      observedAt: blocked.sentAt,
+      observationId: randomUUID(),
+    })),
   });
-  try {
-    async function send(data: unknown) {
-      expect((await connector.post("/api/v1/herdr/intake", { data })).status()).toBe(204);
-    }
-    await send(base);
-    await send(herdrSignal(base, 1));
-    await send(herdrObservation(base, overflow, 2, "working", new Date().toISOString()));
-    const blocked = herdrSignal(base, 3);
-    await send({
-      ...blocked,
-      kind: "observations",
-      observations: base.observations.map((observation) => ({
-        ...observation,
-        status: "blocked",
-        observedAt: blocked.sentAt,
-        observationId: randomUUID(),
-      })),
-    });
-    await send(herdrObservation(base, overflow, 4, "blocked", new Date().toISOString()));
-  } finally {
-    await connector.dispose();
-  }
+  await send(herdrObservation(base, overflow, 4, "blocked", new Date().toISOString()));
 
   await page.goto(path);
   const alerts = page.getByRole("list", { name: "Herdr notifications" });
@@ -1084,10 +957,7 @@ test("shows both limits and links an alerting agent outside the agent list", asy
   await expectNoHorizontalScroll(page);
 });
 
-test("live agents show confirmed profiles, scoped links and lost coverage", async ({
-  page,
-  request,
-}) => {
+test("live agents show confirmed profiles, scoped links and lost coverage", async ({ page }) => {
   await signUp(page, E2E_USERS.herdrLive);
   const link = page.getByRole("link", { name: "AI agents", exact: true });
   const path = (await link.getAttribute("href"))!;
@@ -1139,11 +1009,12 @@ test("live agents show confirmed profiles, scoped links and lost coverage", asyn
       })
     ).ok(),
   ).toBe(true);
-  const legacy = await post("/herdr-devices", { enroll: true, name: "Studio" });
-  const core = await post("/herdr-devices", {
-    enroll: true,
-    name: "Engineering workstation in the north office",
-  });
+  const legacy = await enrollDevice(page, api + "/herdr-devices", "Studio");
+  const core = await enrollDevice(
+    page,
+    api + "/herdr-devices",
+    "Engineering workstation in the north office",
+  );
   await page.reload();
   await expect(page.getByText("Awaiting baseline", { exact: true })).toHaveCount(2);
   await expect(page.getByText("All active devices are offline.")).toBeVisible();
@@ -1154,19 +1025,9 @@ test("live agents show confirmed profiles, scoped links and lost coverage", asyn
     creationKey: randomUUID(),
   });
   const sessions = await page.request.get(api + "/herdr-monitoring/targets?type=workSession");
-  async function send(credential: string, data: unknown) {
-    expect(
-      (
-        await request.post("/api/v1/herdr/intake", {
-          headers: { authorization: "Bearer " + credential },
-          data,
-        })
-      ).status(),
-    ).toBe(204);
-  }
   const base = herdrBaseline();
-  await send(legacy.credential, base);
-  await send(legacy.credential, herdrSignal(base, 1));
+  await sendObservation(legacy.credential, base);
+  await sendObservation(legacy.credential, herdrSignal(base, 1));
   for (const [i, target] of [
     { type: "task", projectId, taskId: task.id },
     (await sessions.json()).data.items[0].target,
@@ -1206,12 +1067,12 @@ test("live agents show confirmed profiles, scoped links and lost coverage", asyn
       row.status = states[i]!;
     });
   }
-  await send(core.credential, prior);
+  await sendObservation(core.credential, prior);
   await assign(prior, "Earlier", 0);
   current.endedSessionIds = [prior.observations[0]!.agentSessionId];
   current.observations[1]!.projectId = projectId;
-  await send(core.credential, current);
-  await send(core.credential, herdrSignal(current, 1));
+  await sendObservation(core.credential, current);
+  await sendObservation(core.credential, herdrSignal(current, 1));
   await assign(current, "Orion", 1);
   const detail = await page.request.get(api + "/herdr-monitoring?profiles=true");
   expect(
@@ -1325,7 +1186,7 @@ test("live agents show confirmed profiles, scoped links and lost coverage", asyn
   await live.getByRole("button", { name: "Clear filters" }).click();
   await expect(rows).toHaveCount(7);
   expect(new URL(page.url()).search).toBe("");
-  await send(
+  await sendObservation(
     legacy.credential,
     herdrObservationBatch(
       base,
@@ -1343,7 +1204,7 @@ test("live agents show confirmed profiles, scoped links and lost coverage", asyn
         .getByRole("option", { name: label, exact: true }),
     ).toHaveCount(1);
   }
-  await send(core.credential, herdrSignal(current, 2, "gap"));
+  await sendObservation(core.credential, herdrSignal(current, 2, "gap"));
   expect(
     (await page.request.delete(api + "/herdr-devices/" + legacy.id, { headers, data: {} })).ok(),
   ).toBe(true);
@@ -1379,12 +1240,10 @@ test("live agents show confirmed profiles, scoped links and lost coverage", asyn
 
 test("automatic reads preserve edits, stop when hidden or offline and report old data", async ({
   page,
-  playwright,
-  request,
 }) => {
   await page.clock.install();
   const { deviceId, baseline, credential, projects, headers, target, save, createProject } =
-    await openLinkPicker(page, playwright.request, E2E_USERS.herdrAuto);
+    await openLinkPicker(page, E2E_USERS.herdrAuto);
   const project = await createProject("Polar");
   await page.getByRole("button", { name: "Refresh observations" }).click();
   await target.selectOption(project.id);
@@ -1427,14 +1286,7 @@ test("automatic reads preserve edits, stop when hidden or offline and report old
     "idle",
     new Date().toISOString(),
   );
-  expect(
-    (
-      await request.post("/api/v1/herdr/intake", {
-        headers: { authorization: "Bearer " + credential },
-        data: observation,
-      })
-    ).status(),
-  ).toBe(204);
+  await sendObservation(credential, observation);
   const minute = () => page.clock.fastForward(60001);
   await minute();
   await expect(page.getByRole("button", { name: "Idle 1" })).toBeAttached();
@@ -1454,25 +1306,11 @@ test("automatic reads preserve edits, stop when hidden or offline and report old
   expectReads(1, 0);
   const time = page.locator("main p time").first();
   const checked = await time.getAttribute("datetime");
-  expect(
-    (
-      await request.post("/api/v1/herdr/intake", {
-        headers: { authorization: "Bearer " + credential },
-        data: herdrObservation(
-          baseline,
-          baseline.observations[0]!,
-          3,
-          "working",
-          new Date().toISOString(),
-        ),
-      })
-    ).status(),
-  ).toBe(204);
-  expect(
-    (
-      await page.request.post(devices, { headers, data: { enroll: true, name: "Second desk" } })
-    ).status(),
-  ).toBe(201);
+  await sendObservation(
+    credential,
+    herdrObservation(baseline, baseline.observations[0]!, 3, "working", new Date().toISOString()),
+  );
+  await enrollDevice(page, devices, "Second desk");
   const desk = page.getByRole("heading", { name: /Second desk/ });
   fail = true;
   await hide(false);
@@ -1530,16 +1368,11 @@ test("automatic reads preserve edits, stop when hidden or offline and report old
 
 test("Refresh queues one fresh read after delayed names or failed observations", async ({
   page,
-  playwright,
 }) => {
   await page.clock.install();
-  const { projects, deviceId, headers } = await openLinkPicker(
-    page,
-    playwright.request,
-    E2E_USERS.herdrQueue,
-  );
+  const { projects, deviceId, headers } = await openLinkPicker(page, E2E_USERS.herdrQueue);
   const devices = projects.replace("/projects", "/herdr-devices");
-  expect((await page.request.post(devices, { headers, data: { enroll: true } })).ok()).toBe(true);
+  await enrollDevice(page, devices);
   const refresh = page.getByRole("button", { name: "Refresh observations" });
   let names = 0;
   page.on("request", (r) => {
@@ -1580,13 +1413,9 @@ test("Refresh queues one fresh read after delayed names or failed observations",
   }
 });
 
-test("keeps the requested unread count when a link interrupts Refresh", async ({
-  page,
-  playwright,
-}) => {
+test("keeps the requested unread count when a link interrupts Refresh", async ({ page }) => {
   const { target, save, createProject, deviceId } = await openLinkPicker(
     page,
-    playwright.request,
     E2E_USERS.herdrLinkCount,
   );
   const project = await createProject("North");

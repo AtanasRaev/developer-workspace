@@ -104,6 +104,11 @@ export const agentNames = {
   herdr: "Herdr",
 };
 
+export const coverageLabels = {
+  current: "Current stream",
+  stale: "Stale observations",
+  awaitingBaseline: "Awaiting baseline",
+};
 export const freshnessLabels = { online: "Online", offline: "Offline", revoked: "Revoked" };
 
 export const states = {

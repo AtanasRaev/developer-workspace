@@ -5,7 +5,7 @@ import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { postAuth } from "@/modules/identity/auth-client";
 import { GENERIC_AUTH_ERROR } from "@/modules/identity/auth-errors";
-import { hasUnsavedEntries, onEntriesCleared } from "./work-history/use-leave-warning";
+import { onWarningsChanged, signOutWarnings } from "./work-history/use-leave-warning";
 import { AccessDenied } from "./workspace-access";
 import { useHydrated } from "./use-hydrated";
 
@@ -16,7 +16,8 @@ import { useHydrated } from "./use-hydrated";
 export function SignOutButton({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const clearWorkspace = useContext(AccessDenied);
-  const [question, ask] = useState(false);
+  const [warnings, ask] = useState<string[]>([]);
+  const question = warnings.length > 0;
   const stay = useRef<HTMLButtonElement>(null);
   const ready = useHydrated();
   const [pending, setPending] = useState(false);
@@ -35,17 +36,18 @@ export function SignOutButton({ children }: { children: React.ReactNode }) {
     if (!question) return;
     stay.current?.focus();
     stay.current?.parentElement?.scrollIntoView({ block: "nearest" });
-    return onEntriesCleared(() => ask(false));
+    return onWarningsChanged(() => ask(signOutWarnings()));
   }, [question]);
 
   async function signOut(confirmed = false) {
     if (pending) return;
     setError(null);
-    if (!confirmed && hasUnsavedEntries()) {
-      ask(true);
+    const current = signOutWarnings();
+    if (!confirmed && current.length) {
+      ask(current);
       return;
     }
-    ask(false);
+    ask([]);
     setPending(true);
     const result = await postAuth("/api/auth/sign-out");
     if (result.ok) {
@@ -82,12 +84,16 @@ export function SignOutButton({ children }: { children: React.ReactNode }) {
       </Button>
       {question && (
         <div className="grid w-full gap-2 text-sm">
-          <p role="alert">Unsaved entries will be lost.</p>
+          {warnings.map((warning) => (
+            <p role="alert" key={warning}>
+              {warning}
+            </p>
+          ))}
           <Button
             ref={stay}
             variant="outline"
             onClick={() => {
-              ask(false);
+              ask([]);
               button.current?.focus();
             }}
           >

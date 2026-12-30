@@ -1,5 +1,6 @@
+import { enrollDevice, sendObservation } from "./support/enrollment";
 import { randomUUID } from "node:crypto";
-import type { Page, TestInfo, APIRequestContext } from "@playwright/test";
+import type { Page, TestInfo } from "@playwright/test";
 import { herdrBaseline, herdrSignal, herdrObservation } from "../fixtures/herdr-monitoring";
 import { BASE_URL, E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
@@ -15,12 +16,7 @@ const draft = (page: Page) => page.getByLabel("New name");
 const profiles = "/herdr-profiles";
 const assignments = profiles + "/assignments";
 
-async function setup(
-  page: Page,
-  request: APIRequestContext,
-  user: { name: string; email: string },
-  legacy = false,
-) {
+async function setup(page: Page, user: { name: string; email: string }, legacy = false) {
   await signUp(page, user);
   const live = (await page
     .locator("main")
@@ -32,13 +28,9 @@ async function setup(
     expect(res.ok(), url).toBe(true);
     return (await res.json()).data;
   }
-  const device = await post("/herdr-devices", { enroll: true, name: "North station" });
+  const device = await enrollDevice(page, api + "/herdr-devices", "North station");
   const send = async (data: unknown) => {
-    const response = await request.post("/api/v1/herdr/intake", {
-      headers: { authorization: "Bearer " + device.credential },
-      data,
-    });
-    expect(response.status()).toBe(204);
+    await sendObservation(device.credential, data);
   };
   const root = live + "/agents/" + device.id + "/";
   async function start(previous?: string) {
@@ -95,9 +87,8 @@ async function views(page: Page, info: TestInfo, state: string) {
 
 test("names a run, confirms a new type and permanently dismisses the next suggestion", async ({
   page,
-  request,
 }, info) => {
-  const { session, live, path, start, root } = await setup(page, request, E2E_USERS.agentDetails);
+  const { session, live, path, start, root } = await setup(page, E2E_USERS.agentDetails);
   await page.goto(live);
   const link = page.locator('a[href="' + path + '"]').first();
   await expect(link).toHaveText("Unassigned");
@@ -152,13 +143,9 @@ test("names a run, confirms a new type and permanently dismisses the next sugges
   await expect(button(page, "Yes, same agent")).toHaveCount(0);
 });
 
-test("keeps alerts separate when legacy and durable runs reuse a session ID", async ({
-  page,
-  request,
-}) => {
+test("keeps alerts separate when legacy and durable runs reuse a session ID", async ({ page }) => {
   const { path, live, base, send, session, post } = await setup(
     page,
-    request,
     E2E_USERS.agentCollision,
     true,
   );
@@ -221,10 +208,9 @@ test("keeps alerts separate when legacy and durable runs reuse a session ID", as
 
 test("refuses dismissal when the previous run changes from Alpha to Beta", async ({
   page,
-  request,
   context,
 }) => {
-  const { path, root, start, session, post } = await setup(page, request, E2E_USERS.agentDismiss);
+  const { path, root, start, session, post } = await setup(page, E2E_USERS.agentDismiss);
   const alpha = await post(profiles, { name: "Alpha" });
   await post(profiles, { name: "Beta" });
   await post(assignments, { ...session, action: "assign", profileId: alpha.id });
@@ -249,11 +235,8 @@ test("refuses dismissal when the previous run changes from Alpha to Beta", async
   await expect(page.getByText(/Previously Beta/)).toBeVisible();
 });
 
-test("refuses a renamed profile when replacing history or assigning directly", async ({
-  page,
-  request,
-}) => {
-  const { path, other, api, post, session } = await setup(page, request, E2E_USERS.agentRename);
+test("refuses a renamed profile when replacing history or assigning directly", async ({ page }) => {
+  const { path, other, api, post, session } = await setup(page, E2E_USERS.agentRename);
   const atlas = await post(profiles, { name: "Atlas" });
   const nova = await post(profiles, { name: "Nova" });
   const rename = async (revision: number, name: string) => {
@@ -304,9 +287,8 @@ test("refuses a renamed profile when replacing history or assigning directly", a
 
 test("uses the last observation before exit even if a legacy stream reuses the ID", async ({
   page,
-  request,
 }) => {
-  const { path, base, send, session, start } = await setup(page, request, E2E_USERS.agentExit);
+  const { path, base, send, session, start } = await setup(page, E2E_USERS.agentExit);
   await page.clock.install();
   await page.goto(path);
   await expect(page.getByText("No active targets found.")).toBeVisible();
@@ -327,8 +309,8 @@ test("uses the last observation before exit even if a legacy stream reuses the I
   await expect(page.locator("dl time").first()).toHaveAttribute("datetime", observed);
 });
 
-test("asks before a move, history replacement and removal", async ({ page, request }) => {
-  const { path, other, post, session } = await setup(page, request, E2E_USERS.agentMove);
+test("asks before a move, history replacement and removal", async ({ page }) => {
+  const { path, other, post, session } = await setup(page, E2E_USERS.agentMove);
   const profile = await post(profiles, { name: "Atlas" });
   await post(profiles, { name: "Altair" });
   await post(assignments, { ...session, action: "assign", profileId: profile.id });
@@ -368,9 +350,8 @@ test("asks before a move, history replacement and removal", async ({ page, reque
 
 test("recovers lost replies without a second profile and explains name and limit conflicts", async ({
   page,
-  request,
 }) => {
-  const { path, post } = await setup(page, request, E2E_USERS.agentRetry);
+  const { path, post } = await setup(page, E2E_USERS.agentRetry);
   await post(profiles, { name: "North" });
   await page.goto(path);
   const create = button(page, "Create and assign");
@@ -439,10 +420,9 @@ test("recovers lost replies without a second profile and explains name and limit
 
 test("keeps typed text on stale data, rejects an archived profile and warns before leaving", async ({
   page,
-  request,
   context,
 }) => {
-  const { path, post, api } = await setup(page, request, E2E_USERS.agentStale);
+  const { path, post, api } = await setup(page, E2E_USERS.agentStale);
   await page.clock.install();
   const p = await post(profiles, { name: "West" });
   await post(profiles, { name: "East" });
@@ -488,12 +468,10 @@ test("keeps typed text on stale data, rejects an archived profile and warns befo
 
 test("legacy run, fixed links, offline and revoked devices, missing IDs and Forward after sign-out", async ({
   page,
-  request,
   browser,
 }) => {
   const { live, api, base, device, send, post, root, path } = await setup(
     page,
-    request,
     E2E_USERS.agentLegacy,
     true,
   );
@@ -556,56 +534,52 @@ test("legacy run, fixed links, offline and revoked devices, missing IDs and Forw
 });
 
 for (const failure of ["drop", "500"]) {
-  test(
-    "automatic read failure keeps the draft and question after " + failure,
-    async ({ page, request }) => {
-      const { path, api, session, post } = await setup(
-        page,
-        request,
-        failure === "drop" ? E2E_USERS.agentDrop : E2E_USERS.agentError,
-      );
-      const profile = await post(profiles, { name: "Orion" });
-      await post(assignments, { ...session, action: "assign", profileId: profile.id });
-      await page.clock.install();
-      await page.goto(path);
-      await expect(page.getByText("No active targets found.")).toBeVisible();
-      await button(page, "Remove name").click();
-      await expect(button(page, "Confirm removal")).toBeVisible();
-      await draft(page).fill("Nova");
-      const checked = page.locator("main time").first();
-      const before = await checked.getAttribute("datetime");
-      let failures = 0;
-      page.on("dialog", (dialog) => dialog.accept());
-      await page.route("**/*", (route) => {
-        const r = route.request();
-        if (
-          r.resourceType() !== "fetch" ||
-          ![path, api + "/herdr-monitoring"].includes(new URL(r.url()).pathname)
-        )
-          return route.continue();
-        failures++;
-        return failure === "drop"
-          ? route.abort("connectionreset")
-          : route.fulfill({ status: 500, json: { error: { code: "INTERNAL_ERROR" } } });
-      });
-      await page.clock.fastForward(60001);
-      await expect.soft(page.getByText("Data are old", { exact: true })).toBeVisible();
-      expect(failures).toBe(1);
-      await expect(draft(page)).toHaveValue("Nova");
-      await expect(draft(page)).toBeFocused();
-      await expect(button(page, "Confirm removal")).toBeVisible();
-      await expect(checked).toHaveAttribute("datetime", before!);
-      await page.unroute("**/*");
-      await setDeviceOffline(session.deviceId);
-      await page.clock.fastForward(60001);
-      await expect(page.getByText(/North station.*Offline/)).toBeVisible();
-      await expect(page.getByText("Unknown", { exact: true })).toBeVisible();
-      await expect(page.getByText("Data are old", { exact: true })).toHaveCount(0);
-      await expect(button(page, "Confirm removal")).toBeVisible();
-      await expect(draft(page)).toBeFocused();
-      await expect(draft(page)).toHaveValue("Nova");
-    },
-  );
+  test("automatic read failure keeps the draft and question after " + failure, async ({ page }) => {
+    const { path, api, session, post } = await setup(
+      page,
+      failure === "drop" ? E2E_USERS.agentDrop : E2E_USERS.agentError,
+    );
+    const profile = await post(profiles, { name: "Orion" });
+    await post(assignments, { ...session, action: "assign", profileId: profile.id });
+    await page.clock.install();
+    await page.goto(path);
+    await expect(page.getByText("No active targets found.")).toBeVisible();
+    await button(page, "Remove name").click();
+    await expect(button(page, "Confirm removal")).toBeVisible();
+    await draft(page).fill("Nova");
+    const checked = page.locator("main time").first();
+    const before = await checked.getAttribute("datetime");
+    let failures = 0;
+    page.on("dialog", (dialog) => dialog.accept());
+    await page.route("**/*", (route) => {
+      const r = route.request();
+      if (
+        r.resourceType() !== "fetch" ||
+        ![path, api + "/herdr-monitoring"].includes(new URL(r.url()).pathname)
+      )
+        return route.continue();
+      failures++;
+      return failure === "drop"
+        ? route.abort("connectionreset")
+        : route.fulfill({ status: 500, json: { error: { code: "INTERNAL_ERROR" } } });
+    });
+    await page.clock.fastForward(60001);
+    await expect.soft(page.getByText("Data are old", { exact: true })).toBeVisible();
+    expect(failures).toBe(1);
+    await expect(draft(page)).toHaveValue("Nova");
+    await expect(draft(page)).toBeFocused();
+    await expect(button(page, "Confirm removal")).toBeVisible();
+    await expect(checked).toHaveAttribute("datetime", before!);
+    await page.unroute("**/*");
+    await setDeviceOffline(session.deviceId);
+    await page.clock.fastForward(60001);
+    await expect(page.getByText(/North station.*Offline/)).toBeVisible();
+    await expect(page.getByText("Unknown", { exact: true })).toBeVisible();
+    await expect(page.getByText("Data are old", { exact: true })).toHaveCount(0);
+    await expect(button(page, "Confirm removal")).toBeVisible();
+    await expect(draft(page)).toBeFocused();
+    await expect(draft(page)).toHaveValue("Nova");
+  });
 }
 
 function watchReads(page: Page) {
@@ -619,13 +593,8 @@ function watchReads(page: Page) {
 
 test("updates only the head while visible and online and keeps the last observation", async ({
   page,
-  request,
 }) => {
-  const { path, api, base, send, device, start, session } = await setup(
-    page,
-    request,
-    E2E_USERS.agentHead,
-  );
+  const { path, api, base, send, device, start, session } = await setup(page, E2E_USERS.agentHead);
   await page.clock.install();
   await page.goto(path);
   await expect(page.getByText("No active targets found.")).toBeVisible();
@@ -674,13 +643,8 @@ test("updates only the head while visible and online and keeps the last observat
 
 test("updates once a minute, queues Refresh and filters the last ten alerts by run", async ({
   page,
-  request,
 }) => {
-  const { path, session, post, device, live, api } = await setup(
-    page,
-    request,
-    E2E_USERS.agentRead,
-  );
+  const { path, session, post, device, live, api } = await setup(page, E2E_USERS.agentRead);
   const name = "N".repeat(60);
   await post(profiles, { name });
   await seedAlertEvents(device.id, new Date(), 11, session.agentSessionId);
@@ -748,12 +712,9 @@ test("updates once a minute, queues Refresh and filters the last ten alerts by r
   await expect(page.getByText("Invalid alert filters or page.")).toBeVisible();
 });
 
-test("asks before sign-out with an agent draft in the narrow menu", async ({
-  page,
-  request,
-}, info) => {
+test("asks before sign-out with an agent draft in the narrow menu", async ({ page }, info) => {
   await page.setViewportSize({ width: 360, height: 720 });
-  const { path } = await setup(page, request, E2E_USERS.agentLeave);
+  const { path } = await setup(page, E2E_USERS.agentLeave);
   const session = page.waitForResponse("/api/v1/me");
   await page.goto(path);
   expect((await session).ok()).toBe(true);
@@ -763,8 +724,8 @@ test("asks before sign-out with an agent draft in the narrow menu", async ({
   await checkUnsavedSignOut(page, draft(page), true, info);
 });
 
-test("signs out directly after saving an agent draft", async ({ page, request }) => {
-  const { path } = await setup(page, request, E2E_USERS.agentSaved);
+test("signs out directly after saving an agent draft", async ({ page }) => {
+  const { path } = await setup(page, E2E_USERS.agentSaved);
   const session = page.waitForResponse("/api/v1/me");
   await page.goto(path);
   expect((await session).ok()).toBe(true);

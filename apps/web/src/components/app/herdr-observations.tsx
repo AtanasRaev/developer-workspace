@@ -2,16 +2,11 @@ import type {
   HerdrMonitoring as MonitoringData,
   HerdrMonitoringQuery,
 } from "@devws/contracts/herdr-monitoring";
-import { freshnessLabels } from "./herdr-agent-labels";
+import { coverageLabels, freshnessLabels } from "./herdr-agent-labels";
 import { HerdrLive } from "./herdr-live";
 import { ProjectMark } from "@/components/ui/project-mark";
 import { formatHerdrDuration, formatHerdrTimestamp, shortHerdrId } from "./herdr-format";
 
-const coverageLabels = {
-  current: "Current stream",
-  stale: "Stale observations",
-  awaitingBaseline: "Awaiting baseline",
-};
 const statusLabels = {
   idle: "Idle",
   working: "Working",

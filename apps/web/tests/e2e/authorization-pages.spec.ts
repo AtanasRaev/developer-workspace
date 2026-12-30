@@ -1,3 +1,4 @@
+import { enrollDevice, sendObservation } from "./support/enrollment";
 import { randomUUID } from "node:crypto";
 import type { APIRequestContext } from "@playwright/test";
 import { herdrBaseline } from "../fixtures/herdr-monitoring";
@@ -110,7 +111,7 @@ async function createProjectFixture(
     entryId,
     invoiceId,
     sessionId,
-    deviceId: randomUUID(),
+    deviceId: randomUUID() as string,
     agentSessionId: randomUUID(),
   };
 }
@@ -155,18 +156,9 @@ test("app and admin pages enforce the session boundary", async ({ browser, page 
       clientName,
       taskTitle,
     });
-    const enrolled = await page.request.post(
-      "/api/v1/workspaces/" + workspaceId + "/herdr-devices",
-      { headers, data: { enroll: true } },
-    );
-    expect(enrolled.status()).toBe(201);
-    const device = (await enrolled.json()).data;
+    const device = await enrollDevice(page, "/api/v1/workspaces/" + workspaceId + "/herdr-devices");
     personalFixture.deviceId = device.id;
-    const intake = await anonymous.request.post("/api/v1/herdr/intake", {
-      headers: { authorization: "Bearer " + device.credential },
-      data: herdrBaseline([personalFixture.agentSessionId]),
-    });
-    expect(intake.status()).toBe(204);
+    await sendObservation(device.credential, herdrBaseline([personalFixture.agentSessionId]));
     const { projectId, taskId, entryId, invoiceId, sessionId } = personalFixture;
     const teamFixture = await createProjectFixture(page.request, teamId, {
       projectName: teamProjectName,

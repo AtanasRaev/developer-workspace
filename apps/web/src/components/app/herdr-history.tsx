@@ -128,7 +128,7 @@ function Figures({
 }
 
 function groupRows(
-  rows: HerdrHistory["groups"],
+  { groups: rows, lanes }: HerdrHistory,
   by: HerdrHistoryQuery["groupBy"],
   choices: HistoryLabels,
 ) {
@@ -137,7 +137,7 @@ function groupRows(
     if (key === "unassigned") return "Unassigned";
     if (by === "agentType") return agentNames[key as (typeof herdrAgentTypes)[number]];
     if (by === "role") return roles[key] ?? label;
-    if (by === "device") return reportLabel(choices.device, deviceChoice({ key, label }));
+    if (by === "device") return reportLabel(choices.device, deviceChoice({ key, label }, lanes));
     return reportLabel(choices[by], { id: key, name: label, archived });
   }
   return sorted.map((row) => {
@@ -360,7 +360,7 @@ export function AgentHistory({
         <Figures
           title={"By " + groups[groupBy].toLowerCase()}
           incomplete={partial}
-          rows={groupRows(report.groups, groupBy, choices)}
+          rows={groupRows(report, groupBy, choices)}
         />
       )}
       {period === "day" && <Timeline report={report} workspaceId={workspaceId} choices={choices} />}

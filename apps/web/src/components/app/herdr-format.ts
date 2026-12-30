@@ -33,8 +33,8 @@ export function shortHerdrId(id: string) {
   return id.slice(0, 8);
 }
 
-export function revokeDeviceName(deviceId: string) {
-  return `Revoke device ${shortHerdrId(deviceId)}`;
+export function revokeDeviceName(deviceId: string, label = shortHerdrId(deviceId)) {
+  return `Revoke device ${label}`;
 }
 
 export function workSessionLabel(label: string) {

@@ -1,3 +1,4 @@
+import { enrollDevice, sendObservation } from "./support/enrollment";
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { herdrBaseline, herdrObservation, herdrSignal } from "../fixtures/herdr-monitoring";
@@ -23,7 +24,7 @@ async function setup(page: Page, user: { email: string; name: string }) {
     expect(response.ok(), url).toBe(true);
     return (await response.json()).data;
   }
-  const device = await post("/herdr-devices", { enroll: true, name: "North station" });
+  const device = await enrollDevice(page, api + "/herdr-devices", "North station");
   return {
     live,
     api,
@@ -37,7 +38,6 @@ async function setup(page: Page, user: { email: string; name: string }) {
 
 test("lists observations in server order across release, archive and revocation", async ({
   page,
-  request,
 }, info) => {
   const { path, api, post, device, live } = await setup(page, E2E_USERS.alertList);
   await page.goto(path);
@@ -55,14 +55,7 @@ test("lists observations in server order across release, archive and revocation"
     row.projectId = project.id;
   });
   async function send(data: unknown) {
-    expect(
-      (
-        await request.post("/api/v1/herdr/intake", {
-          headers: { authorization: "Bearer " + device.credential },
-          data,
-        })
-      ).status(),
-    ).toBe(204);
+    await sendObservation(device.credential, data);
   }
   await send(base);
   delete source!.projectId;
@@ -100,7 +93,7 @@ test("lists observations in server order across release, archive and revocation"
       })
     ).ok(),
   ).toBe(true);
-  const retired = await post("/herdr-devices", { enroll: true });
+  const retired = await enrollDevice(page, api + "/herdr-devices");
   await seedAlertEvents(retired.id, new Date());
   expect(
     (await page.request.delete(api + "/herdr-devices/" + retired.id, { headers, data: {} })).ok(),
@@ -377,20 +370,11 @@ test("checks only visible summaries, keeps focus and list, and clears private hi
 
 test("Refresh reads the live badge, automatic observations do not, and an expired boundary reloads", async ({
   page,
-  request,
 }) => {
   await page.clock.install();
   const { path, live, device } = await setup(page, E2E_USERS.alertExpired);
   const base = herdrBaseline([randomUUID()]);
-  for (const data of [base, herdrSignal(base, 1)])
-    expect(
-      (
-        await request.post("/api/v1/herdr/intake", {
-          headers: { authorization: "Bearer " + device.credential },
-          data,
-        })
-      ).status(),
-    ).toBe(204);
+  for (const data of [base, herdrSignal(base, 1)]) await sendObservation(device.credential, data);
   await page.goto(live);
   await expect(tab(page)).toHaveAccessibleName("Alerts");
   await seedAlertEvents(device.id, new Date());

@@ -1,5 +1,6 @@
+import { enrollDevice, sendObservation } from "./support/enrollment";
 import { randomUUID } from "node:crypto";
-import type { Page, Locator, TestInfo, APIRequestContext } from "@playwright/test";
+import type { Page, Locator, TestInfo } from "@playwright/test";
 import { herdrBaseline } from "../fixtures/herdr-monitoring";
 import { BASE_URL, E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
@@ -33,15 +34,10 @@ async function setup(page: Page, user: { name: string; email: string }) {
   return { api, post, live, path: live + "/names" };
 }
 
-async function seed(
-  page: Page,
-  request: APIRequestContext,
-  user: { name: string; email: string },
-  labels: string[],
-) {
+async function seed(page: Page, user: { name: string; email: string }, labels: string[]) {
   const fixture = await setup(page, user);
   const { post } = fixture;
-  const device = await post("/herdr-devices", { name: "North station", enroll: true });
+  const device = await enrollDevice(page, fixture.api + "/herdr-devices", "North station");
   async function start(endedSessionIds?: string[]) {
     const data = herdrBaseline(
       labels.map(() => randomUUID()),
@@ -53,11 +49,7 @@ async function seed(
       item.slotId = i.toString(16).padStart(64, "0");
       if (endedSessionIds && i === 0) item.agentType = "claude";
     });
-    const res = await request.post("/api/v1/herdr/intake", {
-      headers: { authorization: "Bearer " + device.credential },
-      data,
-    });
-    expect(res.status()).toBe(204);
+    await sendObservation(device.credential, data);
     return data.observations.map(({ agentSessionId }) => ({
       agentSessionId,
       deviceId: device.id,
@@ -101,12 +93,8 @@ async function views(page: Page, info: TestInfo, state: string) {
 
 test("confirms two durable suggestions once and archives an assigned name", async ({
   page,
-  request,
 }, info) => {
-  const { path, live, runs, post } = await seed(page, request, E2E_USERS.namesBatch, [
-    "Orion",
-    "Nova",
-  ]);
+  const { path, live, runs, post } = await seed(page, E2E_USERS.namesBatch, ["Orion", "Nova"]);
   await post(profiles, { name: "W".repeat(60) });
   await expectPageCsp(page, await page.goto(path));
   await expect(page.getByText("Same agent as before?")).toBeVisible();
@@ -163,9 +151,9 @@ test("confirms two durable suggestions once and archives an assigned name", asyn
   expect((await document).url()).toContain(live + "/agents/");
 });
 
-test("limits the batch to ten distinct names", async ({ page, request }) => {
+test("limits the batch to ten distinct names", async ({ page }) => {
   const labels = ["Sol", "Sol", ...Array.from({ length: 10 }, (_, i) => "Star" + i)];
-  const { path } = await seed(page, request, E2E_USERS.namesLimit, labels);
+  const { path } = await seed(page, E2E_USERS.namesLimit, labels);
   await page.goto(path);
   const pair = box(page, "Sol");
   await pair.first().check();
@@ -185,13 +173,8 @@ test("limits the batch to ten distinct names", async ({ page, request }) => {
 
 test("keeps unchanged choices after an atomic refusal and checks a lost reply", async ({
   page,
-  request,
 }) => {
-  const { path, ids, api } = await seed(page, request, E2E_USERS.namesStale, [
-    "Aster",
-    "Mira",
-    "North",
-  ]);
+  const { path, ids, api } = await seed(page, E2E_USERS.namesStale, ["Aster", "Mira", "North"]);
   await page.goto(path);
   for (const name of ids.keys()) await box(page, name).check();
   await page.clock.install();
@@ -297,9 +280,8 @@ test("creates without assignment, edits, filters, archives, handles restore conf
 
 test("queues Refresh, blocks stale choices after a failed read and protects a draft across tabs", async ({
   page,
-  request,
 }) => {
-  const { path, api } = await seed(page, request, E2E_USERS.namesRefresh, ["West", "East"]);
+  const { path, api } = await seed(page, E2E_USERS.namesRefresh, ["West", "East"]);
   await page.clock.install();
   const session = page.waitForResponse("/api/v1/me");
   await page.goto(path);

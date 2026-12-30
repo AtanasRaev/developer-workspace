@@ -1,3 +1,4 @@
+import { enrollDevice, sendObservation } from "./support/enrollment";
 import { prFields } from "./support/github-items";
 import { randomUUID } from "node:crypto";
 import type { Locator, Page, TestInfo } from "@playwright/test";
@@ -245,7 +246,6 @@ test("authentication states have accessible controls and keyboard order", async 
 test("primary signed-in routes pass in empty and populated workspaces", async ({
   page,
   browser,
-  request,
 }, info) => {
   test.setTimeout(240_000);
   await signUp(page, testUser);
@@ -302,7 +302,7 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
         `${workspace}/development-cost-report?start=2024-12-30&end=2024-12-30`,
         "Development cost report",
       ],
-      [`${workspace}/herdr-devices`, "Herdr devices"],
+      [`${workspace}/herdr-devices`, "AI agents"],
       [monitor, "AI agents"],
       [monitor + "/names", "AI agents"],
       [monitor + "/history", "AI agents"],
@@ -417,17 +417,10 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
     await seedReceivedReports(projectId, "accessibility");
     await seedGitHubRepository(projectId, true, "accessibility");
 
-    const device = await create<{ credential: string }>(page, `${api}/herdr-devices`, {
-      enroll: true,
-    });
+    const device = await enrollDevice(page, api + "/herdr-devices");
     const baseline = herdrBaseline([randomUUID()]);
-    async function sendHerdr(data: typeof baseline | ReturnType<typeof herdrSignal>) {
-      const intake = await request.post("/api/v1/herdr/intake", {
-        headers: { authorization: `Bearer ${device.credential}` },
-        data,
-      });
-      expect(intake.status()).toBe(204);
-    }
+    const sendHerdr = (data: typeof baseline | ReturnType<typeof herdrSignal>) =>
+      sendObservation(device.credential, data);
     await sendHerdr(baseline);
 
     await page.goto("/app/invitations");
