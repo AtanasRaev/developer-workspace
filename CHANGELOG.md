@@ -7,6 +7,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 ### Finances
 
 - Workspace owners can open **Finances** to check earnings, work ready to invoice, draft work, payments and open balances by currency. **Clients** and **Reports** open the existing pages.
+- Use **Choose dates** to select a month or a date range. Each earnings chart shows the scale in its currency.
+- Name labels now include an identifier when invisible characters are the only difference between names.
 
 ### Sign-out
 

@@ -36,7 +36,7 @@ export function Controls({
   const form = { action: path, method: "get", autoComplete: "off", className: row };
   function select(name: keyof typeof filters, title: string, choices: Map<string, string>) {
     return (
-      <label className={field + " flex-1 basis-40"}>
+      <label className={field}>
         {title}
         <Select name={name} defaultValue={filters[name] ?? ""}>
           <option value="">All</option>
@@ -50,70 +50,99 @@ export function Controls({
     );
   }
   return (
-    <div className="grid min-w-0 grid-cols-1 gap-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <strong className="mr-auto text-base">
-          {from} – {to}
-        </strong>
-        <span className="text-muted-foreground">
-          Checked at{" "}
-          <time dateTime={now.toISOString()}>{now.toLocaleString("en-GB", { timeZone })}</time> ·{" "}
-          {timeZone}
-          {timeZoneFallback && " (unknown account time zone, using UTC)"}
-        </span>
-        <a className={outline} href={href(selection)}>
-          Refresh
-        </a>
-      </div>
-      <div className={row}>
-        <form {...form}>
-          {hidden(filters)}
-          <label className={field}>
-            Month
-            <Input name="month" type="month" defaultValue={from.slice(0, 7)} required />
-          </label>
-          <Button type="submit" variant="outline">
-            Show month
-          </Button>
-        </form>
-        {from.slice(0, 7) !== "0001-01" && (
-          <a className={outline} href={href({ month: previous })}>
-            Previous month
+    <div className="grid min-w-0 grid-cols-1 gap-3 rounded-xl border bg-card p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <nav aria-label="Period" className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center justify-between gap-2 max-sm:w-full">
+            {from.slice(0, 7) !== "0001-01" && (
+              <a
+                className={outline}
+                aria-label="Previous month"
+                title="Previous month"
+                href={href({ month: previous })}
+              >
+                <span aria-hidden="true" className="text-xl leading-none">
+                  ‹
+                </span>
+              </a>
+            )}
+            <strong className="tabular-nums sm:text-base">
+              {from} – {to}
+            </strong>
+            {from.slice(0, 7) !== "9999-12" && (
+              <a
+                className={outline}
+                aria-label="Next month"
+                title="Next month"
+                href={href({ month: next })}
+              >
+                <span aria-hidden="true" className="text-xl leading-none">
+                  ›
+                </span>
+              </a>
+            )}
+          </div>
+          <a className={outline} href={href({})}>
+            This month
           </a>
-        )}
-        <a className={outline} href={href({})}>
-          This month
-        </a>
-        {from.slice(0, 7) !== "9999-12" && (
-          <a className={outline} href={href({ month: next })}>
-            Next month
+          <a className={outline} href={href({ period: "today" })}>
+            Today
           </a>
-        )}
-        <a className={outline} href={href({ period: "today" })}>
-          Today
-        </a>
+        </nav>
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-muted-foreground">
+            Checked at{" "}
+            <time dateTime={now.toISOString()}>{now.toLocaleString("en-GB", { timeZone })}</time> ·{" "}
+            {timeZone}
+            {timeZoneFallback && " (unknown account time zone, using UTC)"}
+          </span>
+          <a className={outline + " shrink-0"} href={href(selection)}>
+            Refresh
+          </a>
+        </div>
       </div>
-      <form {...form}>
-        {hidden(filters)}
-        <label className={field}>
-          Start date
-          <Input type="date" name="from" defaultValue={from} required />
-        </label>
-        <label className={field}>
-          End date
-          <Input type="date" name="to" defaultValue={to} required />
-        </label>
-        <Button type="submit" variant="outline">
-          Show range
-        </Button>
-      </form>
-      <form {...form}>
+      <details open={period.customRange}>
+        <summary className="w-fit cursor-pointer font-medium underline">Choose dates</summary>
+        <div className="mt-2 flex flex-wrap items-end gap-3 sm:gap-x-6">
+          <form {...form}>
+            {hidden(filters)}
+            <label className={field}>
+              Month
+              <Input name="month" type="month" defaultValue={from.slice(0, 7)} required />
+            </label>
+            <Button type="submit" variant="outline">
+              Show month
+            </Button>
+          </form>
+          <form {...form}>
+            {hidden(filters)}
+            <label className={field}>
+              Start date
+              <Input type="date" name="from" defaultValue={from} required />
+            </label>
+            <label className={field}>
+              End date
+              <Input type="date" name="to" defaultValue={to} required />
+            </label>
+            <Button type="submit" variant="outline">
+              Show range
+            </Button>
+          </form>
+        </div>
+      </details>
+      <form
+        {...form}
+        className="grid grid-cols-2 items-end gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.65fr)_auto_auto]"
+      >
         {hidden(selection)}
         {select("projectId", "Project", projectLabels)}
         {select("clientId", "Client", clientLabels)}
         {select("currency", "Currency", new Map(SUPPORTED_PROJECT_CURRENCIES.map((c) => [c, c])))}
         <Button type="submit">Apply</Button>
-        <a className={outline} href={path + "?" + new URLSearchParams(selection)}>
+        <a
+          className={outline + " max-md:col-span-2"}
+          href={path + "?" + new URLSearchParams(selection)}
+        >
           Clear filters
         </a>
       </form>

@@ -106,6 +106,7 @@ export default async function FinancesPage({
       ...(work?.projects.flatMap((p) => p.currencies.map((c) => c.currency)) ?? []),
     ].filter((code) => !currency || code === currency),
   );
+  const currencies = [...codes].sort();
   const empty =
     !codes.size &&
     work &&
@@ -127,11 +128,12 @@ export default async function FinancesPage({
         </p>
       ) : (
         <>
-          <Metrics {...{ history, balances }} currencies={[...codes].sort()} />
+          <Metrics {...{ history, balances, currencies }} />
+          {currencies.map((code) => {
+            const series = history.series.find((s) => s.currency === code);
+            return series && <Earnings key={code} {...{ series, history }} />;
+          })}
           <ProjectWork {...{ rows, work, currency, path, projectLabels, codes }} />
-          {history.series.map((series) => (
-            <Earnings key={series.currency} {...{ series, history }} />
-          ))}
           <Invoices items={latest.items} path={path} recent />
           <Invoices items={firstDue([...unpaid.items, ...partial.items])} path={path} />
         </>

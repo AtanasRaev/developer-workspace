@@ -10,9 +10,9 @@ By default, the pages use the browser color scheme. The tests scan both schemes 
 
 ## Finances (Implemented)
 
-Use Tab to reach the period and filter controls. Press Enter on **Show figures in a table** to read the values for each date range. Each group of bars shows estimated earnings, finalized invoices and receipts in that order. Negative receipts extend below the line. The table includes signed amounts. Use the arrow keys to scroll a wide table when it has focus.
+Use Tab to reach the period and filter controls. Press Enter on **Choose dates** to show or hide the month and date fields. Press Enter on **Show figures in a table** to read the values for each date range. Each group of bars shows estimated earnings, finalized invoices and receipts in that order. The scale above the bars gives the currency and the limits. Negative receipts extend below the zero line. The table includes signed amounts. Use the arrow keys to scroll a wide table when it has focus.
 
-The navigation marks **Finances** on all three pages. The links below the heading identify the current page. Project labels include **Archived** where applicable. A short identifier distinguishes names that look the same.
+The top bar and navigation show **Finances** on all three pages. The links below the heading identify the current page. Project labels include **Archived** where applicable. The filters keep the saved spelling. A short identifier distinguishes names that differ only by invisible characters. It also identifies a name with no visible text.
 
 ## Manual time (Implemented)
 

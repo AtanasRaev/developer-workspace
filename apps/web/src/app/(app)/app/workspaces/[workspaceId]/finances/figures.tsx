@@ -224,11 +224,25 @@ export function ProjectWork({
 
 export function Earnings({ series, history }: { series: Series; history: FinanceHistory }) {
   const { periods, currency } = series;
+  const { top, bottom, ...chart } = chartBars(periods);
   const label = `Earnings · ${currency} by ${history.interval}`;
   return (
     <section className={panel}>
       <h2 className={title}>{label}</h2>
-      <Chart {...chartBars(periods)} />
+      <div className="flex flex-wrap gap-x-5 gap-y-1 tabular-nums">
+        {top && (
+          <span>
+            Top · {top} {currency}
+          </span>
+        )}
+        <span>Baseline · 0 {currency}</span>
+        {bottom && (
+          <span>
+            Bottom · {bottom} {currency}
+          </span>
+        )}
+      </div>
+      <Chart {...chart} />
       <div aria-hidden="true">
         <div className="flex flex-wrap justify-between gap-3 text-xs">
           <span>{history.from}</span>

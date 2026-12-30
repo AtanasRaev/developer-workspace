@@ -25,3 +25,8 @@ it("compares visible spacing and equivalent Unicode letters without changing the
   ]);
   expect([...names.values()]).toEqual(["Café   site · abcdef01", "Cafe\u0301 site · abcdef02"]);
 });
+
+it("identifies a project even when its name contains only invisible characters", () => {
+  const project = { id: "abcdef01-0000-4000-8000-000000000001", name: "\u200b" };
+  expect(projectNames([project]).get(project.id)).toBe(project.name + " · abcdef01");
+});

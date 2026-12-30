@@ -120,8 +120,38 @@ test("Personal overview agrees with the four finance reads", async ({ page }, in
   const fixture = await seed(id);
   await expectPageCsp(page, await page.goto(path + march));
   await expect(page.locator("main dl")).toContainText("300.00 EUR");
+  await expect(page.locator("main h2")).toHaveText([
+    "Earnings · EUR by day",
+    "Earnings · JPY by day",
+    "Billable work without a rate",
+    "Invoice preparation · In this period",
+    "By project · In this period",
+    "Latest invoices · In this period",
+    "Outstanding invoices · All time",
+  ]);
+  const period = page.getByRole("navigation", { name: "Period", exact: true });
+  const filters = page.locator("main form").filter({ has: page.getByRole("combobox") });
+  await expect(period.getByRole("link")).toHaveCount(4);
+  await expect(period.locator("strong")).toHaveText("2025-03-01 – 2025-03-31");
   for (const width of [360, 1440]) {
     await page.setViewportSize({ width, height: 900 });
+    const rows = await period.locator("a, strong").evaluateAll((els) =>
+      els.map((el) => {
+        const r = el.getBoundingClientRect();
+        return Math.round(r.y + r.height / 2);
+      }),
+    );
+    expect(new Set(rows).size).toBeLessThanOrEqual(width === 360 ? 2 : 1);
+    const positions = await filters.locator("select, button, a").evaluateAll((els) =>
+      els.map((el) => {
+        const r = el.getBoundingClientRect();
+        return { x: r.x, y: r.bottom };
+      }),
+    );
+    expect(positions).toHaveLength(5);
+    expect(new Set(positions.map((p) => (width === 360 ? p.x : p.y))).size).toBe(
+      width === 360 ? 2 : 1,
+    );
     for (const colorScheme of ["dark", "light"] as const) {
       await page.emulateMedia({ colorScheme });
       await expectNoHorizontalScroll(page);
@@ -173,6 +203,12 @@ test("Personal overview agrees with the four finance reads", async ({ page }, in
   expect(history.series.map((s) => s.currency)).toEqual(["EUR", "JPY"]);
   for (const s of history.series) {
     const code = s.currency;
+    const earnings = section("Earnings · " + code);
+    await expect(
+      earnings.getByText("Top · " + (code === "EUR" ? "220.00 EUR" : "81 JPY"), { exact: true }),
+    ).toBeVisible();
+    await expect(earnings.getByText("Baseline · 0 " + code, { exact: true })).toBeVisible();
+    await expect(earnings.getByText(/^Bottom ·/)).toHaveCount(0);
     for (const [title, amount] of [
       ["Estimated earnings", s.totals.estimated],
       ["Finalized invoices", s.totals.invoiced],
@@ -280,13 +316,23 @@ test("Personal overview agrees with the four finance reads", async ({ page }, in
   await expect(card("Payments received")).toContainText("-100.00 EUR");
   await expect(card("Estimated earnings")).toContainText("36.00 EUR");
   await expect(card("Outstanding")).toContainText("180.00 EUR");
-  const chart = section("Earnings · EUR").locator("svg[viewBox]");
+  const april = section("Earnings · EUR");
+  await expect(april.getByText(/^(Top|Baseline|Bottom) ·/)).toHaveText([
+    "Top · 36.00 EUR",
+    "Baseline · 0 EUR",
+    "Bottom · -100.00 EUR",
+  ]);
+  await page.screenshot({ path: info.outputPath("overview-negative.png"), fullPage: true });
+  const chart = april.locator("svg[viewBox]");
   const bar = chart.locator("rect").nth(11);
   expect(Number(await bar.getAttribute("height"))).toBeGreaterThan(0);
   expect(await chart.locator("path").last().getAttribute("d")).toContain(
     "M0 " + (await bar.getAttribute("y")) + "h",
   );
   await link(page, "Previous month").click();
+  const choose = main.getByText("Choose dates", { exact: true });
+  await expect(page.getByLabel("Start date")).toBeHidden();
+  await choose.press("Enter");
   await expect(page.getByLabel("Month", { exact: true })).toHaveValue("2025-03");
   for (const [day, amount] of [
     ["2025-03-30", "81 JPY"],
@@ -296,9 +342,12 @@ test("Personal overview agrees with the four finance reads", async ({ page }, in
     await page.getByLabel("End date").fill(day);
     await page.getByRole("button", { name: "Show range" }).press("Enter");
     await expect(card("Estimated earnings")).toContainText(amount);
+    await expect(page.getByLabel("Start date")).toBeVisible();
   }
   await page.getByLabel("Month", { exact: true }).fill("2025-02");
   await page.getByRole("button", { name: "Show month" }).press("Enter");
+  await expect(page.getByLabel("End date")).toBeHidden();
+  await choose.press("Enter");
   await expect(page.getByLabel("End date")).toHaveValue("2025-02-28");
   await expect(card("Estimated earnings")).toContainText("No amount reported");
   await expect(card("Outstanding")).toContainText("180.00 EUR");
@@ -389,8 +438,35 @@ test("Team Owner filters, document history, limits and sign-out", async ({ page 
       "aria-current",
       tab === "Overview" ? "page" : "location",
     );
+    await expect(page.getByRole("banner").getByText("Finances", { exact: true })).toBeVisible();
     await expect(main.getByRole("heading", { level: 1 })).toHaveText("Finances");
   }
+  await test.step("a zero-width space cannot hide which client the filter selects", async () => {
+    const second = "Va\u200ble";
+    await withTestDatabase(async (db) => {
+      await db.query(`UPDATE "Client" SET name=$1 WHERE id=$2`, [second, other]);
+    });
+    await open(period);
+    for (const [value, name, amount] of [
+      [client, "Vale", "171.37 EUR"],
+      [other, second, "81 JPY"],
+    ] as const) {
+      const expected = name + " · " + value.slice(-8);
+      expect(await field("Client").locator(`option[value="${value}"]`).textContent()).toBe(
+        expected,
+      );
+      await field("Client").selectOption(value);
+      await main.getByRole("button", { name: "Apply", exact: true }).click();
+      await expect(main.locator("dl")).toContainText(amount);
+      expect(
+        await main
+          .locator("p")
+          .filter({ hasText: "Work uses the current project client." })
+          .locator("bdi")
+          .textContent(),
+      ).toBe(expected);
+    }
+  });
   for (const invalid of [
     "projectId=bad",
     "clientId=" + randomUUID(),
@@ -421,6 +497,14 @@ test("Team Owner filters, document history, limits and sign-out", async ({ page 
   await expect(main).toContainText("P".repeat(200));
   await expect(main).toContainText("C".repeat(200));
   await expect(main.locator("dl")).toContainText("4000000000000000.00 EUR");
+  const scale = main.getByText(/^(Top|Baseline) · .* EUR$/);
+  await expect(scale).toHaveText(["Top · 2000000000000000.00 EUR", "Baseline · 0 EUR"]);
+  const boxes = await scale.evaluateAll((els) =>
+    els.map((el) => el.getBoundingClientRect().toJSON()),
+  );
+  const svg = await main.locator("svg[viewBox]").first().boundingBox();
+  expect(boxes[0]!.right < boxes[1]!.left || boxes[0]!.bottom < boxes[1]!.top).toBe(true);
+  expect(Math.max(...boxes.map((b) => b.bottom))).toBeLessThan(svg!.y);
   await expectNoHorizontalScroll(page);
   await withTestDatabase(async (db) => {
     await db.query(

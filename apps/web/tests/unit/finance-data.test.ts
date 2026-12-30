@@ -75,3 +75,12 @@ it("sorts by priced time and merges the first five due invoices with undated inv
     "0",
   ]);
 });
+
+it("keeps the exact scale limits when adjacent amounts have the same floating-point value", () => {
+  expect(
+    chartBars([
+      { estimated: "999999999999999.98", invoiced: "100.00", received: "-999999999999999.98" },
+      { estimated: "0.00", invoiced: "999999999999999.99", received: "-999999999999999.99" },
+    ]),
+  ).toMatchObject({ top: "999999999999999.99", bottom: "-999999999999999.99" });
+});

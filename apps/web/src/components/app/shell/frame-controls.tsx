@@ -14,8 +14,8 @@ import { Tooltip } from "@/components/ui/tooltip";
 
 const titles: Record<string, string> = {
   finances: "Finances",
-  clients: "Clients",
-  "development-cost-report": "Development cost report",
+  clients: "Finances",
+  "development-cost-report": "Finances",
   "herdr-devices": "AI agents",
   "herdr-monitoring": "AI agents",
   alerts: "AI agents",

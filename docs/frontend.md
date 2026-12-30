@@ -253,8 +253,9 @@ Open **Time overview**. Select **Week**. In **Timesheet export**, enter **Start 
 
 Open **Finances** in a Personal workspace or a Team workspace that you own. **Overview** shows the current month in your account time zone. If the time zone is unknown, the page uses UTC and shows a message. **Clients** and **Reports** open the client directory and the development cost report at their existing addresses.
 
-Select a month, **Today**, or a range of up to 366 days. Both dates are included. Select a project, client or currency and select **Apply**. **Clear filters** keeps the period. Each link or form loads a document. The address contains the selection. **Refresh** reads the figures again.
+Use the arrows to change the month. Select **This month** or **Today** to use the account date. Open **Choose dates** to select a month or a range of up to 366 days. The date fields stay open for a custom range. Both dates are included. Select a project, client or currency and select **Apply**. **Clear filters** keeps the period. Each link or form loads a document. The address contains the selection. **Refresh** reads the figures again.
 
+- The charts follow the figures in the same currency order. Each chart shows the scale above the bars. Open the table below the chart to read each amount.
 - Each currency has separate amounts. Estimates include billable time with a saved rate on each work date. The page shows time without a rate separately. The project rows show the longest priced time first for each project and currency pair.
 - Ready work and work in drafts use work dates. The page shows amounts per project and currency. Work without a complete rate or with mixed currencies cannot go on an invoice. These exclusions cover all currencies.
 - Work uses the current project client. Invoices and payments use the client saved on the invoice. Finalized totals use the finalization date. Receipts use the payment date. A reversal reduces receipts on the reversal date.

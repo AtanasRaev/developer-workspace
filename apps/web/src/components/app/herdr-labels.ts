@@ -18,9 +18,9 @@ export function historyLabels(items: HistoryChoice[]) {
   for (;;) {
     const seen = new Set(["All", "Unassigned"].map(nameKey));
     const collisions = new Set<string>();
-    for (const { label } of entries) {
+    for (const { item, label, width } of entries) {
       const key = nameKey(label);
-      if (seen.has(key)) collisions.add(key);
+      if (seen.has(key) || (!width && !nameKey(item.name))) collisions.add(key);
       seen.add(key);
     }
     if (!collisions.size) return new Map(entries.map(({ item, label }) => [item.id, label]));

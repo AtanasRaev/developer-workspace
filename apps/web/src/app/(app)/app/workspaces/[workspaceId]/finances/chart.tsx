@@ -6,7 +6,7 @@ import type { chartBars } from "@/components/app/finance-data";
 export { ProjectMark } from "@/components/ui/project-mark";
 
 const colors = ["fill-primary", "fill-blue-600 dark:fill-blue-400", "fill-success"];
-export function Chart({ baseline, bars }: ReturnType<typeof chartBars>) {
+export function Chart({ baseline, bars }: Pick<ReturnType<typeof chartBars>, "baseline" | "bars">) {
   const count = bars.length / 3;
   return (
     <>

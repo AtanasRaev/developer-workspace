@@ -36,6 +36,7 @@ export function financePeriod(input: Params, today: Temporal.PlainDate) {
     dates,
     interval,
     filters,
+    customRange: !!from,
     selection: from || period ? dates : { month: anchor.toString() },
     previous: anchor.subtract({ months: 1 }).toString(),
     next: anchor.add({ months: 1 }).toString(),
@@ -46,15 +47,27 @@ export type Period = NonNullable<ReturnType<typeof financePeriod>>;
 
 export const seriesKeys = ["estimated", "invoiced", "received"] as const;
 export function chartBars(periods: FinanceHistory["series"][number]["periods"]) {
-  // Only the SVG coordinates need a numeric scale. Keep the original text for every value.
-  const values = periods.flatMap((p) => seriesKeys.map((key) => Number(p[key])));
-  const high = Math.max(0, ...values),
-    low = Math.min(0, ...values);
+  // Amounts in one currency have a fixed number of decimal places. Compare
+  // magnitudes as text so even the last digit of a large amount counts.
+  const amounts = periods.flatMap((p) => seriesKeys.map((key) => p[key]));
+  function largest(negative: boolean) {
+    return amounts
+      .filter((amount) => amount.startsWith("-") === negative && /[1-9]/.test(amount))
+      .sort((a, b) => a.length - b.length || a.localeCompare(b))
+      .at(-1);
+  }
+  const top = largest(false);
+  const bottom = largest(true);
+  const high = Number(top ?? 0);
+  const low = Number(bottom ?? 0);
   const scale = 144 / (high - low || 1);
   const baseline = 8 + high * scale;
   return {
+    top,
+    bottom,
     baseline,
-    bars: values.map((v, i) => {
+    bars: amounts.map((amount, i) => {
+      const v = Number(amount);
       const height = v === 0 ? 0 : Math.max(3, Math.abs(v) * scale);
       return {
         x: Math.floor(i / 3) * 40 + 4 + (i % 3) * 11,
