@@ -9,7 +9,7 @@ import { getPageMe } from "@/modules/identity/me";
 import { projectDisplay, projectDisplaySelect } from "@/modules/projects/display";
 import { FinanceHeader } from "../finance-header";
 import { loadProjectPage } from "../projects/page-data";
-import { Budgets } from "./budgets";
+import { BudgetLimit, Budgets } from "./budgets";
 
 export const metadata = { title: "Budgets · DevAxis" };
 
@@ -85,13 +85,7 @@ export default async function BudgetPage({
           preferred={ProjectCurrency.safeParse(me.preferences.currency).data}
         />
       ) : (
-        <p>
-          More than 500 projects have budgets. Open{" "}
-          <a className="underline" href={path + "/projects"}>
-            Projects
-          </a>{" "}
-          and select a project to check or change its budget.
-        </p>
+        <BudgetLimit path={path} />
       )}
     </main>
   );

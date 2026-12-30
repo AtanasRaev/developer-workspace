@@ -5,6 +5,8 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 
+import { workspaceDenied } from "./projects/workspace-denied";
+
 type IssueKind = "conflict" | "invalid" | "rejected" | "unknown";
 
 interface MutationIssue {
@@ -58,6 +60,7 @@ type Options = {
   rejectedMessage?: string;
   timeout?: number;
   onUnauthorized?: () => void;
+  onWorkspaceDenied?: () => void;
 };
 
 export function useResourceMutation(
@@ -75,6 +78,7 @@ export function useApiMutation<Result>(
     rejectedMessage = "You cannot make this change.",
     timeout,
     onUnauthorized,
+    onWorkspaceDenied,
   }: Options = {},
 ) {
   const router = useRouter();
@@ -146,6 +150,10 @@ export function useApiMutation<Result>(
           outcome = { kind: "invalid", message: "Check the values and try again." };
         }
       } else if (response.status === 403 || response.status === 404) {
+        if (onWorkspaceDenied && (await workspaceDenied(response))) {
+          if (!signal?.aborted) onWorkspaceDenied();
+          return "rejected";
+        }
         outcome = { kind: "rejected", message: rejectedMessage };
       } else {
         outcome = { kind: "unknown", message: unknownMessage };

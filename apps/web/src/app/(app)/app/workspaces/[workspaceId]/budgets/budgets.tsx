@@ -1,6 +1,7 @@
 "use client";
 import type { ProjectBudgets, ProjectCurrency, ProjectItem } from "@devws/contracts";
-import { useContext, useRef, useState } from "react";
+import { useContext, useState } from "react";
+import { SavedNotice } from "@/components/app/finance-feedback";
 import { directoryReader } from "@/components/app/directory-read";
 import { nameKey } from "@/components/app/name-key";
 import { formatDuration } from "@/components/app/time-entries/duration";
@@ -46,6 +47,18 @@ function byUsage(a: Row, b: Row) {
   );
 }
 
+export function BudgetLimit({ path }: { path: string }) {
+  return (
+    <p>
+      More than 500 projects have budgets. Open{" "}
+      <a className="underline" href={path + "/projects"}>
+        Projects
+      </a>{" "}
+      and select a project to check or change its budget.
+    </p>
+  );
+}
+
 export function Budgets({
   path,
   initial,
@@ -60,25 +73,15 @@ export function Budgets({
   const [rows, setRows] = useState(initial);
   const [search, setSearch] = useState("");
   const [editing, edit] = useState<{ row: Row; remove: boolean }>();
-  const [notice, setNotice] = useState("");
-  const status = useRef<HTMLParagraphElement>(null);
+  const [notice, setNotice] = useState<Row>();
   const deny = useContext(AccessDenied);
   const api = path.replace("/app/", "/api/v1/");
-  function replace(row: Row) {
-    setRows((current) => current.map((p) => (p.id === row.id ? row : p)));
-  }
+  const fundedCount = rows.filter((p) => p.budget).length;
   async function saved(row: Row) {
     edit(undefined);
-    replace(row);
-    const message = row.budget ? "Budget saved." : "Budget removed.";
-    setNotice(
-      row.label +
-        " · " +
-        message +
-        (row.budget ? " " + row.budget.amount + " " + row.budget.currency : ""),
-    );
-    requestAnimationFrame(() => status.current?.focus());
-    if (!row.budget) return;
+    setRows((current) => current.map((p) => (p.id === row.id ? row : p)));
+    setNotice(row);
+    if (!row.budget || (fundedCount === 500 && !editing?.row.budget)) return;
     try {
       const response = await directoryReader(
         AbortSignal.timeout(15000),
@@ -98,6 +101,21 @@ export function Budgets({
       // Keep the confirmed amount and the link to refresh the figures.
     }
   }
+  const confirmation = notice && (
+    <SavedNotice result={notice}>
+      {notice.label} ·{" "}
+      {notice.budget
+        ? "Budget saved. " + notice.budget.amount + " " + notice.budget.currency
+        : "Budget removed."}
+    </SavedNotice>
+  );
+  if (fundedCount > 500)
+    return (
+      <>
+        {confirmation}
+        <BudgetLimit path={path} />
+      </>
+    );
   const matches = rows.filter((p) => nameKey(p.label + " " + p.client).includes(nameKey(search)));
   const funded = matches
     .filter((p) => p.budget && (!currency || p.budget.currency === currency))
@@ -150,11 +168,7 @@ export function Budgets({
           rate are separate.
         </p>
       </div>
-      {notice && (
-        <p role="status" tabIndex={-1} ref={status}>
-          {notice}
-        </p>
-      )}
+      {confirmation}
       {funded.length ? (
         <Figures
           label="Project budgets"

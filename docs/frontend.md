@@ -262,14 +262,16 @@ Use the arrows to change the month. Select **This month** or **Today** to use th
 - Outstanding and overdue balances cover all dates. The latest invoices use the selected period and the creation date for drafts. The outstanding list shows up to five invoices in due date order.
 - If the report covers more than 500 projects before filters, select a shorter period. For invoice preparation, you can also select a project. A missing amount means that the service supplied no value.
 
-On **Clients** and **Budgets**, search applies to the loaded list. The address contains the currency filter. Search text stays in the browser. After a save, the page shows the confirmed name or budget immediately. If the next read fails, select **Refresh figures**. If the server does not confirm a change, reload the page to check the result before you try again.
+On **Clients** and **Budgets**, search applies to the loaded list. The address contains the currency filter. Search text stays in the browser. After a save, the page shows the confirmed name or budget immediately. If the next read fails, select **Refresh figures**. If the server does not confirm a change, copy the entry before you reload. Check the result before you try again.
+
+If the server confirms that you lost access, the page clears the names and amounts. Select **Back to overview**. The report limits apply to the full list after each save, before the search and currency filters.
 
 ## Clients and project assignment (Implemented)
 
 - Open **Finances**. Select **Clients**. The directory shows current project counts and estimates. Invoice totals use the client saved on each invoice. **No client** comes last.
 - Open **New client**. Enter a display name in **New client name**. Select **Create client**.
 - Select a client name to see the amounts by currency, current projects and up to five recent invoices. To rename the client, change **Client name**. Select **Save client name**. Assigned projects use the new name. Old invoices keep the saved name.
-- If the workspace has more than 500 clients, the directory shows one page of names at a time. You can still create and rename clients. Totals are unavailable.
+- If the workspace has more than 500 clients, the directory shows names with full references and no totals. After you add client 501, select **First client page** to open the paged directory. You can still create and rename clients.
 - To assign a client, open an active project. Select a name in **Client**. Select **Save client**. To clear the assignment, select **No client** and save.
 - Only the workspace owner can open the client directory or see the assignment controls. Team members can continue to open the project.
 

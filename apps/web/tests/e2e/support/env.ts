@@ -21,6 +21,7 @@ export const E2E_USERS = {
   budgetWrites: { name: "Ellis Ford", email: "budgetwrites@example.test" },
   clientWrites: { name: "Ellis Ford", email: "clientwrites@example.test" },
   financeLimits: { name: "Ellis Ford", email: "financelimits@example.test" },
+  financeOther: { name: "Dale Lee", email: "finance-other@example.test" },
   budgetAccess: { name: "Ellis Ford", email: "budgetaccess@example.test" },
   finances: { name: "Ellis Ford", email: "finances@example.test" },
   financeTeam: { name: "Avery Lake", email: "finance-team@example.test" },

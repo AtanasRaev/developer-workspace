@@ -234,6 +234,36 @@ test("Team client and budget figures agree with both reports and keep saved invo
   }
 });
 
+async function question(
+  page: Page,
+  action: () => Promise<unknown>,
+  accept = false,
+  type = "beforeunload",
+) {
+  const prompt = page.waitForEvent("dialog", { timeout: 3000 });
+  const [kind] = await Promise.all([
+    prompt.then(async (d) => {
+      if (accept) await d.accept();
+      else await d.dismiss();
+      return d.type();
+    }),
+    action(),
+  ]);
+  expect(kind).toBe(type);
+}
+
+async function savedNotice(page: Page, text: string) {
+  const status = page.getByRole("main").getByRole("status");
+  await expect(status).toContainText(text);
+  await expect(status).toBeFocused();
+  await expect(status).toBeInViewport();
+  await page.keyboard.press("Tab");
+}
+
+async function refuse(route: Route) {
+  await route.fulfill({ status: 400, json: { error: { code: "BAD_REQUEST" } } });
+}
+
 async function loseAnswer(route: Route) {
   const response = await route.fetch();
   expect(response.ok()).toBe(true);
@@ -262,34 +292,78 @@ test("Personal creation and rename keep confirmed names and never repeat an unkn
     request.url().includes("/client-totals"),
   );
   await page.route("**/client-totals*", (route) => route.abort());
+  await page.route("**" + api + "/clients", refuse, { times: 1 });
+  await name.fill("East");
+  await create.click();
+  await expect(main.getByRole("alert")).toContainText("Check the values");
+  await expect(name).toBeEditable();
+  await question(page, () => link(page, "Budgets").click());
+  await expect(name).toHaveValue("East");
   await name.fill("Quartz");
   await create.dblclick();
   await failed;
   await expect(link(page, "Quartz")).toBeVisible();
-  expect(writes).toBe(1);
+  expect(writes).toBe(2);
   await expect(main.getByRole("row").last()).toContainText("Unknown");
+  await savedNotice(page, "Client created.");
+  await expect(link(page, "Refresh figures")).toBeFocused();
+  await create.click();
+  await expect(main.getByRole("status")).toHaveCount(0);
   await name.fill("Ocean");
+  await expect(main.getByRole("status")).toHaveCount(0);
   await page.route("**/clients", loseAnswer, { times: 1 });
   await create.press("Enter");
   await expect(main.getByRole("alert")).toContainText("check whether the client was created");
   await expect(create).toBeDisabled();
-  await button(page, "Reload clients").click();
+  await expect(name).toHaveValue("Ocean");
+  await expect(name).toHaveJSProperty("readOnly", true);
+  await expect(name).toBeEnabled();
+  await name.press("Enter");
+  expect(writes).toBe(3);
+  await button(page, "Sign out").click();
+  await expect(page.getByText("The unsaved client name will be lost.")).toBeVisible();
+  await button(page, "Stay").click();
+  await question(page, () => link(page, "Budgets").click());
+  await question(page, () => button(page, "Reload clients").click());
+  await expect(name).toHaveValue("Ocean");
+  await expect(main.getByRole("status")).toHaveCount(0);
+  await question(page, () => button(page, "Reload clients").click(), true);
   await link(page, "Ocean").click();
   await expect(main).toContainText("No invoices");
+  await page.route(
+    "**" + api + "/clients/*",
+    (route) => route.fulfill({ status: 404, json: { error: { code: "NOT_FOUND" } } }),
+    { times: 1 },
+  );
+  await rename.fill("West");
+  await save.click();
+  await expect(main.getByRole("alert")).toContainText("You cannot make this change.");
+  await expect(rename).toBeEditable();
+  await question(page, () => page.evaluate(() => location.reload()));
+  await expect(rename).toHaveValue("West");
   await rename.fill("Forest");
   await save.dblclick();
   await expect(main.getByRole("heading", { name: "Forest" })).toBeVisible();
-  expect(writes).toBe(3);
+  expect(writes).toBe(5);
+  await savedNotice(page, "Client name saved.");
+  await expect(link(page, "Refresh figures")).toBeFocused();
   await page.route("**/api/v1/workspaces/*/clients/*", loseAnswer, { times: 1 });
   await rename.fill("Lake");
+  await expect(main.getByRole("status")).toHaveCount(0);
   await save.press("Enter");
   await expect(main.getByRole("alert")).toContainText("check whether the client name changed");
   await expect(save).toBeDisabled();
-  await button(page, "Reload clients").click();
+  await expect(main.getByRole("status")).toHaveCount(0);
+  await expect(rename).toHaveValue("Lake");
+  await expect(rename).toBeEnabled();
+  await expect(rename).toHaveJSProperty("readOnly", true);
+  await question(page, () => page.evaluate(() => history.back()));
+  await expect(rename).toHaveValue("Lake");
+  await question(page, () => button(page, "Reload clients").click(), true);
   await expect(main.getByRole("heading", { name: "Lake" })).toBeVisible();
   await link(page, "Clients").click();
   await expect(link(page, "Lake")).toBeVisible();
-  expect(writes).toBe(4);
+  expect(writes).toBe(6);
 });
 
 async function addProject(page: Page, api: string) {
@@ -350,11 +424,7 @@ test("budget edits use the displayed revision, preserve drafts and recover from 
   await amount.pressSequentially("999999999999999.99");
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(amount).toHaveValue("999999999999999.99");
-  const warning = page.waitForEvent("dialog");
-  await page.evaluate(() => setTimeout(() => location.reload(), 0));
-  const leaving = await warning;
-  expect(leaving.type()).toBe("beforeunload");
-  await leaving.dismiss();
+  await question(page, () => page.evaluate(() => location.reload()));
   await expect(amount).toHaveValue("999999999999999.99");
   await page.route("**/project-budgets?*", (r) => r.abort(), { times: 1 });
   await save.dblclick();
@@ -367,15 +437,24 @@ test("budget edits use the displayed revision, preserve drafts and recover from 
   await button(tab, "Save budget").click();
   await expect(tab.getByRole("dialog").getByRole("alert")).toContainText("changed elsewhere");
   await expect(tab.getByLabel("Budget amount")).toHaveValue("5");
-  await link(tab, "Reload budgets").click();
+  await question(tab, () => link(tab, "Reload budgets").click());
+  await expect(tab.getByLabel("Budget amount")).toHaveValue("5");
+  await expect(tab.getByLabel("Budget currency")).toHaveValue("USD");
+  await question(tab, () => link(tab, "Reload budgets").click(), true);
   await expect(tab.getByRole("table")).toContainText("999999999999999.99 USD");
   await tab.close();
+  await page.setViewportSize({ width: 360, height: 650 });
+  await button(page, change).click();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
   await button(page, change).click();
   await amount.fill("50");
   await currency.selectOption("JPY");
   await save.click();
   await expect(page.getByRole("table")).toContainText("50 JPY");
   await expect(page.getByRole("table")).toContainText("0.00%");
+  await savedNotice(page, "Budget saved.");
+  await expect(link(page, "Oak")).toBeFocused();
   await button(page, remove).click();
   await expect(dialog).toHaveAccessibleName("Remove budget for Oak?");
   await expect(dialog).toContainText("Work and invoices stay");
@@ -384,18 +463,48 @@ test("budget edits use the displayed revision, preserve drafts and recover from 
   await button(page, remove).click();
   await button(page, "Remove budget").click();
   await expect(button(page, set)).toBeVisible();
-  for (const action of [set, remove]) {
+  await savedNotice(page, "Budget removed.");
+  await expect(link(page, "Oak")).toBeFocused();
+  for (const action of [set, change, remove]) {
+    const submit = button(page, action === remove ? "Remove budget" : "Save budget");
+    await page.route("**" + endpoint, refuse, { times: 1 });
+    await button(page, action).click();
+    if (action !== remove) {
+      await amount.fill("98");
+      await currency.selectOption("JPY");
+    }
+    await submit.click();
+    await expect(alert).toContainText("Check the values");
+    await expect(submit).toBeDisabled();
+    if (action !== remove) {
+      await expect(dialog).toHaveJSProperty("open", true);
+      expect(await dialog.evaluate((node) => node.matches(":modal"))).toBe(true);
+      await question(page, () => page.evaluate(() => history.back()));
+      await question(page, () => page.evaluate(() => location.reload()));
+      await question(page, () => button(page, "Cancel").click(), false, "confirm");
+      await expect(amount).toHaveValue("98");
+      await expect(currency).toHaveValue("JPY");
+      await question(page, () => page.keyboard.press("Escape"), true, "confirm");
+    } else await button(page, "Cancel").click();
+    await expect(dialog).toHaveCount(0);
     await page.route("**" + endpoint, loseAnswer, { times: 1 });
     await button(page, action).click();
-    if (action === set) await amount.fill("0.01");
-    await button(page, action === set ? "Save budget" : "Remove budget").press("Enter");
+    if (action !== remove) await amount.fill(action === set ? "0.01" : "0.02");
+    await submit.press("Enter");
     await expect(alert).toContainText("did not confirm");
-    await expect(button(page, action === set ? "Save budget" : "Remove budget")).toBeDisabled();
-    await reload.click();
-    if (action === set) await expect(page.getByRole("table")).toContainText("0.01 USD");
+    await expect(submit).toBeDisabled();
+    if (action !== remove) {
+      await question(page, () => page.keyboard.press("Escape"), false, "confirm");
+      await question(page, () => button(page, "Cancel").click(), false, "confirm");
+      await expect(amount).toHaveValue(action === set ? "0.01" : "0.02");
+      await expect(currency).toHaveValue("USD");
+      await question(page, () => reload.click(), true);
+    } else await reload.click();
+    if (action !== remove)
+      await expect(page.getByRole("table")).toContainText(action === set ? "0.01 USD" : "0.02 USD");
     else await expect(button(page, set)).toBeVisible();
   }
-  expect(writes).toBe(5);
+  expect(writes).toBe(9);
   await button(page, set).click();
   await amount.fill("7");
   const revision = (await (await page.request.get(endpoint)).json()).data.revision;
@@ -404,14 +513,44 @@ test("budget edits use the displayed revision, preserve drafts and recover from 
   ).toBe(true);
   await save.click();
   await expect(alert).toContainText("archived");
-  await reload.click();
+  await question(page, () => page.keyboard.press("Escape"), false, "confirm");
+  await expect(amount).toHaveValue("7");
+  await question(page, () => reload.click(), true);
   await expect(page.getByRole("main")).toContainText("No matching active projects");
   await expect(page.getByRole("main")).not.toContainText("Oak");
-  expect(writes).toBe(6);
+  expect(writes).toBe(10);
 });
 
-test("budget writes clear protected content when the session or role changes", async ({ page }) => {
-  const { api, path } = await start(page, E2E_USERS.budgetAccess, true);
+test("client and budget writes clear protected content when the session or role changes", async ({
+  page,
+}) => {
+  const { api, path, id } = await start(page, E2E_USERS.budgetAccess, true);
+  const { client } = await seed(id);
+  const main = page.getByRole("main");
+  for (const suffix of ["", "/" + client]) {
+    for (const status of [403, 404]) {
+      await page.goto(path + "/clients" + suffix);
+      await expect(main).toContainText("300.00");
+      if (!suffix) await main.locator("summary").click();
+      await page
+        .getByLabel(suffix ? "Client name" : "New client name", { exact: true })
+        .fill("Fir");
+      await page.route(
+        "**" + api + "/clients" + suffix,
+        (r) =>
+          r.fulfill({
+            status,
+            json: { error: { code: status === 403 ? "FORBIDDEN" : "WORKSPACE_NOT_FOUND" } },
+          }),
+        { times: 1 },
+      );
+      await button(page, suffix ? "Save client name" : "Create client").click();
+      await expect(main.getByRole("alert")).toContainText("no longer have permission");
+      await expect(link(page, "Back to overview")).toHaveAttribute("href", "/app");
+      await expect(page.locator("body")).not.toContainText(/Vale|300.00|Valley/);
+      await expect(main.getByRole("textbox")).toHaveCount(0);
+    }
+  }
   const endpoint = await addProject(page, api);
   for (const status of [403, 401]) {
     await page.goto(path + "/budgets");
@@ -436,24 +575,56 @@ test("budget writes clear protected content when the session or role changes", a
       status === 403 ? "/app" : "/sign-in",
     );
   }
+  await page.goto(path + "/clients");
+  await page.goto(path + "/clients/" + client);
+  await page.goto(path + "/budgets");
+  await expect(main).toContainText("Oak");
+  await page.goBack();
+  await expect(main).toContainText("300.00");
+  const other = await page.context().newPage();
+  await other.goto("/app");
+  await button(other, "Sign out").click();
+  await expect(other).toHaveURL(/\/sign-in/);
+  const privateData = /Vale|Valley|Oak|300\.00/;
+  for (const visit of [() => page.goForward(), () => page.goBack()]) {
+    await visit();
+    await expect(page).toHaveURL(/\/sign-in/);
+    await expect(page.locator("body")).not.toContainText(privateData);
+  }
+  await signUp(other, E2E_USERS.financeOther);
+  for (const visit of [() => page.goBack(), () => page.goForward()]) {
+    await visit();
+    await expect(page.locator("body")).not.toContainText(privateData);
+  }
+  await other.close();
 });
 
 test("both limits retain a way to manage records", async ({ page }) => {
-  const { path, id } = await start(page, E2E_USERS.financeLimits);
+  const { path, id, api } = await start(page, E2E_USERS.financeLimits);
+  await addProject(page, api);
   await withTestDatabase(async (db) => {
     await db.query(
       `INSERT INTO "Project" (id,"workspaceId","creationKey",name,"updatedAt","budgetAmount","budgetCurrency")
- SELECT gen_random_uuid(),$1,gen_random_uuid(),'Test '||n,now(),1,'EUR' FROM generate_series(1,501) n`,
+ SELECT gen_random_uuid(),$1,gen_random_uuid(),'Test '||n,now(),1,'EUR' FROM generate_series(1,500) n`,
       [id],
     );
     await db.query(
       `INSERT INTO "Client" (id,"workspaceId",name,"updatedAt")
- SELECT gen_random_uuid(),$1,'Client '||n,now() FROM generate_series(1,501) n`,
+ SELECT gen_random_uuid(),$1,'Client '||n,now() FROM generate_series(1,500) n`,
       [id],
     );
   });
   const main = page.getByRole("main");
-  await page.goto(path + "/clients");
+  await page.goto(path + "/clients?currency=JPY");
+  await main.getByRole("searchbox").fill("Client 20");
+  await main.locator("summary").click();
+  await page.getByLabel("New client name").fill("Rowan");
+  await button(page, "Create client").click();
+  await expect(main).toContainText("more than 500 clients");
+  await expect(main.getByRole("table")).toHaveCount(0);
+  await expect(main.getByRole("link", { name: /^Rowan \([\w-]{22}\)$/ })).toBeVisible();
+  await expect(main.getByRole("link", { name: /^Client 20 \([\w-]{22}\)$/ })).toHaveCount(1);
+  await link(page, "First client page").click();
   await expect(main).toContainText("more than 500 clients");
   await expect(main.getByRole("table")).toHaveCount(0);
   await expect(main.getByRole("listitem")).toHaveCount(20);
@@ -465,6 +636,25 @@ test("both limits retain a way to manage records", async ({ page }) => {
   await button(page, "Save client name").click();
   await expect(main.getByRole("heading", { name: /^Fir \(/ })).toBeVisible();
   await link(page, "Budgets").click();
+  await expect(main.getByRole("table").locator("tbody tr")).toHaveCount(500);
+  await page.setViewportSize({ width: 360, height: 650 });
+  await button(page, "Change budget for Test 99").press("Enter");
+  await page.getByLabel("Budget amount").fill("2");
+  await button(page, "Save budget").press("Enter");
+  await savedNotice(page, "Test 99 · Budget saved.");
+  await expect(main.getByRole("table").locator("tbody tr")).toHaveCount(500);
+  await main.getByLabel("Currency").selectOption("JPY");
+  await button(page, "Apply").click();
+  await main.getByRole("searchbox").fill("Oak");
+  await button(page, "Set budget for Oak").click();
+  await page.getByLabel("Budget amount").fill("19");
+  await page.getByLabel("Budget currency").selectOption("JPY");
+  await button(page, "Save budget").click();
+  await savedNotice(page, "Budget saved.");
+  await expect(main).toContainText("More than 500 projects have budgets");
+  await expect(main.getByRole("table")).toHaveCount(0);
+  await expect(main.getByRole("link", { name: "Projects", exact: true })).toBeFocused();
+  await page.reload();
   await expect(main).toContainText("More than 500 projects have budgets");
   await expect(main.getByRole("link", { name: "Projects", exact: true })).toHaveAttribute(
     "href",

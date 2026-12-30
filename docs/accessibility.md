@@ -16,6 +16,8 @@ The top bar and navigation show **Finances** on all finance pages. The links bel
 
 On **Clients**, press Enter on **New client** to show the form. Select a client name to open the rename form. On narrow screens, client and budget rows become cards with field names. The table keeps its column headings.
 
+After you save a client name or budget, focus moves to the confirmation. Press Tab to go to the next control. The next edit or save attempt clears the client confirmation. If the server refuses a change or does not confirm it, the page asks before it discards your entry. After a lost reply, you can still read and copy the entry.
+
 On **Budgets**, each action includes the project name in its accessible name. The bar stops at 100%. The percentage shows the full value. **Over budget by** gives the excess amount. Press Escape to close the dialog. If you have unsaved changes, the page asks before it discards them.
 
 On **Reports**, use Tab to go to the **Download CSV** button. Press Enter to download the file. The button keeps focus during the request. Select **Timesheet export** to go to the form heading in **Week**. A new visit moves focus to the heading. If the heading is in view, the page keeps its scroll position. Back and reload keep browser control of focus. Press Tab from the heading to go to **Start date (UTC)**. On a narrow screen, each row of **Projects** becomes a card. The table keeps its column headings. Each card also shows the field names. The bars show billable time with a rate, billable time without a rate and time that is not billable, from left to right. Read the durations in the project rows.

@@ -3,11 +3,11 @@ import {
   projectCurrencyMinorUnitDigits,
   SUPPORTED_PROJECT_CURRENCIES,
 } from "@devws/contracts/project-values";
-import { type FormEvent, useContext, useEffect, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { ChangeDialog } from "@/components/app/projects/change-dialog";
 import { change } from "@/components/app/projects/change";
 import { useLeaveWarning } from "@/components/app/work-history/use-leave-warning";
-import { AccessDenied } from "@/components/app/workspace-access";
+import { useFinanceDenial } from "@/components/app/finance-feedback";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import type { Row } from "./budgets";
@@ -33,7 +33,7 @@ export function BudgetDialog({
   saved: (row: Row) => void;
 }) {
   const modal = useRef<HTMLDialogElement>(null);
-  const deny = useContext(AccessDenied);
+  const deny = useFinanceDenial("budget");
   const [pending, setPending] = useState(false);
   const [issue, setIssue] = useState<{ message: string; blocked?: boolean }>();
   const alert = useRef<HTMLDivElement>(null);
@@ -45,10 +45,10 @@ export function BudgetDialog({
   const [amount, setAmount] = useState(original);
   const [currency, setCurrency] = useState<string>(code);
   const dirty = amount !== original || currency !== code;
-  useLeaveWarning(dirty && !issue?.blocked, "The unsaved budget will be lost.");
+  useLeaveWarning(dirty, "The unsaved budget will be lost.");
   const action = remove ? "Remove budget" : row.budget ? "Change budget" : "Set budget";
   function dismiss() {
-    if (dirty && !issue?.blocked && !window.confirm("Discard the unsaved budget?")) return;
+    if (dirty && !window.confirm("Discard the unsaved budget?")) return;
     modal.current?.close();
     close();
   }
@@ -73,27 +73,7 @@ export function BudgetDialog({
       row.id,
     );
     if (result.kind === "expired" || result.kind === "denied") {
-      const expired = result.kind === "expired";
-      const message = expired
-        ? "Your session ended."
-        : "You no longer have permission to change this budget.";
-      deny?.(
-        message,
-        <main id="main-content">
-          <p
-            role="alert"
-            tabIndex={-1}
-            ref={(node) => {
-              node?.focus();
-            }}
-          >
-            {message}
-          </p>
-          <a className="underline" href={expired ? "/sign-in" : "/app"}>
-            {expired ? "Sign in" : "Back to overview"}
-          </a>
-        </main>,
-      );
+      deny(result.kind);
       return;
     }
     if (result.kind !== "confirmed") {

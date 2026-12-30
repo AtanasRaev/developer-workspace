@@ -2,12 +2,12 @@
 
 import type { ClientItem } from "@devws/contracts";
 import { ClientId, ClientName } from "@devws/contracts/client-values";
-import { type FormEvent, useId, useState, useContext } from "react";
+import { type FormEvent, useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MutationFeedback, useApiMutation } from "../resource-mutation";
-import { AccessDenied } from "../workspace-access";
+import { useFinanceDenial } from "../finance-feedback";
 import { useLeaveWarning } from "../work-history/use-leave-warning";
 
 export function ClientNameForm({
@@ -16,15 +16,17 @@ export function ClientNameForm({
   client,
   label,
   onSaved,
+  clearNotice,
 }: {
   pagePath: string;
   workspaceId: string;
   client?: ClientItem;
   label?: string;
   onSaved: (item: ClientItem) => void;
+  clearNotice: () => void;
 }) {
   const [dirty, setDirty] = useState(false);
-  const deny = useContext(AccessDenied);
+  const deny = useFinanceDenial("client");
   const fieldId = useId();
   const descriptionId = `${fieldId}-description`;
   const { issue, setIssue, pending, submit } = useApiMutation(
@@ -36,14 +38,19 @@ export function ClientNameForm({
       if ((client && id !== client.id) || !("name" in data)) throw new Error("Invalid client.");
       return { id, name: ClientName.parse(data.name) };
     },
-    { timeout: 30000, onUnauthorized: () => deny?.("Your session ended. Sign in again.") },
+    {
+      timeout: 30000,
+      onUnauthorized: () => deny("expired"),
+      onWorkspaceDenied: () => deny("denied"),
+    },
   );
-  useLeaveWarning(dirty && issue?.kind !== "unknown", "The unsaved client name will be lost.");
+  useLeaveWarning(dirty, "The unsaved client name will be lost.");
   const endpoint = `/api/v1/workspaces/${workspaceId}/clients`;
   const disabled = pending || issue?.kind === "unknown";
 
   function saveName(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    clearNotice();
     if (disabled || (client && !dirty)) return;
     const form = event.currentTarget;
     const name = ClientName.safeParse(new FormData(form).get("name"));
@@ -69,6 +76,7 @@ export function ClientNameForm({
       action={pagePath}
       method="post"
       onSubmit={saveName}
+      onInvalid={clearNotice}
       aria-busy={pending}
       className="grid gap-3"
     >
@@ -99,10 +107,14 @@ export function ClientNameForm({
           id={fieldId}
           name="name"
           defaultValue={client?.name}
-          onChange={(event) => setDirty(event.target.value !== (client?.name ?? ""))}
+          onChange={(event) => {
+            clearNotice();
+            setDirty(event.target.value !== (client?.name ?? ""));
+          }}
           maxLength={ClientName.maxLength ?? undefined}
           required
-          disabled={disabled}
+          disabled={pending}
+          readOnly={issue?.kind === "unknown"}
           aria-describedby={client ? descriptionId : undefined}
           aria-invalid={issue?.kind === "invalid" || undefined}
         />

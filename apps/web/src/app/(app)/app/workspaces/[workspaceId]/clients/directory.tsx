@@ -1,6 +1,7 @@
 "use client";
 import type { ClientItem, ClientTotals } from "@devws/contracts";
 import { useState, useContext } from "react";
+import { SavedNotice } from "@/components/app/finance-feedback";
 import { ClientNameForm } from "@/components/app/clients/client-name-form";
 import { clientLabel } from "@/components/app/clients/client-labels";
 import { historyLabels } from "@/components/app/herdr-labels";
@@ -22,14 +23,17 @@ const amounts = ["estimated", "invoiced", "received", "outstanding", "overdue"] 
 
 export function Directory({ workspaceId, clients, rows, currency, cursor, next, clientId }: Props) {
   const [saved, setSaved] = useState<ClientItem[]>([]);
+  const [notice, setNotice] = useState<ClientItem>();
+  const clearNotice = () => setNotice(undefined);
   const [search, setSearch] = useState("");
   const [createdRows, setCreatedRows] = useState<ClientTotals["rows"]>([]);
   const deny = useContext(AccessDenied);
   const items = [...saved, ...clients.filter((c) => !saved.some((item) => item.id === c.id))];
   const detail = items.find((c) => c.id === clientId);
   const path = "/app/workspaces/" + workspaceId + "/clients";
-  const labels = historyLabels(items, "client");
-  const label = (c: ClientItem) => (rows ? labels.get(c.id)! : clientLabel(c));
+  const limited = !rows || items.length > 500;
+  const labels = limited ? null : historyLabels(items, "client");
+  const label = (c: ClientItem) => labels?.get(c.id) ?? clientLabel(c);
   function link(c: ClientItem) {
     return (
       <a className="underline underline-offset-4" href={path + "/" + c.id}>
@@ -39,8 +43,8 @@ export function Directory({ workspaceId, clients, rows, currency, cursor, next, 
   }
   const matches = (text: string) => nameKey(text).includes(nameKey(search));
   const visible = items.filter((c) => matches(label(c)));
-  const limited = !rows || items.length > 500;
   async function created(item: ClientItem) {
+    setNotice(item);
     setSearch("");
     setSaved([item, ...saved]);
     if (limited || items.length === 500) return;
@@ -96,7 +100,11 @@ export function Directory({ workspaceId, clients, rows, currency, cursor, next, 
             label={label(detail)}
             workspaceId={workspaceId}
             pagePath={path + "/" + detail.id}
-            onSaved={(item) => setSaved([item])}
+            clearNotice={clearNotice}
+            onSaved={(item) => {
+              setSaved([item]);
+              setNotice(item);
+            }}
           />
         </section>
       ) : (
@@ -104,7 +112,12 @@ export function Directory({ workspaceId, clients, rows, currency, cursor, next, 
           <details className="rounded-xl border bg-card p-4">
             <summary className="w-fit cursor-pointer font-semibold">New client</summary>
             <div className="mt-4">
-              <ClientNameForm workspaceId={workspaceId} pagePath={path} onSaved={created} />
+              <ClientNameForm
+                workspaceId={workspaceId}
+                pagePath={path}
+                clearNotice={clearNotice}
+                onSaved={created}
+              />
             </div>
           </details>
           <Filters
@@ -116,8 +129,8 @@ export function Directory({ workspaceId, clients, rows, currency, cursor, next, 
           />
         </>
       )}
-      {saved.length > 0 && (
-        <p role="status">
+      {notice && (
+        <SavedNotice result={notice}>
           {detail ? "Client name saved." : "Client created."}{" "}
           {!limited && (
             <a
@@ -129,7 +142,7 @@ export function Directory({ workspaceId, clients, rows, currency, cursor, next, 
               Refresh figures
             </a>
           )}
-        </p>
+        </SavedNotice>
       )}
       <div>
         <h2 className="text-base font-semibold">
