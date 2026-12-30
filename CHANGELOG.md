@@ -12,6 +12,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 <!-- api-breaking-change-approved: sha256:53ac076a93c29702c9113c2d962ea00905bf5a821c02ab88ce14d015bbc7cfe0 Only optional profile checks for assign and dismiss were added. Existing requests need no changes. -->
 
+- Personal workspace Owners can open **AI agents** > **Devices** to enroll, rename and revoke devices. The page shows connection and coverage for the latest devices. Each device links to its history for this week. Save the credential before you hide it or leave the page.
+- **History** uses the device status from the timeline for a group if the device list has no entry for that device.
 - Personal workspace Owners can open **AI agents** > **History** to see agent time by day, week or month. **Names** links to the current month for each name.
 - **History** identifies incomplete figures and shows the full applied filters. ID suffixes distinguish labels that differ only in spacing, case or Unicode form. Unnamed devices use the same short ID in lists, groups and the timeline. **Today** uses the current account time zone. The timeline keeps its labels separate and draws short intervals above adjacent fills.
 - Personal workspace Owners can manage names and roles in **AI agents** > **Names**. They can confirm up to ten suggestions together. The server identifies missing fields in assignment requests.

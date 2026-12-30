@@ -1,5 +1,6 @@
 "use client";
-import { useContext, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
+import { useRowPointerGuard } from "./use-row-pointer-guard";
+import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -66,9 +67,6 @@ function focusNames() {
   document.getElementById("names")?.focus();
 }
 
-// A refresh can move another action under the pointer. A press can span the whole delay.
-const pointerDelayMs = 500;
-
 const roleOptions = Object.entries(roles).map(([code, text]) => (
   <option key={code} value={code}>
     {text}
@@ -131,29 +129,7 @@ export function AgentNames({ initial, workspaceId, userId }: Props) {
     offers.map((o) => o.key),
     results.map((p) => [p.id, p.revision, p.liveSession]),
   ]);
-  const previousList = useRef(list);
-  const allowPointerAt = useRef(0);
-  const pressedAt = useRef(0);
-  useLayoutEffect(() => {
-    if (previousList.current === list) return;
-    previousList.current = list;
-    allowPointerAt.current = performance.now() + pointerDelayMs;
-  }, [list]);
-
-  const pointerGuard = {
-    onPointerDownCapture() {
-      pressedAt.current = performance.now();
-    },
-    onClickCapture(event: MouseEvent<HTMLElement>) {
-      if (
-        event.detail &&
-        pressedAt.current < allowPointerAt.current &&
-        (event.target as Element).closest("button")
-      )
-        event.stopPropagation();
-    },
-  };
-
+  const pointerGuard = useRowPointerGuard(list);
   const resultRow =
     target &&
     (results.find((p) => p.id === target.id) ??

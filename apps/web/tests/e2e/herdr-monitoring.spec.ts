@@ -1,3 +1,4 @@
+import { protectCredentials } from "./support/protect-credentials";
 import { herdrTargetSearchMaxLength } from "@devws/contracts/herdr-target-values";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -19,6 +20,8 @@ import { SERVER_LOG_KEY } from "./support/start-server";
 import { ageGitHubE2eTimer, seedAlertEvents, seedHerdrAlertFixtureLinks } from "./support/test-db";
 
 test.use({ viewport: { width: 320, height: 640 } });
+
+protectCredentials();
 
 test("shows the empty device message for each filter", async ({ page }) => {
   await signUp(page, E2E_USERS.herdrEmptyDevices);
@@ -156,10 +159,13 @@ test("monitors a private device and manages exact links with the keyboard", asyn
   const { id: projectId } = (await project.json()).data as ProjectItem;
 
   await page.getByRole("link", { name: "Herdr devices" }).press("Enter");
-  await page.getByRole("button", { name: "Enroll device" }).press("Enter");
+  const enrollButton = page.getByRole("button", { name: "Enroll device", exact: true });
+  await expect(enrollButton).toBeEnabled();
+  await enrollButton.press("Enter");
   const credential = await page.getByLabel("New device credential", { exact: true }).inputValue();
   const [, deviceId, secret] = credential.split(".");
   const digest = createHash("sha256").update(secret!).digest("hex");
+  await page.getByRole("button", { name: "Hide credential" }).press("Enter");
   await page.goBack();
   await monitoring.press("Enter");
   await expect(page.getByRole("heading", { name: "AI agents" })).toBeVisible();

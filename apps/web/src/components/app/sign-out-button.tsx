@@ -5,7 +5,11 @@ import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { postAuth } from "@/modules/identity/auth-client";
 import { GENERIC_AUTH_ERROR } from "@/modules/identity/auth-errors";
-import { hasUnsavedEntries, onEntriesCleared } from "./work-history/use-leave-warning";
+import {
+  hasUnsavedEntries,
+  onEntriesCleared,
+  signOutWarning,
+} from "./work-history/use-leave-warning";
 import { AccessDenied } from "./workspace-access";
 import { useHydrated } from "./use-hydrated";
 
@@ -82,7 +86,7 @@ export function SignOutButton({ children }: { children: React.ReactNode }) {
       </Button>
       {question && (
         <div className="grid w-full gap-2 text-sm">
-          <p role="alert">Unsaved entries will be lost.</p>
+          <p role="alert">{signOutWarning()}</p>
           <Button
             ref={stay}
             variant="outline"

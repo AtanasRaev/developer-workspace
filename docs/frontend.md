@@ -282,9 +282,23 @@ The monitoring request keeps the device ID and alert cursor from the address. If
 
 **Refresh** and link changes immediately clear the available target options. The page requests the options again even if a request for observations or names fails. The page restores a target selection only if the new response contains the same ID and label. Automatic updates leave the target options unchanged.
 
-Open **Herdr devices** to read the consent statement and enroll a device. Select **Back to AI agents** to return to the monitor. The device list has a heading for each device and labels for its ID, enrollment time, and state. Select **Revoke device**, then **Confirm revoke device** to stop new uploads. Select **Cancel** to keep the device active.
-
 **Live** and **Herdr devices** display times in UTC with the full ISO time in the `datetime` attribute. The target selector displays readable work session stop times. Durations use days, hours, minutes, and seconds. Positive intervals below one second show `< 1 s`. The monitor groups up to 50 history entries per device by stream in the saved order. When the server creates a link, it saves the agent type from the current reading or saves a null type if there is no current reading. Saved links show the current agent type when available. The page keeps the type from the initial load for use when the reading is absent. For new links, it uses the first available type from a matching reading or history entry. Without a known type, it shows **Agent**. Remove buttons use the last eight characters of target IDs and the first eight characters of agent, device, and stream IDs. The displayed project and task references keep the full IDs for search and selection.
+
+### Devices (Implemented)
+
+In a Personal workspace, the Owner can open **AI agents** > **Devices**. The address stays at `/herdr-devices`. The page reads the device list, the monitoring summary and the unread count when it opens, after a change and when you select **Refresh**. There is no automatic check. **Checked at** shows the server time in UTC. If a read fails, the page keeps your text and the last list. Select **Refresh** before you make a change.
+
+The list shows active devices first, newest first. The monitoring summary covers the latest 20 devices, including revoked devices. **Not checked** means that the summary has no entry for the device. **Offline** does not mean that access was revoked. **Details** shows the full device ID. **History** opens the current week for that device.
+
+Select **Rename** to set a name or **Remove name** to clear it. A name must have a visible character. The limit is 60 Unicode code points after the server removes outer spaces. The list keeps the stored spelling. It adds an ID suffix to distinguish similar labels. You can also rename devices in **Revoked**.
+
+Select **Revoke device**. Check the name. Select **Confirm revoke device** to stop new uploads. Saved history stays. You cannot undo the change. To connect again, enroll the device again.
+
+The page checks the device before it sends a rename or revocation request. If the name or revocation time changed, cancel the open edit or question. A concurrent change can still occur after the check. The last saved name applies.
+
+To enroll a device, you can enter a name. Read the consent statement. Select **Enroll device** to agree. Select **Copy** or copy the credential by hand. Enter it only at the hidden prompt. See [Herdr Core setup](herdr-core.md#setup-implemented). After you hide the credential or leave the page, you cannot see it again.
+
+The page does not repeat a change if the reply is lost. Check the list. Revoke a new device if you did not save its credential.
 
 ### Agent names (Implemented)
 
@@ -304,7 +318,7 @@ In a Personal workspace, the Owner can open **AI agents** and select **History**
 
 Select **Day**, **Week** or **Month**. Select a date from the last 13 months through today. A week starts on Monday. Select a group and any combination of device, name, role, project and agent type. Select **Apply**. The address keeps these settings. **Clear filters** keeps the period, date and group. Select a date in the table to open that day. The first week or month can include dates before the limit. You cannot open those dates separately.
 
-The line below the form shows each applied filter in full. The filter list, group table and timeline use the same label for each device, name and project. The label includes **Revoked** or **Archived** when applicable. An unnamed device uses the first eight characters of its ID. If the device appears after the list loads, the group and timeline also show the same ID suffix.
+The line below the form shows each applied filter in full. The filter list, group table and timeline use the same label for each device, name and project. The label includes **Revoked** or **Archived** when applicable. An unnamed device uses the first eight characters of its ID. If the device appears after the list loads, the group and timeline use the same ID suffix and the device status from the timeline when available.
 
 History keeps the stored spelling. It ignores case and extra spaces when it compares labels. It also treats equivalent Unicode forms of a letter as the same letter. If two labels match, or a label matches **All** or **Unassigned**, the page adds an ID suffix. It repeats the comparison and extends the suffix if necessary.
 

@@ -38,7 +38,6 @@ test("keyboard navigation, long names and a second page of Teams", async ({ page
     "Clients",
     "Development cost report",
     "AI agents",
-    "Herdr devices",
     "Workspace settings",
   ]);
   const collapse = page.getByRole("button", { name: "Collapse sidebar" });
@@ -205,6 +204,9 @@ test("the frame follows current membership and preserves the page policy", async
         await expect(viewer.getByRole("heading", { name: "Page not found" })).toBeVisible();
         await expect(viewer.getByRole("link", { name: "AI agents" })).toHaveCount(0);
       }
+      await viewer.goto(teamPath + "/herdr-devices");
+      await expect(viewer.getByRole("heading", { name: "Page not found" })).toBeVisible();
+      await expect(viewer.getByRole("link", { name: "AI agents" })).toHaveCount(0);
       await viewer.goto("/app");
     }
     await createProject(owner, teamPath, "Atlas website");

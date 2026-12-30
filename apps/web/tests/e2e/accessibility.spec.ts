@@ -302,7 +302,7 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
         `${workspace}/development-cost-report?start=2024-12-30&end=2024-12-30`,
         "Development cost report",
       ],
-      [`${workspace}/herdr-devices`, "Herdr devices"],
+      [`${workspace}/herdr-devices`, "AI agents"],
       [monitor, "AI agents"],
       [monitor + "/names", "AI agents"],
       [monitor + "/history", "AI agents"],

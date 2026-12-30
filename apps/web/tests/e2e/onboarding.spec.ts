@@ -1,6 +1,9 @@
+import { protectCredentials } from "./support/protect-credentials";
 import { openCreatedProject } from "./support/new-project";
 import { E2E_USERS } from "./support/env";
 import { expect, signUp, test } from "./support/fixtures";
+
+protectCredentials();
 
 test("the getting started guide gives full repository links", async ({ request }) => {
   const guide = await request.get("/getting-started");
@@ -167,9 +170,13 @@ test("a new verified user completes the core checklist and can hide and show it"
   await overview.press("Enter");
   await expect(done).toHaveCount(5);
   await checklist.getByRole("link", { name: "Open device enrollment" }).press("Enter");
+  await expect(page.locator("#enroll-device")).toBeInViewport();
   await expect(page.getByText("No enrolled devices.", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Enroll device" }).press("Enter");
+  const enrollButton = page.getByRole("button", { name: "Enroll device", exact: true });
+  await expect(enrollButton).toBeEnabled();
+  await enrollButton.press("Enter");
   await expect(page.getByRole("list", { name: "Herdr device list" })).toBeVisible();
+  await page.getByRole("button", { name: "Hide credential" }).press("Enter");
   await overview.press("Enter");
   await expect(done).toHaveCount(6);
 });

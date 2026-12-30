@@ -92,11 +92,13 @@ Browser tests check keyboard operation, narrow screens at 360 CSS pixels, both c
 
 ## Herdr pages (Implemented, v0.9 slice 3)
 
-The device list has labels for the device ID, enrollment time, and state. Each revoke button includes the first eight characters of its device ID. Select **Revoke device** to open the confirmation controls. Focus moves to **Cancel**. Cancel returns focus to the revoke button. A successful revocation moves focus to the device heading.
+The device list has labels for the device ID, enrollment time, and state. Each row control includes the device label in its accessible name. **Rename** moves focus to the name field. The result appears in the device row. Select **Revoke device** to open the confirmation controls. Focus moves to **Cancel**. Cancel returns focus to the revoke button. A successful revocation opens **Revoked** and moves focus to the device heading.
+
+After enrollment, focus moves to **New device credential**. The page announces the result of **Copy**. If the browser refuses, copy the credential by hand. The browser asks before you leave with a visible credential or unsaved text. **Sign out** also asks for confirmation.
 
 Select the agent name or **Unassigned** to open agent details. In **Alerts**, the name is plain text unless the alert belongs to an existing durable run. A suggestion has a separate question link. State labels include text. The name controls keep focus when an action becomes unavailable. After you confirm removal or answer a suggestion, focus returns to **Name and role**. Automatic checks keep focus on the current control. They do not announce changes. If **This agent changed** appears, select **Show latest** to read the new details. Focus moves to **Refresh**. The browser asks before you leave with text in a name or search field.
 
-The **Live**, **Alerts**, **Names** and **History** links on **AI agents** identify the current page with `aria-current`. The **Alerts** link includes the unread count in its accessible name. Each unread event has a text label. On narrow screens each alert has a separate card with field labels.
+The **Live**, **Alerts**, **Names**, **History** and **Devices** links on **AI agents** identify the current page with `aria-current`. The **Alerts** link includes the unread count in its accessible name. Each unread event has a text label. On narrow screens each alert has a separate card with field labels.
 
 On **History**, each bar has the same values in text. The table shows field labels on narrow screens. Press Enter on a date to open the day. Press Enter on **Show times** to read the intervals and marks for a run. The control name includes the agent and device. The **History** link in each name row includes the name.
 
