@@ -39,7 +39,7 @@ chmod 600 .env
 
 ## Check finances (Implemented)
 
-If you own the workspace, open **Finances**. **Overview** shows estimates for billable work with a rate, invoices and payments. Select **Clients** to manage clients. Select **Reports** to open the development cost report.
+If you own the workspace, open **Finances**. **Overview** shows estimates for billable work with a rate, invoices and payments. Select **Clients** to manage clients. Select **Reports** to check project costs. Select **Download CSV** to get the workspace report for the same account dates.
 
 ## Use the CLI on Linux (Implemented, v0.2 to v0.8, optional)
 

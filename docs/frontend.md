@@ -508,13 +508,20 @@ Open a finalized invoice as its workspace owner. **Payments** shows the net amou
 
 To correct a payment, select **Reverse payment**, then **Confirm reversal**. The history keeps the original payment and the full reversal with their recording times. Enter a replacement payment if necessary. The print view shows the saved invoice.
 
-## Development cost report (Implemented, v0.6 sixth slice)
+## Development cost report (Implemented)
 
-1. On the workspace card, select **Development cost report**.
-2. Enter **Start date (UTC)** and **End date (UTC)**. The initial range starts on the first day of the current UTC month and ends today.
-3. Select **Show report**.
+1. Open **Finances**.
+2. Select **Reports**.
+3. Use the same period controls as **Overview**. For a date range, open **Choose dates**. Enter both dates. Select **Show report**.
+4. Select **Download CSV** to get the same workspace and period as a file.
 
-The report shows one tracked time total per project. It shows billable time without a rate separately. Each currency has its own row for priced billable time, billable amount, finalized invoices, net paid, and outstanding. The report shows a project ID if two results have the same project name. It includes archived projects with records in the range. Refer to the [report rules](v0.6-closeout.md#report-rules-implemented).
+The **Download CSV** button becomes active when the page scripts can check the CSV time zone and both dates. If they differ from the report, the page stops the download. Select **Reload report** to keep the same dates in the current account time zone. Check the figures before you download again.
+
+The initial period is the full current month in the Owner's account time zone. The page shows the time zone. If the time zone is unknown, the page uses UTC. Old links with `start` and `end` now use account dates. Both dates are included. Work that crosses a date boundary counts only for the time inside the period. **Timesheet export** opens the export form in **Week** on the Time page. The form uses UTC dates.
+
+**Projects** includes archived projects. The longest tracked time comes first. Each project has one row per currency. Only the first row shows total tracked time and billable time without a rate. Select **Project rates** to check the rates. The billable amount excludes work without a rate. Budget usage compares the period amount with the current positive budget in the same currency. The page and CSV have no filters. Use **Overview filters** to limit the overview to a project, client or currency.
+
+**Paid** and **Open** apply only to invoices finalized in the period. The last day includes payments and reversals. **Overview** uses the payment date for receipts and includes open balances from all dates. If more than 500 projects match, select a shorter period. Refer to the [report rules](v0.6-closeout.md#report-rules-implemented).
 
 ## Beta notice and feedback (Implemented, v0.9 slice 2)
 

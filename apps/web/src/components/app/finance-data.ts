@@ -1,4 +1,9 @@
-import { FinanceHistoryQuery, type FinanceHistory, type WorkspaceInvoices } from "@devws/contracts";
+import {
+  FinanceHistoryQuery,
+  type DevelopmentCostReport,
+  type FinanceHistory,
+  type WorkspaceInvoices,
+} from "@devws/contracts";
 import { Temporal } from "@js-temporal/polyfill";
 import { z } from "zod";
 import type { Params } from "./work-history/query";
@@ -96,4 +101,23 @@ export function firstDue<T extends Pick<WorkspaceInvoices["items"][number], "due
         a.id.localeCompare(b.id),
     )
     .slice(0, 5);
+}
+
+export function reportPeriod(input: Params, today: Temporal.PlainDate) {
+  const { start, end, month, period, ...extra } = input;
+  if (Object.keys(extra).length || [start, end, month, period].includes("")) return null;
+  return financePeriod({ from: start, to: end, month, period }, today);
+}
+
+export type ReportProject = DevelopmentCostReport["projects"][number];
+
+export function trackedParts({
+  trackedSeconds,
+  unratedBillableSeconds,
+  currencies,
+}: Pick<ReportProject, "trackedSeconds" | "unratedBillableSeconds" | "currencies">) {
+  const priced = currencies.reduce((sum, row) => sum + row.pricedBillableSeconds, 0);
+  const rest = trackedSeconds - priced - unratedBillableSeconds;
+  if (!trackedSeconds || rest < 0) return null;
+  return { priced, unrated: unratedBillableSeconds, nonbillable: rest };
 }

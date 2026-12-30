@@ -305,10 +305,11 @@ test("the owner prepares billing from saved time and reconciles the report", asy
       `/app/workspaces/${workspaceId}/development-cost-report`,
     );
     await reportLink.click();
-    await reportTab.getByLabel("Start date (UTC)").fill(workDate);
+    await reportTab.getByText("Choose dates", { exact: true }).click();
+    await reportTab.getByLabel("Start date").fill(workDate);
     await reportTab.getByRole("button", { name: "Show report" }).click();
     for (const { projectId } of [project, collision]) {
-      const row = reportTab.getByRole("listitem").filter({
+      const row = reportTab.getByRole("row").filter({
         has: reportTab.getByRole("heading", {
           name: `Blue Sky (${projectId.slice(-8)})`,
           exact: true,
@@ -316,7 +317,7 @@ test("the owner prepares billing from saved time and reconciles the report", asy
       });
       await expect(row.getByText(`Project ID ${projectId}`, { exact: true })).toBeVisible();
     }
-    const projectRow = reportTab.getByRole("listitem").filter({
+    const projectRow = reportTab.getByRole("row").filter({
       has: reportTab.getByText(`Project ID ${project.projectId}`, { exact: true }),
     });
     await expect(projectRow.getByText("Total tracked time")).toHaveCount(1);
@@ -325,8 +326,8 @@ test("the owner prepares billing from saved time and reconciles the report", asy
     await expect(reportTab.getByText("0.01 EUR", { exact: true })).toHaveCount(2);
     await expectNoHorizontalScroll(reportTab);
 
-    const cutoff = reportTab.locator("main time");
-    const end = await reportTab.getByLabel("End date (UTC)").inputValue();
+    const cutoff = reportTab.locator("main section time");
+    const end = await reportTab.getByLabel("End date").inputValue();
     await expect(cutoff).toHaveText(end);
     await expect(cutoff).toHaveAttribute("datetime", end);
     await expect(payments.locator("time")).toHaveCount(2);
@@ -335,7 +336,7 @@ test("the owner prepares billing from saved time and reconciles the report", asy
         await tab.setViewportSize({ width, height: 640 });
         await expectNoHorizontalScroll(tab);
       }
-      for (const field of ["Start date (UTC)", "End date (UTC)"]) {
+      for (const field of ["Start date", "End date"]) {
         const input = reportTab.getByLabel(field);
         expect(await input.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
       }

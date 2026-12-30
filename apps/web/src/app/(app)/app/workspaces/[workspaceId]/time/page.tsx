@@ -403,7 +403,7 @@ async function Week({
         </nav>
       </section>
       <section aria-labelledby="timesheet-export" className="grid gap-2">
-        <h2 id="timesheet-export" className="font-semibold">
+        <h2 id="timesheet-export" tabIndex={-1} className="font-semibold">
           Timesheet export
         </h2>
         <TimesheetCsvForm action={`/api/v1/workspaces/${workspaceId}/timesheet.csv`} />

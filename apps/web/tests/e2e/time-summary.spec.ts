@@ -110,4 +110,39 @@ test("navigates the owner-local calendar and reads corrected and archived time",
   );
   await expect(exportSection.getByRole("alert")).toHaveCount(0);
   await expectNoHorizontalScroll(page);
+
+  // The fragment must not take over if the user acts before hydration.
+  const target = summaryUrl.split("?")[0]! + "?view=week#timesheet-export";
+  for (const action of ["scroll", "focus", "edit"]) {
+    await page.goto("about:blank");
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/*.js*", async (route) => {
+      await held;
+      await route.continue();
+    });
+    const back = page.getByRole("link", { name: "Back to overview" });
+    const timer = page.getByRole("button", { name: "Reload timer" });
+    try {
+      await page.goto(target, { waitUntil: "commit" });
+      await expect(exportSection).toBeVisible();
+      await expect(timer).toBeDisabled();
+      if (action === "focus") await back.focus();
+      if (action === "edit") {
+        await date.fill("2025-02-14");
+        await date.blur();
+      }
+      await page.evaluate((y) => window.scrollTo(0, y), action === "scroll" ? 100 : 0);
+    } finally {
+      release();
+    }
+    await page.waitForLoadState("load");
+    await expect(timer).toBeEnabled();
+    await page.unrouteAll();
+    await expect(exportSection.getByRole("heading")).not.toBeInViewport();
+    if (action === "focus") await expect(back).toBeFocused();
+    if (action === "edit") await expect(date).toHaveValue("2025-02-14");
+  }
 });
