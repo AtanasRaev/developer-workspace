@@ -298,23 +298,29 @@ export function Invoices({
   items,
   path,
   recent = false,
+  client = false,
 }: {
   items: WorkspaceInvoices["items"];
   path: string;
   recent?: boolean;
+  client?: boolean;
 }) {
   return (
     <section className={panel}>
       <h2 className={title}>
-        {recent ? "Latest invoices · In this period" : "Outstanding invoices · All time"}
+        {client
+          ? "Latest invoices"
+          : recent
+            ? "Latest invoices · In this period"
+            : "Outstanding invoices · All time"}
       </h2>
       <p className={muted}>
-        {recent
+        {recent || client
           ? "Latest five by finalization date or draft creation date."
           : "First five by due date. Invoices without a due date come last."}{" "}
         Names are as saved on each invoice.
       </p>
-      {!items.length && <p>No matching invoices.</p>}
+      {!items.length && <p>{client ? "No invoices" : "No matching invoices."}</p>}
       {items.map((i) => (
         <div key={i.id} className={line}>
           <div>

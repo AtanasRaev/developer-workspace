@@ -251,7 +251,7 @@ Open **Time overview**. Select **Week**. In **Timesheet export**, enter **Start 
 
 ## Finances (Implemented)
 
-Open **Finances** in a Personal workspace or a Team workspace that you own. **Overview** shows the current month in your account time zone. If the time zone is unknown, the page uses UTC and shows a message. **Clients** and **Reports** open the client directory and the development cost report at their existing addresses.
+Open **Finances** in a Personal workspace or a Team workspace that you own. **Overview** shows the current month in your account time zone. If the time zone is unknown, the page uses UTC and shows a message. **Clients** and **Budgets** show figures for all time. **Reports** opens the development cost report.
 
 Use the arrows to change the month. Select **This month** or **Today** to use the account date. Open **Choose dates** to select a month or a range of up to 366 days. The date fields stay open for a custom range. Both dates are included. Select a project, client or currency and select **Apply**. **Clear filters** keeps the period. Each link or form loads a document. The address contains the selection. **Refresh** reads the figures again.
 
@@ -262,14 +262,27 @@ Use the arrows to change the month. Select **This month** or **Today** to use th
 - Outstanding and overdue balances cover all dates. The latest invoices use the selected period and the creation date for drafts. The outstanding list shows up to five invoices in due date order.
 - If the report covers more than 500 projects before filters, select a shorter period. For invoice preparation, you can also select a project. A missing amount means that the service supplied no value.
 
-## Clients and project assignment (Implemented, v0.6 second slice)
+On **Clients** and **Budgets**, search applies to the loaded list. The address contains the currency filter. Search text stays in the browser. After a save, the page shows the confirmed name or budget immediately. If the next read fails, select **Refresh figures**. If the server does not confirm a change, copy the entry before you reload. Check the result before you try again.
 
-- From **Projects** in a Personal or Team workspace that you own, open **Clients**. Enter a display name in **New client name**. Select **Create client**.
-- To rename a client, change its **Client name**. Select **Save client name**. Assigned projects use the new name.
+If the server confirms that you lost access, the page clears the names and amounts. Select **Back to overview**. The report limits apply to the full list after each save, before the search and currency filters.
+
+## Clients and project assignment (Implemented)
+
+- Open **Finances**. Select **Clients**. The directory shows current project counts and estimates. Invoice totals use the client saved on each invoice. **No client** comes last.
+- Open **New client**. Enter a display name in **New client name**. Select **Create client**.
+- Select a client name to see the amounts by currency, current projects and up to five recent invoices. To rename the client, change **Client name**. Select **Save client name**. Assigned projects use the new name. Old invoices keep the saved name.
+- If the workspace has more than 500 clients, the directory shows names with full references and no totals. After you add client 501, select **First client page** to open the paged directory. You can still create and rename clients.
 - To assign a client, open an active project. Select a name in **Client**. Select **Save client**. To clear the assignment, select **No client** and save.
 - Only the workspace owner can open the client directory or see the assignment controls. Team members can continue to open the project.
 
-## Project budgets (Implemented, v0.6 third slice)
+## Project budgets (Implemented)
+
+- Open **Finances**. Select **Budgets**. Projects with the highest percentage of the budget used come first. The currency filter applies to the budget. **Other work** shows amounts in other currencies and time without a rate. Select **Project rates** to open the project.
+- Select **Set budget** or **Change budget**. A new budget uses the account currency if available. Enter an amount with up to 15 digits before the decimal point. Select **Save budget**.
+- To remove a budget, select **Remove budget**. Check the project name. Confirm the removal. The project keeps its work and invoices.
+- The next budget request clears the previous confirmation. If the server does not confirm the change, the row shows **Not confirmed** when you close the dialog. The budget and figures in the table show **Unknown**. If the project changed or was archived, the row shows **Changed elsewhere**.
+- Select **Reload budgets** to check the saved result before you edit that project again. Search keeps the warning. You can still edit other active projects.
+- If more than 500 projects have budgets, use the project page for each budget.
 
 - Open an active project in a Personal or Team workspace that you own. Enter a positive **Budget amount**. Select a **Budget currency**. Select **Save budget**.
 - Use up to two decimal places. For JPY and KRW, use a whole amount. When you change the currency, enter the amount in that currency.

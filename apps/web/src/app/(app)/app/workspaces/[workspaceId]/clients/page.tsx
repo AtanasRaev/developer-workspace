@@ -1,76 +1,47 @@
-import { FinanceHeader } from "../finance-header";
 import { ListClientsQuery } from "@devws/contracts";
-import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { ClientNameForm } from "@/components/app/clients/client-name-form";
-import { requirePageSession } from "@/lib/page-session";
 import { listClientPage } from "@/modules/clients";
+import { FinanceHeader } from "../finance-header";
 import { loadProjectPage } from "../projects/page-data";
+import { clientData } from "./data";
+import { Directory } from "./directory";
 
-export const metadata: Metadata = { title: "Clients · DevAxis" };
+export const metadata = { title: "Clients · DevAxis" };
 
 export default async function ClientsPage({
   params,
   searchParams,
 }: {
   params: Promise<{ workspaceId: string }>;
-  searchParams: Promise<{ cursor?: string | string[] }>;
+  searchParams: Promise<{ currency?: string | string[]; cursor?: string | string[] }>;
 }) {
-  const principal = await requirePageSession();
-  const [{ workspaceId }, { cursor }] = await Promise.all([params, searchParams]);
-  const query = ListClientsQuery.safeParse({ cursor });
+  const { workspaceId } = await params;
+  const input = await searchParams;
+  const { principal, totals, clients, currency } = await clientData(workspaceId, input.currency);
+  const query = ListClientsQuery.safeParse({ cursor: input.cursor });
   if (!query.success) notFound();
-  const { items: clients, pagination } = await loadProjectPage(() =>
-    listClientPage(principal, workspaceId, query.data),
-  );
-  const workspacePath = `/app/workspaces/${workspaceId}`;
-  const pagePath = `${workspacePath}/clients`;
+  const page = totals
+    ? null
+    : await loadProjectPage(() => listClientPage(principal, workspaceId, query.data));
+  const path = "/app/workspaces/" + workspaceId;
   return (
-    <main id="main-content" tabIndex={-1} className="grid gap-6">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="grid min-w-0 grid-cols-1 gap-5 text-sm wrap-anywhere"
+    >
       <FinanceHeader workspaceId={workspaceId} userId={principal.userId} current="clients" />
-      <a href={`${workspacePath}/projects`} className="w-fit text-sm underline underline-offset-4">
+      <a className="w-fit underline" href={path + "/projects"}>
         Back to projects
       </a>
-      <noscript>
-        <p className="text-sm">Turn on JavaScript to save changes.</p>
-      </noscript>
-      {!clients.length && (
-        <p className="text-sm text-muted-foreground">
-          {cursor
-            ? "No clients on this page."
-            : "No clients. Create a client to assign it to a project."}
-        </p>
-      )}
-      <ClientNameForm pagePath={pagePath} workspaceId={workspaceId} />
-      {clients.length ? (
-        <ul
-          aria-label="Client directory"
-          className="divide-y divide-border rounded-lg border border-border"
-        >
-          {clients.map((client) => (
-            <li className="p-4" key={`${client.id}/${client.name}`}>
-              <ClientNameForm pagePath={pagePath} workspaceId={workspaceId} client={client} />
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {cursor || pagination.nextCursor ? (
-        <nav aria-label="Client pages" className="flex flex-wrap gap-3 text-sm">
-          {cursor ? (
-            <a href={pagePath} className="underline underline-offset-4">
-              First client page
-            </a>
-          ) : null}
-          {pagination.nextCursor ? (
-            <a
-              href={`${pagePath}?cursor=${pagination.nextCursor}`}
-              className="underline underline-offset-4"
-            >
-              Next client page
-            </a>
-          ) : null}
-        </nav>
-      ) : null}
+      <Directory
+        workspaceId={workspaceId}
+        clients={page?.items ?? [...clients.values()]}
+        rows={totals?.rows}
+        currency={currency}
+        cursor={query.data.cursor}
+        next={page?.pagination.nextCursor}
+      />
     </main>
   );
 }

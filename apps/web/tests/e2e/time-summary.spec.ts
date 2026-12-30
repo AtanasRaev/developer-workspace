@@ -113,7 +113,7 @@ test("navigates the owner-local calendar and reads corrected and archived time",
 
   // The fragment must not take over if the user acts before hydration.
   const target = summaryUrl.split("?")[0]! + "?view=week#timesheet-export";
-  for (const action of ["scroll", "focus", "edit"]) {
+  for (const action of ["scroll", "focus", "edit", "visible"]) {
     await page.goto("about:blank");
     let release!: () => void;
     const held = new Promise<void>((resolve) => {
@@ -134,15 +134,38 @@ test("navigates the owner-local calendar and reads corrected and archived time",
         await date.fill("2025-02-14");
         await date.blur();
       }
-      await page.evaluate((y) => window.scrollTo(0, y), action === "scroll" ? 100 : 0);
+      if (action === "visible")
+        await exportSection
+          .getByRole("heading")
+          .evaluate((el) => el.scrollIntoView({ block: "center" }));
+      else await page.evaluate((y) => window.scrollTo(0, y), action === "scroll" ? 100 : 0);
+      if (action === "visible") {
+        const y = await page.evaluate(() => scrollY);
+        expect(y).toBeGreaterThan(0);
+        release();
+        await expect(exportSection.getByRole("heading")).toBeFocused();
+        expect(await page.evaluate(() => scrollY)).toBe(y);
+      }
     } finally {
       release();
     }
     await page.waitForLoadState("load");
     await expect(timer).toBeEnabled();
     await page.unrouteAll();
+    if (action === "visible") continue;
     await expect(exportSection.getByRole("heading")).not.toBeInViewport();
     if (action === "focus") await expect(back).toBeFocused();
     if (action === "edit") await expect(date).toHaveValue("2025-02-14");
+  }
+  for (const action of ["reload", "back"]) {
+    await page.evaluate(() => scrollTo(0, 0));
+    if (action === "reload") await page.reload();
+    else {
+      await page.goto("/app");
+      await page.goBack();
+    }
+    await expect(page.getByRole("button", { name: "Reload timer" })).toBeEnabled();
+    await expect(exportSection.getByRole("heading")).not.toBeFocused();
+    expect(await page.evaluate(() => scrollY)).toBe(0);
   }
 });

@@ -165,6 +165,8 @@ test("a new verified user completes the core checklist and can hide and show it"
   await page.getByRole("link", { name: "Back to projects" }).press("Enter");
   await page.getByRole("main").getByRole("link", { name: "Clients", exact: true }).press("Enter");
   await expect(page.getByText("No clients.", { exact: false })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Create client" })).toBeHidden();
+  await page.locator("summary").filter({ hasText: "New client" }).press("Enter");
   await expect(page.getByRole("button", { name: "Create client" })).toBeVisible();
 
   await overview.press("Enter");

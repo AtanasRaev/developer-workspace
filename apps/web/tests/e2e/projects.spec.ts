@@ -3,7 +3,7 @@ import { defaultProjectMark } from "@devws/contracts/project-mark";
 import type { Locator, Page } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, signUp, test } from "./support/fixtures";
-import { seedReceivedReports } from "./support/test-db";
+import { seedReceivedReports, withTestDatabase } from "./support/test-db";
 
 test.use({ viewport: { width: 320, height: 640 } });
 
@@ -88,8 +88,10 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
   await page.getByRole("link", { name: "Back to projects" }).press("Enter");
   await page.getByRole("link", { name: "Clients", exact: true }).press("Enter");
   await expect(page.getByRole("heading", { name: "Finances", exact: true })).toBeVisible();
+  await page.locator("summary").filter({ hasText: "New client" }).press("Enter");
   await page.getByLabel("New client name").fill("First client");
   await page.getByRole("button", { name: "Create client" }).press("Enter");
+  await page.getByRole("link", { name: "First client" }).press("Enter");
   const clientName = page.getByLabel("Client name", { exact: true });
   await expect(clientName).toHaveValue("First client");
   await clientName.fill("Renamed client");
@@ -133,10 +135,13 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
   const generatedLabel = choices[0]![0];
   const generatedLabelId = await addClient(generatedLabel);
   choices.push([label(generatedLabel, generatedLabelId), generatedLabelId]);
-  const directory = page.getByRole("list", { name: "Client directory" });
-  await page.reload();
-  for (const [label] of choices) {
-    await expect(directory.getByText(label, { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Clients", exact: true }).press("Enter");
+  const table = page.getByRole("table", { name: "Client directory" });
+  await expect(table.getByRole("link")).toHaveCount(choices.length + 1);
+  for (const [text, id] of choices) {
+    const name = text.slice(0, text.lastIndexOf(" ("));
+    const expected = name === generatedLabel ? name : name + " · " + id.slice(-8);
+    await expect(table.locator('a[href$="/' + id + '"]')).toHaveText(expected);
   }
   await expectNoHorizontalScroll(page);
 
@@ -176,20 +181,35 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
       await expect(client.locator(`option[value="${id}"]`)).toHaveText(label(duplicate, id));
     }
 
+    await withTestDatabase(async (db) => {
+      await db.query(
+        `INSERT INTO "Client" (id,"workspaceId",name,"updatedAt")
+       SELECT gen_random_uuid(),$1,'ZZ '||n,now() FROM generate_series(1,501) n`,
+        [path.split("/")[3]],
+      );
+    });
     await page.goto(path.replace(/\/projects$/, "/clients"));
+    const directory = page.getByRole("list", { name: "Client directory" });
     const rows = directory.getByRole("listitem");
     await expect(rows).toHaveCount(20);
-    const first = rows.last().getByRole("textbox", { name: "Client name" });
-    await expect(first).toHaveValue(duplicate);
-    await expect(first).toHaveAccessibleDescription(label(duplicate, ids[0]!));
+    const first = rows.last().getByRole("link");
+    await expect(first).toHaveText(label(duplicate, ids[0]!));
+    await expect(first).toHaveAttribute("href", path.replace(/projects$/, "clients/") + ids[0]!);
     await expect(directory.getByText(label(duplicate, ids[1]!), { exact: true })).toHaveCount(0);
 
+    await first.press("Enter");
+    await expect(clientName).toHaveValue(duplicate);
+    await expect(clientName).toHaveAccessibleDescription(label(duplicate, ids[0]!));
+    await page.goBack();
     await page.getByRole("link", { name: "Next client page" }).press("Enter");
     await expect(page).toHaveURL(/[?]cursor=/);
-    const second = rows.first().getByRole("textbox", { name: "Client name" });
-    await expect(second).toHaveValue(duplicate);
-    await expect(second).toHaveAccessibleDescription(label(duplicate, ids[1]!));
+    const second = rows.first().getByRole("link");
+    await expect(second).toHaveText(label(duplicate, ids[1]!));
+    await expect(second).toHaveAttribute("href", path.replace(/projects$/, "clients/") + ids[1]!);
     await expect(directory.getByText(label(duplicate, ids[0]!), { exact: true })).toHaveCount(0);
+    await second.press("Enter");
+    await expect(clientName).toHaveValue(duplicate);
+    await expect(clientName).toHaveAccessibleDescription(label(duplicate, ids[1]!));
     await page.goto(projectPath);
   });
 

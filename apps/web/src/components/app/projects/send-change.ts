@@ -2,7 +2,7 @@ import { workspaceDenied } from "./workspace-denied";
 
 export type Outcome<T> =
   | ({ kind: "confirmed" } & T)
-  | { kind: "refused"; message: string; saved?: true; field?: string }
+  | { kind: "refused"; message: string; saved?: true; field?: string; conflict?: true }
   | { kind: "expired" }
   | { kind: "denied" }
   | { kind: "unknown"; message: string };

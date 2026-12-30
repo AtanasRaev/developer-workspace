@@ -2,36 +2,56 @@
 
 import type { ClientItem } from "@devws/contracts";
 import { ClientId, ClientName } from "@devws/contracts/client-values";
-import { type FormEvent, useId } from "react";
+import { type FormEvent, useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MutationFeedback, useApiMutation } from "../resource-mutation";
-import { clientLabel } from "./client-labels";
+import { useFinanceDenial } from "../finance-feedback";
+import { useLeaveWarning } from "../work-history/use-leave-warning";
 
 export function ClientNameForm({
   pagePath,
   workspaceId,
   client,
+  label,
+  onSaved,
+  clearNotice,
 }: {
   pagePath: string;
   workspaceId: string;
   client?: ClientItem;
+  label?: string;
+  onSaved: (item: ClientItem) => void;
+  clearNotice: () => void;
 }) {
+  const [dirty, setDirty] = useState(false);
+  const deny = useFinanceDenial("client");
   const fieldId = useId();
   const descriptionId = `${fieldId}-description`;
-  const { issue, setIssue, pending, refresh, submit } = useApiMutation((data) => {
-    if (typeof data !== "object" || data === null || !("id" in data)) {
-      throw new Error("Missing response ID.");
-    }
-    return ClientId.parse(data.id);
-  });
+  const { issue, setIssue, pending, submit } = useApiMutation(
+    (data) => {
+      if (typeof data !== "object" || data === null || !("id" in data)) {
+        throw new Error("Missing response ID.");
+      }
+      const id = ClientId.parse(data.id);
+      if ((client && id !== client.id) || !("name" in data)) throw new Error("Invalid client.");
+      return { id, name: ClientName.parse(data.name) };
+    },
+    {
+      timeout: 30000,
+      onUnauthorized: () => deny("expired"),
+      onWorkspaceDenied: () => deny("denied"),
+    },
+  );
+  useLeaveWarning(dirty, "The unsaved client name will be lost.");
   const endpoint = `/api/v1/workspaces/${workspaceId}/clients`;
-  const disabled = pending || (!client && issue?.kind === "unknown");
+  const disabled = pending || issue?.kind === "unknown";
 
   function saveName(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (disabled) return;
+    clearNotice();
+    if (disabled || (client && !dirty)) return;
     const form = event.currentTarget;
     const name = ClientName.safeParse(new FormData(form).get("name"));
     if (!name.success) {
@@ -43,9 +63,10 @@ export function ClientNameForm({
       client ? `${endpoint}/${client.id}` : endpoint,
       { name: name.data },
       "The client changed. Reload the directory.",
-      () => {
+      (item) => {
         if (!client) form.reset();
-        refresh();
+        setDirty(false);
+        onSaved(item);
       },
     );
   }
@@ -55,24 +76,30 @@ export function ClientNameForm({
       action={pagePath}
       method="post"
       onSubmit={saveName}
+      onInvalid={clearNotice}
       aria-busy={pending}
       className="grid gap-3"
     >
       <MutationFeedback
         issue={
-          issue?.kind === "unknown" && !client
-            ? { ...issue, message: "Reload the directory to check whether the client was created." }
+          issue?.kind === "unknown"
+            ? {
+                ...issue,
+                message: client
+                  ? "Reload the page to check whether the client name changed."
+                  : "Reload the directory to check whether the client was created.",
+              }
             : issue
         }
         reloadLabel="Reload clients"
-        onReload={() => refresh()}
+        onReload={() => location.reload()}
         pending={pending}
-        reloadOnUnknown={!client}
+        reloadOnUnknown
       />
       <div className="grid gap-2">
         {client ? (
-          <p id={descriptionId} className="wrap-anywhere">
-            {clientLabel(client)}
+          <p id={descriptionId} className="sr-only">
+            {label}
           </p>
         ) : null}
         <Label htmlFor={fieldId}>{client ? "Client name" : "New client name"}</Label>
@@ -80,9 +107,14 @@ export function ClientNameForm({
           id={fieldId}
           name="name"
           defaultValue={client?.name}
+          onChange={(event) => {
+            clearNotice();
+            setDirty(event.target.value !== (client?.name ?? ""));
+          }}
           maxLength={ClientName.maxLength ?? undefined}
           required
-          disabled={disabled}
+          disabled={pending}
+          readOnly={issue?.kind === "unknown"}
           aria-describedby={client ? descriptionId : undefined}
           aria-invalid={issue?.kind === "invalid" || undefined}
         />

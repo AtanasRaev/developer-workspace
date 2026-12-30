@@ -531,13 +531,16 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
       page.getByRole("button", { name: "Stop timer" }),
     );
     await page.goto(`${workspace}/clients`);
+    const newClient = page.locator("summary").filter({ hasText: "New client" });
+    await expectTabOrder(page, [newClient], page.getByRole("link", { name: "Back to projects" }));
+    await newClient.press("Enter");
     await expectTabOrder(
       page,
       [
         page.getByLabel("New client name", { exact: true }),
         page.getByRole("button", { name: "Create client" }),
       ],
-      page.getByRole("link", { name: "Back to projects" }),
+      newClient,
     );
     await page.goto(projects);
     const main = page.getByRole("main");

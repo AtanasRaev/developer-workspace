@@ -27,6 +27,12 @@ export function change(path: string, body: object, id?: string) {
           saved: true,
           message: "This request was already saved. Reload the projects to see the result.",
         };
+      if ("budget" in body)
+        return {
+          kind: "refused",
+          conflict: true,
+          message: "The project changed elsewhere, was archived, or reached its revision limit.",
+        };
       const timer = (await readIssueCode(response)) === "timer_unfinished";
       return {
         kind: "refused",

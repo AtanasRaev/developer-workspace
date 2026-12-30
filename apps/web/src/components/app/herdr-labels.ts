@@ -5,7 +5,10 @@ function baseLabel({ name, archived, revoked }: HistoryChoice) {
   return name + (revoked ? " · Revoked" : archived ? " · Archived" : "");
 }
 
-export function historyLabels(items: HistoryChoice[], context: "filter" | "token" = "filter") {
+export function historyLabels(
+  items: HistoryChoice[],
+  context: "filter" | "token" | "client" = "filter",
+) {
   const token = context === "token";
   // A project can move between pages while the choices load.
   const unique = new Map(items.map((item) => [item.id, item]));
@@ -18,6 +21,7 @@ export function historyLabels(items: HistoryChoice[], context: "filter" | "token
   // change. Distinct UUIDs of the same length guarantee a unique last step.
   for (;;) {
     const seen = new Set(token ? [] : ["All", "Unassigned"].map(nameKey));
+    if (context === "client") seen.add(nameKey("No client"));
     const collisions = new Set<string>();
     for (const { item, label, width } of entries) {
       const key = nameKey(label);

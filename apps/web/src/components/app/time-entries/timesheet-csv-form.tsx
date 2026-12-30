@@ -14,13 +14,18 @@ export function TimesheetCsvForm({ action }: { action: string }) {
   useEffect(() => {
     if (
       location.hash !== "#timesheet-export" ||
-      window.scrollY !== 0 ||
+      (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)
+        ?.type !== "navigate" ||
       document.activeElement !== document.body
     )
       return;
     const fields = document.querySelectorAll<HTMLInputElement>("main input");
     if (Array.from(fields).some((field) => field.value !== field.defaultValue)) return;
-    document.getElementById("timesheet-export")?.focus();
+    const heading = document.getElementById("timesheet-export");
+    if (!heading) return;
+    const { top, bottom } = heading.getBoundingClientRect();
+    const visible = top >= 0 && bottom <= window.innerHeight;
+    if (visible || window.scrollY === 0) heading.focus({ preventScroll: visible });
   }, []);
 
   async function download(event: FormEvent<HTMLFormElement>) {

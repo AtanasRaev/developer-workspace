@@ -30,3 +30,8 @@ it("keeps token names and distinguishes copied labels, archived projects and com
     "Unassigned",
   ]);
 });
+
+it("reserves the unassigned client label even without an unassigned project", () => {
+  const c = { id: "abcdef01-0000-4000-8000-000000000001", name: "No  client" };
+  expect(historyLabels([c], "client").get(c.id)).toBe("No  client · 00000001");
+});
