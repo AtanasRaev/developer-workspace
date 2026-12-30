@@ -495,6 +495,13 @@ test("the owner prepares billing from saved time and reconciles the report", asy
       page.getByText("You no longer have permission to view this invoice."),
     ).toBeVisible();
     await expect(page.getByRole("table", { name: "Invoice lines" })).toHaveCount(0);
+    for (const suffix of ["/invoices", "/invoices/new"]) {
+      const response = await page.request.get(project.path + suffix, { maxRedirects: 0 });
+      expect([404, 200]).toContain(response.status());
+      expect(await response.text()).toMatch(
+        /NEXT_HTTP_ERROR_FALLBACK;404|This page does not exist/,
+      );
+    }
     for (const suffix of ["", "/print"]) {
       const response = await page.request.get(paymentPage + suffix);
       expect(await response.text()).not.toMatch(

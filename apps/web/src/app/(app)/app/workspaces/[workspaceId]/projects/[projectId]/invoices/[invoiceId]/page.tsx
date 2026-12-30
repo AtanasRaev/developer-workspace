@@ -19,7 +19,7 @@ export default async function Page({ params }: InvoiceParams) {
         zone={data.zone}
         today={data.today}
         endpoint={data.endpoint}
-        list={data.list}
+        list={data.filtered}
       />
     </InvoicePage>
   );

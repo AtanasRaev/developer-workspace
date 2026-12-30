@@ -25,7 +25,7 @@ export async function loadInvoicePage(params: InvoiceParams["params"], print: bo
     invoice,
     zone,
     today: local.toPlainDate().toString(),
-    list,
+
     path,
     endpoint,
     userId: principal.userId,
@@ -52,9 +52,6 @@ export function InvoicePage({
       <div className="grid gap-4 print:hidden">
         <FinanceHeader workspaceId={data.workspaceId} userId={data.userId} current="invoices" />
         <div className="flex flex-wrap items-center gap-4">
-          <a href={data.list} className="underline">
-            Project invoices
-          </a>
           <a href={data.filtered} className="underline">
             All invoices of this project
           </a>

@@ -515,14 +515,16 @@ Open **Projects** in a Personal or Team workspace. **Active** and **Archived** s
 
 ## Invoice preparation (Implemented, v0.6 fourth slice)
 
-1. Open a project as its workspace owner. Select **Invoices**, then **Prepare invoice**.
-2. If the project has no client, assign a client on the project page first.
-3. Select up to 100 saved entries from one picker page. Select entries in one currency. The picker shows UTC times and uses the full record ID to identify a project, client, or entry with the same label as another record.
-4. Select **Create draft**. The draft holds the work until you discard or finalize it. Finalization assigns the work to the invoice permanently.
-5. Check the due date and the text that the client will read. Each line can have up to 200 Unicode code points. If you enter more, the field keeps the full text and shows the count. In Chromium, a group of pasted line breaks becomes one space. At each end of the pasted text, the field adds a space only if text would otherwise join. Press Ctrl+Z to undo the paste. Press Ctrl+Shift+Z to redo it. The other lines keep their edits. If the field reports a line break, replace it with a space. If you clear a line that was blank, it stays blank. Select **Use the task title again** to copy the current title on save. If no task is available, the server uses the saved project name. It never copies private session descriptions.
-6. Select **Save changes**. If the draft changed elsewhere, select **Check again**. Compare your input with **Saved values**. Select **Use saved version** to replace your input.
-7. Open **Print view** on the invoice detail page. Select **Print invoice** to open the browser print dialog. Each printed draft page shows **Draft invoice**.
-8. Select **Finalize invoice** and confirm to assign an invoice number. Select **Discard draft** and confirm to remove a draft and release its entries.
+1. As the workspace owner, open **Invoices** on a project. This opens **Finances** with the project filter. Old project invoice links open the first page of the same list.
+2. Select **Prepare invoice**. If the project has no client, assign a client on the project page first. Restore an archived project before you assign a client.
+3. Select up to 100 entries in one currency on the same page. **Select all** applies to that currency on this page. The newest work comes first. Work times use your account time zone. Full IDs distinguish projects, clients and entries with the same labels.
+4. Check the line text, rates, duration and total. Each row shows the amount for that entry alone. The total uses the rates and seconds for all selected entries. Rounding can change individual line amounts on the draft.
+5. If necessary, enter a due date. A draft can have a past due date. You cannot finalize it until you change or remove that date.
+6. Select **Create draft**. If the client or entries changed, check the selection again. If the result is unknown, check the project drafts before you try again. A draft holds the work until you discard or finalize it. Finalization assigns the work to the invoice permanently.
+7. Check the due date and the text that the client will read. Each line can have up to 200 Unicode code points. If you enter more, the field keeps the full text and shows the count. In Chromium, a group of pasted line breaks becomes one space. At each end of the pasted text, the field adds a space only if text would otherwise join. Press Ctrl+Z to undo the paste. Press Ctrl+Shift+Z to redo it. The other lines keep their edits. If the field reports a line break, replace it with a space. If you clear a line that was blank, it stays blank. Select **Use the task title again** to copy the current title on save. If no task is available, the server uses the saved project name. It never copies private session descriptions.
+8. Select **Save changes**. If the draft changed elsewhere, select **Check again**. Compare your input with **Saved values**. Select **Use saved version** to replace your input.
+9. Open **Print view** on the invoice detail page. Select **Print invoice** to open the browser print dialog. Each printed draft page shows **Draft invoice**.
+10. Select **Finalize invoice** and confirm to assign an invoice number. Select **Discard draft** and confirm to remove a draft and release its entries.
 
 The picker includes eligible time in active and archived projects. It shows saved billable time only when all seconds have saved rates in one currency and the source has no invoice claim. The saved invoice shows its original client, project, work intervals in your account time zone, durations, hourly rates, amounts, and currency. If a line has more than one rate segment, it shows the duration and amount for each segment. See [Invoice records](database.md#invoice-records-implemented-v06-fourth-slice).
 

@@ -603,6 +603,16 @@ test("the draft keeps 201 code points for correction and finalizes all 200", asy
   await line(page).selectText();
   await page.keyboard.press("Control+v");
   await expect(line(page)).toHaveValue(valid);
+  await expect
+    .poll(() =>
+      line(page).evaluate(
+        (input: HTMLInputElement) =>
+          input.selectionStart === input.value.length &&
+          input.scrollWidth > input.clientWidth &&
+          input.scrollLeft + input.clientWidth >= input.scrollWidth - 1,
+      ),
+    )
+    .toBe(true);
   await press(page, "Save changes");
   await expect(second).toBeFocused();
   expect(writes).toHaveLength(0);

@@ -1,4 +1,5 @@
 import { ExportWorkspaceInvoicesInput } from "@devws/contracts";
+import { buttonVariants } from "@/components/ui/button";
 import { historyLabels } from "@/components/app/herdr-labels";
 import { validRange, type Params } from "@/components/app/work-history/query";
 import { ApiError } from "@/lib/api/errors";
@@ -77,6 +78,33 @@ export default async function InvoicesPage({
   return (
     <main id="main-content" tabIndex={-1} className={layout}>
       {header}
+      {filters.projectId && (
+        <div className="grid gap-3">
+          {filters.state === "draft" && (
+            <p
+              id="check-drafts"
+              role="status"
+              tabIndex={-1}
+              className="hidden rounded-xl border bg-card p-4 target:block"
+            >
+              The result is unknown. Check these drafts before you prepare another invoice.
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 className="text-xl font-semibold">Invoices</h2>
+            <bdi>{projectLabels.get(filters.projectId)}</bdi>
+            <a className="underline" href={path + "/projects/" + filters.projectId}>
+              Back to project
+            </a>
+            <a
+              className={buttonVariants({ className: "ms-auto" })}
+              href={path + "/projects/" + filters.projectId + "/invoices/new"}
+            >
+              Prepare invoice
+            </a>
+          </div>
+        </div>
+      )}
       <Prepare {...{ path, work, projectLabels, clientLabels }} />
       <Controls {...{ path, filters, projectLabels, clientLabels }} />
       <InvoiceList {...{ workspaceId, filters, initial }} />

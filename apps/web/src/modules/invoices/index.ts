@@ -18,11 +18,7 @@ import { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 import { isUniqueViolation } from "@/lib/prisma-errors";
-import {
-  formatMinorUnits,
-  parseDecimalUnits,
-  roundEarningsMinorUnits,
-} from "@/modules/finance/summary-totals";
+import { invoicePricing } from "./pricing";
 import {
   lockTimeProject,
   lockWorkspaceForTimeWrite,
@@ -62,7 +58,11 @@ async function authorize(
 async function getProject(db: Prisma.TransactionClient, scope: Scope) {
   const project = await db.project.findUnique({
     where: { workspaceId_id: { workspaceId: scope.workspaceId, id: scope.projectId } },
-    select: { ...projectDisplaySelect, client: { select: { id: true, name: true } } },
+    select: {
+      ...projectDisplaySelect,
+      archivedAt: true,
+      client: { select: { id: true, name: true } },
+    },
   });
   if (!project) throw new ApiError("NOT_FOUND");
   return project;
@@ -130,24 +130,24 @@ function defaultLineText(title: string | null | undefined, projectName: string) 
 function eligibleEntries(
   db: Prisma.TransactionClient,
   scope: Scope,
-  selection: { ids: string[] } | { after: string | undefined },
+  selection: { ids: string[] } | { after: { id: string; startsAt: Date } | null },
 ) {
   const filter =
     "ids" in selection
       ? Prisma.sql`AND e.id IN (${Prisma.join(selection.ids.map((id) => Prisma.sql`${id}::uuid`))})`
       : selection.after
-        ? Prisma.sql`AND e.id < ${selection.after}::uuid`
+        ? Prisma.sql`AND (e."startsAt", e.id) < (${selection.after.startsAt}, ${selection.after.id}::uuid)`
         : Prisma.empty;
   const order =
     "ids" in selection
       ? Prisma.sql`ORDER BY e."startsAt", e.id`
-      : Prisma.sql`ORDER BY e.id DESC LIMIT ${INVOICE_ENTRY_LIMIT + 1}`;
+      : Prisma.sql`ORDER BY e."startsAt" DESC, e.id DESC LIMIT ${INVOICE_ENTRY_LIMIT + 1}`;
   return db.$queryRaw<EligibleEntry[]>`
     SELECT e.id, e.revision, e."startsAt", e."endsAt", price."durationSeconds",
            price.currency, price."rateSegments",
-           ${"ids" in selection ? Prisma.sql`task.title` : Prisma.sql`NULL`} AS "taskTitle"
+           task.title AS "taskTitle"
     FROM "TimeEntry" e
-    ${"ids" in selection ? taskJoins : Prisma.empty}
+    ${taskJoins}
     JOIN LATERAL (
       SELECT min(s.currency::text) AS currency,
              sum(extract(epoch FROM s."endsAt" - s."startsAt"))::bigint AS "durationSeconds",
@@ -203,29 +203,63 @@ export function listInvoices(principal: Principal, requested: Scope, after?: str
   }, readTransaction);
 }
 
-export function getInvoicePicker(principal: Principal, requested: Scope, after?: string) {
+export function checkInvoiceProject(principal: Principal, requested: Scope) {
   return getDb().$transaction(async (db) => {
     const scope = await authorize(db, principal, requested);
-    const project = await getProject(db, scope);
-    if (
-      after &&
-      !(await db.timeEntry.findUnique({ where: { ...scope, id: after }, select: { id: true } }))
-    ) {
-      throw invalidPageBoundary();
-    }
-    const rows = project.client ? await eligibleEntries(db, scope, { after }) : [];
-    const entries = rows.slice(0, INVOICE_ENTRY_LIMIT).map((row) => ({
-      id: row.id,
-      currency: row.currency,
-      ...interval(row),
-    }));
-    return {
+    await getProject(db, scope);
+  }, readTransaction);
+}
+
+export function getInvoicePicker(principal: Principal, requested: Scope, after?: string) {
+  return getDb().$transaction(async (db) => {
+    const { picker } = await readPicker(db, principal, requested, after);
+    return picker;
+  }, readTransaction);
+}
+
+export function loadInvoicePicker(principal: Principal, requested: Scope, after?: string) {
+  return getDb().$transaction(
+    async (db) => ({
+      ...(await readPicker(db, principal, requested, after)),
+      clock: await invoiceClock(db, principal.userId, "read"),
+    }),
+    readTransaction,
+  );
+}
+
+async function readPicker(
+  db: Prisma.TransactionClient,
+  principal: Principal,
+  requested: Scope,
+  cursor?: string,
+) {
+  const scope = await authorize(db, principal, requested);
+  const project = await getProject(db, scope);
+  const after = cursor
+    ? await db.timeEntry.findUnique({
+        where: { ...scope, id: cursor },
+        select: { id: true, startsAt: true },
+      })
+    : null;
+  if (cursor && !after) throw invalidPageBoundary();
+  const rows = project.client ? await eligibleEntries(db, scope, { after }) : [];
+  const entries = rows.slice(0, INVOICE_ENTRY_LIMIT).map((row) => ({
+    id: row.id,
+    currency: row.currency,
+    text: defaultLineText(row.taskTitle, project.name),
+    rateParts: row.rateSegments,
+    amount: invoicePricing(row.currency).addLine(row.rateSegments).amount,
+    ...interval(row),
+  }));
+  return {
+    archived: !!project.archivedAt,
+    picker: {
       ...flatProjectDisplay(project),
       client: project.client,
       entries,
       nextAfter: rows.length > INVOICE_ENTRY_LIMIT ? (entries.at(-1)?.id ?? null) : null,
-    };
-  }, readTransaction);
+    },
+  };
 }
 
 export function getInvoice(principal: Principal, requested: Scope, id: string) {
@@ -317,30 +351,16 @@ export async function createInvoice(
         throw new ApiError("CONFLICT");
       }
 
-      // Use the rounded running total for each segment. The segment and line amounts add up.
-      let numerator = 0n;
-      let rounded = 0n;
-      const lines = entries.map((entry) => {
-        const beforeLine = rounded;
-        const rateBreakdown = entry.rateSegments.map((segment) => {
-          const rateUnits = parseDecimalUnits(segment.hourlyRate, 4);
-          numerator += rateUnits * BigInt(segment.billableSeconds);
-          const next = roundEarningsMinorUnits(numerator, currency);
-          const amount = formatMinorUnits(next - rounded, currency);
-          rounded = next;
-          return { ...segment, amount };
-        });
-        return {
-          sourceEntryId: entry.id,
-          sourceRevision: entry.revision,
-          text: defaultLineText(entry.taskTitle, project.name),
-          startsAt: entry.startsAt,
-          endsAt: entry.endsAt,
-          durationSeconds: entry.durationSeconds,
-          amount: formatMinorUnits(rounded - beforeLine, currency),
-          rateBreakdown,
-        };
-      });
+      const pricing = invoicePricing(currency);
+      const lines = entries.map((entry) => ({
+        sourceEntryId: entry.id,
+        sourceRevision: entry.revision,
+        text: defaultLineText(entry.taskTitle, project.name),
+        startsAt: entry.startsAt,
+        endsAt: entry.endsAt,
+        durationSeconds: entry.durationSeconds,
+        ...pricing.addLine(entry.rateSegments),
+      }));
       const invoice = await db.invoice.create({
         data: {
           ...scope,
@@ -349,7 +369,7 @@ export async function createInvoice(
           projectName: project.name,
           clientName: project.client.name,
           currency,
-          total: formatMinorUnits(rounded, currency),
+          total: pricing.total(),
           lines: { createMany: { data: lines } },
         },
         include: withLines,

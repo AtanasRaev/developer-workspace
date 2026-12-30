@@ -129,6 +129,19 @@ function workspacePagePath(
 
 async function expectVisible(request: APIRequestContext, path: string) {
   const response = await request.get(path, options);
+  if (/\/projects\/[^/]+\/invoices$/.test(path)) {
+    const target = path.replace("/projects/", "/invoices?projectId=").replace(/\/invoices$/, "");
+    if (response.status() === 307) {
+      expect(response.headers().location).toBe(target);
+    } else {
+      expect(response.status()).toBe(200);
+      expect(await response.text()).toContain("NEXT_REDIRECT;replace;" + target + ";307;");
+    }
+    const list = await request.get(target, options);
+    expect(list.status()).toBe(200);
+    expect(await list.text()).not.toContain(notFoundMarker);
+    return;
+  }
   expect(response.status(), path).toBe(200);
   expect(await response.text(), path).not.toContain(notFoundMarker);
 }
@@ -369,6 +382,8 @@ test("app and admin pages enforce the session boundary", async ({ browser, page 
       for (const path of [
         detail,
         detail + "/print",
+        "projects/" + teamFixture.projectId + "/invoices",
+        "projects/" + teamFixture.projectId + "/invoices/new",
         "clients",
         "clients/" + teamFixture.clientId,
         "budgets",

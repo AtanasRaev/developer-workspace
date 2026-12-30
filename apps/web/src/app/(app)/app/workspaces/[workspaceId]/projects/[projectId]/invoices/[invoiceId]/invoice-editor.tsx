@@ -10,6 +10,7 @@ import { checkInvoice, snapshot, type Detail } from "@/components/app/invoices/i
 import { useLeaveWarning } from "@/components/app/work-history/use-leave-warning";
 import { SAVE_NO_SCRIPT } from "@/components/app/resource-mutation";
 import { useHydrated } from "@/components/app/use-hydrated";
+import { DraftDueDate } from "../draft-due-date";
 import { InvoiceDialog } from "./invoice-dialog";
 import { InvoiceHeading, InvoiceLines } from "./invoice-document";
 import { InvoicePayments } from "./invoice-payments";
@@ -24,6 +25,23 @@ function endTypingGroup(input: HTMLInputElement) {
   const away = start > 0 ? start - 1 : 1;
   input.setSelectionRange(away, away);
   input.setSelectionRange(start, end, direction ?? "none");
+}
+
+// Chromium inserts the text into its undo history but leaves the field at the old scroll position.
+function revealCaret(input: HTMLInputElement) {
+  const end = input.selectionEnd;
+  if (end === null || input.scrollWidth <= input.clientWidth) return;
+  const style = getComputedStyle(input);
+  const direction = style.direction === "rtl" ? -1 : 1;
+  if (end === input.value.length) {
+    input.scrollLeft = direction * input.scrollWidth;
+    return;
+  }
+  const context = document.createElement("canvas").getContext("2d");
+  if (!context) return;
+  context.font = style.font;
+  const width = context.measureText(input.value.slice(0, end)).width;
+  input.scrollLeft = direction * Math.max(0, width - input.clientWidth / 2);
 }
 
 function pasteLine(event: ClipboardEvent<HTMLInputElement>) {
@@ -47,6 +65,7 @@ function pasteLine(event: ClipboardEvent<HTMLInputElement>) {
   if (document.execCommand("insertText", false, line)) {
     event.preventDefault();
     endTypingGroup(input);
+    revealCaret(input);
   }
 }
 
@@ -229,18 +248,7 @@ export function InvoiceEditor({ initial, endpoint, list, zone, today }: Props) {
         }}
       >
         <div className="flex flex-wrap items-end gap-3 print:hidden">
-          <label className="grid gap-1">
-            Draft due date
-            <Input
-              id="due"
-              type="date"
-              min="0001-01-01"
-              max="9999-12-31"
-              disabled={blocked}
-              value={due}
-              onChange={(event) => setDue(event.target.value)}
-            />
-          </label>
+          <DraftDueDate disabled={blocked} due={due} setDue={setDue} />
           <Button type="submit" disabled={blocked || !dirty || !!other}>
             Save changes
           </Button>

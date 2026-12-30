@@ -291,10 +291,10 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
       [project, projectName],
       [`${project}/tasks`, "Tasks", populated ? "Accessibility task" : undefined],
       [`${project}/time-entries`, "Time", populated ? "Timer running." : undefined],
-      [`${project}/invoices`, "Invoices"],
+      [`${project}/invoices`, "Finances", "Prepare invoice"],
       [
         `${project}/invoices/new`,
-        "Prepare invoice",
+        "Finances",
         populated ? "Select entries in one currency" : undefined,
       ],
       [`${project}/reports`, "Received reports", populated ? "Report with a task" : undefined],
@@ -580,9 +580,24 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
     await page.goto(`${project}/invoices/new`);
     await expectTabOrder(
       page,
-      [page.getByRole("checkbox"), page.getByRole("button", { name: "Create draft" })],
+      [page.getByRole("button", { name: /Select all/ }), page.getByRole("checkbox")],
       page.getByRole("link", { name: "Back to invoices" }),
     );
+    await page.keyboard.press("Space");
+    await expectTabOrder(page, [page.getByLabel("Draft due date")], page.getByRole("checkbox"));
+    await expect(page.getByRole("button", { name: "Create draft" })).toBeEnabled();
+    // Chromium gives each date segment a tab stop.
+    for (
+      let n = 0;
+      n < 4 &&
+      (await page
+        .getByLabel("Draft due date")
+        .evaluate((input) => document.activeElement === input));
+      n++
+    )
+      await page.keyboard.press("Tab");
+    await expectFocusIndicator(page.getByRole("button", { name: "Create draft" }));
+    await page.getByRole("checkbox").uncheck();
     await page.goto(`${project}/invoices/${invoiceId}`);
     const discard = page.getByRole("button", { name: "Discard draft" });
     await discard.press("Enter");

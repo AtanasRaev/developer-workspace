@@ -566,7 +566,10 @@ describe("Invoice line text", () => {
       );
       return body;
     };
-    await publicData(await request(project, picker, "GET", { suffix: "/eligible-entries" }));
+    const preview = InvoicePicker.parse(
+      await publicData(await request(project, picker, "GET", { suffix: "/eligible-entries" })),
+    );
+    expect(preview.entries.map((row) => row.text)).toEqual(["Original title", "Original title"]);
     const saved = InvoiceItem.parse(await publicData(await create(project, ids), 201));
     expect(saved.lines.map((row) => row.text)).toEqual(["Original title", "Original title"]);
     await publicData(await request(project, list));
@@ -800,9 +803,15 @@ describe("Invoice preparation", () => {
     const eligible = InvoicePicker.parse(
       await data(await request(project, picker, "GET", { suffix: "/eligible-entries" }), 200),
     );
-    expect(eligible.entries.map(({ id }) => id)).toEqual(
-      expect.arrayContaining([first.id, second.id, third.id]),
-    );
+    expect(eligible.entries.map(({ id }) => id)).toEqual([third.id, second.id, first.id]);
+    expect(eligible.entries.map((row) => row.amount)).toEqual(["0.01", "0.01", "0.00"]);
+    expect(eligible.entries[1]).toMatchObject({
+      text: "Private invoice project",
+      rateParts: [
+        { hourlyRate: "9.1234", billableSeconds: 1 },
+        { hourlyRate: "18.2345", billableSeconds: 1 },
+      ],
+    });
     const invoice = await draft(project, [third.id, first.id, second.id]);
     expect(invoice).toMatchObject({
       number: null,
