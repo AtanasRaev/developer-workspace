@@ -18,6 +18,24 @@ const link = (page: Page, name: string) => page.getByRole("link", { name, exact:
 const march = "?month=2025-03";
 const range = { from: "2025-03-01", to: "2025-03-31" };
 
+async function checkTimesheetLink(page: Page, id: string) {
+  const report = page.url();
+  for (const width of [1440, 360]) {
+    await page.setViewportSize({ width, height: 800 });
+    await link(page, "Timesheet export").click();
+    await expect(page).toHaveURL(`/app/workspaces/${id}/time?view=week#timesheet-export`);
+    const form = page.getByRole("region", { name: "Timesheet export" });
+    const heading = form.getByRole("heading", { name: "Timesheet export" });
+    await expect(heading).toBeInViewport({ ratio: 1 });
+    await expect(heading).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(form.getByLabel("Start date (UTC)")).toBeFocused();
+    await expect(form.getByLabel("Start date (UTC)")).toBeVisible();
+    await expect(form.getByLabel("End date (UTC)")).toBeVisible();
+    if (width === 1440) await page.goto(report);
+  }
+}
+
 async function setup(page: Page, team = false) {
   const user = team ? E2E_USERS.financeTeam : E2E_USERS.finances;
   await signUp(page, user);
@@ -530,11 +548,12 @@ test("Team Owner filters, document history, limits and sign-out", async ({ page 
     "More than 500 projects match these dates. Select a shorter range.",
   );
   await expect(main.getByRole("table")).toHaveCount(0);
-  await expect(link(page, "Download CSV")).toHaveCount(0);
+  await expect(main.getByText("Download CSV", { exact: true })).toHaveCount(0);
   await open(reports + "?start=2025-03-02&end=2025-03-31");
   await expect(main).toContainText("4000000000000000.00 EUR");
   await expect(main).toContainText("P".repeat(200));
   await expectNoHorizontalScroll(page);
+  await checkTimesheetLink(page, id);
   await open(period);
   await open(period + "&projectId=" + project);
   await expect(main).toContainText("Ready to invoice");
@@ -564,7 +583,7 @@ test("Reports reconciles each project row with local dates and the downloaded CS
   const api = path.replace("/app", "/api/v1");
   const main = page.getByRole("main");
   const table = main.getByRole("table", { name: "Projects" });
-  const download = link(page, "Download CSV");
+  const download = main.getByRole("button", { name: "Download CSV", exact: true });
   const period = main.getByRole("navigation", { name: "Period", exact: true });
   await link(page, "Development cost report").press("Enter");
   await expect(main).toContainText("No saved time or finalized invoices match these dates.");
@@ -623,13 +642,16 @@ test("Reports reconciles each project row with local dates and the downloaded CS
     "href",
     `/app/workspaces/${id}/projects/${project}#current-hourly-rate`,
   );
-  await expect(download).toHaveAttribute("href", api + ".csv" + query);
-  await expect(download).toHaveAttribute("download", "");
+  await expect(download).toHaveAttribute("type", "button");
+  await expect(download).toBeEnabled();
+  expect(await page.content()).not.toContain("development-cost-report.csv");
   await expect(main).toContainText("Billable amounts exclude time without a rate.");
   const rows = table.locator("tbody tr");
   async function checkCsv() {
+    const request = page.waitForRequest(api + ".csv" + query);
     const file = page.waitForEvent("download");
     await download.press("Enter");
+    expect((await request).method()).toBe("GET");
     const csv = await file;
     expect(csv.suggestedFilename()).toBe(
       "development-cost-report-2025-03-01-to-2025-03-31-local.csv",
@@ -743,6 +765,8 @@ test("Reports reconciles each project row with local dates and the downloaded CS
     try {
       await download.click();
       await expect(download).toHaveAttribute("aria-disabled", "true");
+      await expect(download).toBeFocused();
+      expect(await download.evaluate((el) => el.matches("button:enabled"))).toBe(true);
       await expect(main.getByRole("alert")).toHaveCount(0);
     } finally {
       release();
@@ -798,16 +822,13 @@ test("Reports reconciles each project row with local dates and the downloaded CS
   }
   await checkCsv();
   expect(saved).toHaveLength(1);
-  await link(page, "Timesheet export").click();
-  await expect(page).toHaveURL(`/app/workspaces/${id}/time?view=week#timesheet-export`);
-  const form = page.getByRole("region", { name: "Timesheet export" });
-  await expect(form.getByLabel("Start date (UTC)")).toBeVisible();
-  await expect(form.getByLabel("End date (UTC)")).toBeVisible();
+  await checkTimesheetLink(page, id);
   await page.route("**/*.js*", (route) => route.abort());
   await page.goto(path + dates);
   await expect(main).toContainText("America/New_York");
   await expect(main.getByText("Download CSV", { exact: true })).toBeVisible();
-  await expect(main.locator("a[download][href]")).toHaveCount(0);
+  await expect(download).toHaveAttribute("disabled", "");
+  expect(await page.content()).not.toContain("development-cost-report.csv");
   await expect(rows.first()).toContainText("10 h");
   await expect(link(page, "Refresh")).toHaveAttribute("href", path + dates);
   await expect(rows.first()).toContainText("Not billable · 2 h");

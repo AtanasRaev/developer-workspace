@@ -7,7 +7,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 ### Finances
 
 - Workspace owners can open **Finances** to check earnings, work ready to invoice, draft work, payments and open balances by currency. **Clients** opens the client directory.
-- **Reports** and **Download CSV** use account dates for the whole workspace. Existing report links now use local dates. The page checks the CSV time zone and both dates before it saves the file. **Timesheet export** opens the form in **Week**. The API without `dates=local` and the timesheet export still use UTC.
+- **Reports** and **Download CSV** use account dates for the whole workspace. Existing report links now use local dates. The **Download CSV** button checks the time zone and both dates before it saves the file. **Timesheet export** opens **Week** at the form heading. The API without `dates=local` and the timesheet export still use UTC.
 - In Settings, the project list for CLI tokens now distinguishes a project name that matches a generated label.
 - Use **Choose dates** to select a month or a date range. Each earnings chart shows the scale in its currency.
 - Name labels now include an identifier when invisible characters are the only difference between names.

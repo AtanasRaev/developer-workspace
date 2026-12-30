@@ -89,7 +89,7 @@ export default async function DevelopmentCostReportPage({
             start={from}
             end={to}
             reportPath={reportPath}
-            href={`/api/v1/workspaces/${workspaceId}/development-cost-report.csv?${new URLSearchParams(query)}`}
+            workspaceId={workspaceId}
           />
         )}
       </div>

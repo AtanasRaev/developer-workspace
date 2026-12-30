@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -9,6 +9,19 @@ const DOWNLOAD_ERROR = "The download failed. Try again.";
 export function TimesheetCsvForm({ action }: { action: string }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+
+  // The streamed heading can still be hidden when the browser follows the fragment.
+  useEffect(() => {
+    if (
+      location.hash !== "#timesheet-export" ||
+      window.scrollY !== 0 ||
+      document.activeElement !== document.body
+    )
+      return;
+    const fields = document.querySelectorAll<HTMLInputElement>("main input");
+    if (Array.from(fields).some((field) => field.value !== field.defaultValue)) return;
+    document.getElementById("timesheet-export")?.focus();
+  }, []);
 
   async function download(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

@@ -2,16 +2,16 @@
 
 import { useState } from "react";
 import { useHydrated } from "@/components/app/use-hydrated";
-import { buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 
 export function DownloadCsv({
-  href,
+  workspaceId,
   reportPath,
   timeZone,
   start,
   end,
 }: {
-  href: string;
+  workspaceId: string;
   reportPath: string;
   timeZone: string;
   start: string;
@@ -25,7 +25,11 @@ export function DownloadCsv({
     setPending(true);
     setError(undefined);
     try {
-      const response = await fetch(href, { cache: "no-store", redirect: "error" });
+      const query = new URLSearchParams({ start, end, dates: "local" });
+      const response = await fetch(
+        `/api/v1/workspaces/${workspaceId}/development-cost-report.csv?${query}`,
+        { cache: "no-store", redirect: "error" },
+      );
       const filename = response.headers
         .get("content-disposition")
         ?.match(/^attachment; filename="([^"]+\.csv)"$/)?.[1];
@@ -51,19 +55,9 @@ export function DownloadCsv({
   }
   return (
     <div>
-      <a
-        className={buttonVariants()}
-        href={ready ? href : undefined}
-        download
-        aria-disabled={!ready || pending}
-        onAuxClick={(event) => event.preventDefault()}
-        onClick={(event) => {
-          event.preventDefault();
-          void download();
-        }}
-      >
+      <Button type="button" disabled={!ready} aria-disabled={pending} onClick={download}>
         Download CSV
-      </a>
+      </Button>
       {error === "changed" && (
         <p role="alert">
           Your account time zone changed since this page loaded.{" "}
