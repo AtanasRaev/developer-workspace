@@ -27,15 +27,17 @@ export function AgentTabs({
   workspaceId,
   unread,
   alerts = false,
+  names = false,
 }: {
   workspaceId: string;
   unread: Summary["unread"];
   alerts?: boolean;
+  names?: boolean;
 }) {
   const path = "/app/workspaces/" + workspaceId + "/herdr-monitoring";
   return (
     <Tabs label="AI agent views">
-      <a href={path} aria-current={alerts ? undefined : "page"}>
+      <a href={path} aria-current={alerts || names ? undefined : "page"}>
         Live
       </a>
       <a
@@ -50,6 +52,9 @@ export function AgentTabs({
             <span className="sr-only">{unread === "more" ? "More than 100" : unread} unread</span>
           </Badge>
         )}
+      </a>
+      <a href={path + "/names"} aria-current={names ? "page" : undefined}>
+        Names
       </a>
     </Tabs>
   );

@@ -96,7 +96,9 @@ The device list has labels for the device ID, enrollment time, and state. Each r
 
 Select the agent name or **Unassigned** to open agent details. In **Alerts**, the name is plain text unless the alert belongs to an existing durable run. A suggestion has a separate question link. State labels include text. The name controls keep focus when an action becomes unavailable. After you confirm removal or answer a suggestion, focus returns to **Name and role**. Automatic checks keep focus on the current control. They do not announce changes. If **This agent changed** appears, select **Show latest** to read the new details. Focus moves to **Refresh**. The browser asks before you leave with text in a name or search field.
 
-The **Live** and **Alerts** links on **AI agents** identify the current page with `aria-current`. The **Alerts** link includes the unread count in its accessible name. Each unread event has a text label. On narrow screens each alert has a separate card with field labels.
+The **Live**, **Alerts** and **Names** links on **AI agents** identify the current page with `aria-current`. The **Alerts** link includes the unread count in its accessible name. Each unread event has a text label. On narrow screens each alert has a separate card with field labels.
+
+On **Names**, press Space to select a suggestion. The row tells you if you already selected the same name or reached the limit. Press Enter on **Confirm selected** to assign the names. The button gives the number of selected runs. Focus moves to **Names** if the last suggestion disappears. Use **Active** and **Archived** to change the list. The browser asks before you leave with an unsaved edit.
 
 Use the arrow keys to select a state on **Alerts**. Press Enter on **Apply filters** to load the results. Back and Forward restore the applied values and the date fields for the selected period. A status message gives the result of **Mark all as read**. Automatic summary checks are silent. If **Show latest** becomes unavailable while it has focus, it stays in place until focus moves away. The browser tests scan the list and the empty results with axe in both color schemes.
 

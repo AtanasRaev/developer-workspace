@@ -10,6 +10,7 @@ export const pageAuthorizationMatrix = {
   "(app)/app/workspaces/[workspaceId]/herdr-devices": "personalOwner",
   "(app)/app/workspaces/[workspaceId]/herdr-monitoring": "personalOwner",
   "(app)/app/workspaces/[workspaceId]/herdr-monitoring/alerts": "personalOwner",
+  "(app)/app/workspaces/[workspaceId]/herdr-monitoring/names": "personalOwner",
   "(app)/app/workspaces/[workspaceId]/herdr-monitoring/agents/[deviceId]/[agentSessionId]":
     "personalOwner",
   "(app)/app/workspaces/[workspaceId]/members": "teamOwner",

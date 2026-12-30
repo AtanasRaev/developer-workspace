@@ -54,6 +54,7 @@ describe("the (app) segment", () => {
     "app/workspaces/[workspaceId]/layout.tsx",
     "app/workspaces/[workspaceId]/herdr-monitoring/page.tsx",
     "app/workspaces/[workspaceId]/herdr-monitoring/alerts/page.tsx",
+    "app/workspaces/[workspaceId]/herdr-monitoring/names/page.tsx",
     "app/workspaces/[workspaceId]/herdr-monitoring/agents/[deviceId]/[agentSessionId]/page.tsx",
     "app/workspaces/[workspaceId]/herdr-devices/page.tsx",
   ])("checks the session without repair in %s", (path) => {

@@ -24,6 +24,7 @@ import {
   tones,
 } from "./herdr-agent-labels";
 import { formatHerdrTimestamp, shortHerdrId } from "./herdr-format";
+import { nameRefusal, roles } from "./herdr-name-labels";
 import { kinds } from "./herdr-alerts";
 import { AgentLinks, restoreSectionFocus } from "./herdr-monitoring";
 import { useHydrated } from "./use-hydrated";
@@ -37,22 +38,6 @@ type Props = {
   profiles: Awaited<ReturnType<typeof listProfiles>>["data"];
   workspaceId: string;
   userId: string;
-};
-const roles: Record<string, string> = {
-  UNSPECIFIED: "Unspecified",
-  WORKER: "Worker",
-  REVIEWER: "Reviewer",
-  ORCHESTRATOR: "Orchestrator",
-};
-const refusals: Record<string, string> = {
-  profile_name_taken: "This name is taken. Choose the active profile or enter another name.",
-  active_profile_limit:
-    "You have 100 active profiles. Archive a profile or choose one from the list.",
-  profile_limit: "You have 500 profiles. Delete an unused profile or choose one from the list.",
-  profile_archived: "This profile is archived. Choose another profile.",
-  durable_session_required: "This connector cannot keep names for this run.",
-  profile_busy_try_again: "The profile is busy. Select the same button again.",
-  VALIDATION_ERROR: "Enter a visible name with up to 60 characters.",
 };
 function time(at: string) {
   return <time dateTime={at}>{formatHerdrTimestamp(at)}</time>;
@@ -422,10 +407,7 @@ function NameForm({
       tell(
         code === "profile_busy_try_again" && !creating && target !== selected
           ? "The profile is busy. Select Assign name to try again."
-          : (refusals[code] ??
-              (response.status === 400
-                ? refusals.VALIDATION_ERROR!
-                : "The data changed. Check the latest details and try again.")),
+          : nameRefusal(code, response.status, true),
       );
       return;
     }
