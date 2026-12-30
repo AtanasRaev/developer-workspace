@@ -9,7 +9,7 @@ import { E2E_GITHUB_BINDING, E2E_USERS, testDatabaseUrl } from "./env";
  * Runs `fn` with a connection to the test database. The connection URL passed the guard, and the
  * server must report a database name that ends with `_test`.
  */
-async function withTestDatabase<T>(fn: (client: pg.Client) => Promise<T>): Promise<T> {
+export async function withTestDatabase<T>(fn: (client: pg.Client) => Promise<T>): Promise<T> {
   const client = new pg.Client({ connectionString: withUtcDatabaseUrl(testDatabaseUrl()) });
   try {
     await client.connect();

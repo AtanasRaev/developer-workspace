@@ -154,7 +154,12 @@ test("confirms two durable suggestions once and archives an assigned name", asyn
   const document = page.waitForRequest(
     (req) => req.isNavigationRequest() && req.url().endsWith("?durable=true"),
   );
-  await row(page, "Nova").getByRole("link").press("Enter");
+  const nova = row(page, "Nova");
+  await expect(nova.getByRole("link")).toHaveCount(2);
+  await expect(nova.getByRole("link", { name: "History for Nova", exact: true })).toBeVisible();
+  await nova
+    .getByRole("link", { name: runs[1]!.agentSessionId.slice(0, 8), exact: true })
+    .press("Enter");
   expect((await document).url()).toContain(live + "/agents/");
 });
 
@@ -548,18 +553,27 @@ test("keeps the result and keyboard focus in view at the end of a narrow list", 
   await expect(result).toHaveText("Star 118: Name deleted.");
   await expect(result).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole("status").filter({ hasText: "Name deleted." })).toHaveCount(1);
-  for (let i = 0; i < 12; i++) {
-    await page.keyboard.press("Shift+Tab");
-    const focused = page.locator("[data-name-row] button:focus");
-    await expect(focused).toBeInViewport({ ratio: 1 });
-    expect(
-      await focused.evaluate((node) => {
-        const { left, right, top, bottom } = node.getBoundingClientRect();
-        return [top + 1, bottom - 1].every((y) =>
-          node.contains(document.elementFromPoint((left + right) / 2, y)),
-        );
-      }),
-    ).toBe(true);
+  for (const n of [117, 116, 115, 114]) {
+    const name = "Star " + n;
+    const entry = row(page, name);
+    for (const focused of [
+      button(entry, "Delete " + name),
+      button(entry, "Archive " + name),
+      button(entry, "Edit " + name),
+      entry.getByRole("link", { name: "History for " + name, exact: true }),
+    ]) {
+      await page.keyboard.press("Shift+Tab");
+      await expect(focused).toBeFocused();
+      await expect(focused).toBeInViewport({ ratio: 1 });
+      expect(
+        await focused.evaluate((node) => {
+          const { left, right, top, bottom } = node.getBoundingClientRect();
+          return [top + 1, bottom - 1].every((y) =>
+            node.contains(document.elementFromPoint((left + right) / 2, y)),
+          );
+        }),
+      ).toBe(true);
+    }
   }
 });
 

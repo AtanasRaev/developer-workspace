@@ -298,6 +298,26 @@ Use the search field and role filter on the **Active** or **Archived** list. The
 
 The result of a row action shows the name of the entry. If the entry leaves the list, the row that gets focus shows the result. If the list is empty, the result appears above **Names**.
 
+### Agent history (Implemented)
+
+In a Personal workspace, the Owner can open **AI agents** and select **History**. Select **History** beside an active or archived name to see that name in the current month.
+
+Select **Day**, **Week** or **Month**. Select a date from the last 13 months through today. A week starts on Monday. Select a group and any combination of device, name, role, project and agent type. Select **Apply**. The address keeps these settings. **Clear filters** keeps the period, date and group. Select a date in the table to open that day. The first week or month can include dates before the limit. You cannot open those dates separately.
+
+The line below the form shows each applied filter in full. The filter list, group table and timeline use the same label for each device, name and project. The label includes **Revoked** or **Archived** when applicable. An unnamed device uses the first eight characters of its ID. If the device appears after the list loads, the group and timeline also show the same ID suffix.
+
+History keeps the stored spelling. It ignores case and extra spaces when it compares labels. It also treats equivalent Unicode forms of a letter as the same letter. If two labels match, or a label matches **All** or **Unassigned**, the page adds an ID suffix. It repeats the comparison and extends the suffix if necessary.
+
+**Checked at** gives the server check time in the time zone of the response. The page reads history when it opens. **Refresh** keeps the displayed date. **Today** gets the current date from the server in your account time zone. Both keep the period, group and filters. There is no automatic check.
+
+The server supplies the totals. Simultaneous runs add time separately. Use these figures only for agent activity. They do not measure your work time. Do not use them for billing. Each linked project includes the full session. The period total counts each session once. **Unspecified** is a role. **Unassigned** indicates a missing name or project.
+
+**No observations** identifies a gap or a day without data. Blank space outside the intervals does not indicate idle time. **Finished** gives the duration of a state. **Finished turns** counts transitions into that state. It gives no information about task completion.
+
+**Incomplete** identifies days with missing data, the period totals and the group table. For these figures, **Unknown** means that the server returned zero but missing data can change that value. Positive values show what the server counted.
+
+The server renders the tables, bars and timeline. The page uses the shared access check when you return to it. The JavaScript budget includes this check, the workspace frame and small chart components. Each component renders a complete SVG. This prevents inline styles when the server sends the page in parts. The filters use a native form.
+
 ### Agent details
 
 Select the name or **Unassigned** in **Live**. In **Alerts**, only an alert for an existing durable run has this link. The browser loads a new document for the device and agent session. Only the Personal workspace Owner can open it. The state is **Unknown** if the server no longer receives observations for this run. If the current reading is missing, **Last observed** shows the newest observation for the same run in the response.

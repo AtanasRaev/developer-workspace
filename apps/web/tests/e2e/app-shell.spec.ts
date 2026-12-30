@@ -198,6 +198,7 @@ test("the frame follows current membership and preserves the page policy", async
         "",
         "/alerts",
         "/names",
+        "/history",
         "/agents/" + randomUUID() + "/" + randomUUID(),
       ]) {
         await viewer.goto(teamPath + "/herdr-monitoring" + suffix);

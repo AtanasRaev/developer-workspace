@@ -260,6 +260,11 @@ export const E2E_USERS = {
   agentForeign: { name: "Kai Gale", email: "agent-foreign@example.test" },
   herdrMonitoring: { email: "e2e-herdr-monitoring@example.com", name: "E2E Herdr Monitor" },
   herdrEmptyDevices: { email: "e2e-herdr-empty-devices@example.com", name: "E2E Herdr Monitor" },
+  agentDay: { email: "agent-day@example.test", name: "Sky North" },
+  agentLimits: { email: "agent-limits@example.test", name: "Ash North" },
+  agentLarge: { email: "agent-large@example.test", name: "Dale North" },
+  agentDates: { email: "agent-dates@example.test", name: "Kim North" },
+  agentFilter: { email: "agent-filter@example.test", name: "River North" },
   herdrHistory: { email: "e2e-herdr-history@example.com", name: "E2E Herdr History" },
   herdrAlerts: { email: "e2e-herdr-alerts@example.com", name: "E2E Herdr Alerts" },
   herdrFilteredAlerts: {

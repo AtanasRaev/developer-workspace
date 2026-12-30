@@ -305,6 +305,7 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
       [`${workspace}/herdr-devices`, "Herdr devices"],
       [monitor, "AI agents"],
       [monitor + "/names", "AI agents"],
+      [monitor + "/history", "AI agents"],
       ["/getting-started", "Get started"],
     ];
     if (populated) {

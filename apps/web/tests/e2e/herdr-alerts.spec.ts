@@ -287,7 +287,9 @@ test("checks only visible summaries, keeps focus and list, and clears private hi
   const { path, device, summary } = await setup(page, E2E_USERS.alertChanges);
   await seedAlertEvents(device.id, new Date());
   const first = await summary();
+  const initialSession = page.waitForResponse("/api/v1/me");
   await page.goto(path);
+  expect((await initialSession).ok()).toBe(true);
   const calls: string[] = [];
   let current = 0;
   let fail = false;
@@ -346,9 +348,15 @@ test("checks only visible summaries, keeps focus and list, and clears private hi
   await mark(page).press("Enter");
   expect((await write).postDataJSON()).toEqual({ through: first.newestId });
   await expect(tab(page)).toHaveAccessibleName("Alerts 1 unread");
+  // Complete each document's session check before starting the next one.
+  // Otherwise an earlier response can satisfy the wait after Back.
+  const latestSession = page.waitForResponse("/api/v1/me");
   await latest.press("Enter");
   await expect(eventRows(page)).toHaveCount(2);
+  expect((await latestSession).ok()).toBe(true);
+  const firstLiveSession = page.waitForResponse("/api/v1/me");
   await page.getByRole("link", { name: "Live", exact: true }).click();
+  expect((await firstLiveSession).ok()).toBe(true);
   const alertsSession = page.waitForResponse("/api/v1/me");
   await tab(page).click();
   await expect(page).toHaveURL(path);

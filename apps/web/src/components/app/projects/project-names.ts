@@ -1,9 +1,11 @@
+import { nameKey } from "../name-key";
+
 type Project = { id: string; name: string };
 
 export function projectNames(projects: readonly Project[]) {
   const groups = new Map<string, Project[]>();
   for (const project of projects) {
-    const key = project.name.trim().replace(/\s+/g, " ").normalize().toLowerCase();
+    const key = nameKey(project.name);
     const group = groups.get(key);
     if (group) group.push(project);
     else groups.set(key, [project]);

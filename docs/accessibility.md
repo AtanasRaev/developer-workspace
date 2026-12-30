@@ -96,7 +96,11 @@ The device list has labels for the device ID, enrollment time, and state. Each r
 
 Select the agent name or **Unassigned** to open agent details. In **Alerts**, the name is plain text unless the alert belongs to an existing durable run. A suggestion has a separate question link. State labels include text. The name controls keep focus when an action becomes unavailable. After you confirm removal or answer a suggestion, focus returns to **Name and role**. Automatic checks keep focus on the current control. They do not announce changes. If **This agent changed** appears, select **Show latest** to read the new details. Focus moves to **Refresh**. The browser asks before you leave with text in a name or search field.
 
-The **Live**, **Alerts** and **Names** links on **AI agents** identify the current page with `aria-current`. The **Alerts** link includes the unread count in its accessible name. Each unread event has a text label. On narrow screens each alert has a separate card with field labels.
+The **Live**, **Alerts**, **Names** and **History** links on **AI agents** identify the current page with `aria-current`. The **Alerts** link includes the unread count in its accessible name. Each unread event has a text label. On narrow screens each alert has a separate card with field labels.
+
+On **History**, each bar has the same values in text. The table shows field labels on narrow screens. Press Enter on a date to open the day. Press Enter on **Show times** to read the intervals and marks for a run. The control name includes the agent and device. The **History** link in each name row includes the name.
+
+The full labels of the applied filters can wrap below the form. On narrow screens the timeline shows only the start and end labels. The chart draws a thin line over the filled intervals for each very short interval. The marks for finished turns and input requests stay on top. **Show times** gives the exact times.
 
 On **Names**, press Space to select a suggestion. The row tells you if you already selected the same name or reached the limit. Press Enter on **Confirm selected** to assign the names. The button gives the number of selected runs. Focus moves to **Names** if the last suggestion disappears. Use **Active** and **Archived** to change the list. The browser asks before you leave with an unsaved edit.
 

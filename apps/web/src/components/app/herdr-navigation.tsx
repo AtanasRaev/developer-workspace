@@ -28,16 +28,18 @@ export function AgentTabs({
   unread,
   alerts = false,
   names = false,
+  history = false,
 }: {
   workspaceId: string;
   unread: Summary["unread"];
   alerts?: boolean;
   names?: boolean;
+  history?: boolean;
 }) {
   const path = "/app/workspaces/" + workspaceId + "/herdr-monitoring";
   return (
     <Tabs label="AI agent views">
-      <a href={path} aria-current={alerts || names ? undefined : "page"}>
+      <a href={path} aria-current={alerts || names || history ? undefined : "page"}>
         Live
       </a>
       <a
@@ -55,6 +57,9 @@ export function AgentTabs({
       </a>
       <a href={path + "/names"} aria-current={names ? "page" : undefined}>
         Names
+      </a>
+      <a href={path + "/history"} aria-current={history ? "page" : undefined}>
+        History
       </a>
     </Tabs>
   );
