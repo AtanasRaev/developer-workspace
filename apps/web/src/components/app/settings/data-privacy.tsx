@@ -67,8 +67,8 @@ export function DataPrivacy({
             {teams.map(({ id, name, role }) => (
               <Row key={id} title={name} hint={WORKSPACE_ROLE_LABELS[role]}>
                 <div className="flex flex-wrap gap-3 underline underline-offset-4">
-                  <a href={`/app/workspaces/${id}/presence`}>Online presence</a>
-                  <a href={`/app/workspaces/${id}/work-status`}>Work status</a>
+                  <a href={`/app/workspaces/${id}/team`}>Team members</a>
+                  <a href={`/app/workspaces/${id}/team/sharing`}>Team sharing</a>
                 </div>
               </Row>
             ))}

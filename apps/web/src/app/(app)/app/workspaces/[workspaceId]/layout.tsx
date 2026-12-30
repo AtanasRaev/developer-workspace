@@ -29,10 +29,11 @@ export default async function WorkspaceLayout({
   return (
     <WorkspaceAccess>
       <AppFrame workspaceId={workspaceId}>
-        {preference?.shareOnlinePresence ? (
+        {preference ? (
           <TeamPresenceActivity
             workspaceId={preference.workspaceId}
             membershipVersion={preference.membershipVersion}
+            initiallyEnabled={preference.shareOnlinePresence || preference.shareLastActive}
           />
         ) : null}
         {children}

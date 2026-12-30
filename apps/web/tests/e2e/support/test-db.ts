@@ -763,6 +763,7 @@ export function seedTaskPages(
     | "taskNavigate"
     | "taskDelay"
     | "taskDraft"
+    | "teamPageMember"
     | "taskReader"
     | "taskNetwork"
     | "taskPaging"
@@ -820,23 +821,26 @@ export function seedTaskPages(
       user !== "taskMember" &&
       user !== "timeMember" &&
       user !== "manualMember" &&
+      user !== "teamPageMember" &&
       user !== "taskReader" &&
       user !== "taskRemoved"
     )
       return personal;
     const owner =
       E2E_USERS[
-        user === "manualMember"
-          ? "manualOwner"
-          : user === "timeMember"
-            ? "timeOwner"
-            : user === "taskDraft"
-              ? "taskDraftOwner"
-              : user === "taskMember"
-                ? "taskManager"
-                : user === "taskRemoved"
-                  ? "taskTransfer"
-                  : "taskLead"
+        user === "teamPageMember"
+          ? "teamPageOwner"
+          : user === "manualMember"
+            ? "manualOwner"
+            : user === "timeMember"
+              ? "timeOwner"
+              : user === "taskDraft"
+                ? "taskDraftOwner"
+                : user === "taskMember"
+                  ? "taskManager"
+                  : user === "taskRemoved"
+                    ? "taskTransfer"
+                    : "taskLead"
       ].email;
     await tasks((await project(owner, "Private roadmap")).id, ["Private launch plans"]);
     await db.query(

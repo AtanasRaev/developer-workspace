@@ -321,6 +321,7 @@ test("My tasks, Personal, Team and archive respect membership, filters, history 
       "Assignee",
       "Me",
       "Unassigned",
+      E2E_USERS.taskLead.name,
     ]);
     await select(page, "Assignee").selectOption("me");
     await expect(rows(page)).toHaveCount(3);
@@ -457,7 +458,7 @@ test("Board restarts all columns when an unseen task moves before Show more", as
   await expect(active(page)).toHaveText("My tasks");
 });
 
-test("a former Owner loses member choices and a removed Member loses Team rows and page data", async ({
+test("a former Owner keeps the assignee filter and a removed Member loses Team rows and page data", async ({
   page,
   browser,
 }) => {
@@ -487,13 +488,14 @@ test("a former Owner loses member choices and a removed Member loses Team rows a
     await expect(rows(owner)).toHaveCount(3);
     await change(owner, "PATCH");
     await link(owner, "Board").press("Enter");
-    await expect(active(owner)).toHaveText("Team5");
+    await expect(active(owner)).toHaveText("Team3");
     await expect(select(owner, "Assignee").locator("option")).toHaveText([
       "Assignee",
       "Me",
       "Unassigned",
+      E2E_USERS.taskRemoved.name,
     ]);
-    await expect(main(owner).getByRole("listitem")).toHaveCount(5);
+    await expect(main(owner).getByRole("listitem")).toHaveCount(3);
     await change(page, "PATCH");
     await page.goto("/app/tasks?tab=all");
     await expect(active(page)).toHaveText("All tasks26");

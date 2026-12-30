@@ -166,13 +166,16 @@ test("a Team Member without a workspace sees account settings and only authorize
     ).toHaveAttribute("href", root + "/feedback");
     await expect(page.getByText("The Owner can export this workspace.")).toBeVisible();
     for (const [text, path] of [
-      ["Online presence", "presence"],
-      ["Work status", "work-status"],
+      ["Team members", "team"],
+      ["Team sharing", "team/sharing"],
     ] as const) {
       const link = page.getByRole("main").getByRole("link", { name: text });
       await expect(link).toHaveAttribute("href", new RegExp("/" + path + "$"));
       await link.click();
-      await expect(page.getByRole("heading", { level: 1 })).toHaveText(text);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText("Team");
+      await expect(
+        page.getByRole("navigation", { name: "Team views" }).locator("[aria-current]"),
+      ).toHaveText(path === "team" ? "Members" : "Sharing");
       await page.goBack();
     }
     await page.getByRole("link", { name: "Billing", exact: true }).click();

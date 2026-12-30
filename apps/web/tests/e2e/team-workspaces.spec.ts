@@ -46,7 +46,7 @@ test("creates a Team from the keyboard, recovers a lost response, and lists it o
   await expect(team.getByRole("link", { name: "Projects" })).toBeVisible();
   await expectNoHorizontalScroll(page);
 
-  const membersLink = team.getByRole("link", { name: "Team members" });
+  const membersLink = team.getByRole("link", { name: "Manage members and invitations" });
   await membersLink.focus();
   await membersLink.press("Enter");
   await expect(page.getByRole("heading", { name: "Team members" })).toBeVisible();
@@ -60,15 +60,25 @@ test("creates a Team from the keyboard, recovers a lost response, and lists it o
   await page.getByRole("link", { name: "Back to overview" }).press("Enter");
   await expect(page).toHaveURL("/app");
 
-  await team.getByRole("link", { name: "Work status" }).press("Enter");
-  await expect(page.getByRole("heading", { name: "Work status", exact: true })).toBeVisible();
-  await expect(page.getByRole("status").filter({ hasText: "Sharing is off." })).toBeVisible();
-  await page.getByRole("button", { name: "Turn on sharing" }).press("Enter");
-  await expect(page.getByRole("status").filter({ hasText: "Sharing is on." })).toBeVisible();
+  await team.getByRole("link", { name: "Team sharing" }).press("Enter");
+  await expect(
+    page.getByRole("heading", { name: "My sharing preferences", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("switch", { name: "Share working or paused status" }),
+  ).toHaveAttribute("aria-checked", "false");
+  await page.getByRole("switch", { name: "Share working or paused status" }).press("Enter");
+  await expect(
+    page.getByRole("switch", { name: "Share working or paused status" }),
+  ).toHaveAttribute("aria-checked", "true");
   await page.reload();
-  await expect(page.getByRole("status").filter({ hasText: "Sharing is on." })).toBeVisible();
-  await page.getByRole("button", { name: "Turn off sharing" }).press("Enter");
-  await expect(page.getByRole("status").filter({ hasText: "Sharing is off." })).toBeVisible();
+  await expect(
+    page.getByRole("switch", { name: "Share working or paused status" }),
+  ).toHaveAttribute("aria-checked", "true");
+  await page.getByRole("switch", { name: "Share working or paused status" }).press("Enter");
+  await expect(
+    page.getByRole("switch", { name: "Share working or paused status" }),
+  ).toHaveAttribute("aria-checked", "false");
   await expectNoHorizontalScroll(page);
 });
 

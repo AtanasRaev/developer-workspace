@@ -1,53 +1,103 @@
 "use client";
 
-import { useEffect, useRef } from "react";
-import { useWorkspaceDenial } from "./workspace-access";
-
-const minimumActivityIntervalMs = 5_000;
+import { useContext, useEffect, useRef } from "react";
+import { AccessDenied, useWorkspaceDenial } from "./workspace-access";
+import { directoryReader } from "./directory-read";
+import { channelName, readActivity } from "./team-sharing";
 
 export function TeamPresenceActivity({
   workspaceId,
   membershipVersion,
+  initiallyEnabled,
 }: {
   workspaceId: string;
   membershipVersion: string | null;
+  initiallyEnabled: boolean;
 }) {
   const denied = useWorkspaceDenial();
+  const deny = useContext(AccessDenied);
   const lastSent = useRef(-Infinity);
 
   useEffect(() => {
-    const controller = new AbortController();
+    const base = "/api/v1/workspaces/" + workspaceId + "/";
+    const key = channelName(workspaceId);
+    const channel = new BroadcastChannel(key);
+    let version = membershipVersion;
+    let enabled = initiallyEnabled;
+    let pending: AbortController | undefined;
 
-    function recordActivity(event?: Event) {
-      if (event && !event.isTrusted) return;
-      if (document.visibilityState !== "visible" || !document.hasFocus()) return;
-      const now = performance.now();
-      if (now - lastSent.current < minimumActivityIntervalMs) return;
-
-      lastSent.current = now;
-      void fetch(`/api/v1/workspaces/${workspaceId}/presence`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ membershipVersion }),
-        signal: controller.signal,
-        referrerPolicy: "no-referrer",
-      })
-        .then((response) => denied(response, controller.signal))
-        .catch(() => undefined);
+    function foreground() {
+      return document.visibilityState === "visible" && document.hasFocus();
+    }
+    async function recordActivity(event?: Event) {
+      if (!enabled || pending || (event && !event.isTrusted) || !foreground()) return;
+      if (performance.now() - lastSent.current < 5000) return;
+      const request = new AbortController();
+      pending = request;
+      const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10000)]);
+      try {
+        // Another tab or device can revoke consent while this page stays open.
+        const current = await readActivity(directoryReader(signal, deny), base);
+        if (signal.aborted || !foreground() || current.membershipVersion !== version) return;
+        enabled = current.shareOnlinePresence || current.shareLastActive;
+        if (!enabled) return;
+        lastSent.current = performance.now();
+        const response = await fetch(base + "presence", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ membershipVersion: version }),
+          signal,
+          referrerPolicy: "no-referrer",
+        });
+        await denied(response, signal);
+      } catch {
+        // Without confirmed consent, wait for the next activity.
+      } finally {
+        if (pending === request) pending = undefined;
+      }
     }
 
-    recordActivity();
+    function changed(event: Event) {
+      const change = (
+        event as CustomEvent<{
+          enabled: boolean;
+          signal: boolean;
+          membershipVersion?: string | null;
+        }>
+      ).detail;
+      enabled = change.enabled;
+      // Only Sharing in this document verifies both the account and its new membership.
+      const next = change.membershipVersion === undefined ? version : change.membershipVersion;
+      if (!enabled || next !== version) {
+        version = next;
+        pending?.abort();
+        pending = undefined;
+      }
+      if (enabled && change.signal) void recordActivity();
+    }
+    // A message only requests a consent check on the next trusted activity.
+    channel.onmessage = (event) => {
+      if (event.data?.activity) {
+        pending?.abort();
+        pending = undefined;
+        enabled = true;
+      }
+    };
+    window.addEventListener(key, changed);
+    void recordActivity();
     window.addEventListener("pointerdown", recordActivity);
     window.addEventListener("keydown", recordActivity);
     window.addEventListener("wheel", recordActivity, { passive: true });
 
     return () => {
-      controller.abort();
+      pending?.abort();
+      channel.close();
+      window.removeEventListener(key, changed);
       window.removeEventListener("pointerdown", recordActivity);
       window.removeEventListener("keydown", recordActivity);
       window.removeEventListener("wheel", recordActivity);
     };
-  }, [workspaceId, membershipVersion, denied]);
+  }, [workspaceId, membershipVersion, initiallyEnabled, denied, deny]);
 
   return null;
 }

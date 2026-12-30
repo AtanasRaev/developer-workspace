@@ -103,9 +103,7 @@ test("keyboard navigation, long names and a second page of Teams", async ({ page
     "Projects",
     "Time overview",
     "Finances",
-    "Team members",
-    "Work status",
-    "Online presence",
+    "Team",
     "Workspace settings",
   ]);
   await expect(page.getByRole("banner")).toContainText(prefix + " 21");
@@ -216,8 +214,7 @@ test("the frame follows current membership and preserves the page policy", async
       "Tasks",
       "Projects",
       "Time overview",
-      "Work status",
-      "Online presence",
+      "Team",
     ]);
     await expect(
       navigation(page).getByRole("link", { name: /finance|cost|clients|members|settings/i }),
@@ -230,8 +227,7 @@ test("the frame follows current membership and preserves the page policy", async
       "Tasks",
       "Projects",
       "Time overview",
-      "Work status",
-      "Online presence",
+      "Team",
     ]);
     const personal = await page.request.get("/api/v1/workspaces");
     const home =
@@ -492,7 +488,7 @@ for (const hasTouch of [false, true]) {
           const destinations = await links.evaluateAll((items) =>
             items.map((item) => item.getAttribute("href")!),
           );
-          expect(destinations).toHaveLength(count ? 10 : 8);
+          expect(destinations).toHaveLength(8);
           for (const href of destinations) {
             if (page.url() !== start) {
               await page.goto(start);

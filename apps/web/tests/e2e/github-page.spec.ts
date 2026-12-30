@@ -1811,8 +1811,8 @@ test("Presence and feedback clear a loaded Team list on sign-out or workspace lo
   const project = await create(page, base + "/projects", { name: "Private project" });
   const path = "/app/workspaces/" + workspace;
   await page.goto(path + "/presence");
-  await page.getByRole("button", { name: "Turn on sharing" }).click();
-  await expect(page.getByText("Sharing is on.")).toBeVisible();
+  await page.getByRole("switch", { name: "Share online presence" }).click();
+  await expect(page.getByText("Saved. Online presence sharing is on.")).toBeVisible();
   await fake(page);
 
   for (const source of ["presence", "feedback"]) {

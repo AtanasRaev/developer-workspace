@@ -19,15 +19,17 @@ test("shares foreground Team activity and clears the indicator without reloading
   await page
     .getByRole("listitem")
     .filter({ hasText: "Presence practice" })
-    .getByRole("link", { name: "Online presence" })
+    .getByRole("link", { name: "Team sharing" })
     .press("Enter");
-  await expect(page).toHaveURL(/\/workspaces\/[^/]+\/presence$/);
+  await expect(page).toHaveURL(/\/workspaces\/[^/]+\/team\/sharing$/);
   const presenceUrl = new URL(page.url());
   const workspaceId = presenceUrl.pathname.split("/")[3]!;
-  const indicator = page.getByText(`${E2E_USERS.presence.name} · Online`, { exact: true });
-  const sharing = page.getByRole("status");
-  await expect(sharing).toHaveText("Sharing is off.");
-  await expect(page.getByText("No members are sharing online presence.")).toBeVisible();
+  const indicator = page.getByText("Online", { exact: true });
+  const sharing = page.getByRole("switch", { name: "Share online presence" });
+  await expect(sharing).toHaveAttribute("aria-checked", "false");
+  await expect(
+    page.locator("dl > div").filter({ hasText: "Online presence" }).getByText("—"),
+  ).toBeVisible();
 
   const waitForActivity = () =>
     page.waitForResponse(
@@ -36,8 +38,8 @@ test("shares foreground Team activity and clears the indicator without reloading
         new URL(response.url()).pathname.endsWith("/presence"),
     );
   const initialActivity = waitForActivity();
-  await page.getByRole("button", { name: "Turn on sharing" }).click();
-  await expect(sharing).toHaveText("Sharing is on.");
+  await sharing.click();
+  await expect(sharing).toHaveAttribute("aria-checked", "true");
   expect((await initialActivity).status()).toBe(204);
   const initialActivityTime = Date.now();
   await expect(indicator).toBeVisible();
@@ -74,7 +76,9 @@ test("shares foreground Team activity and clears the indicator without reloading
     document.dispatchEvent(new Event("visibilitychange"));
   });
   await page.keyboard.press("Shift");
-  await expect(page.getByText("No members are sharing online presence.")).toBeVisible();
+  await expect(
+    page.locator("dl > div").filter({ hasText: "Online presence" }).getByText("—"),
+  ).toBeVisible();
   expect(activityRequests).toBe(0);
 
   await page.evaluate(() => {
@@ -95,8 +99,8 @@ test("shares foreground Team activity and clears the indicator without reloading
   expect(await online.json()).toEqual({ data: [] });
 
   await page.goto(presenceUrl.href);
-  await expect(sharing).toHaveText("Sharing is on.");
-  await page.getByRole("button", { name: "Turn off sharing" }).click();
-  await expect(sharing).toHaveText("Sharing is off.");
+  await expect(sharing).toHaveAttribute("aria-checked", "true");
+  await sharing.click();
+  await expect(sharing).toHaveAttribute("aria-checked", "false");
   await expect(indicator).toHaveCount(0);
 });

@@ -251,7 +251,7 @@ The overview requires a browser session. It uses the same sharing rules as the o
 
 Only a current Team member can read or change their own last active preference. The server checks the browser session and Team membership. Writes require the exact permitted Origin and the current membership version. The preference routes and activity signal omit the request log. The server sends no saved hour in responses, headers, errors or logs.
 
-Consent starts off for each membership. Online presence and work status give no consent for last active reporting. Only a page activity signal for the same Team can set the hour. The overview shows only a [relative range](api.md#last-active-implemented-t2). The personal export includes the preference. The workspace export excludes both fields.
+Consent starts off for each membership. Online presence and work status give no consent for last active reporting. Only a page activity signal for the same Team can set the hour. A visible Team page with focus checks consent before it sends a signal. Online presence or last active must be on. The server checks the membership version and updates only the fields with consent. The overview shows only a [relative range](api.md#last-active-implemented-t2). The personal export includes the preference. The workspace export excludes both fields.
 
 ### Authorization matrix (Implemented, v1.0 preparation slice 2)
 

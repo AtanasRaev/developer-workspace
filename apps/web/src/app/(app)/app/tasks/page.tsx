@@ -16,7 +16,7 @@ import { withPageErrors } from "@/lib/page-errors";
 import { requirePageSession } from "@/lib/page-session";
 import { collect, projectChoices } from "@/components/app/project-choices";
 import { searchTasks } from "@/modules/tasks/search";
-import { listTeamMembers } from "@/modules/workspaces/members";
+import { listTeamOverview } from "@/modules/workspaces/team-overview";
 import { listWorkspacesForUser } from "@/modules/workspaces/queries";
 
 export const metadata = { title: "Tasks · DevAxis" };
@@ -62,12 +62,12 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
             ),
           ).then((lists) => distinctNames(lists.flat())),
         ),
-        tab === "team" && team && workspace?.role === "OWNER"
+        tab === "team" && team && workspace?.type === "TEAM"
           ? part(
               collect(async (cursor) => {
-                const { items, pagination } = await listTeamMembers(principal, team, {
+                const { data: items, pagination } = await listTeamOverview(principal, team, {
                   cursor,
-                  limit: 50,
+                  limit: 100,
                 });
                 return {
                   items: items

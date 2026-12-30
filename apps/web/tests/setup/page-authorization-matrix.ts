@@ -20,6 +20,8 @@ export const pageAuthorizationMatrix = {
     "personalOwner",
   "(app)/app/workspaces/[workspaceId]/members": "teamOwner",
   "(app)/app/workspaces/[workspaceId]/presence": "teamMember",
+  "(app)/app/workspaces/[workspaceId]/team": "teamMember",
+  "(app)/app/workspaces/[workspaceId]/team/sharing": "teamMember",
   "(app)/app/workspaces/[workspaceId]/projects": "member",
   "(app)/app/workspaces/[workspaceId]/projects/[projectId]": "member",
   "(app)/app/workspaces/[workspaceId]/projects/[projectId]/github": "member",
