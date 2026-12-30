@@ -9,6 +9,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 <!-- api-breaking-change-approved: sha256:f3ef9990e0decca876c2b71355a122123c78934b4a8b206961a8d5799646e0b2 Optional expected values on invoice updates and finalization. Existing requests need no changes. -->
 
 - Owners can edit draft lines and the due date. The invoice page checks for changes before it saves or finalizes a draft. It shows payments, reversals and overdue balances in Finances.
+- Invoice lines keep the full text and show a warning above 200 characters. Draft and payment dialogs keep keyboard focus. **Retry payment** repeats the same request. A new payment gets a new request ID. The confirmation shows if the payment was already reversed.
 - Workspace owners can open **Finances** to check earnings, work ready to invoice, draft work, payments and open balances by currency.
 - **Invoices** lists invoices from all projects for the workspace owner. Filter by status, client, project, currency or dates. Search saved names and invoice numbers. Check all-time balances, open a project to prepare an invoice or download matching invoices as CSV. The page identifies the applied filters and shows pending changes. It reports a canceled download if the search changes. It also shows when you must restore an archived project to assign a client.
 - The server refuses invoice CSV files that exceed the file size limit. Select fewer invoices to try again.

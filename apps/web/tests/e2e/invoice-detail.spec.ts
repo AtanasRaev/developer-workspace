@@ -1,3 +1,4 @@
+import type { RecordInvoicePaymentInput } from "@devws/contracts";
 import { goBackAndSignOut } from "./support/go-back-and-sign-out";
 import { randomUUID } from "node:crypto";
 import type { Page, Route } from "@playwright/test";
@@ -221,26 +222,32 @@ test("payments keep their request ID after a lost reply and reversals restore ov
   await amount.fill("1.1");
   await confirm();
   await expect(page.getByRole("main").getByRole("alert")).toContainText("whole amount");
+  const requests: RecordInvoicePaymentInput[] = [];
+  await page.route(api + "/payments", async (route) => {
+    requests.push(route.request().postDataJSON());
+    if (requests.length === 3) return lose(route);
+    await route.continue();
+  });
   await amount.fill("201");
   await confirm();
   await expect(page.getByRole("main").getByRole("alert")).toContainText("exceeds");
-  const ids: string[] = [];
-  await page.route(api + "/payments", async (route) => {
-    ids.push(route.request().postDataJSON().requestId);
-    if (ids.length === 1) return lose(route);
-    await route.continue();
-  });
+  await page.getByLabel("Date received").fill("2025-03-10");
+  await confirm();
+  await expect(page.getByRole("dialog").getByRole("alert")).toContainText("exceeds");
   await amount.fill("100");
   await confirm();
-  await expect(page.getByRole("main").getByRole("alert")).toContainText("unknown");
-  await amount.fill("120");
-  await confirm();
-  await expect(page.getByRole("main").getByRole("alert")).toContainText("exceeds");
-  await amount.fill("100");
-  await confirm();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("alert")).toContainText("unknown");
+  await expect(dialog).toContainText("may already be recorded");
+  await expect(amount).toHaveAttribute("readonly");
+  await expect(amount).toHaveValue("100");
+  await expect(page.getByLabel("Date received")).toHaveValue("2025-03-10");
+  await expect(page.getByLabel("Date received")).toHaveAttribute("readonly");
+  await press(page, "Retry payment");
   await expect(payments.getByText("Partially paid")).toBeVisible();
-  expect(ids[0]).toBe(ids[2]);
-  expect(ids[0]).not.toBe(ids[1]);
+  expect(requests[3]).toEqual(requests[2]);
+  expect(new Set(requests.slice(0, 3).map((r) => r.requestId)).size).toBe(3);
+  await expectBalance(page, api, "JPY", ["100"], "100", "100");
   const second = await page.context().newPage();
   await second.goto(path);
   await press(page, "Record payment");
@@ -248,8 +255,9 @@ test("payments keep their request ID after a lost reply and reversals restore ov
   await page.route(api, (r) => r.abort(), { times: 1 });
   await button(page, "Confirm payment").dblclick();
   await expect(payments.getByText("Unknown", { exact: true })).toHaveCount(3);
-  expect(ids).toHaveLength(4);
-  expect(ids[0]).not.toBe(ids[3]);
+  expect(requests).toHaveLength(5);
+  expect(requests[2]!.requestId).not.toBe(requests[4]!.requestId);
+  await expect(payments.getByText("Payment recorded.")).toBeVisible();
   await payments.getByRole("link", { name: "Check again" }).click();
   await expect(payments.getByText("Paid", { exact: true })).toBeVisible();
   await expect(payments.getByText("Overdue")).toHaveCount(0);
@@ -257,7 +265,6 @@ test("payments keep their request ID after a lost reply and reversals restore ov
   const first = rows.first();
   const ref = (await first.innerText()).split("Payment ").at(-1)!.slice(0, 8);
   await first.getByRole("button").click();
-  const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText(ref);
   await expect(dialog).toContainText("100 JPY");
   await expect(dialog).toContainText(await first.locator("time").first().innerText());
@@ -441,4 +448,187 @@ test("invoice cards, finance navigation, dialogs and print views in both themes"
   await page.request.patch(large.api, { headers, data: { action: "update", dueDate: null } });
   await press(page, "Print invoice");
   await expect(page.getByRole("main").getByRole("alert")).toContainText("changed elsewhere");
+});
+
+async function expectBalance(
+  page: Page,
+  api: string,
+  currency: string,
+  amounts: string[],
+  netPaid: string,
+  outstanding: string,
+) {
+  const {
+    data: { payments },
+  } = await (await page.request.get(api)).json();
+  expect(payments).toMatchObject({
+    netPaid,
+    outstanding,
+    history: amounts.map((amount) =>
+      amount.startsWith("-")
+        ? { kind: "reversal", amount: amount.slice(1) }
+        : { kind: "payment", amount },
+    ),
+  });
+  const region = page.locator('section[aria-label="Payments"]');
+  await expect(region.locator("li")).toHaveCount(amounts.length);
+  for (const [label, value] of [
+    ["Paid amount", netPaid],
+    ["Open balance", outstanding],
+  ] as const) {
+    await expect(region.locator("dt").filter({ hasText: label }).locator("+ dd")).toHaveText(
+      value + " " + currency,
+    );
+  }
+  return payments.history;
+}
+
+test("cancel ends a lost payment operation and equal payments get separate rows", async ({
+  page,
+}) => {
+  const { make } = await setup(page, E2E_USERS.billingRetry);
+  const { path, api } = await make();
+  expect((await page.request.patch(api, { headers, data: { action: "finalize" } })).ok()).toBe(
+    true,
+  );
+  await page.goto(path);
+  const ids: string[] = [];
+  await page.route(api + "/payments", async (route) => {
+    ids.push(route.request().postDataJSON().requestId);
+    if (ids.length === 1 || ids.length === 4) return lose(route);
+    await route.continue();
+  });
+  async function record(amount: string, lost = false) {
+    await press(page, "Record payment");
+    await page.getByLabel("Amount (EUR)").fill(amount);
+    await press(page, "Confirm payment");
+    if (lost) {
+      await expect(page.getByRole("dialog").getByRole("alert")).toContainText("unknown");
+      page.once("dialog", (d) => d.dismiss());
+      await press(page, "Cancel");
+      await expect(page.getByRole("dialog")).toBeVisible();
+      page.once("dialog", (d) => d.accept());
+      await press(page, "Cancel");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+    } else await expect(page.getByText("Payment recorded.", { exact: true })).toBeVisible();
+  }
+  await record("10", true);
+  await expectBalance(page, api, "EUR", ["10.00"], "10.00", "190.00");
+  await record("20");
+  await record("10");
+  const rows = ["10.00", "20.00", "10.00"];
+  await expectBalance(page, api, "EUR", rows, "40.00", "160.00");
+  await record("10", true);
+  await record("10");
+  await record("10");
+  await expectBalance(page, api, "EUR", [...rows, "10.00", "10.00", "10.00"], "70.00", "130.00");
+  expect(new Set(ids).size).toBe(6);
+});
+
+test("a lost payment retry reports a reversal in another tab for that payment only", async ({
+  page,
+}) => {
+  const { make } = await setup(page, E2E_USERS.billingReversed);
+  const { path, api } = await make(true);
+  await page.goto(path);
+  await press(page, "Record payment");
+  await page.getByLabel("Amount (JPY)").fill("30");
+  await page.route(api + "/payments", lose, { times: 1 });
+  await press(page, "Confirm payment");
+  await expect(page.getByRole("dialog").getByRole("alert")).toContainText("unknown");
+  const [original] = await expectBalance(page, api, "JPY", ["30"], "30", "170");
+  const second = await page.context().newPage();
+  await second.goto(path);
+  await press(second, "Reverse payment");
+  await press(second, "Confirm reversal");
+  await expect(second.getByText("Payment reversed in full.")).toBeVisible();
+  await page.getByRole("dialog").locator('button[type="submit"]').press("Enter");
+  await expect(page.getByText("Payment recorded and already reversed.")).toBeVisible();
+  const [, reversal] = await expectBalance(page, api, "JPY", ["30", "-30"], "0", "200");
+  expect(reversal.paymentId).toBe(original.id);
+  await expect(page.getByText("Unpaid", { exact: true })).toBeVisible();
+  await expect(page.getByText("Overdue", { exact: true })).toBeVisible();
+  await press(page, "Record payment");
+  await page.getByLabel("Amount (JPY)").fill("30");
+  await press(page, "Confirm payment");
+  await expect(page.getByText("Payment recorded.", { exact: true })).toBeVisible();
+  await expectBalance(page, api, "JPY", ["30", "-30", "30"], "30", "170");
+});
+
+test("payment dialogs keep Tab and Shift+Tab inside the dialog", async ({ page }) => {
+  const { make } = await setup(page, E2E_USERS.billingFocus);
+  await page.goto((await make(true)).path);
+  for (const record of [true, false]) {
+    await press(page, record ? "Record payment" : "Reverse payment");
+    const first = record ? page.getByLabel("Amount (JPY)") : button(page, "Cancel");
+    const last = button(page, record ? "Confirm payment" : "Confirm reversal");
+    await expect(first).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(last).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(first).toBeFocused();
+    if (record) {
+      await first.fill("10");
+      await last.click();
+      await expect(page.getByText("Payment recorded.")).toBeVisible();
+    }
+  }
+});
+
+test("the draft keeps 201 code points for correction and finalizes all 200", async ({ page }) => {
+  const { make } = await setup(page, E2E_USERS.billingLength);
+  const { path, api } = await make();
+  await page.goto(path);
+  await page
+    .context()
+    .grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE_URL });
+  const valid = "a".repeat(187) + "📱 order 1234B";
+  expect(Array.from(valid)).toHaveLength(200);
+  const second = page.getByLabel("Line 2 text");
+  await second.fill(valid + "C");
+  await line(page).fill(valid + "D");
+  await expect(line(page)).toHaveValue(valid + "D");
+  await expect(line(page)).toHaveAccessibleDescription(/201.*200/);
+  const writes: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "PATCH" && r.url().endsWith(api)) writes.push(r.postData()!);
+  });
+  await press(page, "Save changes");
+  await expect(line(page)).toBeFocused();
+  await page.evaluate(
+    (value) => navigator.clipboard.writeText(value),
+    valid.replace(" order", "\norder"),
+  );
+  await line(page).selectText();
+  await page.keyboard.press("Control+v");
+  await expect(line(page)).toHaveValue(valid);
+  await press(page, "Save changes");
+  await expect(second).toBeFocused();
+  expect(writes).toHaveLength(0);
+  await second.fill("📱".repeat(200));
+  await press(page, "Save changes");
+  await expect(page.getByText("Draft saved.")).toBeVisible();
+  await press(page, "Finalize invoice");
+  await press(page, "Confirm finalization");
+  await expect(page.getByRole("heading", { name: "INV-4" })).toBeVisible();
+  const { data } = await (await page.request.get(api)).json();
+  expect(data.lines).toMatchObject([{ text: valid }, { text: "📱".repeat(200) }]);
+});
+
+test("clearing a previously blank line sends only the changed date", async ({ page }) => {
+  const { make } = await setup(page, E2E_USERS.billingBlank);
+  const { path, id, api } = await make(false, 1);
+  await withTestDatabase(async (db) => {
+    await db.query('UPDATE "InvoiceLine" SET text=null WHERE "invoiceId"=$1', [id]);
+  });
+  await page.goto(path);
+  await line(page).fill("Temporary");
+  await line(page).fill("");
+  await expect(button(page, "Save changes")).toBeDisabled();
+  await page.getByLabel("Draft due date").fill("9999-12-30");
+  const request = page.waitForRequest((r) => r.method() === "PATCH" && r.url().endsWith(api));
+  await press(page, "Save changes");
+  await expect(page.getByText("Draft saved.")).toBeVisible();
+  expect((await request).postDataJSON()).not.toHaveProperty("lines");
+  expect((await (await page.request.get(api)).json()).data.lines[0].text).toBeNull();
 });

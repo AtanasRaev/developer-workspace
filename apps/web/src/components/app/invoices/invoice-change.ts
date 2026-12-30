@@ -14,7 +14,7 @@ export function change(
   const payment = action === "payment" || action === "reversal";
   const path =
     endpoint + (paymentId ? "/payments/" + paymentId + "/reversal" : payment ? "/payments" : "");
-  return sendChange<{ draft?: InvoiceItem }>(
+  return sendChange<{ draft?: InvoiceItem; paymentId?: string }>(
     path,
     payment ? "POST" : action === "discard" ? "DELETE" : "PATCH",
     body,
@@ -25,6 +25,7 @@ export function change(
         if (!data?.id) return;
         if (payment) {
           if (data.kind !== action || (paymentId && data.paymentId !== paymentId)) return;
+          return { kind: "confirmed", paymentId: paymentId ?? data.id };
         } else {
           if (data.id !== invoice.id) return;
           if (action === "update") {

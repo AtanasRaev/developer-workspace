@@ -1,4 +1,5 @@
 "use client";
+import { PROJECT_NAME_MAX_LENGTH } from "@devws/contracts/project-values";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -6,10 +7,10 @@ import { Input } from "@/components/ui/input";
 import { useFinanceDenial, SavedNotice } from "@/components/app/finance-feedback";
 import { change } from "@/components/app/invoices/invoice-change";
 import { checkInvoice, snapshot, type Detail } from "@/components/app/invoices/invoice-read";
-import { ChangeDialog } from "@/components/app/projects/change-dialog";
 import { useLeaveWarning } from "@/components/app/work-history/use-leave-warning";
 import { SAVE_NO_SCRIPT } from "@/components/app/resource-mutation";
 import { useHydrated } from "@/components/app/use-hydrated";
+import { InvoiceDialog } from "./invoice-dialog";
 import { InvoiceHeading, InvoiceLines } from "./invoice-document";
 import { InvoicePayments } from "./invoice-payments";
 
@@ -32,7 +33,7 @@ export function InvoiceEditor({ initial, endpoint, list, zone, today }: Props) {
   const ready = useHydrated();
   const lines = invoice.lines.flatMap(({ sourceEntryId: id, text }) => {
     const value = restore[id] ? null : edits[id];
-    return value === undefined || (value === text && value !== null)
+    return value === undefined || value === (text ?? "")
       ? []
       : [{ sourceEntryId: id, text: value }];
   });
@@ -186,6 +187,10 @@ export function InvoiceEditor({ initial, endpoint, list, zone, today }: Props) {
         className="grid grid-cols-1 gap-4 print:block"
         onSubmit={(event) => {
           event.preventDefault();
+          const invalid = event.currentTarget.querySelector<HTMLInputElement>(
+            'input[aria-invalid="true"]:enabled',
+          );
+          if (invalid) return invalid.focus();
           if (dirty && !other) void run("update");
         }}
       >
@@ -237,8 +242,11 @@ export function InvoiceEditor({ initial, endpoint, list, zone, today }: Props) {
           zone={zone}
           edit={(index) => {
             const { sourceEntryId: id, text } = invoice.lines[index]!;
-            const value = edits[id];
+            const value = edits[id] ?? text ?? "";
             const reset = !!restore[id];
+            const count = [...value].length;
+            const tooLong = !reset && count > PROJECT_NAME_MAX_LENGTH;
+            const errorId = `line-${index}-length`;
             const changeText = (next: string) => setEdits({ ...edits, [id]: next });
             return (
               <div className="mt-2 grid gap-2 print:hidden">
@@ -247,13 +255,33 @@ export function InvoiceEditor({ initial, endpoint, list, zone, today }: Props) {
                   <Input
                     dir="auto"
                     disabled={blocked || reset}
-                    required={value !== undefined || text !== null}
-                    maxLength={200}
+                    required={text !== null}
+                    aria-invalid={tooLong || undefined}
+                    aria-describedby={tooLong ? errorId : undefined}
                     pattern="\S(?:.*\S)?"
-                    value={value ?? text ?? ""}
+                    value={value}
+                    onPaste={(event) => {
+                      const pasted = event.clipboardData.getData("text/plain");
+                      const singleLine = pasted.replace(/\r\n|[\r\n\u2028\u2029]/g, " ");
+                      if (pasted === singleLine) return;
+                      event.preventDefault();
+                      const input = event.currentTarget;
+                      input.setRangeText(
+                        singleLine,
+                        input.selectionStart!,
+                        input.selectionEnd!,
+                        "end",
+                      );
+                      changeText(event.currentTarget.value);
+                    }}
                     onChange={(event) => changeText(event.target.value)}
                   />
                 </label>
+                {tooLong && (
+                  <p id={errorId} role="alert" className="text-sm text-destructive">
+                    This line has {count} characters. Use up to {PROJECT_NAME_MAX_LENGTH}.
+                  </p>
+                )}
                 {reset && <p>The server will copy the task title when you save.</p>}
                 <button
                   type="button"
@@ -272,45 +300,32 @@ export function InvoiceEditor({ initial, endpoint, list, zone, today }: Props) {
         />
       </form>
       {action && (
-        <div
-          className="print:hidden"
-          onKeyDown={(event) => {
-            if (event.key !== "Tab" || pending) return;
-            const [cancel, confirm] =
-              event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled");
-            if (event.target === (event.shiftKey ? cancel : confirm)) {
-              event.preventDefault();
-              (event.shiftKey ? confirm : cancel)?.focus();
-            }
+        <InvoiceDialog
+          modal={modal}
+          title={action === "discard" ? "Discard draft?" : "Finalize invoice?"}
+          label={action === "discard" ? "Confirm discard" : "Confirm finalization"}
+          pending={pending}
+          dismiss={() => setAction(null)}
+          submit={(e) => {
+            e.preventDefault();
+            void run(action);
           }}
         >
-          <ChangeDialog
-            modal={modal}
-            title={action === "discard" ? "Discard draft?" : "Finalize invoice?"}
-            label={action === "discard" ? "Confirm discard" : "Confirm finalization"}
-            pending={pending}
-            dismiss={() => setAction(null)}
-            submit={(e) => {
-              e.preventDefault();
-              void run(action);
-            }}
-          >
-            <p>
-              Draft {invoice.id.slice(-8)} · <bdi>{invoice.clientName}</bdi> ·{" "}
-              <bdi>{invoice.projectName}</bdi>
-            </p>
-            <p>
-              {invoice.total} {invoice.currency} · {invoice.lines.length}{" "}
-              {invoice.lines.length === 1 ? "line" : "lines"} ·{" "}
-              {invoice.dueDate ? "Due " + invoice.dueDate : "No due date"}
-            </p>
-            <p>
-              {action === "discard"
-                ? "This removes the draft. The work becomes available for another invoice."
-                : "The invoice number, line texts and due date become final. You cannot undo this change."}
-            </p>
-          </ChangeDialog>
-        </div>
+          <p>
+            Draft {invoice.id.slice(-8)} · <bdi>{invoice.clientName}</bdi> ·{" "}
+            <bdi>{invoice.projectName}</bdi>
+          </p>
+          <p>
+            {invoice.total} {invoice.currency} · {invoice.lines.length}{" "}
+            {invoice.lines.length === 1 ? "line" : "lines"} ·{" "}
+            {invoice.dueDate ? "Due " + invoice.dueDate : "No due date"}
+          </p>
+          <p>
+            {action === "discard"
+              ? "This removes the draft. The work becomes available for another invoice."
+              : "The invoice number, line texts and due date become final. You cannot undo this change."}
+          </p>
+        </InvoiceDialog>
       )}
     </>
   );

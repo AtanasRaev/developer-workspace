@@ -519,7 +519,7 @@ Open **Projects** in a Personal or Team workspace. **Active** and **Archived** s
 2. If the project has no client, assign a client on the project page first.
 3. Select up to 100 saved entries from one picker page. Select entries in one currency. The picker shows UTC times and uses the full record ID to identify a project, client, or entry with the same label as another record.
 4. Select **Create draft**. The draft holds the work until you discard or finalize it. Finalization assigns the work to the invoice permanently.
-5. Check the due date and the text that the client will read. Select **Use the task title again** to copy the current title on save. If no task is available, the server uses the saved project name. It never copies private session descriptions.
+5. Check the due date and the text that the client will read. Each line can have up to 200 Unicode code points. If you enter more, the field keeps the full text and shows the count. If you clear a line that was blank, it stays blank. Select **Use the task title again** to copy the current title on save. If no task is available, the server uses the saved project name. It never copies private session descriptions.
 6. Select **Save changes**. If the draft changed elsewhere, select **Check again**. Compare your input with **Saved values**. Select **Use saved version** to replace your input.
 7. Open **Print view** on the invoice detail page. Select **Print invoice** to open the browser print dialog. Each printed draft page shows **Draft invoice**.
 8. Select **Finalize invoice** and confirm to assign an invoice number. Select **Discard draft** and confirm to remove a draft and release its entries.
@@ -533,7 +533,13 @@ Open a finalized invoice in **Finances** as the Personal or Team Owner. Check th
 1. Select **Record payment**.
 2. Enter the amount in the invoice currency. The empty field shows the open balance as a hint.
 3. Check **Date received**. The initial value is today in your account time zone.
-4. Select **Confirm payment**. If the result is unknown, repeat the request with the same values in the same dialog. Different values make a new request. Check the history before you enter another payment.
+4. Select **Confirm payment**.
+
+If the result is unknown, the payment can already be in the history. The page reads the history again and locks the amount and date. Select **Retry payment** to send the same request again. If the server refuses a payment, you can change the values.
+
+To end the operation, select **Cancel** and confirm. Check the history before you select **Record payment** again. Each new dialog starts a separate payment, even for the same amount and date.
+
+After confirmation, the page checks the history for a reversal of that payment. If the page cannot read the history, it keeps the confirmation and shows **Unknown** for the status and balances.
 
 To correct a payment, select **Reverse payment**. Check the amount, date and payment reference. Select **Confirm reversal**. The history keeps the payment and the full reversal in recording order. Enter a replacement payment if necessary. The print view excludes payments.
 

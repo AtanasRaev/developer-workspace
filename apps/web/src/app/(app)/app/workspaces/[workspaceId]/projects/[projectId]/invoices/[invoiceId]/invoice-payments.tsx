@@ -1,4 +1,4 @@
-import type { InvoicePaymentSummary } from "@devws/contracts";
+import type { InvoicePaymentSummary, RecordInvoicePaymentInput } from "@devws/contracts";
 import { projectCurrencyMinorUnitDigits } from "@devws/contracts/project-values";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -6,8 +6,8 @@ import { Input } from "@/components/ui/input";
 import { useFinanceDenial, SavedNotice } from "@/components/app/finance-feedback";
 import { change } from "@/components/app/invoices/invoice-change";
 import { checkInvoice, type Detail } from "@/components/app/invoices/invoice-read";
-import { ChangeDialog } from "@/components/app/projects/change-dialog";
 import { useLeaveWarning } from "@/components/app/work-history/use-leave-warning";
+import { InvoiceDialog } from "./invoice-dialog";
 import { WorkTime } from "./invoice-document";
 
 type Payment = Extract<InvoicePaymentSummary["history"][number], { kind: "payment" }>;
@@ -37,7 +37,11 @@ export function InvoicePayments({
   const [amount, setAmount] = useState("");
   const [date, setDate] = useState(today);
   const busy = useRef(false);
-  const requests = useRef(new Map<string, string>());
+  const [attempt, setAttempt] = useState<{
+    body: RecordInvoicePaymentInput;
+    unknown: boolean;
+  } | null>(null);
+  const retry = attempt?.unknown ?? false;
   const modal = useRef<HTMLDialogElement>(null);
   const deny = useFinanceDenial("invoice");
   const dirty = target === "record" && (!!amount || date !== today);
@@ -47,6 +51,7 @@ export function InvoicePayments({
   );
   function close() {
     setTarget(null);
+    setAttempt(null);
     setIssue("");
     setDate(today);
     setAmount("");
@@ -60,6 +65,18 @@ export function InvoicePayments({
     const current = result.kind === "confirmed" ? result.invoice.payments : null;
     setSummary(current);
     return current;
+  }
+  async function record() {
+    const previous = attempt?.body;
+    const body =
+      previous && previous.amount === amount && previous.paymentDate === date
+        ? previous
+        : { requestId: crypto.randomUUID(), amount, paymentDate: date };
+    const result = await change(endpoint, initial, "payment", body);
+    if (result.kind === "unknown" || result.kind === "refused") {
+      setAttempt({ body, unknown: result.kind === "unknown" });
+    }
+    return result;
   }
   async function submit() {
     if (busy.current || !target) return;
@@ -92,30 +109,35 @@ export function InvoicePayments({
           return;
         }
       }
-      const key = date + "/" + (amount.includes(".") ? amount.replace(/\.?0+$/, "") : amount);
-      const requestId = requests.current.get(key) ?? crypto.randomUUID();
       const result =
         target === "record"
-          ? await change(endpoint, initial, "payment", { requestId, amount, paymentDate: date })
+          ? await record()
           : await change(endpoint, initial, "reversal", { action: "reverse" }, target.id);
       if (result.kind === "expired" || result.kind === "denied") return deny(result.kind);
-      if (result.kind === "unknown" && target === "record") requests.current.set(key, requestId);
+      let latest = null;
       if (result.kind !== "refused" || result.conflict) {
         setSummary(null);
-        await refresh();
+        latest = await refresh();
       }
       if (result.kind !== "confirmed") {
         setIssue(
           result.kind === "unknown" && target === "record"
-            ? "The result is unknown. Retry with the same values to check it. Different values make a new request."
+            ? "The result is unknown. The payment may already be recorded. Select Retry payment to send the same request again. Check the history before you start another payment."
             : result.message,
         );
         return;
       }
-      if (target === "record") requests.current.delete(key);
+      const reversedPayment = latest?.history.some(
+        (row) => row.kind === "reversal" && row.paymentId === result.paymentId,
+      );
       close();
       setNotice({
-        message: target === "record" ? "Payment recorded." : "Payment reversed in full.",
+        message:
+          target !== "record"
+            ? "Payment reversed in full."
+            : reversedPayment
+              ? "Payment recorded and already reversed."
+              : "Payment recorded.",
       });
     } finally {
       busy.current = false;
@@ -200,10 +222,12 @@ export function InvoicePayments({
           </ol>
         ))}
       {target && (
-        <ChangeDialog
+        <InvoiceDialog
           modal={modal}
           title={target === "record" ? "Record payment" : "Reverse payment?"}
-          label={target === "record" ? "Confirm payment" : "Confirm reversal"}
+          label={
+            target !== "record" ? "Confirm reversal" : retry ? "Retry payment" : "Confirm payment"
+          }
           pending={pending}
           dismiss={() => {
             if (!dirty || window.confirm(warning)) close();
@@ -226,6 +250,7 @@ export function InvoicePayments({
                   required
                   maxLength={31}
                   disabled={pending}
+                  readOnly={retry}
                   value={amount}
                   onChange={(event) => setAmount(event.target.value)}
                   placeholder={summary?.outstanding}
@@ -239,6 +264,7 @@ export function InvoicePayments({
                   max="9999-12-31"
                   required
                   disabled={pending}
+                  readOnly={retry}
                   value={date}
                   onChange={(event) => setDate(event.target.value)}
                 />
@@ -252,7 +278,7 @@ export function InvoicePayments({
             </p>
           )}
           {issue && <p role="alert">{issue}</p>}
-        </ChangeDialog>
+        </InvoiceDialog>
       )}
     </section>
   );
