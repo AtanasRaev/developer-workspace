@@ -13,7 +13,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 <!-- api-breaking-change-approved: sha256:53ac076a93c29702c9113c2d962ea00905bf5a821c02ab88ce14d015bbc7cfe0 Only optional profile checks for assign and dismiss were added. Existing requests need no changes. -->
 
 - Personal workspace Owners can open **AI agents** > **History** to see agent time by day, week or month. **Names** links to the current month for each name.
-- **History** identifies incomplete figures. It shows the full applied filters and uses the same distinct labels in the lists, groups and timeline. **Today** uses the current account time zone. The timeline keeps its labels separate and draws short intervals above adjacent fills.
+- **History** identifies incomplete figures and shows the full applied filters. ID suffixes distinguish labels that differ only in spacing, case or Unicode form. Unnamed devices use the same short ID in lists, groups and the timeline. **Today** uses the current account time zone. The timeline keeps its labels separate and draws short intervals above adjacent fills.
 - Personal workspace Owners can manage names and roles in **AI agents** > **Names**. They can confirm up to ten suggestions together. The server identifies missing fields in assignment requests.
 - **Names** identifies each row action and its result by name. If a row disappears, the row that gets focus shows the result. The result scrolls with the page.
 - After the list changes, row buttons and **Confirm selected** ignore pointer presses that started before the change or during the next half second. Keyboard actions remain available.

@@ -10,6 +10,7 @@ import { roles } from "./herdr-name-labels";
 import { AgentTabs, type Summary } from "./herdr-navigation";
 import {
   barParts,
+  deviceChoice,
   durations,
   formatFigure,
   historyLabels,
@@ -136,6 +137,7 @@ function groupRows(
     if (key === "unassigned") return "Unassigned";
     if (by === "agentType") return agentNames[key as (typeof herdrAgentTypes)[number]];
     if (by === "role") return roles[key] ?? label;
+    if (by === "device") return reportLabel(choices.device, deviceChoice({ key, label }));
     return reportLabel(choices[by], { id: key, name: label, archived });
   }
   return sorted.map((row) => {

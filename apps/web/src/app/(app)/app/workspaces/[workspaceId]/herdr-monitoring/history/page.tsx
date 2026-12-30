@@ -1,7 +1,7 @@
 import { HerdrHistoryQuery } from "@devws/contracts/herdr-history";
 import { HistoryGuard } from "@/components/app/history-guard";
 import { AgentHistory } from "@/components/app/herdr-history";
-import { shortHerdrId } from "@/components/app/herdr-format";
+import { deviceChoice } from "@/components/app/herdr-history-data";
 import { projectChoices } from "@/components/app/project-choices";
 import type { Params } from "@/components/app/work-history/query";
 import { ApiError } from "@/lib/api/errors";
@@ -88,11 +88,9 @@ export default async function HistoryPage({
       <AgentHistory
         {...{ workspaceId, path, report, query }}
         unread={summary.unread}
-        devices={devices.map(({ id, name, revokedAt }) => ({
-          id,
-          name: name || shortHerdrId(id),
-          revoked: !!revokedAt,
-        }))}
+        devices={devices.map(({ id, name, revokedAt }) =>
+          deviceChoice({ id, name, revoked: !!revokedAt }),
+        )}
         profiles={profiles.data.map(({ id, name, archivedAt }) => ({
           id,
           name,

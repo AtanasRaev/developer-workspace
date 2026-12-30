@@ -8,10 +8,42 @@ import {
   incompleteFigures,
   formatFigure,
   historyLabels,
+  deviceChoice,
   reportLabel,
 } from "@/components/app/herdr-history-data";
+import { nameKey } from "@/components/app/name-key";
 
 const zone = "Europe/Sofia";
+it("keeps the stored spelling but distinguishes visually matching labels on every pass", () => {
+  const names = [
+    "Harbour Operations",
+    "Harbour  Operations",
+    " Harbour Operations ",
+    "North",
+    "NORTH",
+    "Café",
+    "Cafe\u0301",
+    "all",
+    " unASSIGNED ",
+    "harbour  operations · 00000001",
+  ];
+  const items = names.map((name, i) => ({ id: String(i + 1).padStart(8, "0"), name }));
+  const labels = historyLabels(items);
+  expect([...labels.values()]).toEqual(items.map(({ id, name }) => name + " · " + id));
+  const keys = ["All", "Unassigned", ...labels.values()].map(nameKey);
+  expect(new Set(keys).size).toBe(names.length + 2);
+});
+
+it("uses the same short ID for an unnamed device in the list, group and lane", () => {
+  const id = "abcd1234-0000-4000-8000-0000deadbeef";
+  const lane = deviceChoice({ id, name: null, revoked: false });
+  const group = deviceChoice({ key: id, label: id });
+  expect(historyLabels([lane]).get(id)).toBe("abcd1234");
+  expect(reportLabel(new Map(), group)).toBe("abcd1234 · deadbeef");
+  expect(reportLabel(new Map(), lane)).toBe("abcd1234 · deadbeef");
+  expect(deviceChoice({ key: id, label: "North" }).name).toBe("North");
+});
+
 it("keeps reserved words and copied suffixes distinct even when only the full ID differs", () => {
   const first = "10000000-0000-4000-8000-000000000001";
   const second = "20000000-0000-4000-8000-000000000001";

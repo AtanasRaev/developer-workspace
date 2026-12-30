@@ -3,7 +3,14 @@ import { ProjectMark } from "@/components/ui/project-mark";
 import { agentNames, agentPath } from "./herdr-agent-labels";
 import { formatHerdrDuration as duration, shortHerdrId } from "./herdr-format";
 import { LaneChart } from "./history-charts";
-import { axis, durations, strip, reportLabel, type HistoryLabels } from "./herdr-history-data";
+import {
+  axis,
+  deviceChoice,
+  durations,
+  strip,
+  reportLabel,
+  type HistoryLabels,
+} from "./herdr-history-data";
 
 const marks = { finished: "Finished turn", attention: "Input request" };
 const labels = Object.fromEntries(durations.map(([key, label]) => [key, label]));
@@ -65,10 +72,7 @@ export function Timeline({
         const { working, paths } = strip(lane, position);
         const name = profile ? reportLabel(choices.profile, profile) : "Unassigned";
         const run = name + " · " + agentNames[agentType] + " " + shortHerdrId(agentSessionId);
-        const machine = reportLabel(choices.device, {
-          ...device,
-          name: device.name || shortHerdrId(device.id),
-        });
+        const machine = reportLabel(choices.device, deviceChoice(device));
         const stream = streamId ? " · Stream " + shortHerdrId(streamId) : "";
         const lines = [
           ...intervals.map((i) => ({

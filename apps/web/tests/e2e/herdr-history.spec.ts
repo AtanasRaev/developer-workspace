@@ -398,6 +398,22 @@ test("keeps all filters and groups in documents, including before scripts and af
       fullPage: true,
     });
   }
+  await withTestDatabase(async (db) => {
+    await db.query('UPDATE "Project" SET name=$1 WHERE id=$2', ["Harbour Operations", projectId]);
+  });
+  const spaced = await post("/projects", {
+    name: "Harbour  Operations",
+    creationKey: randomUUID(),
+  });
+  await page.reload();
+  for (const id of [projectId, spaced]) {
+    const label = "Harbour Operations · " + id.slice(-8);
+    await projects.selectOption(id);
+    await apply(page).click();
+    await expect(projects.locator("option:checked")).toHaveText(label);
+    await expect(summary).toHaveText("Filters: Project " + label, { useInnerText: true });
+    await expect(page.locator("article")).toHaveCount(id === projectId ? 1 : 0);
+  }
   for (const [key, value] of Object.entries({
     profileId: await post("/herdr-profiles", { name: "Vega" }),
     deviceId: await post("/herdr-devices", { name: "Other", enroll: true }),
