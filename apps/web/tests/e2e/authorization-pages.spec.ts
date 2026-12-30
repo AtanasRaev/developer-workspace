@@ -106,6 +106,7 @@ async function createProjectFixture(
   const sessionId = await seedLegacySession(workspaceId, projectId);
   return {
     workspaceId,
+    clientId,
     projectId,
     taskId,
     entryId,
@@ -182,6 +183,7 @@ test("app and admin pages enforce the session boundary", async ({ browser, page 
           "[workspaceId]",
           rule === "teamMember" || rule === "teamOwner" ? teamId : workspaceId,
         )
+        .replace("[clientId]", personalFixture.clientId)
         .replace("[projectId]", projectId)
         .replace("[taskId]", taskId)
         .replace("[entryId]", entryId)
@@ -281,7 +283,14 @@ test("app and admin pages enforce the session boundary", async ({ browser, page 
 
     await test.step("Nested resource IDs remain bound to the workspace and project", async () => {
       for (const [route] of workspaceRoutes) {
-        for (const field of ["projectId", "taskId", "entryId", "invoiceId", "sessionId"] as const) {
+        for (const field of [
+          "clientId",
+          "projectId",
+          "taskId",
+          "entryId",
+          "invoiceId",
+          "sessionId",
+        ] as const) {
           if (!route.includes(`[${field}]`)) continue;
           const personalPathFixture =
             field === "projectId"
@@ -356,6 +365,12 @@ test("app and admin pages enforce the session boundary", async ({ browser, page 
         false,
         [teamProjectName, "Download CSV"],
       );
+      for (const path of ["clients", "clients/" + teamFixture.clientId, "budgets"]) {
+        await expectHidden(outsider.request, "/app/workspaces/" + teamId + "/" + path, false, [
+          teamProjectName,
+          teamClientName,
+        ]);
+      }
       await expect(settings).toBeVisible();
       await expect(finances).toHaveCount(0);
       await expect(settings).toHaveAttribute("href", `/app/workspaces/${teamId}/settings`);

@@ -7,6 +7,8 @@ export const pageAuthorizationMatrix = {
   "(app)/app/tasks": "account",
   "(app)/app/workspaces/[workspaceId]/finances": "owner",
   "(app)/app/workspaces/[workspaceId]/clients": "owner",
+  "(app)/app/workspaces/[workspaceId]/clients/[clientId]": "owner",
+  "(app)/app/workspaces/[workspaceId]/budgets": "owner",
   "(app)/app/workspaces/[workspaceId]/development-cost-report": "owner",
   "(app)/app/workspaces/[workspaceId]/herdr-devices": "personalOwner",
   "(app)/app/workspaces/[workspaceId]/herdr-monitoring": "personalOwner",

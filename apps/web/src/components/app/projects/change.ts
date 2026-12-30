@@ -32,7 +32,9 @@ export function change(path: string, body: object, id?: string) {
         kind: "refused",
         message: timer
           ? "Unfinished timer. Finish all running and paused timers on this project before archiving. Pausing a timer keeps the session open."
-          : "The project changed elsewhere or reached its revision limit. Reload the projects to check it.",
+          : "budget" in body
+            ? "The project changed elsewhere, was archived, or reached its revision limit."
+            : "The project changed elsewhere or reached its revision limit. Reload the projects to check it.",
       };
     },
   );

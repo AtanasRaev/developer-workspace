@@ -1,7 +1,12 @@
 import { HistoryGuard } from "@/components/app/history-guard";
 import { Tabs } from "@/components/ui/surfaces";
 
-const tabs = { finances: "Overview", clients: "Clients", "development-cost-report": "Reports" };
+const tabs = {
+  finances: "Overview",
+  clients: "Clients",
+  budgets: "Budgets",
+  "development-cost-report": "Reports",
+};
 
 export function FinanceHeader({
   workspaceId,

@@ -15,6 +15,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 const titles: Record<string, string> = {
   finances: "Finances",
   clients: "Finances",
+  budgets: "Finances",
   "development-cost-report": "Finances",
   "herdr-devices": "AI agents",
   "herdr-monitoring": "AI agents",
@@ -52,6 +53,7 @@ function pageTitle(path: string) {
   if (path === "/app/invitations") return "Team invitations";
   const parts = path.split("/");
   const detail: Record<string, string> = {
+    clients: "Finances",
     projects: "Project",
     tasks: "Task",
     "time-entries": "Time entry",
@@ -75,7 +77,7 @@ export function NavigationLink({ href, children }: { href: string; children: Rea
   const path = usePathname();
   const section = path
     .replace(sessionPath, "$1/time")
-    .replace(/\/(clients|development-cost-report)$/, "/finances")
+    .replace(/\/(clients(?:\/[^/]+)?|budgets|development-cost-report)$/, "/finances")
     .replace(/\/herdr-devices$/, "/herdr-monitoring");
   const current = section === href || (href !== "/app" && section.startsWith(href + "/"));
   return (
