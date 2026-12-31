@@ -19,6 +19,7 @@ const team = "00000000-0000-4000-8000-000000000001";
 const project = "00000000-0000-4000-8000-000000000002";
 const member = "00000000-0000-4000-8000-000000000003";
 const scope: Scope = {
+  userId: "00000000-0000-4000-8000-000000000005",
   personal: "00000000-0000-4000-8000-000000000004",
   teams: [{ id: team, name: "Atlas" }],
   members: [{ id: member, name: "Alex" }],
@@ -152,11 +153,34 @@ function emptyDirectory(params: Record<string, string>, choices: Scope) {
       scope: choices,
       initial,
       memberships: [],
-      userId: member,
+      userId: choices.userId,
       first: initial.view === "board" ? [empty, empty, empty] : [empty],
     }),
   );
 }
+
+it("uses Me for the viewer's own Team assignment link", () => {
+  const params = { tab: "team", team, assignee: member };
+  const own = { ...scope, userId: member, members: [] };
+  expect(parse(params, own)).toEqual(parse({ ...params, assignee: "me" }, own));
+  expect(parse(params, { ...own, members: null }).assignee).toBe("me");
+  expect(parse({ ...params, tab: "all" }, own).assignee).toBeUndefined();
+});
+
+it("distinguishes an unavailable Team assignee from unavailable choices", () => {
+  const params = { tab: "team", team, assignee: member };
+  const notice =
+    "This person is no longer available in this Team, so the assignee filter was not applied.";
+  const missing = { ...scope, members: [] };
+  expect(emptyDirectory(params, missing)).toContain(notice);
+  const failed = emptyDirectory(params, { ...scope, members: null });
+  expect(failed).toContain("Some filter choices are unavailable.");
+  expect(failed).not.toContain(notice);
+  expect(emptyDirectory(params, scope)).not.toContain(notice);
+  expect(emptyDirectory({ ...params, tab: "personal" }, missing)).not.toContain(notice);
+  expect(emptyDirectory({ ...params, assignee: "me" }, missing)).not.toContain(notice);
+  expect(emptyDirectory({ tab: "team", team }, missing)).not.toContain(notice);
+});
 
 it.each(["projects", "members"] as const)(
   "retries the original address when %s fail without using an unchecked ID",
@@ -304,6 +328,20 @@ it("uses UTC dates, roles and distinct ID suffixes only for duplicate names", ()
       { ...second, role: "MEMBER" },
     ]),
   ).toEqual(["Atlas · Member · 100000001", "Atlas · Member · 200000001"]);
+});
+
+it("labels equal names with each Team role", () => {
+  const people = (["ADMIN", "OWNER", "MEMBER", "VIEWER"] as const).map((role) => ({
+    id: role,
+    role,
+    name: "Robin",
+  }));
+  expect(distinctNames(people).map((item) => item.name)).toEqual([
+    "Robin · Admin",
+    "Robin · Owner",
+    "Robin · Member",
+    "Robin · Viewer",
+  ]);
 });
 
 it("distinguishes a Team called Personal from the Personal workspace", () => {

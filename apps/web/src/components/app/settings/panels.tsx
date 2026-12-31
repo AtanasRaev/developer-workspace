@@ -1,18 +1,20 @@
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { Card } from "@/components/ui/card";
 import { Icon, type IconName } from "@/components/ui/icon";
 
 export function Panel({
+  ref,
   title,
   icon,
   children,
 }: {
+  ref?: Ref<HTMLDivElement>;
   title: string;
   icon: IconName;
   children: ReactNode;
 }) {
   return (
-    <Card className="min-w-0 gap-0 divide-y py-0 text-sm">
+    <Card ref={ref} tabIndex={ref ? -1 : undefined} className="min-w-0 gap-0 divide-y py-0 text-sm">
       <h2 className="flex items-center gap-2 px-5 py-4 text-base font-semibold">
         <Icon name={icon} className="text-accent-foreground" />
         {title}

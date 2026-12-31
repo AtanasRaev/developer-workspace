@@ -1,6 +1,8 @@
+import type { WorkspaceRole } from "@devws/contracts";
+import { WORKSPACE_ROLE_LABELS } from "../workspace-role-labels";
 import type { Option } from "./query";
 
-type Choice = Option & { createdAt?: string; role?: string };
+type Choice = Option & { createdAt?: string; role?: WorkspaceRole };
 
 // Use only the fields available to the person who requested this list.
 export function distinctNames(items: Choice[]): Option[] {
@@ -13,7 +15,7 @@ export function distinctNames(items: Choice[]): Option[] {
   const labels = items.map(({ name, createdAt, role }) => {
     if (names.get(name) === 1) return name;
     if (createdAt) return name + " · " + createdAt.slice(0, 10) + " UTC";
-    if (role) return name + (role === "OWNER" ? " · Owner" : " · Member");
+    if (role) return name + " · " + WORKSPACE_ROLE_LABELS[role];
     return name;
   });
   const duplicates = count(labels);

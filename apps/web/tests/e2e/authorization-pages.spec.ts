@@ -129,8 +129,11 @@ function workspacePagePath(
 
 async function expectVisible(request: APIRequestContext, path: string) {
   const response = await request.get(path, options);
-  if (/\/projects\/[^/]+\/invoices$/.test(path)) {
-    const target = path.replace("/projects/", "/invoices?projectId=").replace(/\/invoices$/, "");
+  const sharing = /\/(presence|work-status)$/.test(path);
+  if (sharing || /\/projects\/[^/]+\/invoices$/.test(path)) {
+    const target = sharing
+      ? path.replace(/[^/]+$/, "team/sharing")
+      : path.replace("/projects/", "/invoices?projectId=").replace(/\/invoices$/, "");
     if (response.status() === 307) {
       expect(response.headers().location).toBe(target);
     } else {

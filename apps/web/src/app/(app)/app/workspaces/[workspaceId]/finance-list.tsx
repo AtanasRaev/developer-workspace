@@ -12,7 +12,9 @@ export function Filters({
   search,
   setSearch,
   label,
+  children,
 }: {
+  children?: ReactNode;
   path?: string;
   currency?: string;
   search: string;
@@ -25,6 +27,7 @@ export function Filters({
         {label}
         <Input type="search" value={search} onChange={(e) => setSearch(e.target.value)} />
       </label>
+      {children}
       {path && (
         <form action={path} method="get" className="flex flex-wrap items-end gap-3">
           <label className="grid gap-1 font-medium">

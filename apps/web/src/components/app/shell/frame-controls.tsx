@@ -23,12 +23,13 @@ const titles: Record<string, string> = {
   names: "AI agents",
   history: "AI agents",
   members: "Team members",
-  presence: "Online presence",
+  team: "Team",
+  sharing: "Team",
   projects: "Projects",
   github: "GitHub",
   settings: "Workspace settings",
   time: "Time overview",
-  "work-status": "Work status",
+
   tasks: "Tasks",
   "time-entries": "Time",
   reports: "Received reports",
@@ -79,6 +80,7 @@ export function NavigationLink({ href, children }: { href: string; children: Rea
   const path = usePathname();
   const section = path
     .replace(workspaceInvoices, "$1/finances")
+    .replace(/\/members$/, "/team")
     .replace(sessionPath, "$1/time")
     .replace(/\/(clients(?:\/[^/]+)?|budgets|development-cost-report)$/, "/finances")
     .replace(/\/herdr-devices$/, "/herdr-monitoring");

@@ -66,7 +66,7 @@ Task details and the Time page show [saved attachments](github-attachments.md#sl
 
 ## Team member roster (Implemented, v0.4)
 
-From a Team you own on `/app`, open **Team members**. The roster shows member names and roles in pages of 20. Select **Next page** to see more members. Select **First page** to return to the start.
+From a Team you own on `/app`, select **Manage members and invitations**. The roster shows member names and roles in pages of 20. Select **Next page** to see more members. Select **First page** to return to the start.
 
 To remove a Member, select **Remove member** on their row. Select **Confirm removal**. The account loses access to this Team. The account and its Personal workspace remain available.
 
@@ -74,17 +74,26 @@ To transfer ownership, select **Transfer ownership** on a Member's row. Select *
 
 To leave a Team, select **Leave Team** on its overview card. Select **Confirm leave**. An Owner must transfer ownership before they can leave.
 
-## Work status sharing preference (Implemented, v0.4)
+## Team members and sharing (Implemented)
 
-Open **Work status** on a Team card. Select **Turn on sharing** or **Turn off sharing** for your membership in that Team. The app saves the preference. **Shared work status** shows **Working** or **Paused** for each member who shares their status and has an unfinished timer in the Team.
+Open **Team** in a Team workspace. All current members can open **Members** and **Sharing**. The old work status and presence addresses open **Sharing** after the same access check.
 
-## Online presence (Implemented, v0.4)
+**Members** shows up to 100 names and roles. Use **Next page** or **First page** to change pages. Name search and the role, project and work status filters apply to the loaded page. The address keeps the filters. Reload clears the search text.
 
-Open **Online presence** from the Team on the overview. Select **Turn on sharing** or **Turn off sharing**. Each Team has its own setting. Sharing is off by default.
+Select a name to open **Member details**. The panel shows shared information and up to 50 assigned tasks in this Team. Open tasks come first. When you return to the tab, the panel reads the assignments again. It keeps the list until the new list or an error message arrives. Select **View all assigned tasks** to keep the Team and assignee filters on **Tasks**. Assignments do not identify the work in progress.
 
-When sharing is on, activity in a visible and focused Team page renews the five-minute period. The app sends an activity request when you open such a page, press a key, press a pointer button, or use a scroll wheel. The browser sends at most one activity request every five seconds. Background tabs, idle pages, and Personal pages send no activity requests.
+The list, panel and preview use the same member overview. A dash means that the field has no value to show. A visible page checks every four seconds. It clears live values after five seconds or if the check fails. The page stops these checks while hidden. When you return, the work status and project filters pause until the page gets live values. These filters also pause if a check fails. The name and role filters stay active.
 
-The page shows an **Online** indicator next to the name of each online member who shares presence. A visible page checks for updates every four seconds. The page clears a result when it is five seconds old.
+On **Sharing**, each switch saves separately for this Team. All switches start off. Check **How you appear to teammates** to see your own overview entry.
+
+- **Share online presence** shows a green dot for five minutes after activity.
+- **Share working or paused status** shows the state of a Team timer. If you turn this off, the app also turns off project sharing.
+- **Share active project** adds the project to the shared work status.
+- **Share last-active range** shows a time range. Confirm the change to turn this off and delete the stored value.
+
+The confirmation dialog closes if this tab reads that last active is off, detects a new membership version or cannot verify the settings. This includes checks before an activity signal and membership changes after a role update. Focus returns to the switch or, if the switch is unavailable, to the preferences panel. If someone stops and restarts sharing elsewhere between checks, the dialog stays open. Confirmation then deletes the current value.
+
+When online presence or last active is on, a visible Team page with focus can send an activity signal. Opening the page, pressing a key or pointer button, using the scroll wheel or turning on either switch in this tab counts as activity. The page checks both settings before each signal. A server refresh can change the role or settings without sending a signal. The page sends at most one signal every five seconds. Personal pages and idle tabs send no signals.
 
 ## Team invitations (Implemented, v0.4)
 
@@ -134,9 +143,11 @@ Open **Tasks** below **Overview**. **My tasks** shows your active Personal tasks
 - A link in the task area that loads a page in the same tab waits for confirmation of the write. A refusal or an unknown result cancels the link. A different link in the same tab, **Back** or **Forward** also cancels it. The side menu works immediately. A link to another tab or window does not cancel the waiting link.
 - When you stay on **Tasks** and still have access, the app clears the results and counts after a write. It reads the list or all three columns again. A new search cancels a card drag.
 - Enter 2 to 100 characters in **Search by title**. The browser sends the text in the search request body. The text stays out of the address and page title. Reload clears the text.
-- Filter by type or priority. In **Personal** and **Team**, you can select an active project. In **Archived**, you can also select a project with the label **(archived)**. When you change tabs, select the project again. In **Team**, select **Me** or **Unassigned**. The Owner can also select a member.
+- Filter by type or priority. In **Personal** and **Team**, you can select an active project. In **Archived**, you can also select a project with the label **(archived)**. When you change tabs, select the project again. In **Team**, select **Me**, **Unassigned** or another current member.
 - **List** also has a status filter and status sort. The count on the selected tab includes all statuses. **Board** has one column for each status. Each column has a separate count and a separate search.
 - Select a filter chip to remove one filter. **Clear filters** also clears the search text. The address keeps the tab, Team, view, sort and filters. Back and Forward restore these choices.
+- If a Team link names you as the assignee, **Tasks** selects **Me**. This also applies when you use **Back** or **Forward**.
+- If the assignee in a saved address is missing from the Team list, **Tasks** omits the assignee filter. A message tells you this until you select another filter. The message gives no name or reason.
 - If the server cannot get the project or member choices, select **Try again**. The server checks the filters in the current address again. The view and sort links keep only unchecked IDs and your current selections. A filter that you remove stays out of the address. A change of tab or Team removes them. The page shows and uses only filters that the server verified.
 - The server sends the first 20 results for the list or for each column. Select **Show more** to get the next page of that list or column. If the final count changes, the list or the full Board starts again at the first page.
 - If a column search fails, the other columns stay available. **Try again** reads all three columns from the beginning. The tab shows no total until all three searches succeed.
@@ -409,7 +420,7 @@ Open **Account settings** from the sidebar. Each tab has a link. The server send
 - **Security** (`?tab=security`) lets you change your password, request a reset link or end sessions. You can sign out here or end all other sessions.
 - **Integrations** (`?tab=integrations`) links to projects and Herdr devices. Each project has its own read-only GitHub connection. You can create and revoke CLI tokens for your Personal projects.
 - **Billing** (`?tab=billing`) shows your plan and billing controls. Platform administrators also see the administration link. Checkout return links with `?billing=` open this tab.
-- **Data and privacy** (`?tab=data`) has your personal export and **My feedback**. Owners and Admins can download a workspace ZIP file directly. Each export has a limit of 4 MB or 20,000 records. The page shows up to 20 workspaces. Links with `?cursor=` still open the specified page. Each Team has links to **Online presence** and **Work status**. Sharing is off until you enable it for that Team.
+- **Data and privacy** (`?tab=data`) has your personal export and **My feedback**. Owners and Admins can download a workspace ZIP file directly. Each export has a limit of 4 MB or 20,000 records. The page shows up to 20 workspaces. Links with `?cursor=` still open the specified page. Each Team has links to **Team members** and **Team sharing**. Sharing is off until you enable it for that Team.
 
 The **Integrations** tab shows up to 100 of your CLI tokens. Active tokens come first. The list includes archived projects. To see the tokens for one project, open **Terminal tokens** on its project page.
 
@@ -460,7 +471,7 @@ When the workspace switch is open, a press outside its list closes only the swit
 
 A tap can activate only the control that you touched first. When you select a workspace link with a pointer, the list stays above the page until navigation. A double tap follows the link once. A press on **Loading…** does nothing. If you use the keyboard to load more Teams, focus moves to the first new Team or to **All Teams shown**. If you use the keyboard to retry the first page and there are no Teams, focus moves to **Personal**. You can cancel this focus change with a key, a pointer, the scroll wheel or a change of focus.
 
-The server checks membership before it builds the workspace links. A Team Member sees **Projects**, **Time overview**, **Work status**, and **Online presence**. The project page still has the timer, tasks, and received reports. The owner also has links to **Finances**, members and workspace settings. A Team administrator has a link to workspace settings. Each page and API operation checks access separately.
+The server checks membership before it builds the workspace links. A Team Member sees **Projects**, **Time overview** and **Team**. The project page still has the timer, tasks, and received reports. The owner also has links to **Finances** and workspace settings. A Team administrator has a link to workspace settings. Each page and API operation checks access separately.
 
 The header shows the page title, workspace name, **Beta**, and **Send feedback**. The bottom of the sidebar has **Account settings**, **Help / Get started**, your profile, and **Sign out**.
 

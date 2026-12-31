@@ -73,11 +73,7 @@ export async function AppFrame({
       destinations.push(["finances", "Finances", "report"]);
     }
     if (team) {
-      if (owner) destinations.push(["members", "Team members", "team"]);
-      destinations.push(
-        ["work-status", "Work status", "activity"],
-        ["presence", "Online presence", "orbit"],
-      );
+      destinations.push(["team", "Team", "team"]);
     } else if (owner) {
       destinations.push(["herdr-monitoring", "AI agents", "activity"]);
     }

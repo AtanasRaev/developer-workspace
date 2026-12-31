@@ -8,6 +8,12 @@ The suite covers registration, sign-in, email verification, password recovery, a
 
 By default, the pages use the browser color scheme. The tests scan both schemes and check the reduced-motion preference.
 
+## Team (Implemented)
+
+On **Members**, press Enter on a member name to open **Member details**. Press Escape to return to the name. If the member leaves the list, focus moves to the **Members** heading. A status update keeps the panel open. A dash gives no reason for an empty field.
+
+On **Sharing**, use Space to change a switch. Focus moves to the result. To turn off last active, confirm the deletion or press Escape to cancel. If a settings check cancels the request, focus returns to **Share last-active range**. If the switch is unavailable, focus moves to the **My sharing preferences** panel. Browser checks cover both themes at 360 and 1440 pixels.
+
 ## Finances (Implemented)
 
 Use Tab to reach the period and filter controls. Press Enter on **Choose dates** to show or hide the month and date fields. Press Enter on **Show figures in a table** to read the values for each date range. Each group of bars shows estimated earnings, finalized invoices and receipts in that order. The scale above the bars gives the currency and the limits. Negative receipts extend below the zero line. The table includes signed amounts. Use the arrow keys to scroll a wide table when it has focus.

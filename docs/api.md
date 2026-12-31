@@ -115,7 +115,7 @@ Use a browser session and the permitted Origin for each change.
 
 ## Work status and project sharing (Implemented in the repository)
 
-`GET /api/v1/workspaces/{id}/work-status` returns your `shareWorkStatus`, `shareWorkProject`, and `membershipVersion` for the Team. Project sharing starts off, including for members who already share their status. No page can turn on project sharing yet.
+`GET /api/v1/workspaces/{id}/work-status` returns your `shareWorkStatus`, `shareWorkProject`, and `membershipVersion` for the Team. Project sharing starts off, including for members who already share their status. Members can change both settings on **Team** under **Sharing**.
 
 Send `PATCH` to the same route with `shareWorkStatus` and the `membershipVersion` from the read. You can also send the boolean `shareWorkProject`. The response still contains only `shareWorkStatus` in `data`.
 
@@ -130,7 +130,7 @@ Both methods require a browser session and current Team membership. Writes requi
 
 `GET /api/v1/workspaces/{id}/last-active` returns your `shareLastActive` setting and `membershipVersion`. Send `PATCH` to this route with both fields. The response contains only `shareLastActive` in `data`. Use a browser session for a current Team member. The write requires the exact permitted Origin. A stale membership version gives `409 CONFLICT`. A Personal workspace or a Team without current membership gives `404 WORKSPACE_NOT_FOUND`.
 
-The default is off for each membership. Enabling this setting records no activity. Only `POST /api/v1/workspaces/{id}/presence` for that Team can record activity. Send the signal when either setting is on. The current Team pages send it only when online presence is on. The server updates only the fields with consent. The overview can show both `online` and `lastActive`. Work status has its own setting.
+The default is off for each membership. Enabling this setting records no activity. Only `POST /api/v1/workspaces/{id}/presence` for that Team can record activity. Team pages send the signal for activity when online presence or last active is on. The server updates only the fields with consent. The overview can show both `online` and `lastActive`. Work status has its own setting.
 
 The server rounds the signal time down to the start of the UTC hour. It measures the age of that hour at the start of the overview query.
 

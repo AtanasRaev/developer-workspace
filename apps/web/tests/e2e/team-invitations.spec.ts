@@ -73,7 +73,7 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     ).toBe(200);
     await seedTeamTask(detailPath.split("/").at(-1)!);
     await page.goto("/app");
-    await ownerTeam.getByRole("link", { name: "Team members" }).press("Enter");
+    await ownerTeam.getByRole("link", { name: "Manage members and invitations" }).press("Enter");
     await expect(page.getByRole("heading", { name: "Invite a team member" })).toBeVisible();
     const rosterPath = new URL(page.url()).pathname;
 
@@ -102,7 +102,7 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await expect(guest).toHaveURL("/app");
     const team = guest.getByRole("listitem").filter({ hasText: "Invitation practice" });
     await expect(team).toContainText("Your role: Member");
-    await expect(team.getByRole("link", { name: "Team members" })).toHaveCount(0);
+    await expect(team.getByRole("link", { name: "Manage members and invitations" })).toHaveCount(0);
     await team.getByRole("link", { name: "Projects", exact: true }).press("Enter");
     const listPath = new URL(guest.url()).pathname;
     await expect(guest.getByRole("button", { name: "Create project" })).toHaveCount(0);
@@ -145,17 +145,19 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await expect(guest.getByRole("button", { name: "Archive project" })).toHaveCount(0);
     const workStatusPath = `${detailPath.split("/projects/")[0]}/work-status`;
     await guest.goto(workStatusPath);
-    await guest.getByRole("button", { name: "Turn on sharing" }).click();
-    await expect(guest.getByRole("status").filter({ hasText: "Sharing is on." })).toBeVisible();
+    await guest.getByRole("switch", { name: "Share working or paused status" }).click();
+    await expect(
+      guest.getByRole("status").filter({ hasText: "Saved. Work status sharing is on." }),
+    ).toBeVisible();
     await guest.goto(detailPath);
     const guestTimer = guest.getByRole("region", { name: "Project timer" });
     await guestTimer.getByRole("button", { name: "Start timer" }).click();
     await expect(guestTimer.getByRole("status")).toHaveText("Timer running.");
     await expect(guestTimer.getByText("Elapsed work")).toHaveCount(0);
     await expect(guestTimer.getByRole("checkbox")).toHaveCount(0);
-    await page.goto(workStatusPath);
-    const sharedStatus = page.getByRole("region", { name: "Shared work status" });
-    await expect(sharedStatus).toContainText(`${E2E_USERS.invitationGuest.name} · Working`);
+    await page.goto(workStatusPath.replace("/work-status", "/team"));
+    const sharedStatus = page.getByRole("row").filter({ hasText: E2E_USERS.invitationGuest.name });
+    await expect(sharedStatus).toContainText("Working");
     await expect(sharedStatus).not.toContainText("Shared project");
     await page.goto(detailPath);
     const ownerTimer = page.getByRole("region", { name: "Project timer" });
@@ -167,12 +169,12 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await expect(ownerTimer.getByRole("status")).toHaveText("Timer running.");
     await ownerTimer.getByRole("button", { name: "Stop timer" }).click();
     await expect(ownerTimer.getByRole("status")).toHaveText("No unfinished timer.");
-    await page.goto(workStatusPath);
-    await expect(sharedStatus).toContainText(`${E2E_USERS.invitationGuest.name} · Paused`);
+    await page.goto(workStatusPath.replace("/work-status", "/team"));
+    await expect(sharedStatus).toContainText("Paused");
     await guestTimer.getByRole("button", { name: "Stop timer" }).click();
     await expect(guestTimer.getByRole("status")).toHaveText("No unfinished timer.");
     await page.reload();
-    await expect(sharedStatus.getByText("No shared work status.")).toBeVisible();
+    await expect(sharedStatus.getByRole("cell").nth(2).getByText("—")).toBeVisible();
     await page.goto(detailPath);
 
     for (const path of [`${projectApi}/rates`, `${projectApi}/time-entries`, summaryApi]) {
@@ -333,7 +335,7 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     expect((await page.request.get(`${projectApi}/rates`)).status()).toBe(403);
     expect((await guest.request.get(`${projectApi}/rates`)).status()).toBe(200);
     await expect(team.getByRole("button", { name: "Leave Team" })).toHaveCount(0);
-    await team.getByRole("link", { name: "Team members" }).press("Enter");
+    await team.getByRole("link", { name: "Manage members and invitations" }).press("Enter");
     await expect(guest.getByRole("list", { name: "Team members" })).toContainText(
       E2E_USERS.invitationOwner.name,
     );

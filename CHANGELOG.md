@@ -4,6 +4,13 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Team
+
+- Current Team members can search the member list, check shared status and open assigned tasks. The work status and project filters pause while live values are unavailable. Open member details refresh the assignments when you return to the tab.
+- **Tasks** uses Team roles to distinguish members with the same name. Links to your own assignments select **Me**. If the assignee in a link is unavailable, **Tasks** tells you that it did not apply the filter.
+- **Sharing** has separate settings for online presence, work status, active project and last active. Members can check their own entry. Each request to stop sharing last active requires confirmation for the current membership and setting. Activity on a Team page can update last active even when online presence is off. A role update sends no activity signal.
+- The previous presence and work status addresses open **Sharing**. Owners can still manage members and invitations.
+
 ### Finances
 
 <!-- api-breaking-change-approved: sha256:f3ef9990e0decca876c2b71355a122123c78934b4a8b206961a8d5799646e0b2 Optional expected values on invoice updates and finalization. Existing requests need no changes. -->

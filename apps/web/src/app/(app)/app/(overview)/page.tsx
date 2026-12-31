@@ -127,16 +127,16 @@ export default async function OverviewPage({
                       Projects
                     </a>
                     <a
-                      href={`/app/workspaces/${workspace.id}/work-status`}
+                      href={`/app/workspaces/${workspace.id}/team`}
                       className={buttonVariants({ variant: "outline" })}
                     >
-                      Work status
+                      Team
                     </a>
                     <a
-                      href={`/app/workspaces/${workspace.id}/presence`}
+                      href={`/app/workspaces/${workspace.id}/team/sharing`}
                       className={buttonVariants({ variant: "outline" })}
                     >
-                      Online presence
+                      Team sharing
                     </a>
                     {workspace.role === "OWNER" ? (
                       <a
@@ -159,7 +159,7 @@ export default async function OverviewPage({
                         href={`/app/workspaces/${workspace.id}/members`}
                         className={buttonVariants({ variant: "outline" })}
                       >
-                        Team members
+                        Manage members and invitations
                       </a>
                     ) : workspace.membershipVersion !== undefined ? (
                       <TeamMembershipAction

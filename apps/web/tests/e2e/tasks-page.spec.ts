@@ -321,6 +321,7 @@ test("My tasks, Personal, Team and archive respect membership, filters, history 
       "Assignee",
       "Me",
       "Unassigned",
+      E2E_USERS.taskLead.name,
     ]);
     await select(page, "Assignee").selectOption("me");
     await expect(rows(page)).toHaveCount(3);
@@ -457,7 +458,7 @@ test("Board restarts all columns when an unseen task moves before Show more", as
   await expect(active(page)).toHaveText("My tasks");
 });
 
-test("a former Owner loses member choices and a removed Member loses Team rows and page data", async ({
+test("a former Owner keeps the assignee filter and a removed Member loses Team rows and page data", async ({
   page,
   browser,
 }) => {
@@ -485,20 +486,53 @@ test("a former Owner loses member choices and a removed Member loses Team rows a
     await owner.goto(path);
     await select(owner, "Assignee").selectOption({ label: E2E_USERS.taskRemoved.name });
     await expect(rows(owner)).toHaveCount(3);
+    const saved = owner.url();
+    async function ownTasks() {
+      await expect(select(page, "Assignee")).toHaveValue("me");
+      await expect(rows(page)).toHaveCount(3);
+      await expect(main(page)).not.toContainText("This person is no longer available");
+    }
+    await page.goto(path);
+    await page.goto(saved);
+    await ownTasks();
+    await select(page, "Assignee").selectOption("");
+    await expect(rows(page)).toHaveCount(5);
+    await page.goBack();
+    await ownTasks();
+    await page.goBack();
+    await expect(rows(page)).toHaveCount(5);
+    await page.goForward();
+    await ownTasks();
     await change(owner, "PATCH");
     await link(owner, "Board").press("Enter");
-    await expect(active(owner)).toHaveText("Team5");
+    await expect(active(owner)).toHaveText("Team3");
     await expect(select(owner, "Assignee").locator("option")).toHaveText([
       "Assignee",
       "Me",
       "Unassigned",
+      E2E_USERS.taskRemoved.name,
     ]);
-    await expect(main(owner).getByRole("listitem")).toHaveCount(5);
+    await expect(main(owner).getByRole("listitem")).toHaveCount(3);
     await change(page, "PATCH");
     await page.goto("/app/tasks?tab=all");
     await expect(active(page)).toHaveText("All tasks26");
     await expect(rows(page).filter({ hasText: "Atlas mobile" })).toHaveCount(5);
     await change(owner, "DELETE");
+    const notice = main(owner).getByText(
+      "This person is no longer available in this Team, so the assignee filter was not applied.",
+    );
+    for (const url of [saved, path + "&assignee=" + crypto.randomUUID()]) {
+      await owner.goto(url);
+      await expect(notice).toBeVisible();
+      await expect(select(owner, "Assignee")).toHaveValue("");
+      await expect(rows(owner)).toHaveCount(5);
+      await expect(main(owner)).not.toContainText(E2E_USERS.taskRemoved.name);
+      await select(owner, "Status").selectOption("todo");
+      await expect(notice).toHaveCount(0);
+      expect(new URL(owner.url()).searchParams.has("assignee")).toBe(false);
+      await owner.goBack();
+      await expect(notice).toBeVisible();
+    }
     await main(page).getByRole("button", { name: "Show more" }).click();
     await expect(active(page)).toHaveText("All tasks21");
     await expect(link(page, "Team")).toHaveCount(0);
