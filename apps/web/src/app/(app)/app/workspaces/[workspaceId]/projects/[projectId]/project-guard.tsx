@@ -10,37 +10,38 @@ export { Icon } from "@/components/ui/icon";
 export { ProjectMark } from "@/components/ui/project-mark";
 
 export function useProjectVisibility(
-  check: (signal: AbortSignal) => Promise<void>,
+  check: (signal: AbortSignal, returning: boolean) => Promise<void>,
   mode: "guard" | "idle" | "editing" = "guard",
 ) {
   const deny = useContext(AccessDenied);
-  const verify = useEffectEvent(check);
+  const guard = mode === "guard";
   const request = useRef<AbortController | null>(null);
   function cancel() {
     request.current?.abort();
     request.current = null;
   }
+  const read = useEffectEvent((returning: boolean) => {
+    if (document.hidden || (!returning && request.current)) return;
+    cancel();
+    const next = new AbortController();
+    request.current = next;
+    void check(AbortSignal.any([next.signal, AbortSignal.timeout(30000)]), returning).finally(
+      () => {
+        if (request.current === next) cancel();
+      },
+    );
+  });
+  useLayoutEffect(() => {
+    const timer = window.setInterval(() => read(false), mode === "editing" ? 5000 : 60000);
+    return () => window.clearInterval(timer);
+  }, [mode]);
   useLayoutEffect(() => {
     const events = new AbortController();
     const options = { signal: events.signal };
-    function read() {
-      cancel();
-      const next = new AbortController();
-      request.current = next;
-      void verify(AbortSignal.any([next.signal, AbortSignal.timeout(30000)])).finally(() => {
-        if (request.current === next) cancel();
-      });
-    }
     function resume() {
-      if (!document.hidden) read();
+      read(true);
     }
-    if (mode === "guard" && history.state?.workspaceAccessReloaded) read();
-    const timer = window.setInterval(
-      () => {
-        if (!request.current) resume();
-      },
-      mode === "editing" ? 5000 : 60000,
-    );
+    if (guard && history.state?.workspaceAccessReloaded) resume();
     window.addEventListener("focus", resume, options);
     document.addEventListener("visibilitychange", resume, options);
     window.addEventListener(
@@ -69,9 +70,8 @@ export function useProjectVisibility(
     return () => {
       events.abort();
       cancel();
-      window.clearInterval(timer);
     };
-  }, [mode, deny]);
+  }, [guard, deny]);
   return cancel;
 }
 

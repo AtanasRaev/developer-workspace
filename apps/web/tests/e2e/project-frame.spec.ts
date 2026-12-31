@@ -1945,3 +1945,320 @@ test("An unrelated change during the budget write uses the new revision without 
   await expect(budget(page)).toHaveValue("880.00");
   expect(revisions).toEqual([0, 1]);
 });
+
+for (const switchAccount of [false, true]) {
+  test(
+    "A return during the token read clears the secret after " +
+      (switchAccount ? "an account switch" : "sign-out"),
+    async ({ page }) => {
+      const p = await personal(page);
+      const second = await page.context().newPage();
+      await second.goto("/app");
+      await page.goto(p.settings);
+      await projectSettings(page);
+      const rates = await holdAnswer(page, p.project + "/rates");
+      try {
+        await button(
+          page,
+          switchAccount ? "Create task read token" : "Create terminal token",
+        ).click();
+        await rates.ready;
+        await expect(secret(page)).toBeFocused();
+        await button(second, "Sign out").click();
+        await expect(second).toHaveURL("/sign-in");
+        if (switchAccount) await signUp(second, other);
+        await expect(secret(page)).toBeVisible();
+        await resume(page, switchAccount);
+        if (switchAccount) await expect(alert(page)).toContainText("no longer have access");
+        else await expect(page).toHaveURL("/sign-in");
+      } finally {
+        rates.release();
+        await second.close();
+      }
+      await expect(secret(page)).toHaveCount(0);
+      await expect(budget(page)).toHaveCount(0);
+    },
+  );
+}
+
+for (const remove of [false, true]) {
+  test(
+    "A return during the budget read clears Team data after " + (remove ? "removal" : "transfer"),
+    async ({ page, browser }) => {
+      await personal(page);
+      const t = await team(browser);
+      const userId = (await (await page.request.get("/api/v1/me")).json()).data.user.id;
+      await page.goto(t.settings);
+      await projectSettings(page);
+      const rates = await holdAnswer(page, t.project + "/rates");
+      try {
+        await budget(page).fill("427");
+        await button(page, "Save budget").click();
+        await rates.ready;
+        await expect(budget(page)).toHaveValue("427.00");
+        expect(
+          (await page.request.patch(t.api + "/members", { headers, data: t.target })).ok(),
+        ).toBe(true);
+        if (remove) {
+          const { membershipVersion } = (await (await page.request.get(t.api + "/presence")).json())
+            .data;
+          expect(
+            (
+              await t.guest.request.delete(t.api + "/members", {
+                headers,
+                data: { userId, membershipVersion },
+              })
+            ).ok(),
+          ).toBe(true);
+        }
+        await resume(page, remove);
+        await expect(alert(page)).toBeFocused();
+        await expect(alert(page)).toContainText("no longer have access");
+      } finally {
+        rates.release();
+        await t.guest.close();
+      }
+      await expect(budget(page)).toHaveCount(0);
+      await expect(main(page)).not.toContainText("427.00 EUR");
+    },
+  );
+}
+
+test("A return restarts an incomplete read and a timer leaves it alone", async ({ page }) => {
+  const p = await personal(page);
+  await page.clock.install();
+  await page.goto(p.settings);
+  await projectSettings(page);
+  const rates = await holdAnswer(page, p.project + "/rates");
+  try {
+    await page.getByLabel("Hourly rate", { exact: true }).fill("45");
+    await budget(page).fill("427");
+    await button(page, "Save budget").click();
+    await rates.ready;
+    const calls: string[] = [];
+    page.on("request", (r) => {
+      const path = new URL(r.url()).pathname;
+      if (["/api/v1/me", p.project, p.project + "/rates"].includes(path)) calls.push(path);
+    });
+    await page.clock.fastForward(5100);
+    await expect(button(page, "Save budget")).toBeEnabled();
+    expect(calls).toEqual([]);
+    await resume(page, true);
+    await expect.poll(() => calls).toEqual(["/api/v1/me", p.project, p.project + "/rates"]);
+  } finally {
+    rates.release();
+  }
+  await expect(page.getByText("Project budget saved.")).toBeFocused();
+});
+
+test("Returns during an action give one account check when the action ends or is canceled", async ({
+  page,
+}) => {
+  const p = await personal(page);
+  await page.goto(p.settings);
+  await projectSettings(page);
+  for (const action of ["cancel", "open", "write"]) {
+    const reading = action !== "write";
+    const delay = delayedAnswer();
+    await page.route(
+      "**" + p.project,
+      async (route) => {
+        if (route.request().method() === (reading ? "GET" : "PATCH")) return delay.handle(route);
+        await route.fallback();
+      },
+      { times: reading ? 1 : 2 },
+    );
+    if (reading) await button(page, "Edit project").click();
+    else {
+      await budget(page).fill("320");
+      await button(page, "Save budget").click();
+    }
+    await delay.ready;
+    const checks: string[] = [];
+    const count = (r: { url(): string }) => {
+      if (r.url().endsWith("/api/v1/me")) checks.push("account");
+      if (r.url().endsWith(p.project)) checks.push("project");
+    };
+    page.on("request", count);
+    try {
+      await resume(page);
+      await resume(page, true);
+      if (reading) await expect(button(page, "Save changes")).toBeDisabled();
+      else await expect(button(page, "Save budget")).toBeDisabled();
+      expect(checks).toEqual([]);
+      if (action === "cancel") await page.keyboard.press("Escape");
+      else delay.release();
+      await expect.poll(() => checks).toEqual(["account", "project"]);
+      if (action === "open") {
+        await expect(button(page, "Save changes")).toBeEnabled();
+        await button(page, "Cancel").click();
+      }
+      if (!reading) await expect(page.getByText("Project budget saved.")).toBeFocused();
+      await expect(button(page, "Edit project")).toBeEnabled();
+      expect(checks).toEqual(["account", "project"]);
+    } finally {
+      delay.release();
+      page.off("request", count);
+    }
+  }
+});
+
+test("A matching name leaves only the changed icon or a focused no-change result", async ({
+  page,
+}) => {
+  const p = await personal(page);
+  await page.goto(p.settings);
+  const patches: unknown[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "PATCH" && r.url().endsWith(p.project)) patches.push(r.postDataJSON());
+  });
+  const dialog = page.getByRole("dialog");
+  const name = dialog.getByLabel("Project name");
+  const save = button(page, "Save changes");
+  await editProject(page);
+  await name.fill("Canyon");
+  await dialog.getByRole("radio", { name: "Bug" }).check();
+  expect(
+    (await page.request.patch(p.project, { headers, data: { revision: 0, name: "Canyon" } })).ok(),
+  ).toBe(true);
+  await save.press("Enter");
+  await expect(page.getByText("Project details saved.")).toBeFocused();
+  await expect(dialog).toHaveCount(0);
+  expect(patches).toEqual([{ revision: 1, icon: "bug" }]);
+
+  await editProject(page);
+  await name.fill("Ridge");
+  expect(
+    (await page.request.patch(p.project, { headers, data: { revision: 2, name: "Ridge" } })).ok(),
+  ).toBe(true);
+  await save.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText("Project details. No changes to save.")).toBeFocused();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Ridge");
+  expect(patches).toHaveLength(1);
+});
+
+test("Setting one mark back sends only the other mark", async ({ page }) => {
+  const p = await personal(page);
+  await page.goto(p.settings);
+  await editProject(page);
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("radio", { name: "Bug" }).check();
+  await dialog.getByRole("radio", { name: "Mint" }).check();
+  await dialog.getByRole("group", { name: "Icon" }).getByRole("radio", { name: "Default" }).check();
+  const patches: unknown[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "PATCH" && r.url().endsWith(p.project)) patches.push(r.postDataJSON());
+  });
+  await button(page, "Save changes").click();
+  await expect(page.getByText("Project details saved.")).toBeFocused();
+  expect(patches).toEqual([{ revision: 0, color: "mint" }]);
+});
+
+test("Spaces around the saved name keep the typed text but do not replace a later name", async ({
+  page,
+}) => {
+  const p = await personal(page, "Quartz");
+  await page.goto(p.settings);
+  await editProject(page);
+  const name = page.getByLabel("Project name");
+  await name.fill(" Quartz ");
+  await expect(name).toHaveValue(" Quartz ");
+  expect(
+    (await page.request.patch(p.project, { headers, data: { revision: 0, name: "Granite" } })).ok(),
+  ).toBe(true);
+  await resume(page);
+  await expect(name).toHaveValue("Granite");
+  await expect(page.getByText(/Saved now:/)).toHaveCount(0);
+  const writes: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "PATCH") writes.push(r.url());
+  });
+  await button(page, "Save changes").click();
+  await expect(page.getByText("Project details. No changes to save.")).toBeFocused();
+  expect(writes).toEqual([]);
+});
+
+for (const part of ["budget", "rate"] as const) {
+  test(
+    "Equivalent " + part + " amounts keep typed text without conflicts, writes or leave warnings",
+    async ({ page }) => {
+      const p = await personal(page);
+      const rate = part === "rate";
+      const path = p.project + (rate ? "/rates" : "");
+      const amount = { amount: "250.00", currency: "EUR" };
+      const input = rate ? page.getByLabel("Hourly rate", { exact: true }) : budget(page);
+      const writes: string[] = [];
+      const warnings: string[] = [];
+      page.on("dialog", async (d) => {
+        warnings.push(d.type());
+        await d.accept();
+      });
+      await page.goto(p.settings);
+      await projectSettings(page);
+      page.on("request", (r) => {
+        if (r.method() !== "GET" && r.url().endsWith(path)) writes.push(r.method());
+      });
+      await input.fill("250");
+      expect(
+        (
+          await page.request.fetch(path, {
+            headers,
+            method: rate ? "POST" : "PATCH",
+            data: { revision: 0, ...(rate ? amount : { budget: amount }) },
+          })
+        ).ok(),
+      ).toBe(true);
+      if (rate) {
+        await resume(page);
+        await expect(page.getByRole("list", { name: "Rate history" })).toContainText(
+          "250.0000 EUR",
+        );
+        await expect(page.getByText(/Saved now:/)).toHaveCount(0);
+        await expect(input).toHaveValue("250");
+      }
+      await button(page, "Save " + part).press("Enter");
+      await expect(
+        page.getByText((rate ? "Hourly rate" : "Project budget") + ". No changes to save."),
+      ).toBeFocused();
+      expect(writes).toEqual([]);
+      for (const text of ["250", "250.0000"]) {
+        await input.fill(text);
+        await expect(input).toHaveValue(text);
+        await page.reload();
+        await projectSettings(page);
+        expect(warnings).toEqual([]);
+        await expect(input).toHaveValue(rate ? "250.0000" : "250.00");
+      }
+    },
+  );
+}
+
+test("A save still gives a focused result when the saved name returns to its starting value", async ({
+  page,
+}) => {
+  const p = await personal(page, "Quartz");
+  await page.goto(p.settings);
+  await editProject(page);
+  const name = page.getByLabel("Project name");
+  await name.fill("Ridge");
+  expect(
+    (await page.request.patch(p.project, { headers, data: { revision: 0, name: "Canyon" } })).ok(),
+  ).toBe(true);
+  await resume(page);
+  const line = page.getByText("Saved now: Canyon");
+  await expect(line).toBeVisible();
+  await name.fill("Quartz");
+  await expect(name).toHaveValue("Quartz");
+  await expect(line).toBeVisible();
+  await name.fill("Ridge");
+  expect(
+    (await page.request.patch(p.project, { headers, data: { revision: 1, name: "Quartz" } })).ok(),
+  ).toBe(true);
+  await button(page, "Save changes").click();
+  await expect(line).toHaveCount(0);
+  await expect(page.getByText("The project changed.", { exact: false })).toBeFocused();
+  await expect(name).toHaveValue("Ridge");
+  await button(page, "Save changes").click();
+  await expect(page.getByText("Project details saved.")).toBeFocused();
+});

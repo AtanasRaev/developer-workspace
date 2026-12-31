@@ -29,19 +29,19 @@
     "/app/workspaces/[workspaceId]/invoices": 782665,
     "/app/workspaces/[workspaceId]/members": 650489,
     "/app/workspaces/[workspaceId]/presence": 649368,
-    "/app/workspaces/[workspaceId]/projects": 801121,
-    "/app/workspaces/[workspaceId]/projects/[projectId]": 679465,
-    "/app/workspaces/[workspaceId]/projects/[projectId]/github": 684155,
+    "/app/workspaces/[workspaceId]/projects": 801485,
+    "/app/workspaces/[workspaceId]/projects/[projectId]": 679523,
+    "/app/workspaces/[workspaceId]/projects/[projectId]/github": 684213,
     "/app/workspaces/[workspaceId]/projects/[projectId]/invoices": 650556,
     "/app/workspaces/[workspaceId]/projects/[projectId]/invoices/[invoiceId]": 792393,
     "/app/workspaces/[workspaceId]/projects/[projectId]/invoices/[invoiceId]/print": 662084,
     "/app/workspaces/[workspaceId]/projects/[projectId]/invoices/new": 784357,
-    "/app/workspaces/[workspaceId]/projects/[projectId]/reports": 665414,
+    "/app/workspaces/[workspaceId]/projects/[projectId]/reports": 665472,
     "/app/workspaces/[workspaceId]/projects/[projectId]/sessions/[sessionId]": 676573,
-    "/app/workspaces/[workspaceId]/projects/[projectId]/settings": 811822,
-    "/app/workspaces/[workspaceId]/projects/[projectId]/tasks": 665414,
+    "/app/workspaces/[workspaceId]/projects/[projectId]/settings": 812690,
+    "/app/workspaces/[workspaceId]/projects/[projectId]/tasks": 665472,
     "/app/workspaces/[workspaceId]/projects/[projectId]/tasks/[taskId]": 792533,
-    "/app/workspaces/[workspaceId]/projects/[projectId]/time-entries": 963828,
+    "/app/workspaces/[workspaceId]/projects/[projectId]/time-entries": 963886,
     "/app/workspaces/[workspaceId]/projects/[projectId]/time-entries/[entryId]": 939948,
     "/app/workspaces/[workspaceId]/settings": 649368,
     "/app/workspaces/[workspaceId]/team": 807844,
@@ -60,5 +60,5 @@
     "/sign-up": 623690,
     "/verify-email": 624346
   },
-  "total": 2126957
+  "total": 2128421
 }

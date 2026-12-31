@@ -13,6 +13,7 @@ export function useSettings(
   const latest = useRef(initial);
   const operation = useRef<AbortController | null>(null);
   const background = useRef<AbortController | null>(null);
+  const deferred = useRef(false);
   const incomplete = useRef(false);
   const [failed, setFailed] = useState(false);
   function replace(next: Saved) {
@@ -34,8 +35,14 @@ export function useSettings(
     }
     return next;
   }
-  async function automatic(signal: AbortSignal) {
-    if (!operation.current && !background.current) await read(signal, incomplete.current);
+  async function automatic(signal: AbortSignal, returning: boolean) {
+    if (operation.current) {
+      if (returning) deferred.current = true;
+      return;
+    }
+    if (!returning && background.current) return;
+    background.current?.abort();
+    await read(signal, incomplete.current);
   }
   useEffect(
     () => () => {
@@ -45,18 +52,24 @@ export function useSettings(
     [],
   );
   function refresh(update?: (saved: Saved) => Saved) {
-    background.current?.abort();
     if (update) replace(update(latest.current));
+    incomplete.current = true;
+    if (operation.current) deferred.current = true;
+    else startRead();
+  }
+  function startRead() {
+    deferred.current = false;
+    background.current?.abort();
     const request = new AbortController();
     background.current = request;
-    incomplete.current = true;
-    void read(request.signal, true).finally(() => {
+    void read(request.signal, incomplete.current).finally(() => {
       if (background.current === request) background.current = null;
     });
   }
   function finish() {
     operation.current?.abort();
     operation.current = null;
+    if (deferred.current) startRead();
   }
   function check() {
     background.current?.abort();

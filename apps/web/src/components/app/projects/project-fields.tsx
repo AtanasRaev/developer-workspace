@@ -5,31 +5,54 @@ import { MarkPicker } from "./mark-picker";
 
 type Details = Pick<ProjectItem, "name" | "color" | "icon">;
 export function useDraft<T>(saved: T, equal: (a: T, b: T) => boolean = Object.is) {
-  const [draft, set] = useState<{ start: T; value: T }>();
-  if (draft && equal(draft.value, saved)) set(undefined);
+  // Equivalent text belongs to this saved value only. A draft follows later changes.
+  const [input, set] = useState<{ value: T; start: T } | { value: T; equivalent: T }>();
+  const draft = input && "start" in input ? input : undefined;
+  if (input && "equivalent" in input && !equal(input.equivalent, saved)) set(undefined);
+  if (draft && equal(draft.value, saved)) set({ value: draft.value, equivalent: saved });
   return {
-    value: draft ? draft.value : saved,
+    value: input ? input.value : saved,
     changed: !!draft && !equal(draft.start, saved),
     dirty: !!draft,
+    against(next: T) {
+      if (!draft || equal(draft.value, next)) return;
+      return equal(saved, next) ? "save" : "conflict";
+    },
     edit: (value: T) =>
-      set(equal(value, saved) ? undefined : { start: draft ? draft.start : saved, value }),
+      set(
+        equal(value, saved)
+          ? { value, equivalent: saved }
+          : { start: draft ? draft.start : saved, value },
+      ),
     reset: () => set(undefined),
   };
 }
 
 export function useProjectFields(saved: Details = { name: "", color: null, icon: null }) {
-  const name = useDraft(saved.name);
+  const name = useDraft(saved.name, (a, b) => a.trim() === b.trim());
   const icon = useDraft(saved.icon);
   const color = useDraft(saved.color);
   const value = { name: name.value, icon: icon.value, color: color.value };
-  const patch = {
-    ...(value.name.trim() !== saved.name && { name: value.name.trim() }),
-    ...(icon.dirty && { icon: value.icon }),
-    ...(color.dirty && { color: value.color }),
-  };
+  function changes(next: Details) {
+    const status = {
+      name: name.against(next.name),
+      icon: icon.against(next.icon),
+      color: color.against(next.color),
+    };
+    const key = (Object.keys(status) as (keyof Details)[]).find(
+      (key) => status[key] === "conflict",
+    );
+    const patch = {
+      ...(status.name && { name: value.name.trim() }),
+      ...(status.icon && { icon: value.icon }),
+      ...(status.color && { color: value.color }),
+    };
+    return { key, patch };
+  }
   return {
     value,
-    patch,
+    changes,
+    patch: changes(saved).patch,
     saved,
     changed: { name: name.changed, icon: icon.changed, color: color.changed },
     edit(change: Partial<Details>) {
@@ -37,7 +60,7 @@ export function useProjectFields(saved: Details = { name: "", color: null, icon:
       if (change.icon !== undefined) icon.edit(change.icon);
       if (change.color !== undefined) color.edit(change.color);
     },
-    dirty: Object.keys(patch).length > 0,
+    dirty: name.dirty || icon.dirty || color.dirty,
     reset() {
       name.reset();
       icon.reset();

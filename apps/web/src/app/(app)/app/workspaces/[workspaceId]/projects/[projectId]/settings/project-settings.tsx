@@ -33,10 +33,19 @@ import { Input } from "@/components/ui/input";
 type Money = { amount: string; currency: string };
 type Dialog = "edit" | "archive";
 type Field = "client" | "rate" | "budget";
-type Part = Dialog | Field | "link" | "token";
+type Change = Dialog | Field;
+type Part = Change | "link" | "token";
 type Notice = { part: Part; text: string; error?: boolean };
 const selectClass = "h-9 min-w-0 w-full rounded-lg border border-input bg-background px-2";
-const sameMoney = (a: Money, b: Money) => a.amount === b.amount && a.currency === b.currency;
+// Compare decimal strings exactly, including amounts beyond Number precision.
+function decimal(amount: string) {
+  const match = /^(\d+)\.(\d+)$/.exec(amount);
+  if (!match) return amount;
+  const fraction = match[2]!.replace(/0+$/, "");
+  return match[1] + (fraction ? "." + fraction : "");
+}
+const sameMoney = (a: Money, b: Money) =>
+  a.currency === b.currency && decimal(a.amount) === decimal(b.amount);
 
 function updated<T extends { id: string }>(list: T[], item?: T | string) {
   if (!item) return list;
@@ -137,11 +146,14 @@ export function ProjectSettings({
   const busy = !ready || !!pending || !!question;
   const modal = useRef<HTMLDialogElement>(null);
   const [notice, setNotice] = useState(() => statusNotice(archived));
-  const focus = useRef<string | null>(null);
+  const focus = useRef<{ key: string; part: Change } | null>(null);
   useEffect(() => {
     if (!pending && focus.current) {
-      document.getElementById("saved-" + focus.current)?.focus();
+      const { key, part } = focus.current;
       focus.current = null;
+      const line = document.getElementById("saved-" + key);
+      if (line) line.focus();
+      else error(part, conflict);
     }
   });
   const [source, setSource] = useState<Part>();
@@ -236,51 +248,57 @@ export function ProjectSettings({
   }
   function dismiss() {
     if (fields.dirty && !window.confirm("Discard your changes to the project details?")) return;
-    end();
+    if (!removal) end();
     ask(undefined);
     fields.reset();
     setNotice(undefined);
   }
-  function different(part: Part, next: Saved) {
-    if (part === "edit")
-      return (Object.keys(fields.patch) as (keyof typeof fields.patch)[]).find(
-        (k) => project[k] !== next.project[k],
-      );
-    if (part === "client" && project.clientId !== next.project.clientId) return part;
-    if (part === "budget" && !sameMoney(project.budget ?? empty, next.project.budget ?? empty))
-      return part;
-    if (part === "rate" && !sameMoney(currentRate ?? empty, next.currentRate ?? empty)) return part;
+  function prepare(part: Change, next: Saved, clear: boolean): { key?: string; body?: object } {
+    if (part === "archive") return { body: { archive: !archived } };
+    if (part === "edit") {
+      const { key, patch } = fields.changes(next.project);
+      return { key, body: Object.keys(patch).length ? patch : undefined };
+    }
+    if (clear) {
+      if (!next.project.budget) return {};
+      if (!sameMoney(project.budget ?? empty, next.project.budget)) return { key: part };
+      return { body: { budget: null } };
+    }
+    const status =
+      part === "client"
+        ? draft.client.against(next.project.clientId ?? "")
+        : part === "rate"
+          ? draft.rate.against(next.currentRate ?? empty)
+          : draft.budget.against(next.project.budget ?? empty);
+    if (!status) return {};
+    if (status === "conflict") return { key: part };
+    if (part === "client") return { body: { clientId: draft.client.value || null } };
+    const { amount, currency } = draft[part].value;
+    return { body: part === "rate" ? { amount, currency } : { budget: { amount, currency } } };
   }
-  async function save(part: Exclude<Part, "link" | "token">, body: object) {
+  function complete(part: Change, unchanged: boolean) {
+    if (part === "edit") fields.reset();
+    else if (part !== "archive") draft[part].reset();
+    ask(undefined);
+    setNotice({ part, text: subjects[part] + (unchanged ? ". No changes to save." : " saved.") });
+  }
+  async function save(part: Change, clear = false) {
     let target = await begin(part);
     if (!target) return;
     try {
-      if (part === "edit" && !fields.dirty) {
-        ask(undefined);
-        fields.reset();
-        setNotice({ part, text: "Project details. No changes to save." });
-        return;
-      }
       for (let attempt = 0; ; attempt++) {
-        const key = different(part, target);
+        const { key, body } = prepare(part, target, clear);
         if (key) {
-          focus.current = key;
-          if (part !== "edit" && part !== "archive" && !draft[part].dirty) error(part, conflict);
+          focus.current = { key, part };
           return;
         }
+        if (!body) return complete(part, true);
         const result = await saveProject(api, target.project, part, body);
         if (result.kind === "denied") return refuse("lost");
         if (result.kind === "expired") return refuse("expired");
         if (result.kind === "confirmed") {
           if (part === "archive") return reloadStatus();
-          if (part === "edit") fields.reset();
-          else draft[part].reset();
-          ask(undefined);
-          const unchanged = result.revision === target.project.revision;
-          setNotice({
-            part,
-            text: subjects[part] + (unchanged ? ". No changes to save." : " saved."),
-          });
+          complete(part, result.revision === target.project.revision);
           retry(part, (s) => confirmed(s, part, body, result.revision, !!cursor));
           return;
         }
@@ -309,11 +327,9 @@ export function ProjectSettings({
           ? ["current-hourly-rate", "Current hourly rate"]
           : ["project-budget", subjects.budget];
     function submit() {
-      if (part === "client") return save(part, { clientId: draft.client.value || null });
-      const { amount, currency } = draft[part].value;
-      if (part === "rate" && !ProjectRateAmount.safeParse(amount).success)
+      if (part === "rate" && !ProjectRateAmount.safeParse(draft.rate.value.amount).success)
         return error(part, "Enter a valid rate and select a currency.");
-      return save(part, part === "rate" ? { amount, currency } : { budget: { amount, currency } });
+      return save(part);
     }
     return (
       <section aria-labelledby={id}>
@@ -353,7 +369,7 @@ export function ProjectSettings({
                         !draft.budget.dirty ||
                         window.confirm("Discard your changes and clear the budget?")
                       )
-                        void save("budget", { budget: null });
+                        void save("budget", true);
                     }}
                   >
                     Clear budget
@@ -506,11 +522,11 @@ export function ProjectSettings({
               busy={busy}
               beforeChange={async () => !!(await begin("token"))}
               afterChange={(token) => {
-                end();
                 retry("token", (s) => ({
                   ...s,
                   terminalTokens: updated(s.terminalTokens!, token),
                 }));
+                end();
               }}
             />
           </div>
@@ -536,12 +552,12 @@ export function ProjectSettings({
           submit={(e) => {
             e.preventDefault();
             if (dialog === "archive") {
-              void save("archive", { archive: !archived });
+              void save("archive");
               return;
             }
             if (!ProjectName.safeParse(fields.value.name).success)
               return error("edit", "Enter a valid project name.");
-            void save("edit", fields.patch);
+            void save("edit");
           }}
         >
           {dialog === "edit" ? (
