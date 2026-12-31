@@ -1402,10 +1402,7 @@ test("Back restores the project summary after connect, choice and check in the s
     const id = await create(page, base, { name: "History " + action });
     const project = base.replace("/api/v1", "/app") + "/" + id;
     const endpoint = base + "/" + id + "/github-repository";
-    f.connection =
-      action === "check"
-        ? { ...pilot, status: "access_lost", url: null }
-        : { ...disconnected, canVerify: true };
+    f.connection = { ...disconnected, canVerify: true };
     f.flow =
       action === "choose"
         ? { ...choose, candidates: [{ ...choose.candidates[0], name: pilot.name }] }
@@ -1424,7 +1421,10 @@ test("Back restores the project summary after connect, choice and check in the s
     });
     await page.goto(project);
     const summary = page.getByRole("main").locator("header").first();
+    await expect(page.getByText("This project has no connected GitHub repository.")).toBeVisible();
     await expect(summary).toContainText("Not connected");
+    // The check scenario loses access after Overview reads the initial state.
+    if (action === "check") f.connection = { ...pilot, status: "access_lost", url: null };
     const start = await page.evaluate(() => performance.timeOrigin);
     await projectTab(page, "GitHub").click();
     if (action === "connect") await page.getByRole("button", { name: "Review repository" }).click();
@@ -1437,6 +1437,7 @@ test("Back restores the project summary after connect, choice and check in the s
     await expect(page.getByText("Connected", { exact: true })).toBeVisible();
     await page.goBack();
     await expect(page).toHaveURL(project);
+    await expect(page.getByRole("heading", { name: "Recent commits" })).toBeVisible();
     await expect(summary).toContainText(pilot.name);
     await expect(summary).toContainText("Connected");
     expect(await page.evaluate(() => performance.timeOrigin)).toBe(start);
