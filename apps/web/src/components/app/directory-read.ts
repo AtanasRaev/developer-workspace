@@ -9,12 +9,11 @@ export class DirectoryError extends Error {
   }
 }
 
-export function directoryReader(signal: AbortSignal, deny: ((notice: string) => void) | null, onExpired?: () => void) {
+export function directoryReader(signal: AbortSignal, deny: ((notice: string) => void) | null) {
   return async function read(url: string, init?: RequestInit) {
     const response = await apiFetch(url, { ...init, cache: "no-store", signal });
     if (!response.ok) {
-      if (response.status === 401 && onExpired) onExpired();
-      else if ((await workspaceDenied(response)) && !signal.aborted)
+      if ((await workspaceDenied(response)) && !signal.aborted)
         deny?.(response.status === 401 ? "You are signed out. Sign in again." : "Checking access…");
       throw new DirectoryError(response.status);
     }

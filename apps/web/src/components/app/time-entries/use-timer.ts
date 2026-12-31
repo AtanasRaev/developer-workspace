@@ -180,7 +180,7 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
   const [local, setLocal] = useState<TimerSnapshot | TeamState>();
   const [pending, setPending] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState<{
-      input: Change;
+    input: Change;
     before: TimerSnapshot | TeamState;
   }>();
   const retry = unconfirmed?.input;

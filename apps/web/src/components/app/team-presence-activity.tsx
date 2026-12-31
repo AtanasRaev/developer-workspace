@@ -40,9 +40,7 @@ export function TeamPresenceActivity({
       const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10000)]);
       try {
         // Another tab or device can revoke consent while this page stays open.
-        const read = directoryReader(signal, deny, () => { expired = true; });
-        const current = await readActivity(read, base).catch(() => null);
-        if (expired) return;
+        const current = await readActivity(directoryReader(signal, deny), base).catch(() => null);
         if (request.signal.aborted) return;
         checked(current);
         if (!current || signal.aborted || !foreground() || current.membershipVersion !== version)

@@ -218,9 +218,17 @@ describe("readiness against a real database and a refused connection", () => {
 });
 
 describe("x-expected-user-id", () => {
-  it("reads a fresh matching session once and repairs missing preferences", async () => {
+  async function countSessionReads() {
     const regular = vi.spyOn((await getAuth().$context).internalAdapter, "findSession");
-    const deferred = vi.spyOn((await getReadOnlySessionAuth().$context).internalAdapter, "findSession");
+    const deferred = vi.spyOn(
+      (await getReadOnlySessionAuth().$context).internalAdapter,
+      "findSession",
+    );
+    return () => regular.mock.calls.length + deferred.mock.calls.length;
+  }
+
+  it("reads a fresh matching session once and repairs missing preferences", async () => {
+    const count = await countSessionReads();
     const where = { userId: user.userId };
     await db.userPreferences.deleteMany({ where });
     const response = await apiRequest(getMe, "/me", {
@@ -230,7 +238,7 @@ describe("x-expected-user-id", () => {
     expect(response.status).toBe(200);
     expect(response.headers.has("set-cookie")).toBe(false);
     expect(await db.userPreferences.count({ where })).toBe(1);
-    expect(regular.mock.calls.length + deferred.mock.calls.length).toBe(1);
+    expect(count()).toBe(1);
   });
 
   it("only renews the session and repairs preferences for the expected account", async () => {
@@ -246,6 +254,7 @@ describe("x-expected-user-id", () => {
         select: { id: true, expiresAt: true, updatedAt: true },
       });
     const before = await session();
+    const count = await countSessionReads();
     const handle = vi.fn(async () => ({ data: true }));
     const write = apiHandler({ route: "/api/v1/test", auth: true, handle });
     const headers = { "x-expected-user-id": uuidv7(), origin: BASE_URL };
@@ -258,6 +267,7 @@ describe("x-expected-user-id", () => {
       expect(response.status).toBe(401);
       expect(response.headers.has("set-cookie")).toBe(false);
       expect(await session()).toEqual(before);
+      expect(count()).toBe(method === "GET" ? 1 : 2);
       expect(await db.userPreferences.count({ where })).toBe(0);
     }
     expect(handle).not.toHaveBeenCalled();
@@ -267,6 +277,7 @@ describe("x-expected-user-id", () => {
     });
     expect(accepted.status).toBe(200);
     expect(accepted.headers.has("set-cookie")).toBe(true);
+    expect(count()).toBe(4); // Two refusals and a read followed by renewal.
     expect((await session()).expiresAt.getTime()).toBeGreaterThan(before.expiresAt.getTime());
     expect(await db.userPreferences.count({ where })).toBe(1);
   });
@@ -314,7 +325,8 @@ describe("x-expected-user-id", () => {
         expect(response.status).toBe(401);
         const body = await response.text();
         expect(JSON.parse(body).error).toMatchObject({
-          code: "UNAUTHENTICATED", details: [{ path: [], code: "account_changed" }],
+          code: "UNAUTHENTICATED",
+          details: [{ path: [], code: "account_changed" }],
         });
         expect(body).not.toContain(user.userId);
         if (id) {

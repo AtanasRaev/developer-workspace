@@ -3,7 +3,6 @@ import type { TerminalTokenPurpose, WorkspaceRole } from "@devws/contracts";
 import { z } from "zod";
 import { cache } from "react";
 import type { PrismaClient } from "@/generated/prisma/client";
-import { EXPECTED_USER_ID_HEADER } from "@/lib/api/expected-user";
 import { ApiError } from "@/lib/api/errors";
 import { type Auth, getAuth, getReadOnlySessionAuth } from "@/lib/auth";
 import { getDb } from "@/lib/db";
@@ -42,6 +41,8 @@ export interface RequireAuthOptions {
   refresh?: boolean;
   /** Skip Personal setup repair, session refresh and expired-session deletion. Ignores `auth`. */
   readOnly?: true;
+  /** Ask the read-only instance to report when the session needs renewal. */
+  deferRefresh?: true;
 }
 
 /** The checked access of a principal to one workspace. Use its `workspaceId` for queries. */
@@ -93,12 +94,14 @@ export async function requireAuth(
 ): Promise<SessionPrincipal> {
   const auth = options.readOnly ? getReadOnlySessionAuth() : (options.auth ?? getAuth());
   // The read-only instance defers all writes. Let Better Auth report when renewal is due.
-  const deferred = options.readOnly && headers.has(EXPECTED_USER_ID_HEADER);
+  const deferred = options.readOnly && options.deferRefresh;
   const result = await auth.api
     .getSession({
       headers,
       returnHeaders: true,
-      ...(!deferred && (options.readOnly || options.refresh === false) ? { query: { disableRefresh: true } } : {}),
+      ...(!deferred && (options.readOnly || options.refresh === false)
+        ? { query: { disableRefresh: true } }
+        : {}),
     })
     .catch((error: unknown) => {
       if (isBetterCallApiError(error)) {
@@ -118,9 +121,12 @@ export async function requireAuth(
   const userId = session.user.id;
   if (!options.readOnly) await repairPersonalSetup(userId, options.db);
   return {
-    userId, authMethod: "session", sessionId: session.session.id,
+    userId,
+    authMethod: "session",
+    sessionId: session.session.id,
     ...(deferred && "needsRefresh" in session && typeof session.needsRefresh === "boolean"
-      ? { needsRefresh: session.needsRefresh } : {}),
+      ? { needsRefresh: session.needsRefresh }
+      : {}),
   };
 }
 

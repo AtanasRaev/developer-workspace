@@ -786,85 +786,90 @@ it("has one case per published operation and session principal", () => {
 describe.each([false, true])("matching account header: %s", (matching) => {
   beforeAll(setup, 60_000);
 
-it("covers every workspace role in the contract for each workspace type", async () => {
-  const rolePrincipals: Record<WorkspaceType, Partial<Record<WorkspaceRole, SessionPrincipal>>> = {
-    PERSONAL: { OWNER: "personalOwner" },
-    TEAM: { OWNER: "teamOwner", ADMIN: "teamAdmin", MEMBER: "teamMember", VIEWER: "teamViewer" },
-  };
-  for (const type of WorkspaceType.options) {
-    const id = type === "PERSONAL" ? personalId : team.id;
-    const memberships = await db.workspaceMember.findMany({ where: { workspaceId: id } });
-    for (const role of WorkspaceRole.options) {
-      const principal = rolePrincipals[type][role];
-      if (type === "PERSONAL" && role !== "OWNER") {
-        expect(principal).toBeUndefined();
-        expect(memberships.some((member) => member.role === role)).toBe(false);
-      } else {
-        expect(principal, `${type} ${role}`).toBeDefined();
-        expect(principals).toContain(principal);
-        expect(memberships).toContainEqual(
-          expect.objectContaining({ userId: people[principal!].userId, role }),
-        );
+  it("covers every workspace role in the contract for each workspace type", async () => {
+    const rolePrincipals: Record<
+      WorkspaceType,
+      Partial<Record<WorkspaceRole, SessionPrincipal>>
+    > = {
+      PERSONAL: { OWNER: "personalOwner" },
+      TEAM: { OWNER: "teamOwner", ADMIN: "teamAdmin", MEMBER: "teamMember", VIEWER: "teamViewer" },
+    };
+    for (const type of WorkspaceType.options) {
+      const id = type === "PERSONAL" ? personalId : team.id;
+      const memberships = await db.workspaceMember.findMany({ where: { workspaceId: id } });
+      for (const role of WorkspaceRole.options) {
+        const principal = rolePrincipals[type][role];
+        if (type === "PERSONAL" && role !== "OWNER") {
+          expect(principal).toBeUndefined();
+          expect(memberships.some((member) => member.role === role)).toBe(false);
+        } else {
+          expect(principal, `${type} ${role}`).toBeDefined();
+          expect(principals).toContain(principal);
+          expect(memberships).toContainEqual(
+            expect.objectContaining({ userId: people[principal!].userId, role }),
+          );
+        }
       }
     }
-  }
-});
-
-it("does not permit invitations to add members to a Personal workspace", async () => {
-  await proveAddress(invitee);
-  const response = await operationRequest("issueTeamInvitation", {
-    cookie: people.personalOwner.cookie,
-    params: { id: personalId },
-    headers: writeHeaders,
-    body: JSON.stringify({ email: invitee.email }),
   });
-  await expectDenied(response, "WORKSPACE_NOT_FOUND");
-  expect(await db.teamInvitation.count({ where: { workspaceId: personalId } })).toBe(0);
-  expect(
-    await db.workspaceMember.findMany({
-      where: { workspaceId: personalId },
-      select: { userId: true, role: true },
-    }),
-  ).toEqual([{ userId: people.personalOwner.userId, role: "OWNER" }]);
-});
 
-it.each(cases)("$operationId: $principal", async ({ operation, principal }) => {
-  const code = sessionDenialCode(operation, principal);
-  const { options, status, account } = await prepare(operation, principal, code === undefined);
-  if (matching && account) options.headers["x-expected-user-id"] = account;
-  const response = await request(operation, options, code !== undefined);
-  if (
-    principal === "anonymous" &&
-    apiAuthorizationMatrix[operation.operationId]?.anonymous === 303
-  ) {
-    expect(response.status).toBe(303);
-    expect(new URL(response.headers.get("location")!).pathname).toBe("/app");
-    expect(new URL(response.headers.get("location")!).search).toBe("?github=failed");
-  } else if (code !== undefined) {
-    const rule = apiAuthorizationMatrix[operation.operationId]!;
-    if (principal !== "anonymous")
-      expect(ERROR_STATUS[code]).toBe(sessionAccess[rule.session][principal]);
-    await expectDenied(response, code);
-  } else {
-    await validateSuccess(operation, response, status);
-    if (operation.operationId === "changePassword" && principal !== "anonymous") {
-      people[principal].cookie = sessionCookie(response)!;
+  it("does not permit invitations to add members to a Personal workspace", async () => {
+    await proveAddress(invitee);
+    const response = await operationRequest("issueTeamInvitation", {
+      cookie: people.personalOwner.cookie,
+      params: { id: personalId },
+      headers: writeHeaders,
+      body: JSON.stringify({ email: invitee.email }),
+    });
+    await expectDenied(response, "WORKSPACE_NOT_FOUND");
+    expect(await db.teamInvitation.count({ where: { workspaceId: personalId } })).toBe(0);
+    expect(
+      await db.workspaceMember.findMany({
+        where: { workspaceId: personalId },
+        select: { userId: true, role: true },
+      }),
+    ).toEqual([{ userId: people.personalOwner.userId, role: "OWNER" }]);
+  });
+
+  it.each(cases)("$operationId: $principal", async ({ operation, principal }) => {
+    const code = sessionDenialCode(operation, principal);
+    const { options, status, account } = await prepare(operation, principal, code === undefined);
+    if (matching && account) options.headers["x-expected-user-id"] = account;
+    const response = await request(operation, options, code !== undefined);
+    if (
+      principal === "anonymous" &&
+      apiAuthorizationMatrix[operation.operationId]?.anonymous === 303
+    ) {
+      expect(response.status).toBe(303);
+      expect(new URL(response.headers.get("location")!).pathname).toBe("/app");
+      expect(new URL(response.headers.get("location")!).search).toBe("?github=failed");
+    } else if (code !== undefined) {
+      const rule = apiAuthorizationMatrix[operation.operationId]!;
+      if (principal !== "anonymous")
+        expect(ERROR_STATUS[code]).toBe(sessionAccess[rule.session][principal]);
+      await expectDenied(response, code);
+    } else {
+      await validateSuccess(operation, response, status);
+      if (operation.operationId === "changePassword" && principal !== "anonymous") {
+        people[principal].cookie = sessionCookie(response)!;
+      }
     }
-  }
-});
+  });
 
-
-if (matching) it.each(["teamMember", "teamViewer", "removedMember", "unrelated", "anonymous"] as const)(
-  "does not grant Owner access to %s",
-  async (principal) => {
-    const operation = operations.find((item) => item.operationId === "createProject")!;
-    const { options } = await prepare(operation, principal, false);
-    options.headers["x-expected-user-id"] = people.teamOwner.userId;
-    const response = await request(operation, options);
-    expect(response.status).toBe(401);
-    const {error} = await response.json();
-    expect(error.code).toBe("UNAUTHENTICATED");
-    expect(error.details).toEqual(principal === "anonymous" ? undefined : [{path: [], code:"account_changed"}]);
-  },
-);
+  if (matching)
+    it.each(["teamMember", "teamViewer", "removedMember", "unrelated", "anonymous"] as const)(
+      "does not grant Owner access to %s",
+      async (principal) => {
+        const operation = operations.find((item) => item.operationId === "createProject")!;
+        const { options } = await prepare(operation, principal, false);
+        options.headers["x-expected-user-id"] = people.teamOwner.userId;
+        const response = await request(operation, options);
+        expect(response.status).toBe(401);
+        const { error } = await response.json();
+        expect(error.code).toBe("UNAUTHENTICATED");
+        expect(error.details).toEqual(
+          principal === "anonymous" ? undefined : [{ path: [], code: "account_changed" }],
+        );
+      },
+    );
 });

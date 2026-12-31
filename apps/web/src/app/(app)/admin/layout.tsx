@@ -8,8 +8,10 @@ export const metadata: Metadata = { title: "Platform administration · DevAxis" 
 
 export default async function AdminLayout({ children }: { children: ReactNode }) {
   const principal = await requireAdminPage();
-  return <>
-    <AccountMarker userId={principal.userId} />
-    <AppFrame>{children}</AppFrame>
-  </>;
+  return (
+    <>
+      <AccountMarker userId={principal.userId} />
+      <AppFrame>{children}</AppFrame>
+    </>
+  );
 }

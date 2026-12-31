@@ -41,7 +41,7 @@ export function Download({ workspaceId }: { workspaceId?: string }) {
     <div className="grid min-w-0 gap-2">
       <a
         className={buttonVariants({ variant: "outline" })}
-        href="#download"
+        href={path}
         aria-disabled={pending}
         onClick={(event) => {
           event.preventDefault();

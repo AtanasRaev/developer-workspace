@@ -4,9 +4,13 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Account
+
+- The signed-in web app checks the account on all API reads, writes and retries. If another account signs in, the server refuses the old page's requests without renewing the new session or repairing its preferences.
+
 ### Projects
 
-- Timer reads, timer changes and task creation stay with the account that opened the page. The server refuses requests for a different account without renewing the session or repairing preferences.
+- If another tab stops the project timer, focus returns to the **Project timer** heading on **Overview**.
 - **Tasks** checks the account before it shows draft text in the recovery panel. It discards the draft if a different account signs in.
 - If an **Overview** update removes a control that has focus, focus moves to the section heading. If the section disappears, focus moves to the project heading.
 - **Working now** updates after each confirmed Team timer change. The project header keeps the last confirmed GitHub connection if an activity list fails. Overview checks inconsistent task counts or time totals once more before it shows **Unknown**.

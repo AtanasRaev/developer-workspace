@@ -86,7 +86,11 @@ Next.js answers some requests before the route handler runs:
 
 After an HTTPS upgrade from the previous cookie name, users must sign in again.
 
-A session can change in another tab before the server receives a request. The browser sends the rendered account ID in `x-expected-user-id` for timer reads and changes on Overview, All entries and Time and for task creation on Overview and Tasks. A retry keeps the same ID. The optional header cannot authenticate a user or select an account. After authentication and any route role check, `apiHandler` compares the header with the session or bearer user ID. A mismatch gives `401 UNAUTHENTICATED` without `Set-Cookie`. With this header, the standard session check reads the account before session renewal or Personal setup repair. If the ID matches, the handler checks it again after normal authentication. The handler does not log or return the header value.
+Another tab can change the session before the server receives a request. The signed-in web app sends the account ID from the rendered layout in `x-expected-user-id` on all API reads and writes. Account checks, searches, retries and downloads through `apiFetch` use the same ID. Plain links open a page or file with the current session. The rule does not apply to public pages or `/api/auth`.
+
+The optional header only checks consistency. It cannot authenticate a user, select an account or grant access. Without it, the same session, role, membership and ownership checks apply. After authentication and any initial role check, `apiHandler` compares the header with the session or bearer user ID. The handler does not log or return the header value. A mismatch gives `401 UNAUTHENTICATED` with detail code `account_changed`. The response contains no account ID or `Set-Cookie` header.
+
+With the header, the server checks the session before renewal or Personal setup repair. It uses the account from that session. When renewal is due, it checks the session again and rejects a different ID.
 
 The Tasks recovery panel keeps draft text in memory. It checks `GET /api/v1/me` before it shows the text and each time you return. Only the original account or a signed-out browser can see the text. A different account causes the panel to discard the draft. A failed check keeps it hidden.
 

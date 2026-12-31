@@ -1593,7 +1593,14 @@ async function prepare(operation: Operation) {
   for (const [, field] of operation.path.matchAll(/\{([^}]+)\}/g)) {
     expect(params[field!], `${operationId}: ${field}`).toBeDefined();
   }
-  return { options, account: caller.userId, otherParams, credentials, expected: expected!, fixture };
+  return {
+    options,
+    account: caller.userId,
+    otherParams,
+    credentials,
+    expected: expected!,
+    fixture,
+  };
 }
 
 type Prepared = Awaited<ReturnType<typeof prepare>>;
@@ -1727,43 +1734,55 @@ it.each(operations)(
     }
     if (operation.path.includes("/workspaces/{id}")) {
       for (const matching of [false, true]) {
-      await expectDenied(
-        await request(operation, { ...options, cookie: otherOwner.cookie,
-          headers: {...options.headers, ...(matching && {"x-expected-user-id": otherOwner.userId})} }),
-        "WORKSPACE_NOT_FOUND",
-      );
-      const fields = pathFields(operation);
-      const codes = pathDenialCodes[operation.operationId];
-      expect(codes, operation.operationId).toBeDefined();
-      expect(Object.keys(codes!).sort()).toEqual([...fields].sort());
-      for (const { field, foreignFields, relatedBody } of pathDenialPairs(operation)) {
-        // Use the same descendant records and body in both requests.
-        const foreignParams = { ...options?.params };
-        for (const foreignField of foreignFields) {
-          expect(
-            otherParams[foreignField],
-            `${operation.operationId}: ${foreignField}`,
-          ).toBeDefined();
-          foreignParams[foreignField] = otherParams[foreignField]!;
-        }
-        if (relatedBody) expect(prepared.expected.foreignBody, operation.operationId).toBeDefined();
-        const body = relatedBody ? JSON.stringify(prepared.expected.foreignBody) : options?.body;
-        const code = codes![field]!;
-        const headers = {...options.headers, ...(matching && {"x-expected-user-id": prepared.account})};
-        await expectEquivalentDenials(
+        await expectDenied(
           await request(operation, {
-            ...options, headers,
-            body,
-            params: foreignParams,
+            ...options,
+            cookie: otherOwner.cookie,
+            headers: {
+              ...options.headers,
+              ...(matching && { "x-expected-user-id": otherOwner.userId }),
+            },
           }),
-          await request(operation, {
-            ...options, headers,
-            body,
-            params: { ...foreignParams, [field]: fixtureId },
-          }),
-          code,
+          "WORKSPACE_NOT_FOUND",
         );
-      }
+        const fields = pathFields(operation);
+        const codes = pathDenialCodes[operation.operationId];
+        expect(codes, operation.operationId).toBeDefined();
+        expect(Object.keys(codes!).sort()).toEqual([...fields].sort());
+        for (const { field, foreignFields, relatedBody } of pathDenialPairs(operation)) {
+          // Use the same descendant records and body in both requests.
+          const foreignParams = { ...options?.params };
+          for (const foreignField of foreignFields) {
+            expect(
+              otherParams[foreignField],
+              `${operation.operationId}: ${foreignField}`,
+            ).toBeDefined();
+            foreignParams[foreignField] = otherParams[foreignField]!;
+          }
+          if (relatedBody)
+            expect(prepared.expected.foreignBody, operation.operationId).toBeDefined();
+          const body = relatedBody ? JSON.stringify(prepared.expected.foreignBody) : options?.body;
+          const code = codes![field]!;
+          const headers = {
+            ...options.headers,
+            ...(matching && { "x-expected-user-id": prepared.account }),
+          };
+          await expectEquivalentDenials(
+            await request(operation, {
+              ...options,
+              headers,
+              body,
+              params: foreignParams,
+            }),
+            await request(operation, {
+              ...options,
+              headers,
+              body,
+              params: { ...foreignParams, [field]: fixtureId },
+            }),
+            code,
+          );
+        }
       }
     }
     if (operation.method !== "GET") await expectSuccess(operation, prepared);

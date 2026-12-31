@@ -313,7 +313,7 @@ export function seedSessionPullRequest(
   projectId: string,
   creationKey: string,
   number: number,
-  owner: "githubPullRequests" | "sessionPersonal" | "teamPageOwner" = "githubPullRequests",
+  owner: "githubPullRequests" | "sessionPersonal" = "githubPullRequests",
 ): Promise<string> {
   return withTestDatabase(async (client) => {
     const { rows } = await client.query<{ id: string }>(

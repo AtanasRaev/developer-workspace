@@ -1,4 +1,3 @@
-import { githubDestination } from "@/lib/api/github-destination";
 import { CompletedSessionGitHubAttachmentParams, RemovedGitHubAttachment } from "@devws/contracts";
 import { getExplicitRouteFallbackHandlers } from "@/lib/api/fallback";
 import { apiHandler } from "@/lib/api/handler";
@@ -15,13 +14,16 @@ export const GET = apiHandler({
   auth: true,
   readOnlySession: true,
   params: CompletedSessionGitHubAttachmentParams,
-  async handle({ request, principal, params }) {
+  async handle({ principal, params }) {
     const location = await openGitHubAttachment(
       principal,
       { workspaceId: params.id, projectId: params.projectId, sessionId: params.sessionId },
       params.attachmentId,
     );
-    return githubDestination(request, location);
+    return new Response(null, {
+      status: 303,
+      headers: { location, "referrer-policy": "no-referrer" },
+    });
   },
 });
 
