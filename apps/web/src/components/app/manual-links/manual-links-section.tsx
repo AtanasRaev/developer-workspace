@@ -62,6 +62,7 @@ export function ManualLinksSection({
   apiPath,
   beforeChange,
   afterChange,
+  refreshPage,
   onDraft,
   busy = false,
   removal,
@@ -74,6 +75,7 @@ export function ManualLinksSection({
   apiPath: string;
   beforeChange?: () => Promise<boolean>;
   afterChange?: () => void;
+  refreshPage?: () => void;
   onDraft?: (dirty: boolean) => void;
   busy?: boolean;
   removal?: {
@@ -175,7 +177,8 @@ export function ManualLinksSection({
     setSelection(null);
     setNotice("");
     headingRef.current?.focus();
-    refresh();
+    setIssue(null);
+    (refreshPage ?? refresh)();
   }
 
   function complete(message: string) {
@@ -183,7 +186,7 @@ export function ManualLinksSection({
     setSelection(null);
     setNotice(message);
     if (!repository) headingRef.current?.focus();
-    refresh();
+    (refreshPage ?? refresh)();
   }
 
   function cancel() {
@@ -317,7 +320,7 @@ export function ManualLinksSection({
   }
 
   function showSelectedIssue(outcome: NonNullable<typeof issue>["kind"] | undefined) {
-    if (beforeChange && outcome) router.refresh();
+    if (outcome) refreshPage?.();
     if (outcome === "unknown") {
       setIssue({
         kind: "unknown",
@@ -339,7 +342,7 @@ export function ManualLinksSection({
       describeIssue,
       signal,
     );
-    if (beforeChange && outcome) router.refresh();
+    if (outcome) refreshPage?.();
     if (outcome === "unknown") setRetryAdd(true);
     if (outcome === "invalid" || outcome === "rejected") {
       if (retryAdd) {

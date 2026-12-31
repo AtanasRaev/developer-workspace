@@ -25,11 +25,11 @@ export async function checkProject(
     const response = await fetch(api, options);
     if ([401, 403, 404].includes(response.status)) return "lost";
     if (!response.ok) return "unknown";
-    const { data } = await response.json();
+    const { data }: { data: ProjectDetailItem } = await response.json();
     if (data.id !== project.id) return "unknown";
     if (!("clientId" in data && "budget" in data)) return "lost";
     if (!!data.archivedAt !== !!project.archivedAt) return "state";
-    return data.revision === project.revision ? "ok" : "changed";
+    return data.revision === project.revision ? "ok" : data;
   } catch {
     return "unknown";
   }

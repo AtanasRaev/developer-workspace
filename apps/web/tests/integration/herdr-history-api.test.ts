@@ -637,7 +637,17 @@ it("keeps whole lanes at the shared 3000 interval limit", async () => {
   expect(result.totals.sessions).toBe(50);
 });
 
-async function measure(query: string) {
+type PlanNode = {
+  "Node Type": string;
+  "Relation Name"?: string;
+  "Index Name"?: string;
+  "Index Cond"?: string;
+  "Actual Rows": number;
+  "Rows Removed by Filter"?: number;
+  Plans?: PlanNode[];
+};
+
+async function measure(query: string, saved = false) {
   const queries = vi.spyOn(Client.prototype, "query");
   const started = performance.now();
   let result: HerdrHistory;
@@ -660,13 +670,23 @@ async function measure(query: string) {
           await explain.query(q.text);
           continue;
         }
-        const { rows } = await explain.query("EXPLAIN (ANALYZE, BUFFERS) " + q.text, q.values);
-        const plan = rows.map((r) => r["QUERY PLAN"] as string);
-        for (const line of plan) {
-          const index = line.match(/HerdrSubmission_\w+_idx/);
-          if (index) indexes.add(index[0]);
+        const { rows } = await explain.query(
+          "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + q.text,
+          q.values,
+        );
+        const nodes: PlanNode[] = [rows[0]["QUERY PLAN"][0].Plan];
+        for (const node of nodes) {
+          nodes.push(...(node.Plans ?? []));
+          if (node["Relation Name"] === "HerdrSubmission")
+            expect(node["Node Type"]).not.toBe("Seq Scan");
+          const index = node["Index Name"];
+          if (!index || !/^HerdrSubmission_\w+_idx$/.test(index)) continue;
+          indexes.add(index);
+          // An empty device can use the device index alone. Neither device should
+          // need to read and discard receipts from before the saved period.
+          if (saved && !node["Index Cond"]?.includes('"receivedAt" >='))
+            expect(node["Actual Rows"] + (node["Rows Removed by Filter"] ?? 0), index).toBe(0);
         }
-        expect(plan.some((line) => line.includes('Seq Scan on "HerdrSubmission"'))).toBe(false);
       }
       expect(indexes.size).toBeGreaterThan(0);
       console.info("History measurement", result.period, Math.round(elapsed), [...indexes]);
@@ -774,7 +794,9 @@ it("reads 30 saved dates across two devices with 12 sessions per device per date
   // Populate the planner statistics without adding receipts to the saved month.
   await seedReceipts(new Date(first.subtract({ days: 2 }).toString()), 5760);
   await db.$executeRaw`ANALYZE "HerdrSubmission"`;
-  const result = await measure("?period=month&date=" + first.toString());
+  const saved = await measure("?date=" + first.toString(), true);
+  expect(saved.totals.sessions).toBe(24);
+  const result = await measure("?period=month&date=" + first.toString(), true);
   expect(result.days).toHaveLength(30);
   expect(result.days.every((d) => d.sessions === 24 && d.workingMs === 24000)).toBe(true);
   expect(result.totals).toEqual({

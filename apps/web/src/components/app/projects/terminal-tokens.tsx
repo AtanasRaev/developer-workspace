@@ -1,7 +1,6 @@
 "use client";
 
 import type { TerminalTokenSummary } from "@devws/contracts";
-import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { changeToken, type TokenChange } from "./token-change";
 import { Button } from "@/components/ui/button";
@@ -27,7 +26,6 @@ export function TerminalTokens({
   beforeChange: () => Promise<boolean>;
   afterChange: () => void;
 }) {
-  const router = useRouter();
   const [secret, setSecret] = useState<{ token: string; id: string } | null>(null);
   const [pending, setPending] = useState(false);
   const [revoked, setRevoked] = useState<string>();
@@ -91,7 +89,6 @@ export function TerminalTokens({
             ? "The server refused the change."
             : "The server did not confirm the change. Check the token list before you try again."),
       );
-    router.refresh();
   }
 
   return (

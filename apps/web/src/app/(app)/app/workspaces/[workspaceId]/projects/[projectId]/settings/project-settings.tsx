@@ -34,18 +34,15 @@ type Draft = { client?: string; rate?: Money; budget?: Money; links?: boolean };
 type Dialog = "edit" | "archive";
 type PersonalPart = "link" | "token";
 type Part = Dialog | "client" | "rate" | "budget" | PersonalPart;
-type Activity = {
-  part: Part | "monitor";
-  phase: "monitor" | "reading" | "open" | "saving";
-  link?: ManualLinkItem;
-};
-type Notice = { part: Part; text: string; error?: boolean; comparison?: "conflict" | "unknown" };
+type Phase = "reading" | "open" | "saving";
+type Activity = { part: Part; phase: Phase; link?: ManualLinkItem };
+type Notice = { part: Part; text: string; error?: "failed" | "conflict" | "automatic" | "unknown" };
 const selectClass = "h-9 min-w-0 w-full rounded-lg border border-input bg-background px-2";
 
 function Feedback({ notice }: { notice: Notice }) {
   const ref = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
-    ref.current?.focus();
+    if (notice.error !== "automatic") ref.current?.focus();
   }, [notice]);
   return notice.error ? (
     <p role="alert" ref={ref} tabIndex={-1} className="text-destructive">
@@ -85,7 +82,9 @@ export function ProjectSettings({
   const deny = useContext(AccessDenied);
   const [refreshing, start] = useTransition();
   const [draft, setDraft] = useState<Draft>({});
-  const fields = useProjectFields(project);
+  const [latest, setLatest] = useState<ProjectDetailItem>();
+  const details = latest && latest.revision > project.revision ? latest : project;
+  const fields = useProjectFields(details);
   const [activity, setActivity] = useState<Activity>();
   const [notice, setNotice] = useState<Notice>();
   const modal = useRef<HTMLDialogElement>(null);
@@ -97,8 +96,7 @@ export function ProjectSettings({
     activity?.part === "edit" || activity?.part === "archive" ? activity.part : undefined;
   const saving = activity?.phase === "saving";
   const reading = activity?.phase === "reading";
-  const checking = activity?.phase === "monitor";
-  const working = refreshing || checking || reading || saving;
+  const working = reading || saving || (refreshing && notice?.error !== "automatic");
   const dirty =
     !archived && (fields.dirty || Object.values(draft).some(Boolean) || draft.client === "");
   useLeaveWarning(dirty, "Unsaved project settings will be lost.");
@@ -118,11 +116,10 @@ export function ProjectSettings({
   function refresh() {
     start(() => router.refresh());
   }
-  function error(part: Part, message: string, unknown = false) {
+  function error(part: Part, message: string, reason?: "automatic" | "unknown") {
     setNotice({
       part,
-      error: true,
-      comparison: message === conflict ? "conflict" : unknown ? "unknown" : undefined,
+      error: reason ?? (message === conflict ? "conflict" : "failed"),
       text: subjects[part] + ". " + message,
     });
   }
@@ -135,13 +132,7 @@ export function ProjectSettings({
     deny?.(
       message,
       <main id="main-content">
-        <p
-          tabIndex={-1}
-          role="alert"
-          ref={(node) => {
-            node?.focus();
-          }}
-        >
+        <p tabIndex={-1} role="alert" ref={(node) => node?.focus()}>
           {message}
         </p>
         <a className="underline" href="/app">
@@ -152,48 +143,42 @@ export function ProjectSettings({
   }
 
   async function verify(part: Part, signal: AbortSignal, background = false) {
-    const result = await checkProject(api, userId, project, signal);
+    const result = await checkProject(api, userId, part === "edit" ? details : project, signal);
     if (signal.aborted) return false;
-    if (result === "expired") {
-      deny?.("Your session ended. Sign in again.");
-      return false;
-    }
-    if (result === "lost") {
-      lost();
-      return false;
-    }
+    if (result === "expired") return deny?.("Your session ended. Sign in again.");
+    if (result === "lost") return lost();
     if (result === "state") {
       setActivity(undefined);
       setDraft({});
       fields.reset();
       setNotice({
         part: "archive",
-        error: true,
+        error: "failed",
         text: archived ? "The project was restored." : "The project was archived.",
       });
       refresh();
       return false;
     }
     if (result === "ok") return true;
-    if (!background || (result === "changed" && part === "edit")) {
-      error(part, result === "changed" ? conflict : "Could not check the project. Try again.");
-      if (result === "changed") refresh();
+    if (result === "unknown") {
+      if (!background) error(part, "Could not check the project. Try again.");
+    } else if (!background || part === "edit") {
+      if (part === "edit") setLatest(result);
+      error(part, conflict, background ? "automatic" : undefined);
+      refresh();
     }
     return false;
   }
-  useProjectVisibility(
+  const cancelCheck = useProjectVisibility(
     async (signal) => {
-      if (operation.current || working) return;
-      const check: Activity = { part: "monitor", ...activity, phase: "monitor" };
-      setActivity(check);
-      await verify(dialog ?? "archive", signal, true);
-      setActivity((current) => (current === check ? activity : current));
+      if (!operation.current && !refreshing) await verify(dialog ?? "archive", signal, true);
     },
-    dirty || !!dialog || !!activity?.link,
+    dirty || activity?.phase === "open" ? "editing" : "idle",
   );
 
   async function begin(part: Part, phase: "reading" | "saving") {
     if (operation.current || working) return false;
+    cancelCheck();
     const request = new AbortController();
     operation.current = request;
     setActivity({ part, phase, link: activity?.link });
@@ -221,6 +206,7 @@ export function ProjectSettings({
   }
   function dismiss() {
     if (fields.dirty && !window.confirm("Discard your changes to the project details?")) return;
+    cancelCheck();
     operation.current?.abort();
     operation.current = null;
     setActivity(undefined);
@@ -241,7 +227,8 @@ export function ProjectSettings({
         setNotice({ part, text: "Project details. No changes to save." });
         return;
       }
-      const result = await saveProject(api, project, part, body);
+      const target = part === "edit" ? details : project;
+      const result = await saveProject(api, target, part, body);
       if (result.kind === "denied") return lost();
       if (result.kind === "expired") {
         deny?.("Checking access…");
@@ -253,7 +240,7 @@ export function ProjectSettings({
         else update(part);
         setActivity(undefined);
         const text =
-          result.revision === project.revision
+          result.revision === target.revision
             ? subjects[part] + ". No changes to save."
             : part === "archive"
               ? archived
@@ -264,7 +251,7 @@ export function ProjectSettings({
       } else {
         if (part === "archive" && (result.kind === "unknown" || result.message === conflict))
           setActivity(undefined);
-        error(part, result.message, result.kind === "unknown");
+        error(part, result.message, result.kind === "unknown" ? "unknown" : undefined);
       }
       refresh();
     } finally {
@@ -458,9 +445,10 @@ export function ProjectSettings({
               busy={busy}
               removal={{
                 link: activity?.link,
-                disabled: refreshing || checking,
+                disabled: refreshing,
                 feedback: feedback("link"),
                 ask: (link) => {
+                  cancelCheck();
                   setNotice(undefined);
                   setActivity({ part: "link", phase: "open", link });
                 },
@@ -468,6 +456,10 @@ export function ProjectSettings({
               }}
               beforeChange={() => begin("link", "saving")}
               afterChange={finish}
+              refreshPage={() => {
+                cancelCheck();
+                refresh();
+              }}
               onDraft={(dirty) => update("links", dirty)}
             />
           </div>
@@ -479,7 +471,10 @@ export function ProjectSettings({
               tokens={terminalTokens}
               busy={busy}
               beforeChange={() => begin("token", "saving")}
-              afterChange={finish}
+              afterChange={() => {
+                finish();
+                refresh();
+              }}
             />
           </div>
         </div>
@@ -498,7 +493,7 @@ export function ProjectSettings({
           modal={modal}
           title={dialog === "edit" ? "Edit project" : action + "?"}
           pending={saving}
-          disabled={activity?.phase !== "open" || refreshing}
+          disabled={working}
           label={dialog === "edit" ? "Save changes" : action}
           dismiss={dismiss}
           submit={(e) => {
@@ -514,12 +509,14 @@ export function ProjectSettings({
         >
           {dialog === "edit" ? (
             <>
-              <ProjectFields
-                fields={fields}
-                disabled={saving}
-                compare={notice?.comparison === "conflict"}
-              />
-              {notice?.comparison === "unknown" && (
+              <div aria-live="polite">
+                <ProjectFields
+                  fields={fields}
+                  disabled={saving}
+                  compare={notice?.error === "conflict" || notice?.error === "automatic"}
+                />
+              </div>
+              {notice?.error === "unknown" && (
                 <p>
                   Saved name: <bdi>{project.name}</bdi>
                 </p>

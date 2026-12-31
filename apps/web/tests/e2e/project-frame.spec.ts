@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Browser, Page } from "@playwright/test";
+import type { Browser, Page, Route } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
 import {
@@ -1193,4 +1193,320 @@ test("The first New task load keeps keyboard focus and returns it after Escape a
   } finally {
     await t.guest.close();
   }
+});
+
+function delayedAnswer() {
+  let release!: () => void;
+  let received!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const ready = new Promise<void>((resolve) => {
+    received = resolve;
+  });
+  async function handle(route: Route) {
+    const response = await route.fetch();
+    expect(response.ok()).toBe(true);
+    received();
+    await waiting;
+    await route.fulfill({ response });
+  }
+  return { ready, release, handle };
+}
+
+async function holdAnswer(page: Page, path: string) {
+  const answer = delayedAnswer();
+  await page.route("**" + path, answer.handle, { times: 1 });
+  return answer;
+}
+
+for (const [label, method, result] of [
+  ["Revoke terminal token", "DELETE", "revoked."],
+  ["Save rate", "POST", "Hourly rate saved."],
+  ["Save changes", "PATCH", "Project details saved."],
+  ["Confirm remove", "DELETE", "Link removed."],
+] as const) {
+  test("Automatic Settings checks preserve keyboard activation of " + label, async ({ page }) => {
+    const p = await personal(page);
+    if (label === "Revoke terminal token")
+      expect(
+        (
+          await page.request.post(p.project + "/terminal-tokens", {
+            headers,
+            data: { control: false },
+          })
+        ).ok(),
+      ).toBe(true);
+    if (label === "Confirm remove")
+      expect(
+        (
+          await page.request.post(p.project + "/repository-links", {
+            headers,
+            data: { url: "https://github.com/synthetic/atlas", creationKey: randomUUID() },
+          })
+        ).ok(),
+      ).toBe(true);
+    await page.clock.install();
+    await page.goto(p.settings);
+    await projectSettings(page);
+    if (label === "Save changes") {
+      await editProject(page);
+      await page.getByLabel("Project name").fill("Harbour");
+      await button(page, "Cancel").focus();
+    } else if (label === "Confirm remove") {
+      await button(page, "Remove link").click();
+      await expect(button(page, "Cancel")).toBeFocused();
+    } else if (label === "Save rate") {
+      await page.getByLabel("Hourly rate", { exact: true }).fill("40");
+      await page.getByLabel("Currency", { exact: true }).focus();
+    } else {
+      await budget(page).fill("90");
+      await button(page, "Create task read token").focus();
+    }
+    await page.keyboard.press("Tab");
+    const control = button(page, label);
+    await expect(control).toBeFocused();
+    const calls: string[] = [];
+    page.on("request", (r) => {
+      if (r.url().includes(p.project)) calls.push(r.method());
+    });
+    const slow = delayedAnswer();
+    const action = delayedAnswer();
+    let reads = 0;
+    await page.route("**" + p.project, (route) => {
+      if (route.request().method() === "GET") {
+        reads++;
+        if (reads === 1) return route.fulfill({ status: 503 });
+        if (reads === 2) return slow.handle(route);
+        if (reads === 3) return action.handle(route);
+      }
+      return route.continue();
+    });
+    const failure = page.waitForResponse("**" + p.project);
+    await page.clock.fastForward(5100);
+    expect((await failure).status()).toBe(503);
+    await page.clock.fastForward(5100);
+    await slow.ready;
+    try {
+      await page.clock.fastForward(5100);
+      await expect(control).toBeEnabled();
+      await expect(control).toBeFocused();
+      await expect(alert(page)).toHaveCount(0);
+      expect(calls).toEqual(["GET", "GET"]);
+      const canceled = page.waitForEvent("requestfailed", (r) => r.url().endsWith(p.project));
+      await page.keyboard.press("Enter");
+      await action.ready;
+      slow.release();
+      try {
+        await canceled;
+        await resume(page);
+        await page.clock.fastForward(5100);
+        expect(calls).toEqual(["GET", "GET", "GET"]);
+      } finally {
+        action.release();
+      }
+      await expect(main(page)).toContainText(result);
+      expect(calls).toEqual(["GET", "GET", "GET", method]);
+    } finally {
+      slow.release();
+    }
+  });
+}
+
+test("An automatic edit conflict announces the saved values without interrupting typing or moving focus", async ({
+  page,
+}) => {
+  const p = await personal(page);
+  await page.goto(p.settings);
+  await editProject(page);
+  const name = page.getByLabel("Project name");
+  await name.fill("Local");
+  expect(
+    (
+      await page.request.patch(p.project, {
+        headers,
+        data: { revision: 0, name: "Atlantic", color: "blue" },
+      })
+    ).ok(),
+  ).toBe(true);
+  const check = await holdAnswer(page, p.project);
+  const refresh = await holdAnswer(page, p.settings + "?*");
+  let reads = 0;
+  page.on("request", (r) => {
+    if (r.url().endsWith(p.project)) reads++;
+  });
+  await resume(page);
+  await check.ready;
+  await page.keyboard.type(" survey");
+  check.release();
+  await refresh.ready;
+  try {
+    await expect(alert(page)).toContainText("project changed");
+    await expect(name).toBeFocused();
+    await page.keyboard.type(" work");
+    await expect(name).toHaveValue("Local survey work");
+    await expect(page.getByRole("dialog").locator("[aria-live=polite]")).toContainText(
+      "Saved name: Atlantic",
+    );
+    await expect(page.getByRole("radio", { name: "Blue" })).toBeChecked();
+    await resume(page);
+    await resume(page, true);
+    await expect(name).toBeFocused();
+    expect(reads).toBe(1);
+  } finally {
+    refresh.release();
+  }
+  await expect(page.getByRole("heading", { name: "Atlantic" })).toBeVisible();
+  await expect(name).toBeFocused();
+  await button(page, "Save changes").focus();
+  expect(
+    (
+      await page.request.patch(p.project, {
+        headers,
+        data: { revision: 1, name: "Pacific" },
+      })
+    ).ok(),
+  ).toBe(true);
+  await resume(page);
+  await expect(page.getByRole("dialog")).toContainText("Saved name: Pacific");
+  await expect(page.getByRole("heading", { name: "Pacific" })).toBeVisible();
+  await expect(button(page, "Save changes")).toBeFocused();
+  await expect(name).toHaveValue("Local survey work");
+  await expect(alert(page)).toHaveCount(1);
+});
+
+for (const running of [false, true]) {
+  test(
+    "A second return supersedes an old access answer after transfer " +
+      (running ? "during a timer" : "before a timer"),
+    async ({ page, browser }) => {
+      await personal(page);
+      const t = await team(browser);
+      const settings = await page.context().newPage();
+      try {
+        const clientId = await client(page, t.api);
+        expect(
+          (await page.request.patch(t.project, { headers, data: { revision: 0, clientId } })).ok(),
+        ).toBe(true);
+        await page.goto(t.path);
+        await expect(page.locator("aside .sidebar-profile button")).toBeEnabled();
+        await expect(main(page)).toContainText("Harbour survey office");
+        if (running) await button(page, "Start timer").click();
+        const timer = button(page, running ? "Pause timer" : "Start timer");
+        await expect(timer).toBeEnabled();
+        await settings.goto(t.settings);
+        await projectSettings(settings);
+        await budget(settings).fill("77");
+        const overviewRead = await holdAnswer(page, t.api);
+        const settingsRead = await holdAnswer(settings, t.project);
+        await resume(page, running);
+        await resume(settings, !running);
+        await Promise.all([overviewRead.ready, settingsRead.ready]);
+        try {
+          expect(
+            (await page.request.patch(t.api + "/members", { headers, data: t.target })).ok(),
+          ).toBe(true);
+          await expect(timer).toBeEnabled();
+          await resume(page, !running);
+          await resume(settings, running);
+          await expect(alert(settings)).toContainText("no longer have access");
+          await expect(projectTab(page, "Settings")).toHaveCount(0);
+          await expect(page.locator("aside .sidebar-profile button")).toBeEnabled();
+        } finally {
+          overviewRead.release();
+          settingsRead.release();
+        }
+        await expect(timer).toBeEnabled();
+        if (!running) await timer.click();
+        await expect(button(page, "Pause timer")).toBeEnabled();
+        await expect(page.getByRole("checkbox", { name: "Billable" })).toHaveCount(0);
+        await expect(main(page)).not.toContainText("Harbour survey office");
+        await expect(projectTab(page, "Settings")).toHaveCount(0);
+        await expect(budget(settings)).toHaveCount(0);
+      } finally {
+        await settings.close();
+        await t.guest.close();
+      }
+    },
+  );
+}
+
+test("A verified Member account switch allows a later transfer on every guarded page", async ({
+  page,
+  browser,
+}) => {
+  await personal(page);
+  const context = await browser.newContext({ baseURL: BASE_URL });
+  const tabs = [await context.newPage(), await context.newPage(), await context.newPage()];
+  await signUp(tabs[0]!, member);
+  const { workspaceId, id } = await seedTaskPages("teamPageMember");
+  const t = paths(workspaceId, id);
+  try {
+    for (const [i, tab] of tabs.entries()) {
+      await tab.goto(t.path + ["", "/github", "/reports"][i]);
+      await expect(tab.locator("aside .sidebar-profile button")).toBeEnabled();
+      await expect(projectTab(tab, "Settings")).toHaveCount(0);
+    }
+    const second = await context.newPage();
+    await second.goto("/app");
+    await button(second, "Sign out").click();
+    await expect(second).toHaveURL("/sign-in");
+    await signUp(second, other);
+    const userId = (await (await second.request.get("/api/v1/me")).json()).data.user.id;
+    await withTestDatabase((db) =>
+      db.query(
+        'INSERT INTO "WorkspaceMember" ("workspaceId","userId",role,"updatedAt") VALUES ($1,$2,\'MEMBER\',now())',
+        [t.workspaceId, userId],
+      ),
+    );
+    const membershipVersion = (await (await second.request.get(t.api + "/presence")).json()).data
+      .membershipVersion;
+    for (const tab of tabs) {
+      let reads = 0;
+      tab.on("request", (r) => {
+        if (r.url().endsWith(t.api)) reads++;
+      });
+      await resume(tab);
+      await expect(tab.locator("aside")).toContainText(other.name);
+      await expect.poll(() => reads).toBe(2);
+      await expect
+        .poll(() => tab.evaluate(() => !!history.state?.workspaceAccessReloaded))
+        .toBe(false);
+    }
+    expect(
+      (
+        await page.request.patch(t.api + "/members", {
+          headers,
+          data: { userId, membershipVersion },
+        })
+      ).ok(),
+    ).toBe(true);
+    for (const tab of tabs) {
+      await resume(tab, true);
+      await expect(projectTab(tab, "Settings")).toBeVisible();
+      await expect(button(tab, "Retry")).toHaveCount(0);
+    }
+  } finally {
+    await context.close();
+  }
+});
+
+test("Repeated access denial stops at Retry after a single reload", async ({ page }) => {
+  const p = await personal(page);
+  await page.goto(p.path);
+  await expect(page.locator("aside .sidebar-profile button")).toBeEnabled();
+  let loads = 0;
+  let checks = 0;
+  page.on("request", (r) => {
+    if (r.isNavigationRequest()) loads++;
+  });
+  await page.route("**" + p.api, (route) => {
+    checks++;
+    return route.fulfill({ status: 403, json: { error: { code: "FORBIDDEN" } } });
+  });
+  await resume(page);
+  await expect(button(page, "Retry")).toBeVisible();
+  expect(loads).toBe(1);
+  expect(checks).toBe(2);
+  await expect(main(page)).not.toContainText("Coastal survey");
 });
