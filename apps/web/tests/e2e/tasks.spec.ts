@@ -77,7 +77,6 @@ test("creates, edits, completes, reopens, and reads archived tasks at 320 px", a
 
   await descriptionField.fill(description);
   await create.press("Enter");
-  await expect(page.getByRole("status").filter({ hasText: "Task created." })).toBeFocused();
   await openCreatedTask(page);
   await expect(page.getByRole("heading", { level: 1, name: title, exact: true })).toBeVisible();
   const taskPath = new URL(page.url()).pathname;
@@ -207,7 +206,6 @@ async function openConflictTask(page: Page) {
   await newProjectTask(page);
   await fillNewTask(page, "Original task");
   await page.getByRole("button", { name: "Create task" }).press("Enter");
-  await expect(page.getByRole("status").filter({ hasText: "Task created." })).toBeFocused();
   await openCreatedTask(page);
   await expect(page.getByRole("heading", { level: 1, name: "Original task" })).toBeVisible();
 

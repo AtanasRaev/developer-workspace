@@ -54,5 +54,6 @@ export async function newProjectTask(page: Page) {
 }
 
 export async function openCreatedTask(page: Page) {
+  await expect(page.getByRole("status").filter({ hasText: "Task created." })).toBeFocused();
   await page.getByRole("link", { name: "Open task", exact: true }).press("Enter");
 }
