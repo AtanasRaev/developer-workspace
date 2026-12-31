@@ -1,5 +1,6 @@
 import { SettingsTitle } from "./settings/saved-head";
-import { ProjectGuard, Icon, ProjectMark } from "./project-guard";
+import { OverviewMark, OverviewClient, OverviewRepository } from "./overview/mark";
+import { ProjectGuard, SettingsBookmark, Icon, ProjectMark } from "./project-guard";
 import type { IconName } from "@/components/ui/icon";
 import { status } from "@/components/app/github/status";
 import { address } from "@/components/app/task-directory/query";
@@ -76,7 +77,7 @@ export async function ProjectHead({
       clientLinks={current === "Overview" ? [path + "/github"] : current === "GitHub" ? [path] : []}
       heading={
         <header className="mb-2 grid min-w-0 gap-2 text-sm wrap-anywhere">
-          {current !== "Settings" && current !== "Time" && (
+          {current !== "Settings" && current !== "Time" && current !== "Overview" && (
             <ProjectGuard
               access={{
                 workspaceId,
@@ -84,14 +85,16 @@ export async function ProjectHead({
                 role: workspace.role,
                 owner: isOwner,
               }}
-              settings={current === "Overview" && isOwner ? path + "/settings" : undefined}
             />
           )}
+          {current === "Overview" && isOwner && <SettingsBookmark settings={path + "/settings"} />}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 flex-wrap items-center gap-3">
               <h1 className="min-w-0 text-2xl font-semibold tracking-tight [&_svg]:size-7">
                 {current === "Settings" ? (
                   <SettingsTitle />
+                ) : current === "Overview" ? (
+                  <OverviewMark />
                 ) : (
                   <ProjectMark
                     id={project.id}
@@ -136,14 +139,26 @@ export async function ProjectHead({
             </span>
             <span className="flex min-w-0 flex-wrap items-center gap-1">
               <Icon name="orbit" className="size-4" />
-              <bdi>{repo.name}</bdi>
-              <span>GitHub · {status[repo.status]}</span>
+              {current === "Overview" ? (
+                <OverviewRepository initial={{ name: repo.name, status: repo.status }} />
+              ) : (
+                <>
+                  <bdi>{repo.name}</bdi>
+                  <span>GitHub · {status[repo.status]}</span>
+                </>
+              )}
             </span>
             {isOwner && (
               <span className="flex min-w-0 items-center gap-1">
                 <Icon name="clients" className="size-4" />
                 {current === "Settings" ? (
                   <SettingsTitle client />
+                ) : current === "Overview" ? (
+                  <OverviewClient
+                    initial={
+                      client?.name ?? (project.clientId ? "Client unavailable" : "No client")
+                    }
+                  />
                 ) : (
                   <bdi>
                     {client?.name ?? (project.clientId ? "Client unavailable" : "No client")}

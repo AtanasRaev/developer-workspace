@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import type { TeamTimerSnapshot, TimerSnapshot } from "@devws/contracts";
 import { hasElapsed, useTimer } from "./use-timer";
 import { useElapsed } from "./use-elapsed";
@@ -16,23 +15,26 @@ function Elapsed({ snapshot }: { snapshot: TimerSnapshot }) {
 }
 
 export function ProjectTimer({
+  userId,
   workspaceId,
   projectId,
   archived,
   initial,
   team = false,
   canBill = true,
+  overview,
 }: {
+  userId: string;
   workspaceId: string;
   projectId: string;
   archived: boolean;
   initial: TimerSnapshot | TeamTimerSnapshot;
   team?: boolean;
   canBill?: boolean;
+  overview?: Parameters<typeof useTimer>[0]["overview"];
 }) {
-  const router = useRouter();
   const { snapshot, pending, issue, retry, execute, change, disabled, billable, setBillable } =
-    useTimer({ workspaceId, initial, canBill, team });
+    useTimer({ userId, workspaceId, initial, canBill, team, overview });
   const active = snapshot.state !== "idle";
   const otherProject = active && snapshot.projectId !== projectId;
   // A project edit can refresh the display without changing the timer revision.
@@ -54,7 +56,10 @@ export function ProjectTimer({
     <section
       aria-labelledby="project-timer"
       aria-busy={pending}
-      className="grid min-w-0 gap-3 rounded-lg border border-border p-4"
+      className={
+        "min-w-0 gap-3 rounded-lg border border-border p-4 " +
+        (overview && !active ? "flex flex-wrap items-center justify-between" : "grid")
+      }
     >
       <h2 id="project-timer" tabIndex={-1} className="font-semibold">
         Project timer
@@ -64,7 +69,7 @@ export function ProjectTimer({
           variant="outline"
           className="w-fit"
           disabled={pending}
-          onClick={() => router.refresh()}
+          onClick={() => overview?.refresh()}
         >
           Refresh timer
         </Button>

@@ -1402,10 +1402,7 @@ test("Back restores the project summary after connect, choice and check in the s
     const id = await create(page, base, { name: "History " + action });
     const project = base.replace("/api/v1", "/app") + "/" + id;
     const endpoint = base + "/" + id + "/github-repository";
-    f.connection =
-      action === "check"
-        ? { ...pilot, status: "access_lost", url: null }
-        : { ...disconnected, canVerify: true };
+    f.connection = { ...disconnected, canVerify: true };
     f.flow =
       action === "choose"
         ? { ...choose, candidates: [{ ...choose.candidates[0], name: pilot.name }] }
@@ -1424,7 +1421,10 @@ test("Back restores the project summary after connect, choice and check in the s
     });
     await page.goto(project);
     const summary = page.getByRole("main").locator("header").first();
+    await expect(page.getByText("This project has no connected GitHub repository.")).toBeVisible();
     await expect(summary).toContainText("Not connected");
+    // The check scenario loses access after Overview reads the initial state.
+    if (action === "check") f.connection = { ...pilot, status: "access_lost", url: null };
     const start = await page.evaluate(() => performance.timeOrigin);
     await projectTab(page, "GitHub").click();
     if (action === "connect") await page.getByRole("button", { name: "Review repository" }).click();
@@ -1437,6 +1437,7 @@ test("Back restores the project summary after connect, choice and check in the s
     await expect(page.getByText("Connected", { exact: true })).toBeVisible();
     await page.goBack();
     await expect(page).toHaveURL(project);
+    await expect(page.getByRole("heading", { name: "Recent commits" })).toBeVisible();
     await expect(summary).toContainText(pilot.name);
     await expect(summary).toContainText("Connected");
     expect(await page.evaluate(() => performance.timeOrigin)).toBe(start);
@@ -1647,10 +1648,23 @@ for (const view of ["issues", "pull-requests"] as const) {
 test("Browser history discards pending writes and reads the list on return", async ({ page }) => {
   const { path, project } = await personalPage(page);
   const f = await fake(page);
-  let linked = false,
-    reads = 0;
+  let linked = false;
+  const issuePages: string[] = [];
+  let overviewReads = 0;
+  async function openOverview(navigate: () => Promise<unknown>) {
+    const connections = f.reads;
+    const lists = f.lists.length;
+    await navigate();
+    await expect(page).toHaveURL(project);
+    await expect(page.getByRole("heading", { name: "Recent commits" })).toBeVisible();
+    expect(f.reads).toBe(connections + 1);
+    expect(f.lists.slice(lists).sort()).toEqual(["commits", "pull-requests"]);
+    expect(issuePages).toEqual(["1"]);
+    issuePages.length = 0;
+    overviewReads++;
+  }
   await page.route("**/github-repository/issues?*", (route) => {
-    reads++;
+    issuePages.push(new URL(route.request().url()).searchParams.get("page")!);
     return route.fulfill({
       json: { data: { ...common, items: [{ ...issue, linkedWork: linked ? work : linkedWork }] } },
     });
@@ -1660,11 +1674,12 @@ test("Browser history discards pending writes and reads the list on return", asy
   const dialog = page.getByRole("dialog");
   for (const reply of replies) {
     linked = false;
-    await page.goto(project);
+    await openOverview(() => page.goto(project));
     await page.getByRole("link", { name: "GitHub", exact: true }).click();
     await page.getByRole("link", { name: "Issues", exact: true }).click();
     await page.getByRole("button", { name: "Link work", exact: true }).click();
-    const before = reads;
+    expect(issuePages).toEqual(["1"]);
+    issuePages.length = 0;
     const delayed = hold(),
       done = hold();
     const endpoint = "**/github-attachments";
@@ -1690,8 +1705,7 @@ test("Browser history discards pending writes and reads the list on return", asy
     await page.goBack();
     await expect(page.getByRole("main")).toContainText(pr.title);
     await expect(dialog).toHaveCount(0);
-    await page.goBack();
-    await expect(page).toHaveURL(project);
+    await openOverview(() => page.goBack());
     linked = reply === "success" || reply === "late";
     if (reply !== "late") {
       delayed.release();
@@ -1716,9 +1730,10 @@ test("Browser history discards pending writes and reads the list on return", asy
     );
     await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
     await expect(page.getByText("Saved.", { exact: true })).toHaveCount(0);
-    expect(reads).toBe(before + 1);
+    expect(issuePages).toEqual(["1"]);
+    issuePages.length = 0;
   }
-  expect(f.reads).toBe(8);
+  expect(f.reads - overviewReads).toBe(8);
 });
 
 // A synthetic 401 does not end the real session. Keep the document for the

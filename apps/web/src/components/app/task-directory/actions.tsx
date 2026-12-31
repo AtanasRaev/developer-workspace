@@ -41,7 +41,7 @@ export function useActions(
   const loadError = useRef<HTMLParagraphElement>(null);
 
   async function open(target: Target) {
-    shown?.();
+    access?.opened(userId);
     setFailed(undefined);
     if (!TaskDialog) {
       setOpening(target);
@@ -288,6 +288,7 @@ export function useActions(
         )}
         {TaskDialog && dialog && workspace && (
           <TaskDialog
+            expectedUserId={userId}
             task={assign}
             personal={scope.personal}
             workspaces={workspaces}

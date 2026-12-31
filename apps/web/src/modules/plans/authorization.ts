@@ -21,10 +21,10 @@ export async function lockPlatformAdmin(tx: Prisma.TransactionClient, actorId: s
   if (!actor) throw new ApiError("NOT_FOUND");
 }
 
-export async function readPlatformAdmin(request: Request) {
+export async function readPlatformAdmin(request: Request, options?: { readOnly: true }) {
   if (!request.headers.has("cookie")) return null;
   try {
-    const principal = await requireAuth(request.headers, { refresh: false });
+    const principal = await requireAuth(request.headers, options ?? { refresh: false });
     if (await isPlatformAdmin(principal.userId)) return principal;
   } catch (error) {
     if (!(error instanceof ApiError) || error.code !== "UNAUTHENTICATED") {
@@ -37,9 +37,9 @@ export async function readPlatformAdmin(request: Request) {
   return null;
 }
 
-export function readApiPlatformAdmin(request: Request) {
+export function readApiPlatformAdmin(request: Request, options?: { readOnly: true }) {
   if (request.headers.has("authorization")) return Promise.resolve(null);
-  return readPlatformAdmin(request);
+  return readPlatformAdmin(request, options);
 }
 
 export async function authorizePlatformAdmin(request: Request) {

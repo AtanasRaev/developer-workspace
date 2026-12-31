@@ -105,10 +105,12 @@ test("retries a lost start and recovers a stale view of another project", async 
     await expect(timerSection(stale).getByRole("button", { name: "Start timer" })).toBeVisible();
     await page.goto(timePath);
     const timer = timerSection(page);
+    const expectedUser = (await (await page.request.get("/api/v1/me")).json()).data.user.id;
     let firstRequest: unknown;
     await page.route(
       apiPath,
       async (route) => {
+        expect(route.request().headers()["x-expected-user-id"]).toBe(expectedUser);
         firstRequest = route.request().postDataJSON();
         expect((await route.fetch()).status()).toBe(200);
         await route.abort();
@@ -119,7 +121,9 @@ test("retries a lost start and recovers a stale view of another project", async 
     await expect(timer.getByRole("alert")).toContainText("Retry to check the result.");
     await page.route(apiPath, (route) => route.abort(), { times: 1 });
     const reload = timer.getByRole("button", { name: "Reload timer", exact: true });
+    const read = page.waitForRequest(apiPath);
     await reload.press("Enter");
+    expect((await read).headers()["x-expected-user-id"]).toBe(expectedUser);
     await expect(timer.getByRole("alert")).toContainText("Could not read the timer.");
     await expect(reload).toHaveCount(1);
     const replay = page.waitForResponse(
@@ -129,6 +133,7 @@ test("retries a lost start and recovers a stale view of another project", async 
     await timer.getByRole("button", { name: "Retry timer change" }).press("Enter");
     const response = await replay;
     expect(response.status()).toBe(200);
+    expect(response.request().headers()["x-expected-user-id"]).toBe(expectedUser);
     expect(response.request().postDataJSON()).toEqual(firstRequest);
     await expect(timer.getByRole("status")).toHaveText("Timer running.");
 

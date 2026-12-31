@@ -12,6 +12,8 @@ export function formatDuration(seconds: number): string {
     .join(" ");
 }
 
+export const duration = (seconds: number) => formatDuration(seconds) || "0 s";
+
 export function timerElapsedSeconds(
   {
     runningSince,

@@ -8,6 +8,7 @@ import { WORK_DESCRIPTION_LIMIT } from "@devws/contracts/work-description-values
 import { projectColors, projectIcons } from "@devws/contracts/project-mark";
 import { useRouter } from "next/navigation";
 import { useContext, useEffect, useEffectEvent, useRef, useState } from "react";
+import { EXPECTED_USER_ID_HEADER, jsonHeaders } from "@/lib/api/expected-user";
 import { isId } from "../directory-read";
 import { AccessDenied } from "../workspace-access";
 import { workspaceDenied } from "../projects/workspace-denied";
@@ -153,11 +154,17 @@ type TimePage = {
   updated: (before: TimerSnapshot, after: TimerSnapshot, change?: Change) => void;
 };
 type Options = {
+  userId: string;
   workspaceId: string;
   initial: TimerSnapshot;
   canBill: boolean;
   team: boolean;
   time?: TimePage;
+  overview?: {
+    checkAccess: TimePage["checkAccess"];
+    refresh: () => void;
+    refreshWorking: () => void;
+  };
 };
 
 export function sameDetails(a: TimerSnapshot, b: TimerSnapshot) {
@@ -165,7 +172,7 @@ export function sameDetails(a: TimerSnapshot, b: TimerSnapshot) {
 }
 
 const unknown = "The server did not confirm the change. Retry to check the result.";
-export function useTimer({ workspaceId, initial, canBill, team, time }: Options) {
+export function useTimer({ userId, workspaceId, initial, canBill, team, time, overview }: Options) {
   const router = useRouter();
   const deny = useContext(AccessDenied);
   const busy = useRef(false);
@@ -174,6 +181,7 @@ export function useTimer({ workspaceId, initial, canBill, team, time }: Options)
   const [local, setLocal] = useState<TimerSnapshot | TeamState>();
   const [pending, setPending] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState<{
+    userId: string;
     input: Change;
     before: TimerSnapshot | TeamState;
   }>();
@@ -186,7 +194,7 @@ export function useTimer({ workspaceId, initial, canBill, team, time }: Options)
   const apiPath = `/api/v1/workspaces/${workspaceId}/timer`;
 
   async function accessLost(response: Response) {
-    if (time && (await workspaceDenied(response.clone()))) {
+    if ((time || overview) && (await workspaceDenied(response.clone()))) {
       deny?.(response.status === 401 ? "You are signed out. Sign in again." : "Checking access…");
       return true;
     }
@@ -199,6 +207,7 @@ export function useTimer({ workspaceId, initial, canBill, team, time }: Options)
 
   async function read(signal: AbortSignal) {
     const response = await fetch(apiPath, {
+      headers: { [EXPECTED_USER_ID_HEADER]: userId },
       credentials: "same-origin",
       cache: "no-store",
       signal,
@@ -223,7 +232,12 @@ export function useTimer({ workspaceId, initial, canBill, team, time }: Options)
       setBillableRevision(sameTimer && billable ? updated.revision : undefined);
     const before = input && unconfirmed ? unconfirmed.before : snapshot;
     if (time && hasElapsed(before) && hasElapsed(updated)) time.updated(before, updated, input);
-    else if (!input || input.action === "stop") router.refresh();
+    else if (!input || input.action === "stop") {
+      // Stop can finish after Back has already opened the project directory.
+      if (!overview || location.pathname === `/app/workspaces/${workspaceId}/projects`)
+        router.refresh();
+      else overview.refresh();
+    } else if (team) overview?.refreshWorking();
   }
 
   async function execute(input?: Change, automatic = false) {
@@ -245,7 +259,7 @@ export function useTimer({ workspaceId, initial, canBill, team, time }: Options)
     }
     let sent = false;
     try {
-      await time?.checkAccess(signal);
+      await (time ?? overview)?.checkAccess(signal);
       if (!input) {
         const current = await read(signal);
         signal.throwIfAborted();
@@ -292,7 +306,7 @@ export function useTimer({ workspaceId, initial, canBill, team, time }: Options)
         method: details ? "PUT" : "PATCH",
         credentials: "same-origin",
         signal,
-        headers: { "content-type": "application/json" },
+        headers: jsonHeaders(unconfirmed?.userId ?? userId),
         body: JSON.stringify(body),
       });
       if (response.ok) {
@@ -336,7 +350,7 @@ export function useTimer({ workspaceId, initial, canBill, team, time }: Options)
     } catch {
       if (controller.signal.aborted || deferred) return;
       if (input && sent) {
-        setUnconfirmed(unconfirmed ?? { input, before: snapshot });
+        setUnconfirmed(unconfirmed ?? { userId, input, before: snapshot });
         setIssue({ kind: "unknown", message: unknown });
       } else {
         if (time) setNeedsReload(true);
@@ -387,8 +401,7 @@ export function useTimer({ workspaceId, initial, canBill, team, time }: Options)
   function change(action: UpdateTimerInput["action"], start?: Start) {
     const base = { revision: snapshot.revision, requestKey: crypto.randomUUID() };
     if (action === "start" && start) void execute({ ...base, action, ...start });
-    if (action === "stop")
-      void execute({ ...base, action, ...(canBill || !time ? { billable } : {}) });
+    if (action === "stop") void execute({ ...base, action, ...(canBill ? { billable } : {}) });
     if (action === "pause" || action === "resume") void execute({ ...base, action });
   }
   return {

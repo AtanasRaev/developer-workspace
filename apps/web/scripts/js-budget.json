@@ -30,7 +30,7 @@
     "/app/workspaces/[workspaceId]/members": 650489,
     "/app/workspaces/[workspaceId]/presence": 649368,
     "/app/workspaces/[workspaceId]/projects": 801485,
-    "/app/workspaces/[workspaceId]/projects/[projectId]": 679523,
+    "/app/workspaces/[workspaceId]/projects/[projectId]": 1006318,
     "/app/workspaces/[workspaceId]/projects/[projectId]/github": 684213,
     "/app/workspaces/[workspaceId]/projects/[projectId]/invoices": 650556,
     "/app/workspaces/[workspaceId]/projects/[projectId]/invoices/[invoiceId]": 792393,
@@ -60,5 +60,5 @@
     "/sign-up": 623690,
     "/verify-email": 624346
   },
-  "total": 2128421
+  "total": 2201126
 }

@@ -95,6 +95,7 @@ export function TimeTimer({
   }
 
   const timer = useTimer({
+    userId,
     workspaceId,
     initial,
     canBill: owner,

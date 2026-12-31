@@ -6,7 +6,7 @@ import type {
 } from "@devws/contracts";
 import { chartBars, longestFirst, seriesKeys } from "@/components/app/finance-data";
 import { reportLabel } from "@/components/app/herdr-labels";
-import { formatDuration } from "@/components/app/time-entries/duration";
+import { duration } from "@/components/app/time-entries/duration";
 import { Chart, ProjectMark } from "./chart";
 
 type Series = FinanceHistory["series"][number];
@@ -14,7 +14,7 @@ const panel = "grid min-w-0 grid-cols-1 gap-3 rounded-xl border bg-card p-4";
 const title = "text-base font-semibold";
 const muted = "text-muted-foreground";
 const line = "grid min-w-0 gap-2 border-t pt-3 tabular-nums sm:grid-cols-3";
-export const duration = (seconds: number) => formatDuration(seconds) || "0 s";
+export { duration };
 
 export function Metrics({
   history,

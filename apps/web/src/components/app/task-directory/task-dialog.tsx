@@ -11,6 +11,7 @@ import type { Creation, Write } from "./change";
 
 type Issue = { field?: string; message: string };
 type Props = {
+  expectedUserId: string;
   task?: Task;
   workspaces: Option[];
   personal: string;
@@ -62,6 +63,7 @@ async function loadOptions(
 
 const selectClass = "h-9 w-full min-w-0 rounded-lg border bg-background px-2";
 export function TaskDialog({
+  expectedUserId,
   task,
   workspaces,
   personal,
@@ -157,6 +159,7 @@ export function TaskDialog({
       }
       write = {
         kind: "create",
+        expectedUserId,
         workspaceId: workspace,
         projectId: selected,
         body: { ...result.fields, creationKey: crypto.randomUUID() },

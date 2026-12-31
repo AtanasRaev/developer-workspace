@@ -49,7 +49,14 @@ async function personal(page: Page, user: { name: string; email: string }, zone 
   await setE2eTimeZone(user.email, zone);
   return (await (await page.request.get("/api/v1/workspaces")).json()).data[0].id as string;
 }
+async function waitForTimeForm(page: Page) {
+  // The server sends enabled fields. React installs a value accessor on Start during hydration.
+  await expect
+    .poll(() => start(page).evaluate((input) => Object.hasOwn(input, "value")))
+    .toBe(true);
+}
 async function fill(page: Page) {
+  await waitForTimeForm(page);
   await start(page).fill("2024-01-05 23:59:58");
   await end(page).fill("2024-01-06 00:01");
   await description(page).fill("Prepare the schedule");
@@ -159,6 +166,7 @@ test("An Owner keeps filters, changes project, saves across midnight and correct
     project.replace("/api/v1", "/app") + "/tasks/" + taskId,
   );
   await expect(page.getByText("(archived)", { exact: false })).toBeVisible();
+  await waitForTimeForm(page);
   const correctedOnce = await shortenPaste(
     page,
     description(page),
@@ -228,6 +236,7 @@ test("The project form repeats a lost creation exactly once and keeps a stale dr
   expect(data).toHaveLength(1);
   await press(page, "Reload time entries");
   await page.getByRole("list", { name: "Time entries" }).getByRole("link").click();
+  await waitForTimeForm(page);
   const entry = data[0];
   const change = await page.request.patch(api + "/" + entry.id, {
     headers,
@@ -247,6 +256,7 @@ test("The project form repeats a lost creation exactly once and keeps a stale dr
   expect(await canLeave(page)).toBe(false);
   await press(page, "Reload time entry");
   await expect(description(page)).toHaveValue("Saved elsewhere");
+  await waitForTimeForm(page);
   await description(page).fill("New correction");
   await page.route(
     api + "/" + entry.id,
@@ -301,6 +311,7 @@ test("A session interval keeps its session details when correction changes an in
   );
   await expect(page.getByRole("link", { name: "Draft invoice", exact: true })).toBeVisible();
   await inspect(page, "session-entry");
+  await waitForTimeForm(page);
   await page.getByLabel("Billable", { exact: true }).uncheck();
   const patch = page.waitForResponse(api);
   await press(page, save);
@@ -322,6 +333,7 @@ test("Time errors keep the draft, including a task or project archived during th
   const { projectId } = await seedWorkHistory(id, "manual");
   const path = time(id) + "/new?projectId=" + projectId;
   await page.goto(path);
+  await waitForTimeForm(page);
   const draft = "A".repeat(200);
   await description(page).fill(draft);
   async function invalid(from: string, to: string, reason: string) {
@@ -465,6 +477,7 @@ test("Forward after sign-out checks access to Add time again", async ({ page }) 
   await page.getByRole("link", { name: "Add time" }).click();
   await expect(button(page, "Select project")).toBeVisible();
   await expect(button(page, "Select task")).toBeDisabled();
+  await waitForTimeForm(page);
   await start(page).fill("2024-01-01 01:00");
   await end(page).fill("2024-01-01 02:00");
   await press(page, create);

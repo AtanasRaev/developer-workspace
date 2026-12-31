@@ -1,10 +1,11 @@
 import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
 import { BASE_URL, E2E_USERS, serverLogFile } from "./support/env";
-import { expect, expectNoHorizontalScroll, signUp, test } from "./support/fixtures";
+import { expect, expectNoHorizontalScroll, signIn, signUp, test } from "./support/fixtures";
 import { controlDeadline } from "./support/deadline";
 import { scanAccessibility } from "./support/scan-accessibility";
-import { seedTaskPages, archiveSurvey, moveSurvey } from "./support/test-db";
+import { team as projectTeam } from "./support/project-pages";
+import { deleteE2eUsers, seedTaskPages, archiveSurvey, moveSurvey } from "./support/test-db";
 
 const api = "/api/v1/tasks/search";
 const main = (page: Page) => page.getByRole("main");
@@ -1065,6 +1066,7 @@ test("duplicate project choices and a lost creation reply keep the original dest
       ),
     ).toBe(true);
   }
+  const expectedUser = (await (await page.request.get("/api/v1/me")).json()).data.user.id;
   const requests: { url: string; body: string; key: string }[] = [];
   let reads = 0;
   page.on("request", (r) => {
@@ -1072,6 +1074,7 @@ test("duplicate project choices and a lost creation reply keep the original dest
   });
   await page.route("**/projects/*/tasks", async (route) => {
     const r = route.request();
+    expect(r.headers()["x-expected-user-id"]).toBe(expectedUser);
     requests.push({ url: r.url(), body: r.postData()!, key: r.postDataJSON().creationKey });
     if (requests.length === 1 || requests.length === 3) {
       expect((await route.fetch()).status()).toBe(201);
@@ -1543,4 +1546,95 @@ test("a late session check preserves open text and redirects after a locked draf
       ]);
     }
   }
+});
+
+for (const retry of [false, true])
+  test(
+    "Tasks discards the previous account's draft on " + (retry ? "retry" : "creation"),
+    async ({ page, browser }) => {
+      const owner = E2E_USERS.teamPageOwner,
+        member = E2E_USERS.teamPageMember;
+      await deleteE2eUsers([owner.email, member.email]);
+      await signUp(page, owner);
+      const t = await projectTeam(browser);
+      await t.guest.close();
+      const second = await page.context().newPage();
+      await second.goto("/app");
+      await page.goto("/app/tasks?tab=team&team=" + t.workspaceId);
+      await button(page, "New task").click();
+      const title = "Private survey proposal";
+      await fillTask(page, title);
+      const path = t.project + "/tasks";
+      if (retry) {
+        await page.route(path, (route) => route.abort(), { times: 1 });
+        await button(page, "Create task").click();
+        await expect(button(page, "Try again")).toBeEnabled();
+      }
+      await button(second, "Sign out").click();
+      await expect(second).toHaveURL("/sign-in");
+      await signIn(second, member.email);
+      await expect(second).toHaveURL("/app");
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      const refused = page.waitForResponse(path);
+      await button(page, retry ? "Try again" : "Create task").click();
+      expect((await refused).status()).toBe(401);
+      await expect(main(page).getByRole("heading")).toHaveText("Your account changed.");
+      await expect(main(page)).toHaveText("Your account changed.Reload page");
+      expect(await page.content()).not.toMatch(/Private survey proposal|Survey notes/);
+      await page.context().clearCookies();
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await expect(button(page, "Reload page")).toBeVisible();
+      expect(await page.content()).not.toMatch(/Private survey proposal|Survey notes/);
+    },
+  );
+
+test("Task recovery hides text until the account check succeeds and checks again on return", async ({
+  page,
+  browser,
+}) => {
+  const owner = E2E_USERS.teamPageOwner,
+    member = E2E_USERS.teamPageMember;
+  await deleteE2eUsers([owner.email, member.email]);
+  await signUp(page, owner);
+  const t = await projectTeam(browser);
+  await t.guest.close();
+  await page.goto("/app/tasks?tab=team&team=" + t.workspaceId);
+  await button(page, "New task").click();
+  const title = "Private survey proposal";
+  await fillTask(page, title);
+  await page.route(t.project + "/tasks", (route) => route.fulfill({ status: 401 }));
+  const first = gate();
+  await page.route(
+    "/api/v1/me",
+    async (route) => {
+      await first.wait;
+      await route.fulfill({ status: 503 });
+    },
+    { times: 1 },
+  );
+  const check = page.waitForRequest("/api/v1/me");
+  await button(page, "Create task").click();
+  await check;
+  await expect(button(page, "Reload page")).toBeVisible();
+  expect(await page.content()).not.toContain(title);
+  first.release();
+  await expect(main(page).getByRole("alert")).toHaveText("Could not check the account.");
+  expect(await page.content()).not.toContain(title);
+  await button(page, "Try again").press("Enter");
+  await expect(main(page).locator("dd")).toHaveText([title, "Survey notes\nSecond line"]);
+  const second = gate();
+  await page.route(
+    "/api/v1/me",
+    async (route) => {
+      await second.wait;
+      await route.fulfill({ status: 401 });
+    },
+    { times: 1 },
+  );
+  const returning = page.waitForRequest("/api/v1/me");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await returning;
+  expect(await page.content()).not.toContain(title);
+  second.release();
+  await expect(main(page).locator("dd")).toHaveText([title, "Survey notes\nSecond line"]);
 });

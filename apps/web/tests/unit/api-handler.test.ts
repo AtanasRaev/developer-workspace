@@ -366,3 +366,34 @@ it("checks browser Origin on writes without a body schema", async () => {
   expect(accepted.status).toBe(200);
   expect(handle).toHaveBeenCalledOnce();
 });
+
+describe("expected session account", () => {
+  it("checks again after the read-only check and discards a different account's cookie", async () => {
+    requireAuthMock
+      .mockResolvedValueOnce(principal())
+      .mockImplementationOnce(async (_, options) => {
+        options?.responseHeaders?.append("set-cookie", "session=other");
+        return principal("other");
+      });
+    const handle = vi.fn(async () => ({ data: true }));
+    const handler = apiHandler({ route: "/test", auth: true, handle });
+    const response = await apiRequest(handler, "/test", {
+      headers: { "x-expected-user-id": USER_ID },
+    });
+    expect(requireAuthMock).toHaveBeenNthCalledWith(1, expect.any(Headers), { readOnly: true });
+    expect(response.status).toBe(401);
+    expect(response.headers.has("set-cookie")).toBe(false);
+    expect(handle).not.toHaveBeenCalled();
+  });
+
+  it("reads the session once without an expected account", async () => {
+    requireAuthMock.mockResolvedValue(principal());
+    const handler = apiHandler({
+      route: "/test",
+      auth: true,
+      handle: async () => ({ data: true }),
+    });
+    expect((await apiRequest(handler, "/test")).status).toBe(200);
+    expect(requireAuthMock).toHaveBeenCalledTimes(1);
+  });
+});

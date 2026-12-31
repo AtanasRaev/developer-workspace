@@ -1,5 +1,6 @@
+import { paths, personal, team } from "./support/project-pages";
 import { randomUUID } from "node:crypto";
-import type { Browser, BrowserContext, Page, Route } from "@playwright/test";
+import type { BrowserContext, Page, Route } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
 import {
@@ -51,42 +52,6 @@ test.beforeEach(async ({ context }) => {
   await deleteE2eUsers([owner.email, member.email, other.email]);
 });
 
-function paths(workspaceId: string, id: string) {
-  const root = "/app/workspaces/" + workspaceId;
-  const path = root + "/projects/" + id;
-  const api = root.replace("/app/", "/api/v1/");
-  return {
-    id,
-    workspaceId,
-    root,
-    path,
-    api,
-    project: api + "/projects/" + id,
-    settings: path + "/settings",
-  };
-}
-async function personal(page: Page, name = "Coastal survey") {
-  await signUp(page, owner);
-  const workspace = (await (await page.request.get("/api/v1/workspaces")).json()).data.find(
-    (row: { type: string }) => row.type === "PERSONAL",
-  );
-  const created = await page.request.post("/api/v1/workspaces/" + workspace.id + "/projects", {
-    headers,
-    data: { name, creationKey: randomUUID() },
-  });
-  expect(created.status()).toBe(201);
-  return paths(workspace.id, (await created.json()).data.id);
-}
-async function team(browser: Browser) {
-  const guest = await browser.newPage({ baseURL: BASE_URL });
-  await signUp(guest, member);
-  const { workspaceId, id } = await seedTaskPages("teamPageMember");
-  const result = paths(workspaceId, id);
-  const userId = (await (await guest.request.get("/api/v1/me")).json()).data.user.id;
-  const membershipVersion = (await (await guest.request.get(result.api + "/presence")).json()).data
-    .membershipVersion;
-  return { ...result, guest, target: { membershipVersion, userId } };
-}
 async function client(page: Page, api: string) {
   const reply = await page.request.post(api + "/clients", {
     headers,
@@ -893,6 +858,10 @@ test("An old rate cursor and project bookmarks take only the Owner to Settings",
   await expect(history.getByRole("listitem")).toHaveCount(2);
   await expect(history).toContainText("1.0000 EUR");
   const t = await team(browser);
+  let overviewReads = 0;
+  page.on("request", (request) => {
+    if (request.url().endsWith("/tasks/search")) overviewReads++;
+  });
   try {
     for (const id of [
       "current-hourly-rate",
@@ -904,6 +873,7 @@ test("An old rate cursor and project bookmarks take only the Owner to Settings",
       await page.goto(p.path + "#" + id);
       await expect(page).toHaveURL(p.settings + "#" + id);
       await expect(page.locator("#" + id)).toBeInViewport();
+      expect(overviewReads).toBe(0);
       const address = t.path + search + "#" + id;
       await t.guest.goto(address);
       await expect(t.guest).toHaveURL(address);
@@ -2261,4 +2231,38 @@ test("A save still gives a focused result when the saved name returns to its sta
   await expect(name).toHaveValue("Ridge");
   await button(page, "Save changes").click();
   await expect(page.getByText("Project details saved.")).toBeFocused();
+});
+
+test("A return during archive or restore keeps the confirmed status until the document loads", async ({
+  page,
+}) => {
+  const p = await personal(page);
+  await page.goto(p.settings);
+  for (const restore of [false, true]) {
+    await projectSettings(page);
+    const write = delayedAnswer();
+    await page.route("**" + p.project, (route) =>
+      route.request().method() === "PATCH" ? write.handle(route) : route.continue(),
+    );
+    const document = delayedAnswer();
+    await page.route("**" + p.settings, document.handle);
+    await changeProjectState(page, restore);
+    await write.ready;
+    await resume(page);
+    const read = page.waitForResponse(
+      (r) => r.url().endsWith(p.project) && r.request().method() === "GET",
+    );
+    write.release();
+    await document.ready;
+    await (await read).finished();
+    // Keep the new document pending while the old page processes the response.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    document.release();
+    const status = main(page)
+      .getByRole("status")
+      .filter({ hasText: restore ? "Project restored." : "Project archived." });
+    await expect(status).toBeFocused();
+    await page.unroute("**" + p.project);
+    await page.unroute("**" + p.settings, document.handle);
+  }
 });

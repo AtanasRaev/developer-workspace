@@ -1,4 +1,5 @@
 import "server-only";
+import { EXPECTED_USER_ID_HEADER } from "./expected-user";
 import { GitHubItemRights, type Pagination } from "@devws/contracts";
 import { z } from "zod";
 import { ApiError, errorResponse, validationError } from "@/lib/api/errors";
@@ -58,7 +59,10 @@ export interface ApiRouteConfig<P, Q, A extends boolean, B> {
   originExempt?: true;
   /** Explicit opt-in for project terminal credentials. The normal mode requires a session. */
   /** Optionally require a current server-side role before validating any inputs. */
-  authenticateSession?: (request: Request) => Promise<SessionPrincipal | null>;
+  authenticateSession?: (
+    request: Request,
+    options?: { readOnly: true },
+  ) => Promise<SessionPrincipal | null>;
   authenticateBearer?: (authorization: string) => Promise<TerminalPrincipal>;
   params?: z.ZodType<P>;
   query?: z.ZodType<Q>;
@@ -145,7 +149,16 @@ export function apiHandler<P = undefined, Q = undefined, A extends boolean = fal
       try {
         let principal: Principal | undefined;
         if (config.auth) {
+          const expected = request.headers.get(EXPECTED_USER_ID_HEADER);
           const authorization = request.headers.get("authorization");
+          // Check roles before the account, and the account before renewal or setup repair.
+          if (expected !== null && (config.authenticateSession || authorization === null)) {
+            const initial = config.authenticateSession
+              ? await config.authenticateSession(request, { readOnly: true })
+              : await requireAuth(request.headers, { readOnly: true });
+            if (!initial) return unknownV1Route(request);
+            if (initial.userId !== expected) throw new ApiError("UNAUTHENTICATED");
+          }
           if (config.authenticateSession) {
             const session = await config.authenticateSession(request);
             if (!session) return unknownV1Route(request);
@@ -164,6 +177,10 @@ export function apiHandler<P = undefined, Q = undefined, A extends boolean = fal
             }
             if (!config.authenticateBearer) throw new ApiError("UNAUTHENTICATED");
             principal = await config.authenticateBearer(authorization);
+          }
+          if (expected !== null && expected !== principal.userId) {
+            responseHeaders.delete("set-cookie");
+            throw new ApiError("UNAUTHENTICATED");
           }
           if (config.logRequest !== false) setRequestUserId(principal.userId);
         }
