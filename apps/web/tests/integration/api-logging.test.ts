@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { GET as getMe } from "@/app/api/v1/me/route";
@@ -10,7 +11,7 @@ import { getDb, poolConfig } from "@/lib/db";
 import { checkReadiness } from "@/lib/readiness";
 import { uuidv7 } from "@/lib/uuidv7";
 import { apiRequest } from "../setup/api-request";
-import { SESSION_COOKIE } from "../setup/auth-request";
+import { BASE_URL, SESSION_COOKIE } from "../setup/auth-request";
 import { type CapturedLogs, captureLogs, type LogLine } from "../setup/logs";
 import { resetTestDatabase } from "../setup/reset-db";
 import { createSignedInUser, PASSWORD, type TestUser } from "../setup/users";
@@ -212,5 +213,86 @@ describe("readiness against a real database and a refused connection", () => {
     } finally {
       await unreachable.$disconnect();
     }
+  });
+});
+
+describe("x-expected-user-id", () => {
+  it("only lets the authenticated user write and rejects a mismatch before validation", async () => {
+    const handle = vi.fn(async () => ({ data: true }));
+    const write = apiHandler({
+      route: "/api/v1/test/[id]",
+      auth: true,
+      params: z.object({ id: z.string() }),
+      body: z.object({ save: z.literal(true) }),
+      handle,
+    });
+    const send = (id?: string, invalid = false) =>
+      apiRequest(write, "/test/item", {
+        method: "POST",
+        cookie: user.cookie,
+        headers: {
+          origin: BASE_URL,
+          "content-type": "application/json",
+          ...(id === undefined ? {} : { "x-expected-user-id": id }),
+        },
+        params: invalid ? {} : { id: "item" },
+        body: invalid ? "{" : '{"save":true}',
+      });
+    const other = uuidv7();
+    for (const id of [other, "invalid-account-marker", ""]) {
+      for (const invalid of [false, true]) {
+        const response = await send(id, invalid);
+        expect(response.status).toBe(401);
+        const body = await response.text();
+        expect(JSON.parse(body).error.code).toBe("UNAUTHENTICATED");
+        if (id) {
+          expect(body).not.toContain(id);
+          expect(logs.text()).not.toContain(id);
+        }
+      }
+    }
+    expect(handle).not.toHaveBeenCalled();
+    expect((await send(user.userId)).status).toBe(200);
+    expect((await send()).status).toBe(200);
+    expect(handle).toHaveBeenCalledTimes(2);
+  });
+
+  it("checks GET and bearer principals after authentication and preserves hidden routes", async () => {
+    const handle = vi.fn(async () => ({ data: true }));
+    const config = { route: "/api/v1/test", auth: true, handle } as const;
+    const read = apiHandler({
+      ...config,
+      authenticateBearer: async () => ({
+        userId: user.userId,
+        authMethod: "token",
+        purpose: "TASK_READ",
+        control: false,
+        projectId: uuidv7(),
+        workspaceId: uuidv7(),
+      }),
+    });
+    const other = uuidv7();
+    const headers = { "x-expected-user-id": other };
+    const match = { "x-expected-user-id": user.userId };
+    expect((await apiRequest(read, "/test", { headers: match })).status).toBe(401);
+    expect((await apiRequest(read, "/test", { cookie: user.cookie, headers })).status).toBe(401);
+    const authorization = "Bearer synthetic";
+    expect(
+      (await apiRequest(read, "/test", { headers: { authorization, ...headers } })).status,
+    ).toBe(401);
+    const restricted = (allowed: boolean) =>
+      apiHandler({
+        ...config,
+        authenticateSession: async () =>
+          allowed ? { userId: user.userId, authMethod: "session", sessionId: uuidv7() } : null,
+      });
+    expect((await apiRequest(restricted(false), "/test", { headers })).status).toBe(404);
+    expect((await apiRequest(restricted(true), "/test", { headers })).status).toBe(401);
+    expect(logs.text()).not.toContain(other);
+    expect(handle).not.toHaveBeenCalled();
+    expect((await apiRequest(read, "/test", { headers: { authorization, ...match } })).status).toBe(
+      200,
+    );
+    expect(handle).toHaveBeenCalledOnce();
   });
 });

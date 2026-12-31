@@ -1,4 +1,5 @@
 import "server-only";
+import { EXPECTED_USER_ID_HEADER } from "./expected-user";
 import { GitHubItemRights, type Pagination } from "@devws/contracts";
 import { z } from "zod";
 import { ApiError, errorResponse, validationError } from "@/lib/api/errors";
@@ -165,6 +166,9 @@ export function apiHandler<P = undefined, Q = undefined, A extends boolean = fal
             if (!config.authenticateBearer) throw new ApiError("UNAUTHENTICATED");
             principal = await config.authenticateBearer(authorization);
           }
+          const expected = request.headers.get(EXPECTED_USER_ID_HEADER);
+          if (expected !== null && expected !== principal.userId)
+            throw new ApiError("UNAUTHENTICATED");
           if (config.logRequest !== false) setRequestUserId(principal.userId);
         }
         const params = config.params
