@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, type RefObject, useContext, useEffect, useRef } from "react";
+import { type ReactNode, useContext, useEffect, useRef } from "react";
 import { AccessDenied } from "./workspace-access";
 
 export function useFinanceDenial(resource: "budget" | "client" | "invoice") {
@@ -35,21 +35,11 @@ export function useFinanceDenial(resource: "budget" | "client" | "invoice") {
   };
 }
 
-export function SavedNotice({
-  result,
-  children,
-  lastFocusedRef,
-}: {
-  result: object;
-  children: ReactNode;
-  lastFocusedRef?: RefObject<object | string | null>;
-}) {
+export function SavedNotice({ result, children }: { result: object; children: ReactNode }) {
   const status = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
-    if (lastFocusedRef?.current === result) return;
-    if (lastFocusedRef) lastFocusedRef.current = result;
     status.current?.focus();
-  }, [result, lastFocusedRef]);
+  }, [result]);
   return (
     <p role="status" tabIndex={-1} ref={status}>
       {children}

@@ -6,7 +6,13 @@ import { Avatar, Badge } from "@/components/ui/surfaces";
 import { ProjectMark } from "@/components/ui/project-mark";
 import { WORKSPACE_ROLE_LABELS } from "@/components/app/workspace-role-labels";
 
-type Snapshot = { data: Member[]; pagination: Pagination; owner: boolean; live: boolean };
+type Snapshot = {
+  data: Member[];
+  pagination: Pagination;
+  role: Member["role"];
+  owner: boolean;
+  live: boolean;
+};
 const ranges = {
   last_hour: "Within the last hour",
   last_24_hours: "Within the last 24 hours",
@@ -108,6 +114,7 @@ export function useOverview(
           data: page?.data ?? [mine],
           pagination: page?.pagination ?? { nextCursor: null },
           owner,
+          role: mine.role,
           live: true,
         });
         setFailed(false);

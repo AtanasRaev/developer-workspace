@@ -286,6 +286,7 @@ test("the frame follows current membership and preserves the page policy", async
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(teamPath + "/team/management");
     await page.getByRole("button", { name: "Leave Team" }).press("Enter");
+    await expect(page.getByRole("button", { name: "Confirm leave" })).toBeEnabled();
     await page.getByRole("button", { name: "Confirm leave" }).press("Enter");
     await expect(page).toHaveURL("/app/teams");
     await expect(page.getByRole("main")).not.toContainText("Atlas Studio");

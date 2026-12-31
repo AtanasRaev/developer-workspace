@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/surfaces";
 import { Filters, Figures } from "../finance-list";
 import { Person, columns, fields, useOverview } from "./overview";
-import { Arrival, Feedback, useTeamChanges } from "@/components/app/teams/change";
+import { Arrival, Feedback } from "@/components/app/teams/change";
 import { useMembership } from "./membership";
 import { MemberPanel } from "./member-panel";
 
@@ -18,41 +18,37 @@ export function Members({
   workspaceId,
   userId,
   team,
+  owner,
 }: {
   workspaceId: string;
   userId: string;
   team: string;
+  owner: boolean;
 }) {
   const params = useSearchParams();
   const cursor = params.get("cursor");
   const { snapshot, failed, reload } = useOverview(workspaceId, userId, cursor);
   const [search, setSearch] = useState("");
-  const [selected, select] = useState<string>();
   const heading = useRef<HTMLHeadingElement>(null);
   useLeaveWarning(!!search, "Your member search will be lost.");
   const data = snapshot?.data ?? [];
-  const member = data.find((item) => item.userId === selected);
-  const hadPanel = useRef(false);
-  if (selected && !member) select(undefined);
-  const canAct = !!snapshot?.owner && member?.role === "MEMBER";
-  const change = useTeamChanges(userId, canAct);
-  const { actions, confirmation } = useMembership({
-    change,
-    owner: !!snapshot?.owner,
+  const origin = useRef<HTMLButtonElement>(null);
+  const { actions, confirmation, member, show, change } = useMembership({
+    owner: owner && !!snapshot?.owner,
     team,
     workspaceId,
     userId,
     reload,
     overview: data,
-    memberId: selected,
   });
-  const feedback = !confirmation && <Feedback change={change} />;
-  const showing = !!selected || !!confirmation;
+  const showing = !!member || !!confirmation;
   useEffect(() => {
-    if (hadPanel.current && !showing && document.activeElement === document.body)
-      heading.current?.focus();
-    hadPanel.current = showing;
-  }, [showing]);
+    const button = origin.current;
+    if (!showing && button) {
+      origin.current = null;
+      if (!change.notice && !change.error) (button.isConnected ? button : heading.current)?.focus();
+    }
+  }, [showing, change.notice, change.error]);
   const labels = historyLabels(data.map(({ name, userId }) => ({ id: userId, name })));
   const projects = historyLabels(data.flatMap((item) => (item.project ? [item.project] : [])));
   const status = params.get("status");
@@ -104,7 +100,7 @@ export function Members({
   const next = snapshot?.pagination.nextCursor;
   return (
     <section className="grid min-w-0 gap-4 text-sm">
-      {!member && feedback}
+      {!confirmation && <Feedback change={change} />}
       <Arrival userId={userId} workspaceId={workspaceId} />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-semibold" tabIndex={-1} ref={heading}>
@@ -179,9 +175,9 @@ export function Members({
                   aria-haspopup="dialog"
                   onClick={(event) => {
                     if (event.detail >= 2) return;
-                    change.setError("");
-                    change.setNotice(undefined);
-                    select(item.userId);
+                    origin.current = event.currentTarget;
+                    change.clear();
+                    show({ memberId: item.userId });
                   }}
                 >
                   <Person member={item} label={labels.get(item.userId)} />
@@ -216,13 +212,12 @@ export function Members({
         <MemberPanel
           key={member.userId}
           workspaceId={workspaceId}
-          actions={canAct && actions}
-          feedback={feedback}
+          actions={actions}
           member={member}
           label={labels.get(member.userId)}
           projectName={member.project ? projects.get(member.project.id) : undefined}
           failed={failed}
-          close={() => select(undefined)}
+          close={() => show(undefined)}
         />
       )}
       {confirmation}

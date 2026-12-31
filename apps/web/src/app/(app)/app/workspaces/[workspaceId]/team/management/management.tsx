@@ -1,12 +1,12 @@
 "use client";
-import { startTransition, useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect } from "react";
 import { TeamWorkspaceName } from "@devws/contracts/workspace-values";
 import { Panel, Row } from "@/components/app/settings/panels";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { WORKSPACE_ROLE_LABELS } from "@/components/app/workspace-role-labels";
 import { ChangeDialog } from "@/components/app/projects/change-dialog";
-import { Feedback, useTeamChanges, workspaces, pages } from "@/components/app/teams/change";
+import { Feedback, workspaces, pages } from "@/components/app/teams/change";
 import { useLeaveWarning } from "@/components/app/work-history/use-leave-warning";
 import { useOverview } from "../overview";
 import { useMembership, type Person } from "../membership";
@@ -16,7 +16,7 @@ export function Management({
   userId,
   team,
   viewer,
-  owner,
+  owner: serverOwner,
 }: {
   workspaceId: string;
   userId: string;
@@ -27,12 +27,24 @@ export function Management({
   const { snapshot, reload } = useOverview(workspaceId, userId, null);
   const path = "/app/workspaces/" + workspaceId + "/team";
   const base = workspaces + "/" + workspaceId;
-  const change = useTeamChanges(userId);
-  const [edit, setEdit] = useState<{ original: string; text: string }>();
+  const owner = serverOwner && (!snapshot || snapshot.owner);
+  const isMember = viewer.role === "MEMBER" && (!snapshot || snapshot.role === "MEMBER");
   const modal = useRef<HTMLDialogElement>(null);
   const [hasMember, setHasMember] = useState<boolean | null>();
   const eligible = snapshot?.data.some((item) => item.role === "MEMBER");
   const next = snapshot?.pagination.nextCursor;
+  const canTransfer = eligible || (next ? hasMember : eligible);
+  const { actions, confirmation, edit, show, change } = useMembership({
+    owner,
+    team,
+    workspaceId,
+    userId,
+    reload,
+    overview: snapshot?.data,
+    viewer,
+    isMember,
+    canTransfer: !!canTransfer,
+  });
   const { read } = change;
   useEffect(() => {
     if (!owner || eligible || !next) return;
@@ -49,19 +61,6 @@ export function Management({
       current = false;
     };
   }, [owner, eligible, next, base, read]);
-  const canTransfer = eligible || (next ? hasMember : eligible);
-  const { actions, confirmation } = useMembership({
-    owner,
-    change,
-    team,
-    workspaceId,
-    userId,
-    reload,
-    overview: snapshot?.data,
-    leave: viewer.role === "MEMBER" ? viewer : undefined,
-    canTransfer: !!canTransfer,
-  });
-  if (!owner && edit) setEdit(undefined);
   const dirty = owner && !!edit && edit.original !== edit.text;
   const { refresh } = change;
   const editing = !!edit;
@@ -73,13 +72,12 @@ export function Management({
     return () => window.clearInterval(timer);
   }, [editing, owner, refresh]);
   useLeaveWarning(dirty, "Your new Team name will be lost.");
-  async function open() {
-    const { data } = await (await change.read(base)).json();
+  async function open(signal: AbortSignal) {
+    const { data } = await (await change.read(base, { signal })).json();
+    if (signal.aborted) return;
     if (data.ownerId !== userId || data.role !== "OWNER") return change.refresh();
-    startTransition(() => {
-      if (data.name !== team) change.refresh();
-      setEdit({ original: data.name, text: data.name });
-    });
+    if (data.name !== team) change.refresh();
+    show({ original: data.name, text: data.name });
   }
   async function rename() {
     const parsed = TeamWorkspaceName.safeParse(edit?.text);
@@ -94,12 +92,12 @@ export function Management({
     if (!result) return;
     change.refresh();
     if (result.kind === "confirmed") {
-      setEdit(undefined);
+      show(undefined);
       change.setNotice({ text: "Team name saved." });
     } else if (result.kind === "unknown") {
       const { data } = await (await change.read(base)).json();
       change.setError("The server did not confirm the change. Current Team name: " + data.name);
-      if (data.name === parsed.data) setEdit(undefined);
+      if (data.name === parsed.data) show(undefined);
     }
   }
   const link = buttonVariants({ variant: "outline" });
@@ -155,13 +153,13 @@ export function Management({
           <Row title="Leave Team" hint="Transfer ownership before you leave this Team." />
         </>
       )}
-      {viewer.role === "MEMBER" && (
+      {isMember && (
         <Row title="Leave Team" hint="You will lose access to this Team and its projects.">
           {actions}
         </Row>
       )}
       {confirmation}
-      {owner && edit && (
+      {edit && (
         <ChangeDialog
           modal={modal}
           title="Rename Team"
@@ -169,7 +167,7 @@ export function Management({
           label="Save name"
           dismiss={() => {
             if (!dirty || confirm("Discard the new Team name?")) {
-              setEdit(undefined);
+              show(undefined);
               change.setError("");
             }
           }}
@@ -188,7 +186,7 @@ export function Management({
               autoComplete="off"
               disabled={change.pending}
               value={edit.text}
-              onChange={(event) => setEdit({ ...edit, text: event.target.value })}
+              onChange={(event) => show({ ...edit, text: event.target.value })}
             />
           </label>
           <Feedback change={change} />

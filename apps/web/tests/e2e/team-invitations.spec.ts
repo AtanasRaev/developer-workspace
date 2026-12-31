@@ -295,6 +295,9 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     ).toBeVisible();
     await expectNoHorizontalScroll(page);
     await page.getByRole("button", { name: "Cancel" }).press("Enter");
+    await expect(details).toBeFocused();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await details.press("Enter");
     await expect(remove).toBeVisible();
     await remove.press("Enter");
     const membersPath = rosterPath.replace("/team", "/members").replace(/^\/app\//, "/api/v1/");
@@ -304,6 +307,7 @@ test("an owner invites, revokes and removes, and only the verified recipient can
         response.request().method() === "DELETE" &&
         new URL(response.url()).pathname === membersPath,
     );
+    await expect(page.getByRole("button", { name: "Confirm removal" })).toBeEnabled();
     await page.getByRole("button", { name: "Confirm removal" }).press("Enter");
     expect((await removal).status()).toBe(200);
     await expect(roster).toBeVisible();
@@ -347,7 +351,13 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await page.goto(rosterPath);
     await details.press("Enter");
     await page.getByRole("button", { name: "Transfer ownership" }).press("Enter");
+    await expect(page.getByRole("button", { name: "Confirm transfer" })).toBeEnabled();
     await page.getByRole("button", { name: "Confirm transfer" }).press("Enter");
+    await expect(
+      page.getByRole("status").filter({
+        hasText: E2E_USERS.invitationGuest.name + " is now the Owner of Invitation practice.",
+      }),
+    ).toBeFocused();
     await expect(page.getByRole("button", { name: "Transfer ownership" })).toHaveCount(0);
     await page.goto("/app");
     await expect(ownerTeam).toContainText("Your role: Member");
@@ -363,6 +373,7 @@ test("an owner invites, revokes and removes, and only the verified recipient can
 
     await page.goto(rosterPath + "/management");
     await page.getByRole("button", { name: "Leave Team" }).press("Enter");
+    await expect(page.getByRole("button", { name: "Confirm leave" })).toBeEnabled();
     await page.getByRole("button", { name: "Confirm leave" }).press("Enter");
     await expect(page).toHaveURL("/app/teams");
     await page.goto("/app");

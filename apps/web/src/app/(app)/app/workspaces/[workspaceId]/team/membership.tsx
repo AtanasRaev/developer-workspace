@@ -1,18 +1,12 @@
 "use client";
 import type { TeamOverviewItem, WorkspaceRole } from "@devws/contracts";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 import { AccessDenied } from "@/components/app/workspace-access";
 import { ChangeDialog } from "@/components/app/projects/change-dialog";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { historyLabels } from "@/components/app/herdr-labels";
-import {
-  pages,
-  useTeamChanges,
-  Feedback,
-  workspaces,
-  changed,
-} from "@/components/app/teams/change";
+import { pages, useTeamChanges, workspaces, changed } from "@/components/app/teams/change";
 
 export type Person = {
   userId: string;
@@ -28,40 +22,28 @@ type Choice = {
   pageName: string;
   people: Person[];
   selected: string;
-  roster: string;
+  roster?: string;
   invalid?: boolean;
   failed?: boolean;
 };
 
-function reconcile(choice: Choice, people: Person[], roster: string) {
-  const prior = choice.people.find((item) => item.userId === choice.selected);
-  const invalid =
-    choice.invalid ||
-    (!!prior &&
-      !people.some(
-        (item) =>
-          item.userId === prior.userId && item.membershipVersion === prior.membershipVersion,
-      ));
-  return { ...choice, roster, people, invalid, selected: invalid ? "" : choice.selected };
-}
+const titles = { transfer: "Transfer ownership", remove: "Remove member", leave: "Leave Team" };
 
 export function useMembership({
   owner,
-  change,
   workspaceId,
   userId,
-  leave,
-  memberId,
+  viewer,
+  isMember,
   team,
   overview,
   canTransfer = true,
   reload,
 }: {
-  change: ReturnType<typeof useTeamChanges>;
   workspaceId: string;
   userId: string;
-  leave?: Person;
-  memberId?: string;
+  isMember?: boolean;
+  viewer?: Person;
   team: string;
   overview?: TeamOverviewItem[];
   canTransfer?: boolean;
@@ -70,94 +52,103 @@ export function useMembership({
 }) {
   const deny = useContext(AccessDenied);
   const modal = useRef<HTMLDialogElement>(null);
-  const [choice, choose] = useState<Choice>();
+  const [dialog, show] = useState<
+    Choice | { memberId: string } | { original: string; text: string }
+  >();
+  const memberId = dialog && "memberId" in dialog ? dialog.memberId : undefined;
+  const member = memberId ? overview?.find((item) => item.userId === memberId) : undefined;
+  const edit = dialog && "original" in dialog ? dialog : undefined;
+  const choice = dialog && "action" in dialog ? dialog : undefined;
   const base = workspaces + "/" + workspaceId;
   const path = base + "/members";
-  const { read } = change;
-  // Ignore presence, activity and project changes. Only the roster has membership versions.
-  const roster = JSON.stringify(
-    overview?.map(({ userId, name, role }) => [userId, name, role]) ?? [],
-  );
+  const actionable = owner && member?.role === "MEMBER";
+  const change = useTeamChanges(userId, !!viewer || actionable || (owner && !!choice));
+  const { read, account, pending, sent } = change;
+  const person = choice?.people.find((item) => item.userId === choice.selected);
   const leaving = choice?.action === "leave";
+  const lostRole = (leaving ? !isMember : !owner) && (choice || edit || pending);
+  if (lostRole && !(pending && sent)) {
+    if (!sent) change.cancelUnsent();
+    show(undefined);
+  } else if (memberId && !member) show(undefined);
+  else if (choice && !pending) {
+    if (change.error || change.notice) show(undefined);
+    else if (team !== choice.pageName) show({ ...choice, team, pageName: team });
+    else if (leaving && person && person.membershipVersion !== viewer?.membershipVersion)
+      show({ ...choice, invalid: true, selected: "" });
+  }
+  // Presence and activity do not affect the displayed membership versions.
+  const roster =
+    leaving || !choice
+      ? ""
+      : JSON.stringify(overview?.map(({ userId, name, role }) => [userId, name, role]) ?? []);
   const checking =
     !!choice &&
-    !change.pending &&
-    owner &&
-    !leaving &&
+    !pending &&
     !choice.failed &&
-    !(choice.fixed && choice.invalid) &&
+    !(choice.invalid && choice.fixed) &&
     choice.roster !== roster;
+  const check = useEffectEvent(async (signal: AbortSignal) => {
+    if (!choice) return;
+    try {
+      let current = choice.team;
+      if (choice.roster === undefined) {
+        await account(signal);
+        const { data } = await (await read(base, { signal })).json();
+        if (leaving ? data.role !== "MEMBER" : data.ownerId !== userId || data.role !== "OWNER")
+          return { ...choice, selected: "", invalid: true, fixed: true, roster };
+        current = data.name;
+      }
+      const people =
+        leaving && viewer
+          ? [viewer]
+          : (await pages<Person>((url) => read(url, { signal }), path)).filter(
+              (item) => item.role === "MEMBER",
+            );
+      const next = people.find((item) => item.userId === choice.selected);
+      const invalid =
+        choice.invalid ||
+        !people.length ||
+        (!!choice.selected &&
+          (!next || (!!person && person.membershipVersion !== next.membershipVersion)));
+      return {
+        ...choice,
+        team: current,
+        people,
+        roster,
+        invalid,
+        selected: invalid ? "" : choice.selected,
+      };
+    } catch {
+      return { ...choice, failed: true, selected: "" };
+    }
+  });
   useEffect(() => {
     if (!checking) return;
-    let active = true;
-    void pages<Person>(read, path).then(
-      (items) => {
-        if (active)
-          choose(
-            (previous) =>
-              previous &&
-              reconcile(
-                previous,
-                items.filter((item) => item.role === "MEMBER"),
-                roster,
-              ),
-          );
-      },
-      () => {
-        if (active) choose((previous) => previous && { ...previous, selected: "", failed: true });
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [checking, roster, read, path]);
-  // Keep the submitted version and labels until the server answers.
-  if (choice && !change.pending) {
-    if (leaving ? !leave : !owner) choose(undefined);
-    else if (team !== choice.pageName) choose({ ...choice, team, pageName: team });
-    else if (
-      leaving &&
-      leave &&
-      !choice.invalid &&
-      choice.people[0]?.membershipVersion !== leave.membershipVersion
-    )
-      choose(reconcile(choice, [leave], roster));
-  }
-  const person = choice?.people.find((item) => item.userId === choice.selected);
+    const request = new AbortController();
+    void check(request.signal).then((result) => {
+      if (result && !request.signal.aborted) show(result);
+    });
+    return () => request.abort();
+  }, [checking, roster]);
   const labels = historyLabels(
     (choice?.people ?? []).map((item) => ({ name: item.name, id: item.userId })),
   );
   const name =
     person &&
-    (leaving && !change.pending
+    (leaving && !pending
       ? (overview?.find((item) => item.isYou)?.name ?? person.name)
       : labels.get(person.userId));
-  function update() {
-    change.refresh();
-    reload();
-  }
-  async function open(action: Action) {
-    const { data } = await (await change.read(base)).json();
-    if (leave ? data.role !== "MEMBER" : data.ownerId !== userId) {
-      change.setError(changed);
-      return update();
-    }
-    const people = leave
-      ? [leave]
-      : (await pages<Person>(change.read, path)).filter((item) => item.role === "MEMBER");
-    const selected = leave?.userId ?? memberId ?? "";
-    if (!people.length || (selected && !people.some((item) => item.userId === selected))) {
-      change.setError(changed);
-      return update();
-    }
-    choose({
+  function open(action: Action) {
+    if (pending) return;
+    change.clear();
+    show({
       action,
-      fixed: !!memberId,
-      team: data.name,
+      fixed: !!memberId || action === "leave",
+      team,
       pageName: team,
-      people,
-      selected,
-      roster,
+      people: [],
+      selected: memberId ?? (isMember ? userId : ""),
     });
   }
   async function save() {
@@ -172,7 +163,6 @@ export function useMembership({
       (data) => (transfer ? data.ownerId : data.userId) === target,
     );
     if (!result) return;
-    choose(undefined);
     if (leaving) {
       if (
         result.kind === "confirmed" ||
@@ -200,65 +190,55 @@ export function useMembership({
       }
     }
     if (result.kind === "confirmed")
-      change.setNotice({ text: transfer ? "Ownership transferred." : "Member removed." });
-    update();
+      change.setNotice({
+        text: transfer
+          ? name + " is now the Owner of " + choice.team + "."
+          : name + " was removed from the Team.",
+      });
+    change.refresh();
+    reload();
   }
-  const trigger = (action: Action, label: string) => (
+  const trigger = (action: Action) => (
     <Button
       variant="outline"
-      aria-disabled={change.pending}
+      aria-disabled={pending}
       aria-haspopup="dialog"
       onClick={(event) => {
-        if (event.detail < 2) void change.run(() => open(action));
+        if (event.detail < 2) open(action);
       }}
     >
-      {label}
+      {titles[action]}
     </Button>
   );
-  const actions = (
+  const actions = (!member || actionable) && (
     <div className="flex flex-wrap gap-2">
-      {leave ? (
-        trigger("leave", "Leave Team")
-      ) : (
-        <>
-          {canTransfer && trigger("transfer", "Transfer ownership")}
-          {memberId && trigger("remove", "Remove member")}
-        </>
-      )}
+      {isMember && trigger("leave")}
+      {owner && canTransfer && trigger("transfer")}
+      {actionable && trigger("remove")}
     </div>
   );
   const confirmation = choice && (
     <ChangeDialog
       modal={modal}
-      title={
-        choice.action === "transfer"
-          ? "Transfer ownership?"
-          : leaving
-            ? "Leave Team?"
-            : "Remove member?"
-      }
-      label={
-        choice.action === "transfer"
-          ? "Confirm transfer"
-          : leaving
-            ? "Confirm leave"
-            : "Confirm removal"
-      }
+      title={titles[choice.action] + "?"}
+      label={"Confirm " + (choice.action === "remove" ? "removal" : choice.action)}
       disabled={!person || checking}
-      pending={change.pending}
-      dismiss={() => choose(undefined)}
+      pending={pending}
+      dismiss={() => show(undefined)}
       submit={(event) => {
         event.preventDefault();
-        void change.run(save);
+        if (person && !checking) void change.run(save);
       }}
     >
-      {choice.failed ? (
+      {checking ? (
+        <p role="status">Checking current members…</p>
+      ) : choice.failed ? (
         <p role="alert">Could not check the current members. Close this dialog and try again.</p>
       ) : (
         choice.invalid && (
           <p role="alert">
             The membership changed, so{" "}
-            {choice.fixed || leaving || !choice.people.length
+            {choice.fixed || !choice.people.length
               ? "close this dialog and check the current members."
               : "select a current Member."}
           </p>
@@ -271,10 +251,10 @@ export function useMembership({
               New Owner of {choice.team}
               <Select
                 required
-                disabled={change.pending || checking || choice.failed}
+                disabled={pending || checking || choice.failed}
                 value={choice.selected}
                 onChange={(event) =>
-                  choose({ ...choice, selected: event.target.value, invalid: false })
+                  show({ ...choice, selected: event.target.value, invalid: false })
                 }
               >
                 <option value="">Select a Member</option>
@@ -326,8 +306,7 @@ export function useMembership({
           </>
         )
       )}
-      <Feedback change={change} />
     </ChangeDialog>
   );
-  return { actions, confirmation };
+  return { actions, confirmation, edit, show, change, member };
 }

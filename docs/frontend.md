@@ -74,7 +74,11 @@ Open **Management** in a Team to check your role. The Owner can open **Members**
 - To remove a Member, open **Member details**. Select **Remove member**. Check the name and select **Confirm removal**.
 - To leave as a Member, select **Leave Team** in **Management**. Select **Confirm leave**. An Owner must transfer ownership first.
 
-Before you confirm, the dialog shows changes to names when the page reads them. If the app detects a different membership or a missing Member, it clears the selection. In **Management**, select a current Member for transfer. In **Member details** or **Leave Team**, close the dialog and check the current members. If the person leaves the list, the details panel closes. It stays closed if the person joins again. After you confirm, the dialog waits for the server reply.
+The confirmation opens immediately. If you start from **Member details**, the confirmation replaces the panel. Wait for the app to check the current members. To stop the check, select **Cancel** or press Escape.
+
+The dialog shows changes to names when the page reads them. If a Member leaves or the membership changes, the app clears the selection when it detects the change. For a transfer from **Management**, select a current Member. For a transfer or removal from **Member details**, close the dialog and check the member list.
+
+If the page detects a change to your role before it sends a rename, transfer, removal or departure request, it closes the dialog and tells you to check the current details. If the app already sent the request, it waits for the reply. The page shows the result. A successful transfer or removal names the person. Opening **Member details** or starting another action clears the result.
 
 Removal and departure end access immediately. The app closes any unfinished timer and saves the time as non-billable. Recorded sessions stay with the Team. Rejoining does not restore the timer, open task assignments or sharing settings.
 

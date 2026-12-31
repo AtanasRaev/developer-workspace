@@ -8,6 +8,7 @@ import { scanAccessibility } from "./support/scan-accessibility";
 const owner = E2E_USERS.teamPageOwner,
   member = E2E_USERS.teamPageMember,
   other = E2E_USERS.teamPageOther;
+const roleChange = "Your role in this Team changed. Check the current details.";
 const inbox = "/app/teams/invitations";
 const headers = { origin: BASE_URL };
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
@@ -292,7 +293,6 @@ for (const action of [
           create: "/app/teams",
         }[action];
         await actor.goto(address);
-        if (action === "remove") await details(page).click();
         const name = "Cedar Grove";
         if (action === "create") await actor.getByLabel("Team workspace name").fill(name);
         const writes: Record<string, string>[] = [];
@@ -326,6 +326,7 @@ for (const action of [
             await button(actor, "Transfer ownership").click();
             await actor.getByRole("combobox").selectOption(target.userId);
           } else if (action === "leave" || action === "remove") {
+            if (action === "remove") await details(page).click();
             await button(actor, action === "leave" ? "Leave Team" : "Remove member").click();
             await expect(dialog).toContainText(member.name);
             await expect(dialog).toContainText("Atlas Studio");
@@ -689,13 +690,13 @@ for (const mode of ["leaves", "is removed"]) {
         await second.goto(team);
         await details(second).click();
         await button(second, "Remove member").click();
-        await expect(button(second, "Confirm removal")).toBeVisible();
+        await expect(button(second, "Confirm removal")).toBeEnabled();
         await page.goto(management);
         await button(page, "Transfer ownership").click();
         await page.getByRole("combobox").selectOption(target.userId);
         await guest.goto(management);
         await button(guest, "Leave Team").click();
-        await expect(button(guest, "Confirm leave")).toBeVisible();
+        await expect(button(guest, "Confirm leave")).toBeEnabled();
         if (mode === "leaves")
           expect(
             (
@@ -896,6 +897,13 @@ for (const path of [inbox, "/app/settings"]) {
       const code = await capturedMail("invitation", member.email);
       await field.fill(code);
       const endpoint = "**/api/v1/account/email-verification";
+      const confirmations: string[] = [];
+      page.on("request", (request) => {
+        if (request.url().endsWith("/account/email-verification") && request.method() === "POST") {
+          const body = request.postDataJSON();
+          if (body.action === "confirm") confirmations.push(body.code);
+        }
+      });
       if (saved) {
         await page.route(
           endpoint,
@@ -938,6 +946,7 @@ for (const path of [inbox, "/app/settings"]) {
       ).toBeVisible();
       await page.goto("/app/teams");
       expect(dialogs).toEqual([]);
+      expect(confirmations).toEqual([code, code]);
     });
   }
 }
@@ -1225,7 +1234,9 @@ for (const action of ["remove", "transfer", "management"]) {
       if (fromDetails) await details(page).click();
       await button(page, remove ? "Remove member" : "Transfer ownership").click();
       if (!fromDetails) await page.getByRole("combobox").selectOption(target.userId);
-      const success = remove ? "Member removed." : "Ownership transferred.";
+      const success = remove
+        ? member.name + " was removed from the Team."
+        : member.name + " is now the Owner of Atlas Studio.";
       await page.evaluate((message) => {
         document.addEventListener("focusin", (event) => {
           if (event.target instanceof HTMLElement && event.target.textContent === message)
@@ -1245,7 +1256,9 @@ for (const action of ["remove", "transfer", "management"]) {
       await saved;
       if (remove) await expect(details(page)).toHaveCount(0, { timeout: 12000 });
       else if (fromDetails)
-        await expect(button(page, "Remove member")).toHaveCount(0, { timeout: 12000 });
+        await expect(
+          page.getByRole("link", { name: "Manage members and invitations" }),
+        ).toHaveCount(0, { timeout: 12000 });
       else await expect(button(page, "Leave Team")).toBeVisible({ timeout: 12000 });
       await expect(page.getByText("Working…", { exact: true })).toBeVisible();
       await expect(page.getByText(/The membership changed/)).toHaveCount(0);
@@ -1253,15 +1266,15 @@ for (const action of ["remove", "transfer", "management"]) {
       const result = page.getByRole("status").filter({ hasText: success });
       await expect(result).toHaveCount(1);
       await expect(result).toBeFocused();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(page.getByText(roleChange)).toHaveCount(0);
       if (action === "transfer") {
-        await expect(page.getByRole("dialog")).toContainText(success);
+        await details(page).click();
+        await expect(result).toHaveCount(0);
         await button(page, "Close").click();
         await expect(details(page)).toBeFocused();
-        await expect(result).toHaveCount(1);
-        await details(page).click();
-        await expect(page.getByRole("dialog")).toBeVisible();
         await expect(result).toHaveCount(0);
-      } else await expect(page.getByRole("dialog")).toHaveCount(0);
+      }
       await expect(page.locator("body")).toHaveAttribute("data-result-focus", "1");
     } finally {
       release();
@@ -1287,6 +1300,7 @@ for (const close of ["Escape", "Close"]) {
         true,
       );
       await expect(button(page, "Remove member")).toHaveCount(0, { timeout: 12000 });
+      await expect(page.getByText(roleChange)).toHaveCount(0);
       await expect(panel).toBeVisible();
       await expect(panel).toHaveAttribute("data-original", "yes");
       if (close === "Escape") await page.keyboard.press(close);
@@ -1334,3 +1348,290 @@ test("Leave Team waits for the server refusal when the Member becomes Owner duri
     await guest.close();
   }
 });
+
+function gate() {
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { wait, release };
+}
+
+async function joinOther(page: Page, extra: Page, api: string) {
+  await signUp(extra, other);
+  await verified(extra, other.email);
+  const invitationId = await offer(page, api);
+  expect(
+    (
+      await extra.request.post("/api/v1/team-invitations", { headers, data: { invitationId } })
+    ).ok(),
+  ).toBe(true);
+}
+
+test("Escape stops the Leave Team check and a different role prevents confirmation", async ({
+  page,
+  browser,
+}) => {
+  const { guest, api, management } = await setup(page, browser);
+  const held = gate();
+  try {
+    await guest.goto(management);
+    const leave = button(guest, "Leave Team");
+    const confirm = button(guest, "Confirm leave");
+    const role = "**" + api;
+    await guest.route(
+      role,
+      async (route) => {
+        await held.wait;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    const reading = guest.waitForRequest(role);
+    await leave.click();
+    await reading;
+    const dialog = guest.getByRole("dialog");
+    await expect(dialog).toContainText("Checking current members");
+    await expect(confirm).toBeDisabled();
+    const aborted = guest.waitForEvent("requestfailed", (r) => r.url().endsWith(api));
+    await guest.keyboard.press("Escape");
+    await expect(leave).toBeFocused();
+    held.release();
+    await aborted;
+    await expect(dialog).toHaveCount(0);
+    await guest.route(role, (route) => route.fulfill({ json: { data: { role: "ADMIN" } } }), {
+      times: 1,
+    });
+    await leave.click();
+    await expect(dialog).toContainText("The membership changed");
+    await expect(confirm).toBeDisabled();
+    await button(guest, "Cancel").click();
+    await expect(leave).toBeFocused();
+  } finally {
+    held.release();
+    await guest.close();
+  }
+});
+
+test("A slow roster belongs to one open confirmation and cannot follow the next person", async ({
+  page,
+  browser,
+}) => {
+  const { guest, api, team } = await setup(page, browser);
+  const extra = await browser.newPage({ baseURL: BASE_URL });
+  const held = gate();
+  try {
+    await joinOther(page, extra, api);
+    await page.goto(team);
+    const roster = "**" + api + "/members?*";
+    const dialog = page.getByRole("dialog");
+    const next = page.getByRole("row").filter({ hasText: other.name }).getByRole("button");
+    const failed = page.waitForEvent("requestfailed", (request) =>
+      request.url().includes(api + "/members?"),
+    );
+    await page.route(
+      roster,
+      async (route) => {
+        await held.wait;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    await details(page).click();
+    const reading = page.waitForRequest(roster);
+    await button(page, "Remove member").click();
+    await reading;
+    await expect(dialog).toHaveCount(1);
+    await expect(dialog).toContainText("Checking current members");
+    await expect(button(page, "Confirm removal")).toBeDisabled();
+    await expect(button(page, "Cancel")).toBeFocused();
+    await expect(button(page, "Close")).toHaveCount(0);
+    await button(page, "Cancel").click();
+    await expect(details(page)).toBeFocused();
+    await next.click();
+    held.release();
+    await failed;
+    await expect(dialog).toHaveCount(1);
+    await expect(dialog).toContainText(other.name);
+    await page.route(roster, (route) => route.fulfill({ status: 503 }), { times: 1 });
+    await button(page, "Transfer ownership").click();
+    await expect(dialog).toContainText("Could not check the current members.");
+    await expect(button(page, "Confirm transfer")).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(next).toBeFocused();
+    await expect(dialog).toHaveCount(0);
+    await details(page).click();
+    await button(page, "Remove member").click();
+    await expect(dialog).toContainText(member.name);
+    await button(page, "Confirm removal").click();
+    await expect(
+      page.getByRole("status").filter({ hasText: member.name + " was removed from the Team." }),
+    ).toBeFocused();
+    await expect(details(page)).toHaveCount(0);
+    await expect(next).toBeVisible();
+  } finally {
+    held.release();
+    await guest.close();
+    await extra.close();
+  }
+});
+
+for (const action of ["remove", "transfer"]) {
+  test(
+    "Fast " + action + " keeps the named result and focus across overview reads",
+    async ({ page, browser }) => {
+      const { guest, id, api, team, target } = await setup(page, browser);
+      const suffix = randomUUID() + ".example.test";
+      try {
+        await query(
+          `WITH person AS (INSERT INTO "User" (id,name,email,"updatedAt") VALUES(gen_random_uuid(),$2,$3,now()) RETURNING id)
+        INSERT INTO "WorkspaceMember" ("workspaceId","userId",role,"updatedAt") SELECT $1,id,'MEMBER',now() FROM person`,
+          [id, member.name, "also@" + suffix],
+        );
+        await page.goto(team);
+        const label = member.name + " · " + target.userId.slice(-8);
+        const trigger = page.getByRole("row").filter({ hasText: label }).getByRole("button");
+        await trigger.click();
+        const remove = action === "remove";
+        await button(page, remove ? "Remove member" : "Transfer ownership").click();
+        await expect(page.getByRole("dialog")).toContainText(label);
+        await page.evaluate(() => {
+          document.addEventListener("focusin", (event) => {
+            const el = event.target;
+            if (
+              el instanceof HTMLElement &&
+              el.matches("main [role=status]") &&
+              el.textContent !== "Working…"
+            ) {
+              el.dataset.initial = "true";
+              document.body.dataset.focuses = String(
+                Number(document.body.dataset.focuses ?? 0) + 1,
+              );
+            }
+          });
+        });
+        await button(page, remove ? "Confirm removal" : "Confirm transfer").click();
+        const result = page.getByRole("status").filter({
+          hasText:
+            label + (remove ? " was removed from the Team." : " is now the Owner of Atlas Studio."),
+        });
+        await expect(result).toBeFocused();
+        await page.waitForResponse("**" + api + "/team-overview?*");
+        if (remove) await expect(trigger).toHaveCount(0);
+        else
+          await expect(
+            page.getByRole("link", { name: "Manage members and invitations" }),
+          ).toHaveCount(0);
+        await expect(result).toHaveAttribute("data-initial", "true");
+        await expect(result).toBeFocused();
+        await expect(page.locator("body")).toHaveAttribute("data-focuses", "1");
+        await page.getByRole("row").filter({ hasText: owner.name }).getByRole("button").click();
+        await expect(result).toHaveCount(0);
+        await button(page, "Close").click();
+        await expect(result).toHaveCount(0);
+      } finally {
+        await query('DELETE FROM "User" WHERE email=$1', ["also@" + suffix]);
+        await guest.close();
+      }
+    },
+  );
+}
+
+for (const action of ["rename", "remove", "transfer"]) {
+  for (const stage of ["before confirmation", "during account check", "during write"]) {
+    test("Owner role changes " + stage + " for " + action, async ({ page, browser }) => {
+      const { guest, team, management, target, api } = await setup(page, browser);
+      const second = await page.context().newPage();
+      const held = gate();
+      const extra =
+        action === "remove" && stage === "before confirmation"
+          ? await browser.newPage({ baseURL: BASE_URL })
+          : undefined;
+      try {
+        const rename = action === "rename",
+          remove = action === "remove";
+        const fromDetails = remove || (action === "transfer" && stage === "during write");
+        if (extra) await joinOther(page, extra, api);
+        await page.goto(fromDetails ? team : management);
+        if (extra)
+          await page.getByRole("row").filter({ hasText: other.name }).getByRole("button").click();
+        else if (fromDetails) await details(page).click();
+        await button(
+          page,
+          rename ? "Rename Team" : remove ? "Remove member" : "Transfer ownership",
+        ).click();
+        const confirm = button(
+          page,
+          rename ? "Save name" : remove ? "Confirm removal" : "Confirm transfer",
+        );
+        if (rename) {
+          const field = page.getByLabel("Team name", { exact: true });
+          if (stage === "before confirmation") {
+            await field.fill("   ");
+            await confirm.click();
+            await expect(alert(page)).toContainText("Enter a valid Team name.");
+          }
+          await field.fill("Pine Ridge");
+        } else if (!fromDetails) await page.getByRole("combobox").selectOption(target.userId);
+        await expect(confirm).toBeEnabled();
+        const sent = stage === "during write";
+        const path = api + (rename ? "" : "/members");
+        const method = remove ? "DELETE" : "PATCH";
+        const writes: string[] = [];
+        page.on("request", (r) => {
+          if (r.url().endsWith(path) && r.method() === method) writes.push(r.method());
+        });
+        if (stage !== "before confirmation") {
+          const url = "**" + (sent ? path : "/api/v1/me");
+          await page.route(
+            url,
+            async (route) => {
+              await held.wait;
+              await route.continue();
+            },
+            { times: 1 },
+          );
+          const request = page.waitForRequest(url);
+          await confirm.click();
+          await request;
+          await expect(page.getByRole("dialog")).toContainText("Working…");
+        }
+        expect((await second.request.patch(api + "/members", { headers, data: target })).ok()).toBe(
+          true,
+        );
+        if (fromDetails)
+          await expect(
+            page.getByRole("link", { name: "Manage members and invitations" }),
+          ).toHaveCount(0, { timeout: 12000 });
+        else await expect(button(page, "Leave Team")).toBeVisible({ timeout: 12000 });
+        const notice = page.getByRole("status").filter({ hasText: roleChange });
+        if (sent) {
+          await expect(page.getByRole("dialog")).toContainText("Working…");
+          await expect(notice).toHaveCount(0);
+          await expect(page.getByRole("dialog")).toHaveCount(1);
+          const response = page.waitForResponse(
+            (r) => r.url().endsWith(path) && r.request().method() === method,
+          );
+          held.release();
+          expect((await response).status()).toBe(403);
+          await expect(alert(page)).toContainText("You cannot make this change.");
+          await expect(alert(page)).toBeFocused();
+          await expect(notice).toHaveCount(0);
+        } else {
+          await expect(notice).toBeFocused();
+          await expect(alert(page)).toHaveCount(0);
+          held.release();
+          await page.waitForResponse("**" + api + "/team-overview?*");
+          await expect(notice).toBeFocused();
+        }
+        await expect(page.getByRole("dialog")).toHaveCount(0);
+        expect(writes).toEqual(sent ? [method] : []);
+      } finally {
+        held.release();
+        await extra?.close();
+        await second.close();
+        await guest.close();
+      }
+    });
+  }
+}

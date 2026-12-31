@@ -7,7 +7,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 ### Team
 
 - **Teams** lists your Teams and incoming invitations. You can create a Team or accept an invitation to open **Members**. Sharing starts off.
-- Owners can rename a Team, transfer ownership, remove Members and manage invitations. Members can leave from **Management**. Confirmations show the latest names before submission. Role changes keep **Member details** open. A result receives focus once in the panel or on the page.
+- Owners can rename a Team, transfer ownership, remove Members and manage invitations. Members can leave from **Management**. A transfer or removal confirmation replaces **Member details**. You can cancel while the app checks the current members. The page names the person after a transfer or removal. Each result receives focus once.
+- If the page detects a change to your role, it cancels any Team change that it has yet to send. For a request already sent, the app waits for the server reply.
 - After a lost reply, the app checks Team creation. If session storage is unavailable, stay on the page to retry. If you leave, check **My teams** before you create the Team again. Confirm **Cancel** to start a separate attempt.
 - If you lose the email verification reply, select **Verify email** again with the same code. The server accepts a repeat for the current verified address.
 - Current Team members can search the member list, check shared status and open assigned tasks. The work status and project filters pause while live values are unavailable. Open member details refresh the assignments when you return to the tab.

@@ -9,7 +9,7 @@ export default async function TeamPage({ params }: { params: Promise<{ workspace
   return (
     <main id="main-content" tabIndex={-1} className="grid min-w-0 gap-6">
       <TeamHeader owner={owner} workspaceId={workspaceId} userId={userId} />
-      <Members team={workspace.name} workspaceId={workspaceId} userId={userId} />
+      <Members owner={owner} team={workspace.name} workspaceId={workspaceId} userId={userId} />
     </main>
   );
 }

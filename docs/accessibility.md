@@ -10,11 +10,15 @@ By default, the pages use the browser color scheme. The tests scan both schemes 
 
 ## Team (Implemented)
 
-On **Members**, press Enter on a member name to open **Member details**. Press Escape or select **Close** to return to the name. A role or status change keeps the panel open. If the member leaves the list, the panel closes. Dismiss any open confirmation to return to the **Members** heading. A result receives focus once, in the open panel or on the page. A dash gives no reason for an empty field.
+On **Members**, press Enter on a member name to open **Member details**. Press Escape or select **Close** to return to the name. A role or status change keeps the panel open. If the member leaves the list, the panel closes. A dash gives no reason for an empty field.
+
+**Remove member** and **Transfer ownership** replace the panel with a confirmation dialog. **Leave Team** opens a confirmation in **Management**. The confirm button stays disabled while the app checks the current members. Press Escape or select **Cancel** to stop the check. On **Members**, focus returns to the name button if it is still available. Otherwise, focus returns to the **Members** heading.
+
+If a change to your role cancels an action, the page moves focus to the message. Each result or refusal on the page receives focus once. A list update keeps the same message in place. Opening **Member details** clears the message.
 
 Use the **Teams** link in the Personal sidebar to open **My teams**. The workspace menu can move focus to **Create Team**. Tab moves between the name field and the submit button. The app warns you before you leave with unsaved text. If the app cannot save the creation key, the sign-out dialog tells you to stay and retry.
 
-Use the keyboard to select a Member in **Transfer ownership**. The confirmation stays disabled until you select a Member. Similar names have an ID suffix. Escape closes the dialog and returns focus to the button. In **Rename Team** and **Invite member**, confirm before you discard text. The invitation lists show the time zone with the expiry time.
+In **Management**, use the keyboard to select a Member in **Transfer ownership**. The confirmation stays disabled until you select a Member. Similar names have an ID suffix. Escape closes the dialog and returns focus to the button. In **Rename Team** and **Invite member**, confirm before you discard text. The invitation lists show the time zone with the expiry time.
 
 In **Invite member**, **Rename Team** and **Create Team**, an error receives focus once per attempt. The message stays visible while you correct the text. A new dialog clears the previous result. If the app detects a change to the selected membership before submission, it disables confirmation and tells you what to do next.
 

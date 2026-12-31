@@ -243,7 +243,9 @@ Only the current Personal or Team Owner can read `GET /api/v1/workspaces/{id}/pr
 
 ### Team management and invitations (Implemented)
 
-The server checks current Team membership for **Management**. Only the Owner can open **Invitations** or use the old members address. A transfer, removal or departure requires the membership version from the confirmation. The Team overview does not contain membership versions. Before submission, a change to the displayed roster triggers a version check for an open transfer or removal dialog. A later roster change cannot replace the submitted version or determine the result. The server rejects a different version even if the overview did not change. The last successful rename sets the Team name.
+The server checks current Team membership for **Management**. Only the Owner can open **Invitations** or use the old members address. A transfer, removal or departure requires the membership version from the confirmation. The Team overview does not contain membership versions. Before submission, a change to the displayed roster triggers a version check for an open transfer or removal dialog. The server rejects a different version even if the overview did not change. The last successful rename sets the Team name.
+
+If **Members** or **Management** detects a change to the user's role before the app sends a request to change the Team, the app cancels the action. This includes the account check before submission. After the app sends the request, a roster or role change cannot replace the submitted version or determine the result.
 
 **My teams** lists memberships for the signed-in account. **Incoming invitations** requires proof of the current email address to list invitations. The app gives the same answer for an unknown account, an unverified account, a current member or a pending invitation. After acceptance, the server matches the invitation to the account and a current membership before the browser opens **Members**. The invitation ID stays out of the address.
 

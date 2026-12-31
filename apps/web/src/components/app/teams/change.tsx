@@ -43,9 +43,8 @@ export function useTeamChanges(userId: string, refreshOnFocus = true) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState<{ text: string }>();
-  // Feedback can move between Member details and the page during the same attempt.
-  const lastFocusedRef = useRef<object | string | null>(null);
-  const lock = useRef(false);
+  const lock = useRef<AbortController | null>(null);
+  const [sent, setSent] = useState(false);
   const events = useRef<AbortController | null>(null);
   const refresh = useEffectEvent(() => {
     if (refreshOnFocus && !document.hidden && !lock.current) router.refresh();
@@ -59,37 +58,57 @@ export function useTeamChanges(userId: string, refreshOnFocus = true) {
   }, []);
 
   const read = useCallback(
-    (path: string) => {
-      const signal = AbortSignal.any([events.current!.signal, AbortSignal.timeout(15000)]);
-      return directoryReader(signal, deny)(path);
+    (path: string, init?: RequestInit) => {
+      const signals = [events.current!.signal, AbortSignal.timeout(15000)];
+      if (init?.signal) signals.push(init.signal);
+      return directoryReader(AbortSignal.any(signals), deny)(path, init);
     },
     [deny],
   );
-  async function account() {
-    const { data } = await (await read("/api/v1/me")).json();
+  async function account(signal: AbortSignal) {
+    const { data } = await (await read("/api/v1/me", { signal })).json();
     if (data.user.id !== userId) {
       deny?.("Checking access…");
       throw new Error("Account changed");
     }
   }
-  async function run(action: () => Promise<void>, readError?: string) {
-    if (lock.current) return;
-    lock.current = true;
-    lastFocusedRef.current = null;
-    setPending(true);
+  function clear() {
     setError("");
     setNotice(undefined);
+  }
+  useLayoutEffect(() => {
+    if (!pending && lock.current) {
+      lock.current.abort();
+      lock.current = null;
+    }
+  }, [pending, notice]);
+  if (!pending && sent) setSent(false);
+  function cancelUnsent() {
+    setPending(false);
+    setError("");
+    setNotice({ text: "Your role in this Team changed. Check the current details." });
+  }
+  async function run(action: (signal: AbortSignal) => Promise<void>, readError?: string) {
+    if (lock.current) return;
+    const controller = new AbortController();
+    lock.current = controller;
+    const { signal } = controller;
+    setPending(true);
+    clear();
     try {
-      await account();
-      if (!events.current?.signal.aborted) await action();
+      await account(signal);
+      if (!signal.aborted && !events.current?.signal.aborted) await action(signal);
     } catch {
+      if (signal.aborted) return;
       setError(
         readError ?? "Could not check the current details. Reload this page before you try again.",
       );
       if (!readError) router.refresh();
     } finally {
-      lock.current = false;
-      setPending(false);
+      if (!signal.aborted) {
+        lock.current = null;
+        setPending(false);
+      }
     }
   }
   async function write(
@@ -101,6 +120,7 @@ export function useTeamChanges(userId: string, refreshOnFocus = true) {
     invitation = false,
     unknownMessage = unavailable,
   ) {
+    setSent(true);
     const result = await sendChange<{ data: Record<string, unknown> }>(
       path,
       method,
@@ -129,7 +149,10 @@ export function useTeamChanges(userId: string, refreshOnFocus = true) {
   }
   return {
     run,
-    lastFocusedRef,
+    account,
+    clear,
+    cancelUnsent,
+    sent,
     read,
     write,
     pending,
@@ -144,21 +167,15 @@ export function useTeamChanges(userId: string, refreshOnFocus = true) {
 
 export function Feedback({ change }: { change: ReturnType<typeof useTeamChanges> }) {
   const alert = useRef<HTMLParagraphElement>(null);
-  const { error, lastFocusedRef } = change;
   useEffect(() => {
-    if (error && lastFocusedRef.current !== error) {
-      lastFocusedRef.current = error;
-      alert.current?.focus();
-    }
-  }, [error, lastFocusedRef]);
+    if (change.error) alert.current?.focus();
+  }, [change.error]);
   return change.error ? (
     <p role="alert" tabIndex={-1} ref={alert}>
       {change.error}
     </p>
   ) : change.notice ? (
-    <SavedNotice result={change.notice} lastFocusedRef={lastFocusedRef}>
-      {change.notice.text}
-    </SavedNotice>
+    <SavedNotice result={change.notice}>{change.notice.text}</SavedNotice>
   ) : null;
 }
 
