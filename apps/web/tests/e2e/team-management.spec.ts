@@ -369,7 +369,9 @@ for (const action of [
         if (action === "create" || action === "accept") {
           await expect(actor).toHaveURL(action === "accept" ? team : /\/team$/);
           await expect(actor.getByRole("main")).toContainText(
-            action === "create" ? "Team workspace created." : "Sharing starts off.",
+            action === "create"
+              ? "This Team already existed from your earlier attempt."
+              : "Sharing starts off.",
           );
           if (action === "create")
             expect(new Set(writes.slice(1).map((w) => w.creationKey)).size).toBe(1);
@@ -704,6 +706,13 @@ for (const mode of ["leaves", "is removed"]) {
             ).ok(),
           ).toBe(true);
         else await drop();
+        await expect(button(page, "Confirm transfer")).toBeDisabled({ timeout: 12000 });
+        await expect(page.getByRole("combobox")).toHaveValue("");
+        await expect(page.getByRole("dialog")).toContainText("The membership changed");
+        await expect(button(second, "Confirm removal")).toBeDisabled({ timeout: 12000 });
+        await expect(second.locator("dialog[open]").last()).toContainText("The membership changed");
+        await page.keyboard.press("Escape");
+        await second.keyboard.press("Escape");
         await expect(page.getByRole("link", { name: "Open invitations" })).toBeVisible({
           timeout: 12000,
         });
@@ -773,5 +782,291 @@ test("A changed Team name requires a new acceptance choice, even with two equal 
   } finally {
     await second.close();
     await guest.close();
+  }
+});
+
+for (const form of ["invite", "rename", "create"]) {
+  test(
+    form + " gives focus to each refusal once and keeps focus during corrections",
+    async ({ page, browser }) => {
+      const { guest, invitations, management } = await setup(page, browser);
+      try {
+        await page.goto(
+          form === "invite" ? invitations : form === "rename" ? management : "/app/teams",
+        );
+        if (form !== "create")
+          await button(page, form === "invite" ? "Invite member" : "Rename Team").click();
+        const field = page.getByLabel(
+          form === "invite"
+            ? "Invitee email"
+            : form === "rename"
+              ? "Team name"
+              : "Team workspace name",
+          { exact: true },
+        );
+        const save =
+          form === "create"
+            ? button(page, "Create team workspace")
+            : submit(page, form === "invite" ? "Invite member" : "Save name");
+        for (const corrected of ["new@example.test", "next@example.test"]) {
+          await field.fill(
+            form === "invite"
+              ? "missing@example.test"
+              : form === "rename"
+                ? "   "
+                : "w".repeat(201),
+          );
+          await save.click();
+          await expect(alert(page)).toBeFocused();
+          const message = await alert(page).innerText();
+          await field.focus();
+          await field.selectText();
+          await page.keyboard.type(corrected);
+          await expect(field).toHaveValue(corrected);
+          await expect(field).toBeFocused();
+          await expect(alert(page)).toHaveText(message);
+        }
+      } finally {
+        await guest.close();
+      }
+    },
+  );
+}
+
+test("A new invitation dialog clears the result of the last invitation or revocation", async ({
+  page,
+  browser,
+}) => {
+  const { guest, drop, invitations } = await setup(page, browser);
+  try {
+    await drop();
+    await verified(guest, member.email);
+    await page.goto(invitations);
+    const open = button(page, "Invite member");
+    const dialog = page.getByRole("dialog");
+    await open.click();
+    await page.getByLabel("Invitee email").fill(member.email);
+    await submit(page, "Invite member").click();
+    await expect(page.getByRole("main")).toContainText("Invitation created.");
+    await open.click();
+    await expect(dialog).toBeVisible();
+    await expect(dialog).not.toContainText("Invitation created.");
+    await submit(page, "Cancel").click();
+    await button(page, "Revoke invitation").click();
+    await submit(page, "Confirm revocation").click();
+    await expect(page.getByRole("main")).toContainText("Invitation revoked.");
+    await open.click();
+    await expect(dialog).toBeVisible();
+    await expect(dialog).not.toContainText("Invitation revoked.");
+    await page.getByLabel("Invitee email").fill(member.email);
+    await submit(page, "Invite member").click();
+    await expect(page.getByRole("main")).toContainText("Invitation created.");
+    await button(page, "Revoke invitation").click();
+    await expect(dialog).not.toContainText("Invitation created.");
+    await page.route("**/invitations", (route) => route.fulfill({ status: 409 }));
+    await submit(page, "Confirm revocation").click();
+    await expect(alert(page)).toContainText("This invitation is no longer available.");
+    await open.click();
+    await expect(dialog).toBeVisible();
+    await expect(alert(page)).toHaveCount(0);
+  } finally {
+    await guest.close();
+  }
+});
+
+test("A lost verification reply checks the account and opens the verified inbox without another code", async ({
+  page,
+}) => {
+  await signUp(page, member);
+  await page.goto(inbox);
+  await button(page, "Send verification code").click();
+  await expect(page.getByText("Code sent.")).toBeVisible();
+  const field = page.getByLabel("Verification code");
+  await field.fill(await capturedMail("invitation", member.email));
+  let attempts = 0;
+  await page.route("**/api/v1/account/email-verification", async (route) => {
+    attempts++;
+    if (attempts === 2) expect((await route.fetch()).status()).toBe(200);
+    await route.abort();
+  });
+  const dialogs: string[] = [];
+  page.on("dialog", async (dialog) => {
+    dialogs.push(dialog.type());
+    await dialog.accept();
+  });
+  await button(page, "Verify email").click();
+  await expect(alert(page)).toContainText("Verification was not confirmed");
+  await expect(field).not.toHaveValue("");
+  await button(page, "Verify email").click();
+  await expect(
+    page.getByText("No pending invitations for your verified email address."),
+  ).toBeVisible();
+  await page.goto("/app/teams");
+  expect(dialogs).toEqual([]);
+  expect(attempts).toBe(2);
+});
+
+for (const action of ["Cancel", "Reload", "Back"]) {
+  test(
+    action +
+      " after losing the creation reply and first read distinguishes a new Team from a retry",
+    async ({ page }) => {
+      await signUp(page, owner);
+      await page.goto("/app/teams");
+      const field = page.getByLabel("Team workspace name");
+      const create = button(page, "Create team workspace");
+      const keys: string[] = [];
+      const name = "North Studio";
+      const list = page.getByRole("list", { name: "My teams" });
+      await page.route("**/api/v1/workspaces", async (route) => {
+        keys.push(route.request().postDataJSON().creationKey);
+        const response = await route.fetch();
+        if (keys.length === 1) {
+          expect(response.status()).toBe(201);
+          return route.abort();
+        }
+        await route.fulfill({ response });
+      });
+      await page.route("**/api/v1/workspaces?limit=100", (route) => route.abort(), { times: 1 });
+      await field.fill(name);
+      await create.click();
+      await expect(alert(page)).toContainText("Could not check the current details");
+      await expect(list.getByRole("listitem")).toHaveCount(1);
+      const original = await list.getByRole("link").getAttribute("href");
+      page.once("dialog", (prompt) => prompt.accept());
+      if (action === "Cancel") {
+        await button(page, "Cancel").click();
+        await expect(field).toHaveValue("");
+        await page.reload();
+      } else if (action === "Reload") await page.reload();
+      else {
+        await page.goto(inbox);
+        await page.goBack();
+      }
+      await field.fill(name);
+      await create.click();
+      await expect(page).toHaveURL(/\/team$/);
+      expect(keys).toHaveLength(2);
+      if (action === "Cancel") {
+        expect(keys[1]).not.toBe(keys[0]);
+        expect(new URL(page.url()).pathname).not.toEqual(original);
+        await expect(page.getByRole("main")).toContainText("Team workspace created.");
+      } else {
+        expect(keys[1]).toBe(keys[0]);
+        expect(new URL(page.url()).pathname).toEqual(original);
+        await expect(page.getByRole("main")).toContainText(
+          "This Team already existed from your earlier attempt.",
+        );
+      }
+      await page.goto("/app/teams");
+      await expect(list.getByRole("listitem")).toHaveCount(action === "Cancel" ? 2 : 1);
+      await field.fill(name);
+      await create.click();
+      await expect(page).toHaveURL(/\/team$/);
+      expect(new Set(keys).size).toBe(action === "Cancel" ? 3 : 2);
+      await page.goto("/app/teams");
+      await expect(list.getByRole("listitem")).toHaveCount(action === "Cancel" ? 3 : 2);
+    },
+  );
+}
+
+test("Open membership dialogs follow names and invalidate a replaced Member before confirmation", async ({
+  page,
+  browser,
+}) => {
+  const { guest, id, api, target, team, management } = await setup(page, browser);
+  const second = await page.context().newPage();
+  const extra = await browser.newPage({ baseURL: BASE_URL });
+  try {
+    await signUp(extra, other);
+    await verified(extra, other.email);
+    const invitationId = await offer(page, api);
+    expect(
+      (
+        await extra.request.post("/api/v1/team-invitations", { headers, data: { invitationId } })
+      ).ok(),
+    ).toBe(true);
+    let rosterReads = 0;
+    page.on("request", (request) => {
+      if (request.method() === "GET" && new URL(request.url()).pathname === api + "/members")
+        rosterReads++;
+    });
+    await page.goto(management);
+    await button(page, "Transfer ownership").click();
+    const select = page.getByRole("combobox");
+    await select.selectOption(target.userId);
+    expect(rosterReads).toBe(1);
+    await second.goto(team);
+    await details(second).click();
+    await button(second, "Remove member").click();
+    await guest.goto(management);
+    await button(guest, "Leave Team").click();
+    const actors = [page, second, guest];
+    for (const actor of actors)
+      await expect(actor.locator("dialog[open]").last()).toContainText(member.name);
+    await query('UPDATE "User" SET name=$1 WHERE id=$2', ["Mika West", target.userId]);
+    expect((await page.request.patch(api, { headers, data: { name: "New Atlas" } })).ok()).toBe(
+      true,
+    );
+    for (const actor of actors) {
+      await actor.evaluate(() => window.dispatchEvent(new Event("focus")));
+      const modal = actor.locator("dialog[open]").last();
+      await expect(modal).toContainText("New Atlas", { timeout: 12000 });
+      await expect(modal).toContainText("Mika West", { timeout: 12000 });
+    }
+    await expect(button(page, "Confirm transfer")).toBeEnabled();
+    await expect(button(second, "Confirm removal")).toBeEnabled();
+    await expect(page.getByRole("dialog")).toContainText(
+      "Transfer ownership of New Atlas to Mika West?",
+    );
+    expect(rosterReads).toBe(2);
+    const version = randomUUID();
+    await query(
+      'UPDATE "WorkspaceMember" SET "membershipVersion"=$1 WHERE "workspaceId"=$2 AND "userId"=$3',
+      [version, id, target.userId],
+    );
+    // The overview exposes names and roles. A changed name triggers the version check.
+    await query('UPDATE "User" SET name=$1 WHERE id=$2', ["Mika North", target.userId]);
+    await guest.evaluate(() => window.dispatchEvent(new Event("focus")));
+    for (const [actor, label] of [
+      [page, "Confirm transfer"],
+      [second, "Confirm removal"],
+      [guest, "Confirm leave"],
+    ] as const) {
+      await expect(button(actor, label)).toBeDisabled({ timeout: 12000 });
+      await expect(actor.locator("dialog[open]").last()).toContainText("The membership changed");
+    }
+    await expect(select).toHaveValue("");
+    await expect(second.locator("dialog[open]").last().getByRole("combobox")).toHaveCount(0);
+    await second.keyboard.press("Escape");
+    await expect(button(second, "Confirm removal")).toHaveCount(0);
+    expect(rosterReads).toBe(3);
+    await select.selectOption({ label: other.name });
+    await expect(button(page, "Confirm transfer")).toBeEnabled();
+    const { data } = await (await extra.request.get(api + "/presence")).json();
+    expect(
+      (
+        await extra.request.delete(api + "/members/self", {
+          headers,
+          data: { membershipVersion: data.membershipVersion },
+        })
+      ).ok(),
+    ).toBe(true);
+    await expect(select).toHaveValue("", { timeout: 12000 });
+    await expect(button(page, "Confirm transfer")).toBeDisabled();
+    await expect(page.getByRole("dialog")).toContainText("The membership changed");
+    expect(rosterReads).toBe(4);
+    await select.selectOption(target.userId);
+    await expect(page.getByRole("dialog")).toContainText("Mika North");
+    const request = page.waitForRequest(
+      (r) => r.method() === "PATCH" && r.url().endsWith("/members"),
+    );
+    await button(page, "Confirm transfer").click();
+    expect((await request).postDataJSON()).toEqual({ ...target, membershipVersion: version });
+    await expect(button(page, "Leave Team")).toBeVisible();
+  } finally {
+    await second.close();
+    await guest.close();
+    await extra.close();
   }
 });

@@ -1,5 +1,5 @@
 "use client";
-import { useState, useRef } from "react";
+import { useState } from "react";
 import { flushSync } from "react-dom";
 import { TeamWorkspaceName } from "@devws/contracts/workspace-values";
 import { Button } from "@/components/ui/button";
@@ -18,46 +18,43 @@ async function digest(value: string) {
 export function CreateTeam({ userId }: { userId: string }) {
   const change = useTeamChanges(userId);
   const [name, setName] = useState("");
-  const [retry, setRetry] = useState(false);
-  const attempt = useRef<string | null>(null);
+  const [attempt, setAttempt] = useState<{ key: string; creationKey: string }>();
   const ready = useHydrated();
   useLeaveWarning(!!name, "Your Team name will be lost.");
+  function reset(key: string) {
+    try {
+      sessionStorage.removeItem(key);
+    } catch {
+      /* Storage is optional. */
+    }
+    setAttempt(undefined);
+  }
   async function submit() {
     const parsed = TeamWorkspaceName.safeParse(name);
     if (!parsed.success) return change.setError("Enter a valid team workspace name.");
     const key = "team-attempt:" + (await digest(userId + ":" + parsed.data));
-    let creationKey = attempt.current;
-    let recovering = retry;
+    let creationKey = attempt?.creationKey;
+    let recovering = !!attempt;
     if (!creationKey) {
       try {
-        creationKey = sessionStorage.getItem(key);
+        creationKey = sessionStorage.getItem(key) ?? undefined;
       } catch {
         /* Keep the key for this form. */
       }
       recovering = !!creationKey;
       creationKey ??= crypto.randomUUID();
-      attempt.current = creationKey;
     }
     try {
       sessionStorage.setItem(key, creationKey);
     } catch {
       /* Keep the key for this form. */
     }
-    function reset() {
-      try {
-        sessionStorage.removeItem(key);
-      } catch {
-        /* Storage is optional. */
-      }
-      attempt.current = null;
-      setRetry(false);
-    }
-    function enter(id: string) {
-      reset();
+    function enter(id: string, result: "created" | "recovered") {
+      reset(key);
       flushSync(() => setName(""));
-      openTeam(userId, id, "created");
+      openTeam(userId, id, result);
     }
-    setRetry(true);
+    setAttempt({ key, creationKey });
     const result = await change.write(
       workspaces,
       "POST",
@@ -66,14 +63,14 @@ export function CreateTeam({ userId }: { userId: string }) {
       (data) => isId(data.id) && data.ownerId === userId,
     );
     if (!result) return;
-    if (result.kind === "confirmed") return enter(String(result.data.id));
+    if (result.kind === "confirmed") return enter(String(result.data.id), "created");
     if (result.kind === "unknown" || result.conflict) {
       // The server derives a unique slug from this account and creation key.
       const slug = "t-" + (await digest(userId + ":" + creationKey));
       const team = (await change.list()).find((item) => item.type === "TEAM" && item.slug === slug);
-      if (team) return enter(team.id);
+      if (team) return enter(team.id, "recovered");
       change.refresh();
-    } else if (!recovering) reset();
+    } else if (!recovering) reset(key);
   }
   return (
     <Card className="grid min-w-0 gap-3 p-5">
@@ -94,23 +91,22 @@ export function CreateTeam({ userId }: { userId: string }) {
           <Input
             autoComplete="off"
             required
-            readOnly={retry || change.pending}
+            readOnly={!!attempt || change.pending}
             value={name}
             onChange={(event) => setName(event.target.value)}
           />
         </label>
         <Feedback change={change} />
         <Button type="submit" className="w-fit" disabled={!ready || change.pending}>
-          {change.pending ? "Saving…" : retry ? "Retry creation" : "Create team workspace"}
+          {change.pending ? "Saving…" : attempt ? "Retry creation" : "Create team workspace"}
         </Button>
-        {retry && !change.pending && (
+        {attempt && !change.pending && (
           <Button
             variant="outline"
             className="w-fit"
             onClick={() => {
               if (confirm("Discard this Team name?")) {
-                attempt.current = null;
-                setRetry(false);
+                reset(attempt.key);
                 setName("");
                 change.setError("");
               }

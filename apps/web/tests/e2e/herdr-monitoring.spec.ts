@@ -1368,6 +1368,7 @@ test("Refresh queues one fresh read after delayed names or failed observations",
   await page.clock.install();
   const { projects, deviceId, headers } = await openLinkPicker(page, E2E_USERS.herdrQueue);
   const devices = projects.replace("/projects", "/herdr-devices");
+  await expect(page.getByRole("combobox", { name: "Agent session", exact: true })).toBeEnabled();
   await enrollDevice(page, devices);
   const refresh = page.getByRole("button", { name: "Refresh observations" });
   let names = 0;

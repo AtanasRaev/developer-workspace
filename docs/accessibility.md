@@ -16,6 +16,8 @@ Use the **Teams** link in the Personal sidebar to open **My teams**. The workspa
 
 Use the keyboard to select a Member in **Transfer ownership**. The confirmation stays disabled until you select a Member. Similar names have an ID suffix. Escape closes the dialog and returns focus to the button. In **Rename Team** and **Invite member**, confirm before you discard text. The invitation lists show the time zone with the expiry time.
 
+In **Invite member**, **Rename Team** and **Create Team**, an error receives focus once per attempt. The message stays visible while you correct the text. A new dialog clears the previous result. If the app detects a change to the selected membership, it disables confirmation and tells you what to do next.
+
 On **Sharing**, use Space to change a switch. Focus moves to the result. To turn off last active, confirm the deletion or press Escape to cancel. If a settings check cancels the request, focus returns to **Share last-active range**. If the switch is unavailable, focus moves to the **My sharing preferences** panel. Browser checks cover both themes at 360 and 1440 pixels.
 
 ## Finances (Implemented)

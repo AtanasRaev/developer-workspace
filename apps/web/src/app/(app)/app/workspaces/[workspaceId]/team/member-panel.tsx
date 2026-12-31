@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useContext } from "react";
+import { type ReactNode, useEffect, useRef, useState, useContext } from "react";
 import type { TaskSearch, TeamOverviewItem } from "@devws/contracts";
 import { directoryReader } from "@/components/app/directory-read";
 import { AccessDenied } from "@/components/app/workspace-access";
@@ -8,13 +8,10 @@ import { Status } from "@/components/app/task-directory/results";
 import { address } from "@/components/app/task-directory/query";
 import { taskPath } from "@/components/app/task-directory/change";
 import { ProjectMark } from "@/components/ui/project-mark";
-import { Membership } from "./membership";
 import { Details, Person } from "./overview";
 
 export function MemberPanel({
-  owner,
-  userId,
-  reload,
+  actions,
   workspaceId,
   member,
   label,
@@ -22,9 +19,7 @@ export function MemberPanel({
   failed,
   close,
 }: {
-  owner: boolean;
-  userId: string;
-  reload: () => void;
+  actions?: ReactNode;
   workspaceId: string;
   member: TeamOverviewItem;
   label?: string;
@@ -88,16 +83,7 @@ export function MemberPanel({
       <div className="text-base font-semibold">
         <Person member={member} label={label} />
       </div>
-      {owner && member.role === "MEMBER" && (
-        <div className="mt-4">
-          <Membership
-            workspaceId={workspaceId}
-            userId={userId}
-            memberId={member.userId}
-            reload={reload}
-          />
-        </div>
-      )}
+      {actions && <div className="mt-4">{actions}</div>}
       <h3 className="mt-6 font-semibold">Shared status</h3>
       {failed && <p role="alert">Live status is unavailable.</p>}
       <Details member={member} projectName={projectName} />

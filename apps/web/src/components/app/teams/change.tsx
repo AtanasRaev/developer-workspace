@@ -129,14 +129,12 @@ export function useTeamChanges(userId: string) {
 }
 
 export function Feedback({ change }: { change: ReturnType<typeof useTeamChanges> }) {
+  const alert = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (change.error) alert.current?.focus();
+  }, [change.error]);
   return change.error ? (
-    <p
-      role="alert"
-      tabIndex={-1}
-      ref={(node) => {
-        node?.focus();
-      }}
-    >
+    <p role="alert" tabIndex={-1} ref={alert}>
       {change.error}
     </p>
   ) : change.notice ? (
@@ -144,7 +142,7 @@ export function Feedback({ change }: { change: ReturnType<typeof useTeamChanges>
   ) : null;
 }
 
-export function openTeam(userId: string, id: string, result: "created" | "joined") {
+export function openTeam(userId: string, id: string, result: "created" | "joined" | "recovered") {
   if (!isId(id)) throw new Error("Invalid Team");
   try {
     sessionStorage.setItem("team-result:" + userId + ":" + id, result);
@@ -162,13 +160,15 @@ export function Arrival({ userId, workspaceId }: { userId: string; workspaceId: 
     try {
       const value = sessionStorage.getItem(key);
       sessionStorage.removeItem(key);
-      if (value === "created" || value === "joined")
+      if (value === "created" || value === "joined" || value === "recovered")
         queueMicrotask(() =>
           setResult({
             text:
               value === "joined"
                 ? "You joined the Team. Sharing starts off."
-                : "Team workspace created.",
+                : value === "recovered"
+                  ? "This Team already existed from your earlier attempt."
+                  : "Team workspace created.",
           }),
         );
     } catch {

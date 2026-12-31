@@ -44,6 +44,11 @@ export function Invitations({
   const path = workspaces + "/" + workspaceId + "/invitations";
   const [blocked, setBlocked] = useState(false);
   useLeaveWarning(!!email, "Your invitation address will be lost.");
+  function open(next: "invite" | Invitation) {
+    change.setError("");
+    change.setNotice(undefined);
+    setDialog(next);
+  }
   function close() {
     setDialog(undefined);
     setEmail("");
@@ -85,13 +90,7 @@ export function Invitations({
           hint="Invitations expire in 7 days. Only verified accounts can join. No email will be sent."
           feedback={!dialog && <Feedback change={change} />}
         >
-          <Button
-            disabled={checking || blocked}
-            onClick={() => {
-              change.setError("");
-              setDialog("invite");
-            }}
-          >
+          <Button disabled={checking || blocked} onClick={() => open("invite")}>
             Invite member
           </Button>
         </Row>
@@ -104,10 +103,7 @@ export function Invitations({
                     variant="outline"
                     disabled={checking || blocked}
                     onClick={(event) => {
-                      if (event.detail < 2) {
-                        change.setError("");
-                        setDialog(item);
-                      }
+                      if (event.detail < 2) open(item);
                     }}
                   >
                     Revoke invitation

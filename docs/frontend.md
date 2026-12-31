@@ -62,7 +62,7 @@ Task details and the Time page show [saved attachments](github-attachments.md#sl
 
 Open **Teams** on the overview or in the Personal sidebar. **My teams** at `/app/teams` lists all your Teams and your role in each one. Select **Switch to team** to open **Members**.
 
-To create a Team, enter a name in **Team workspace name**. Select **Create team workspace**. You become the Owner. Sharing starts off. Your Personal workspace stays separate. If the reply is lost, the app checks your Teams for the creation key. **Retry creation** uses the same key. The app opens the new Team when it identifies the saved record.
+To create a Team, enter a name in **Team workspace name**. Select **Create team workspace**. You become the Owner. Sharing starts off. Your Personal workspace stays separate. If the reply is lost, the app checks your Teams for the creation key. **Retry creation** uses the same key. If you reload or go back in the same tab, enter the same name to try again. The app uses the key in session storage. If the Team already exists from that attempt, the app opens it and tells you. To end the attempt, select **Cancel** and confirm. The app deletes the key. You can then create another Team with the same name.
 
 Open **Management** in a Team to check your role. The Owner can open **Members** and **Invitations** from this page. The old `/app/workspaces/{workspaceId}/members` address opens **Members** for the Owner only.
 
@@ -70,6 +70,8 @@ Open **Management** in a Team to check your role. The Owner can open **Members**
 - To transfer ownership, select **Transfer ownership**. Select a Member. You can also start the transfer in **Member details**. Check the name and the changes to financial access and GitHub connections. Select **Confirm transfer**. You become a Member. You keep access to your own sessions.
 - To remove a Member, open **Member details**. Select **Remove member**. Check the name and select **Confirm removal**.
 - To leave as a Member, select **Leave Team** in **Management**. Select **Confirm leave**. An Owner must transfer ownership first.
+
+An open confirmation shows changes to names when the page reads them. If the app detects a different membership or a missing Member, it clears the selection. In **Management**, select a current Member for transfer. In **Member details** or **Leave Team**, close the dialog and check the current members.
 
 Removal and departure end access immediately. The app closes any unfinished timer and saves the time as non-billable. Recorded sessions stay with the Team. Rejoining does not restore the timer, open task assignments or sharing settings.
 
@@ -99,7 +101,7 @@ When online presence or last active is on, a visible Team page with focus can se
 - As the Owner, open **Invitations** in a Team. Select **Invite member**. Enter the verified email address of an existing account. The app sends no invitation email. If the reply is lost, check the list of pending invitations. The app does not send the request again.
 - To revoke an invitation, select **Revoke invitation**. Check the address and select **Confirm revocation**. Each list shows expiry in your saved time zone.
 - Open **Team invitations** from the workspace menu or **Incoming invitations** in **Teams**. The old `/app/invitations` address opens `/app/teams/invitations`.
-- If necessary, select **Send verification code**. Enter the code from your mailbox. Select **Verify email**. The code expires after 15 minutes. A new code replaces the previous code.
+- If necessary, select **Send verification code**. Enter the code from your mailbox. Select **Verify email**. The code expires after 15 minutes. A new code replaces the previous code. If the reply is lost, the app checks your account. If your email address is verified, the inbox opens automatically.
 - Select **Accept invitation** within 7 days to open **Members**. You join as a Member with sharing off. A Team role gives no access to another person's Personal workspace.
 - For local tests, use [local mail capture](self-hosting.md#capture-mail-without-network-access-implemented-v08).
 - To use Resend in the `devws-development` Vercel project, verify the sender domain in Resend. Set `EMAIL_VERIFICATION_TRANSPORT=resend` and `EMAIL_VERIFICATION_FROM=verification@auth.example.com` on the Production target. Replace the example with one email address on the verified domain. Set `RESEND_API_KEY` as a Secret with a domain-restricted Sending access key (`re_…`). [Resend verified domains](https://resend.com/docs/dashboard/domains/introduction) · [Resend API keys](https://resend.com/changelog/new-api-key-permissions)

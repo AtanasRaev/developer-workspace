@@ -93,12 +93,12 @@ export function Management({
   const link = buttonVariants({ variant: "outline" });
   return (
     <Panel title={team} icon="team">
-      <Row title="Your role" hint={viewer.name}>
+      <Row title="Your role" hint={viewer.name} feedback={!edit && <Feedback change={change} />}>
         <strong>{WORKSPACE_ROLE_LABELS[viewer.role]}</strong>
       </Row>
       {owner && (
         <>
-          <Row title="Team name" hint={team} feedback={!edit && <Feedback change={change} />}>
+          <Row title="Team name" hint={team}>
             <Button
               variant="outline"
               aria-disabled={change.pending}
@@ -129,9 +129,16 @@ export function Management({
                     : "Checking members…"
             }
           >
-            {canTransfer ? (
-              <Membership workspaceId={workspaceId} userId={userId} reload={reload} />
-            ) : canTransfer === false ? (
+            <Membership
+              change={change}
+              team={team}
+              workspaceId={workspaceId}
+              userId={userId}
+              reload={reload}
+              overview={snapshot?.data}
+              canTransfer={!!canTransfer}
+            />
+            {canTransfer === false ? (
               <a className="underline" href={path + "/invitations"}>
                 Open invitations
               </a>
@@ -142,7 +149,15 @@ export function Management({
       )}
       {viewer.role === "MEMBER" && (
         <Row title="Leave Team" hint="You will lose access to this Team and its projects.">
-          <Membership workspaceId={workspaceId} userId={userId} leave={viewer} reload={reload} />
+          <Membership
+            change={change}
+            team={team}
+            workspaceId={workspaceId}
+            userId={userId}
+            leave={viewer}
+            overview={snapshot?.data}
+            reload={reload}
+          />
         </Row>
       )}
       {owner && edit && (
