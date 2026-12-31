@@ -1,7 +1,6 @@
 "use client";
 
-import { type FormEvent, useLayoutEffect, useRef, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { type FormEvent, useLayoutEffect, useRef, useState } from "react";
 import { useLeaveWarning } from "./work-history/use-leave-warning";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -29,18 +28,9 @@ export function VerifyAccountEmail({
   email: string;
   reloadLabel?: string;
 }) {
-  const router = useRouter();
-  const [checking, startCheck] = useTransition();
-  const {
-    issue,
-    setIssue,
-    pending: saving,
-    refresh,
-    submit,
-  } = useApiMutation(readStatus, {
-    unknownMessage: "Verification was not confirmed. Check the code or request a new one.",
+  const { issue, setIssue, pending, refresh, submit } = useApiMutation(readStatus, {
+    unknownMessage: "Verification was not confirmed. Select Verify email again with the same code.",
   });
-  const pending = saving || checking;
   const [message, setMessage] = useState("");
 
   const [typed, setTyped] = useState(false);
@@ -78,7 +68,7 @@ export function VerifyAccountEmail({
     const value = new FormData(form).get("code");
     if (typeof value !== "string") return;
     setMessage("");
-    const failure = await submit(
+    await submit(
       "POST",
       path,
       { action: "confirm", code: value.trim() },
@@ -90,9 +80,6 @@ export function VerifyAccountEmail({
       },
       () => "This code is invalid or expired. Check the code or request a new one.",
     );
-    // Both the inbox and Account read the verification status on the server.
-    // A verified account replaces this form and removes its leave warning.
-    if (failure === "unknown") startCheck(() => router.refresh());
   }
 
   return (
@@ -124,11 +111,10 @@ export function VerifyAccountEmail({
         </Button>
       </form>
       <MutationFeedback
-        issue={checking ? null : issue}
+        issue={issue}
         pending={pending}
         reloadLabel={reloadLabel}
         onReload={() => refresh()}
-        reloadOnUnknown
       />
     </section>
   );

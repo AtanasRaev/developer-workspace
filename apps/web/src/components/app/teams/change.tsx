@@ -1,5 +1,13 @@
 "use client";
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useRouter } from "next/navigation";
 import type { WorkspaceListItem, Pagination } from "@devws/contracts";
 import { AccessDenied } from "../workspace-access";
@@ -29,24 +37,26 @@ export async function pages<T>(read: ReturnType<typeof directoryReader>, path: s
   return items;
 }
 
-export function useTeamChanges(userId: string) {
+export function useTeamChanges(userId: string, refreshOnFocus = true) {
   const deny = useContext(AccessDenied);
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState<{ text: string }>();
+  // Feedback can move between Member details and the page during the same attempt.
+  const lastFocusedRef = useRef<object | string | null>(null);
   const lock = useRef(false);
   const events = useRef<AbortController | null>(null);
+  const refresh = useEffectEvent(() => {
+    if (refreshOnFocus && !document.hidden && !lock.current) router.refresh();
+  });
   useLayoutEffect(() => {
     const lifetime = new AbortController();
     events.current = lifetime;
-    function refresh() {
-      if (!document.hidden && !lock.current) router.refresh();
-    }
     window.addEventListener("focus", refresh, { signal: lifetime.signal });
     document.addEventListener("visibilitychange", refresh, { signal: lifetime.signal });
     return () => lifetime.abort();
-  }, [router]);
+  }, []);
 
   const read = useCallback(
     (path: string) => {
@@ -62,9 +72,10 @@ export function useTeamChanges(userId: string) {
       throw new Error("Account changed");
     }
   }
-  async function run(action: () => Promise<void>) {
+  async function run(action: () => Promise<void>, readError?: string) {
     if (lock.current) return;
     lock.current = true;
+    lastFocusedRef.current = null;
     setPending(true);
     setError("");
     setNotice(undefined);
@@ -72,8 +83,10 @@ export function useTeamChanges(userId: string) {
       await account();
       if (!events.current?.signal.aborted) await action();
     } catch {
-      setError("Could not check the current details. Reload this page before you try again.");
-      router.refresh();
+      setError(
+        readError ?? "Could not check the current details. Reload this page before you try again.",
+      );
+      if (!readError) router.refresh();
     } finally {
       lock.current = false;
       setPending(false);
@@ -86,12 +99,13 @@ export function useTeamChanges(userId: string) {
     conflict: string,
     valid: (data: Record<string, unknown>) => boolean,
     invitation = false,
+    unknownMessage = unavailable,
   ) {
     const result = await sendChange<{ data: Record<string, unknown> }>(
       path,
       method,
       body,
-      unavailable,
+      unknownMessage,
       async (response) => {
         if (response.status === 403) {
           router.refresh();
@@ -110,12 +124,12 @@ export function useTeamChanges(userId: string) {
       deny?.("Checking access…");
       return;
     }
-    if (result.kind === "refused") setError(result.message);
-    if (result.kind === "unknown") setError(unavailable);
+    if (result.kind === "refused" || result.kind === "unknown") setError(result.message);
     return result;
   }
   return {
     run,
+    lastFocusedRef,
     read,
     write,
     pending,
@@ -130,15 +144,21 @@ export function useTeamChanges(userId: string) {
 
 export function Feedback({ change }: { change: ReturnType<typeof useTeamChanges> }) {
   const alert = useRef<HTMLParagraphElement>(null);
+  const { error, lastFocusedRef } = change;
   useEffect(() => {
-    if (change.error) alert.current?.focus();
-  }, [change.error]);
+    if (error && lastFocusedRef.current !== error) {
+      lastFocusedRef.current = error;
+      alert.current?.focus();
+    }
+  }, [error, lastFocusedRef]);
   return change.error ? (
     <p role="alert" tabIndex={-1} ref={alert}>
       {change.error}
     </p>
   ) : change.notice ? (
-    <SavedNotice result={change.notice}>{change.notice.text}</SavedNotice>
+    <SavedNotice result={change.notice} lastFocusedRef={lastFocusedRef}>
+      {change.notice.text}
+    </SavedNotice>
   ) : null;
 }
 

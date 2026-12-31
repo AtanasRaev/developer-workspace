@@ -28,7 +28,7 @@ export default async function ManagementPage({
         current="team/management"
       />
       <Management
-        key={userId + role}
+        key={userId}
         workspaceId={workspaceId}
         userId={userId}
         team={workspace.name}

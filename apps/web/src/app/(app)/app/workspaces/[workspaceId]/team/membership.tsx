@@ -1,13 +1,6 @@
 "use client";
 import type { TeamOverviewItem, WorkspaceRole } from "@devws/contracts";
-import {
-  type ComponentProps,
-  type ReactNode,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { AccessDenied } from "@/components/app/workspace-access";
 import { ChangeDialog } from "@/components/app/projects/change-dialog";
 import { Button } from "@/components/ui/button";
@@ -30,6 +23,7 @@ export type Person = {
 type Action = "transfer" | "remove" | "leave";
 type Choice = {
   action: Action;
+  fixed: boolean;
   team: string;
   pageName: string;
   people: Person[];
@@ -51,12 +45,8 @@ function reconcile(choice: Choice, people: Person[], roster: string) {
   return { ...choice, roster, people, invalid, selected: invalid ? "" : choice.selected };
 }
 
-export function MemberActions(props: Omit<ComponentProps<typeof Membership>, "change">) {
-  const change = useTeamChanges(props.userId);
-  return <Membership {...props} change={change} />;
-}
-
-export function Membership({
+export function useMembership({
+  owner,
   change,
   workspaceId,
   userId,
@@ -65,8 +55,6 @@ export function Membership({
   team,
   overview,
   canTransfer = true,
-  children,
-  closePanel,
   reload,
 }: {
   change: ReturnType<typeof useTeamChanges>;
@@ -77,8 +65,7 @@ export function Membership({
   team: string;
   overview?: TeamOverviewItem[];
   canTransfer?: boolean;
-  children?: (actions: ReactNode) => ReactNode;
-  closePanel?: () => void;
+  owner: boolean;
   reload: () => void;
 }) {
   const deny = useContext(AccessDenied);
@@ -91,7 +78,15 @@ export function Membership({
   const roster = JSON.stringify(
     overview?.map(({ userId, name, role }) => [userId, name, role]) ?? [],
   );
-  const checking = !!choice && !leave && !choice.failed && choice.roster !== roster;
+  const leaving = choice?.action === "leave";
+  const checking =
+    !!choice &&
+    !change.pending &&
+    owner &&
+    !leaving &&
+    !choice.failed &&
+    !(choice.fixed && choice.invalid) &&
+    choice.roster !== roster;
   useEffect(() => {
     if (!checking) return;
     let active = true;
@@ -116,25 +111,26 @@ export function Membership({
       active = false;
     };
   }, [checking, roster, read, path]);
-  useEffect(() => {
-    if (memberId && !choice && !overview?.some((item) => item.userId === memberId)) closePanel?.();
-  }, [memberId, choice, overview, closePanel]);
-  if (choice && team !== choice.pageName) choose({ ...choice, team, pageName: team });
-  else if (
-    choice &&
-    leave &&
-    !choice.invalid &&
-    choice.people[0]?.membershipVersion !== leave.membershipVersion
-  )
-    choose(reconcile(choice, [leave], roster));
+  // Keep the submitted version and labels until the server answers.
+  if (choice && !change.pending) {
+    if (leaving ? !leave : !owner) choose(undefined);
+    else if (team !== choice.pageName) choose({ ...choice, team, pageName: team });
+    else if (
+      leaving &&
+      leave &&
+      !choice.invalid &&
+      choice.people[0]?.membershipVersion !== leave.membershipVersion
+    )
+      choose(reconcile(choice, [leave], roster));
+  }
   const person = choice?.people.find((item) => item.userId === choice.selected);
   const labels = historyLabels(
     (choice?.people ?? []).map((item) => ({ name: item.name, id: item.userId })),
   );
   const name =
     person &&
-    (leave
-      ? (overview?.find((item) => item.isYou)?.name ?? leave.name)
+    (leaving && !change.pending
+      ? (overview?.find((item) => item.isYou)?.name ?? person.name)
       : labels.get(person.userId));
   function update() {
     change.refresh();
@@ -154,22 +150,30 @@ export function Membership({
       change.setError(changed);
       return update();
     }
-    choose({ action, team: data.name, pageName: team, people, selected, roster });
+    choose({
+      action,
+      fixed: !!memberId,
+      team: data.name,
+      pageName: team,
+      people,
+      selected,
+      roster,
+    });
   }
   async function save() {
     if (!choice || !person || checking) return;
     const transfer = choice.action === "transfer";
     const { userId: target, membershipVersion } = person;
     const result = await change.write(
-      leave ? path + "/self" : path,
+      leaving ? path + "/self" : path,
       transfer ? "PATCH" : "DELETE",
-      leave ? { membershipVersion } : { userId: target, membershipVersion },
+      leaving ? { membershipVersion } : { userId: target, membershipVersion },
       changed,
       (data) => (transfer ? data.ownerId : data.userId) === target,
     );
     if (!result) return;
     choose(undefined);
-    if (leave) {
+    if (leaving) {
       if (
         result.kind === "confirmed" ||
         (result.kind === "unknown" &&
@@ -221,117 +225,109 @@ export function Membership({
           {memberId && trigger("remove", "Remove member")}
         </>
       )}
-      {memberId && !choice && <Feedback change={change} />}
     </div>
   );
-  return (
-    <>
-      {children ? children(actions) : actions}
-      {choice && (
-        <ChangeDialog
-          modal={modal}
-          title={
-            choice.action === "transfer"
-              ? "Transfer ownership?"
-              : leave
-                ? "Leave Team?"
-                : "Remove member?"
-          }
-          label={
-            choice.action === "transfer"
-              ? "Confirm transfer"
-              : leave
-                ? "Confirm leave"
-                : "Confirm removal"
-          }
-          disabled={!person || checking}
-          pending={change.pending}
-          dismiss={() => choose(undefined)}
-          submit={(event) => {
-            event.preventDefault();
-            void change.run(save);
-          }}
-        >
-          {choice.failed ? (
-            <p role="alert">
-              Could not check the current members. Close this dialog and try again.
-            </p>
-          ) : (
-            choice.invalid && (
-              <p role="alert">
-                The membership changed, so{" "}
-                {memberId || leave || !choice.people.length
-                  ? "close this dialog and check the current members."
-                  : "select a current Member."}
-              </p>
-            )
-          )}
-          {choice.action === "transfer" ? (
-            <>
-              {!memberId && (
-                <label className="grid min-w-0 gap-1">
-                  New Owner of {choice.team}
-                  <Select
-                    required
-                    disabled={change.pending || checking || choice.failed}
-                    value={choice.selected}
-                    onChange={(event) =>
-                      choose({ ...choice, selected: event.target.value, invalid: false })
-                    }
-                  >
-                    <option value="">Select a Member</option>
-                    {Array.from(labels, ([id, label]) => (
-                      <option key={id} value={id}>
-                        {label}
-                      </option>
-                    ))}
-                  </Select>
-                </label>
-              )}
-              {person && (
-                <>
-                  <p>
-                    Transfer ownership of {choice.team} to {name}? This takes effect immediately.
-                  </p>
-                  <ul className="grid list-disc gap-2 pl-5">
-                    <li>
-                      You become a Member. You lose access to this Team&apos;s time entries, rates,
-                      earnings, invoices and exports.
-                    </li>
-                    <li>
-                      {name} becomes the Owner and can see all of this Team&apos;s financial
-                      records, including past ones.
-                    </li>
-                    <li>
-                      GitHub data stops for connected projects until {name} connects them with their
-                      own GitHub account. If {name} already connected a project, DevAxis checks
-                      access again instead. Links already saved on tasks and sessions stay.
-                    </li>
-                    <li>Only {name} can transfer ownership back.</li>
-                  </ul>
-                  <p>You keep access to your own sessions.</p>
-                </>
-              )}
-            </>
-          ) : (
-            person && (
-              <>
-                <p>
-                  {leave ? "You (" + name + ")" : name} will lose access to {choice.team}{" "}
-                  immediately.
-                </p>
-                <ul className="grid list-disc gap-2 pl-5">
-                  <li>The Team closes any unfinished timer and saves the time as non-billable.</li>
-                  <li>The Team deletes open task assignments and sharing settings.</li>
-                  <li>Recorded sessions stay with the Team.</li>
-                  <li>Rejoining does not restore the timer, assignments or sharing settings.</li>
-                </ul>
-              </>
-            )
-          )}
-          <Feedback change={change} />
-        </ChangeDialog>
+  const confirmation = choice && (
+    <ChangeDialog
+      modal={modal}
+      title={
+        choice.action === "transfer"
+          ? "Transfer ownership?"
+          : leaving
+            ? "Leave Team?"
+            : "Remove member?"
+      }
+      label={
+        choice.action === "transfer"
+          ? "Confirm transfer"
+          : leaving
+            ? "Confirm leave"
+            : "Confirm removal"
+      }
+      disabled={!person || checking}
+      pending={change.pending}
+      dismiss={() => choose(undefined)}
+      submit={(event) => {
+        event.preventDefault();
+        void change.run(save);
+      }}
+    >
+      {choice.failed ? (
+        <p role="alert">Could not check the current members. Close this dialog and try again.</p>
+      ) : (
+        choice.invalid && (
+          <p role="alert">
+            The membership changed, so{" "}
+            {choice.fixed || leaving || !choice.people.length
+              ? "close this dialog and check the current members."
+              : "select a current Member."}
+          </p>
+        )
       )}
-    </>
+      {choice.action === "transfer" ? (
+        <>
+          {!choice.fixed && (
+            <label className="grid min-w-0 gap-1">
+              New Owner of {choice.team}
+              <Select
+                required
+                disabled={change.pending || checking || choice.failed}
+                value={choice.selected}
+                onChange={(event) =>
+                  choose({ ...choice, selected: event.target.value, invalid: false })
+                }
+              >
+                <option value="">Select a Member</option>
+                {Array.from(labels, ([id, label]) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
+              </Select>
+            </label>
+          )}
+          {person && (
+            <>
+              <p>
+                Transfer ownership of {choice.team} to {name}? This takes effect immediately.
+              </p>
+              <ul className="grid list-disc gap-2 pl-5">
+                <li>
+                  You become a Member. You lose access to this Team&apos;s time entries, rates,
+                  earnings, invoices and exports.
+                </li>
+                <li>
+                  {name} becomes the Owner and can see all of this Team&apos;s financial records,
+                  including past ones.
+                </li>
+                <li>
+                  GitHub data stops for connected projects until {name} connects them with their own
+                  GitHub account. If {name} already connected a project, DevAxis checks access again
+                  instead. Links already saved on tasks and sessions stay.
+                </li>
+                <li>Only {name} can transfer ownership back.</li>
+              </ul>
+              <p>You keep access to your own sessions.</p>
+            </>
+          )}
+        </>
+      ) : (
+        person && (
+          <>
+            <p>
+              {leaving ? "You (" + name + ")" : name} will lose access to {choice.team} immediately.
+            </p>
+            <ul className="grid list-disc gap-2 pl-5">
+              <li>The Team closes any unfinished timer and saves the time as non-billable.</li>
+              <li>The Team deletes open task assignments and sharing settings.</li>
+              <li>Recorded sessions stay with the Team.</li>
+              <li>Rejoining does not restore the timer, assignments or sharing settings.</li>
+            </ul>
+          </>
+        )
+      )}
+      <Feedback change={change} />
+    </ChangeDialog>
   );
+  return { actions, confirmation };
 }

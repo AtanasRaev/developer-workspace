@@ -10,6 +10,10 @@ import { useHydrated } from "@/components/app/use-hydrated";
 import { Feedback, openTeam, useTeamChanges, workspaces } from "@/components/app/teams/change";
 import { isId } from "@/components/app/directory-read";
 
+const stay =
+  "Stay on this page and retry. If you leave, check My teams before you create this Team again.";
+const uncertain = "The server did not confirm the change. " + stay;
+
 async function digest(value: string) {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return Array.from(new Uint8Array(bytes), (n) => n.toString(16).padStart(2, "0")).join("");
@@ -18,9 +22,15 @@ async function digest(value: string) {
 export function CreateTeam({ userId }: { userId: string }) {
   const change = useTeamChanges(userId);
   const [name, setName] = useState("");
-  const [attempt, setAttempt] = useState<{ key: string; creationKey: string }>();
+  const [attempt, setAttempt] = useState<{ key: string; creationKey: string; stored: boolean }>();
   const ready = useHydrated();
-  useLeaveWarning(!!name, "Your Team name will be lost.");
+  const temporary = attempt?.stored === false;
+  useLeaveWarning(
+    !!name,
+    temporary
+      ? "Stay here to retry. If you leave, check My teams before you create this Team again."
+      : "Your Team name will be lost.",
+  );
   function reset(key: string) {
     try {
       sessionStorage.removeItem(key);
@@ -44,8 +54,10 @@ export function CreateTeam({ userId }: { userId: string }) {
       recovering = !!creationKey;
       creationKey ??= crypto.randomUUID();
     }
+    let stored = false;
     try {
       sessionStorage.setItem(key, creationKey);
+      stored = sessionStorage.getItem(key) === creationKey;
     } catch {
       /* Keep the key for this form. */
     }
@@ -54,22 +66,26 @@ export function CreateTeam({ userId }: { userId: string }) {
       flushSync(() => setName(""));
       openTeam(userId, id, result);
     }
-    setAttempt({ key, creationKey });
+    setAttempt({ key, creationKey, stored });
     const result = await change.write(
       workspaces,
       "POST",
       { name: parsed.data, creationKey },
       "The creation key conflicts with an earlier request. Check My teams.",
       (data) => isId(data.id) && data.ownerId === userId,
+      false,
+      stored ? undefined : uncertain,
     );
     if (!result) return;
     if (result.kind === "confirmed") return enter(String(result.data.id), "created");
     if (result.kind === "unknown" || result.conflict) {
       // The server derives a unique slug from this account and creation key.
       const slug = "t-" + (await digest(userId + ":" + creationKey));
-      const team = (await change.list()).find((item) => item.type === "TEAM" && item.slug === slug);
+      const teams = stored ? await change.list() : await change.list().catch(() => []);
+      const team = teams.find((item) => item.type === "TEAM" && item.slug === slug);
       if (team) return enter(team.id, "recovered");
-      change.refresh();
+      if (stored) change.refresh();
+      else change.setError(uncertain);
     } else if (!recovering) reset(key);
   }
   return (
@@ -83,7 +99,7 @@ export function CreateTeam({ userId }: { userId: string }) {
         className="grid min-w-0 gap-3"
         onSubmit={(event) => {
           event.preventDefault();
-          void change.run(submit);
+          void change.run(submit, temporary ? uncertain : undefined);
         }}
       >
         <label className="grid min-w-0 gap-1 font-medium">

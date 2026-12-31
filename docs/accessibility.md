@@ -10,13 +10,15 @@ By default, the pages use the browser color scheme. The tests scan both schemes 
 
 ## Team (Implemented)
 
-On **Members**, press Enter on a member name to open **Member details**. Press Escape to return to the name. If the member leaves the list, focus moves to the **Members** heading. A status update keeps the panel open. A dash gives no reason for an empty field.
+On **Members**, press Enter on a member name to open **Member details**. Press Escape or select **Close** to return to the name. A role or status change keeps the panel open. If the member leaves the list, the panel closes. Dismiss any open confirmation to return to the **Members** heading. A result receives focus once, in the open panel or on the page. A dash gives no reason for an empty field.
 
-Use the **Teams** link in the Personal sidebar to open **My teams**. The workspace menu can move focus to **Create Team**. Tab moves between the name field and the submit button. The app warns you before you leave with unsaved text.
+Use the **Teams** link in the Personal sidebar to open **My teams**. The workspace menu can move focus to **Create Team**. Tab moves between the name field and the submit button. The app warns you before you leave with unsaved text. If the app cannot save the creation key, the sign-out dialog tells you to stay and retry.
 
 Use the keyboard to select a Member in **Transfer ownership**. The confirmation stays disabled until you select a Member. Similar names have an ID suffix. Escape closes the dialog and returns focus to the button. In **Rename Team** and **Invite member**, confirm before you discard text. The invitation lists show the time zone with the expiry time.
 
-In **Invite member**, **Rename Team** and **Create Team**, an error receives focus once per attempt. The message stays visible while you correct the text. A new dialog clears the previous result. If the app detects a change to the selected membership, it disables confirmation and tells you what to do next.
+In **Invite member**, **Rename Team** and **Create Team**, an error receives focus once per attempt. The message stays visible while you correct the text. A new dialog clears the previous result. If the app detects a change to the selected membership before submission, it disables confirmation and tells you what to do next.
+
+In **Account** and **Incoming invitations**, the verification form keeps your code if the reply is lost. The controls become available again. You can select **Verify email** again without a reload.
 
 On **Sharing**, use Space to change a switch. Focus moves to the result. To turn off last active, confirm the deletion or press Escape to cancel. If a settings check cancels the request, focus returns to **Share last-active range**. If the switch is unavailable, focus moves to the **My sharing preferences** panel. Browser checks cover both themes at 360 and 1440 pixels.
 

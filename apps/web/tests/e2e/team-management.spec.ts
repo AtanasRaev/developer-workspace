@@ -874,37 +874,136 @@ test("A new invitation dialog clears the result of the last invitation or revoca
   }
 });
 
-test("A lost verification reply checks the account and opens the verified inbox without another code", async ({
-  page,
-}) => {
-  await signUp(page, member);
-  await page.goto(inbox);
-  await button(page, "Send verification code").click();
-  await expect(page.getByText("Code sent.")).toBeVisible();
-  const field = page.getByLabel("Verification code");
-  await field.fill(await capturedMail("invitation", member.email));
-  let attempts = 0;
-  await page.route("**/api/v1/account/email-verification", async (route) => {
-    attempts++;
-    if (attempts === 2) expect((await route.fetch()).status()).toBe(200);
-    await route.abort();
+for (const path of [inbox, "/app/settings"]) {
+  for (const saved of [false, true]) {
+    test(`Offline verification at ${path} can retry the same code after a lost reply ${saved ? "after" : "before"} save`, async ({
+      page,
+      context,
+    }) => {
+      await signUp(page, member);
+      await page.goto(path);
+      const send = button(page, "Send verification code");
+      const verify = button(page, "Verify email");
+      const field = page.getByLabel("Verification code", { exact: true });
+      const reload = page.getByRole("button", { name: /^Reload (account|invitations)$/ });
+      const dialogs: string[] = [];
+      page.on("dialog", async (prompt) => {
+        dialogs.push(prompt.type());
+        await prompt.dismiss();
+      });
+      await send.click();
+      await expect(page.getByText("Code sent.")).toBeVisible();
+      const code = await capturedMail("invitation", member.email);
+      await field.fill(code);
+      const endpoint = "**/api/v1/account/email-verification";
+      if (saved) {
+        await page.route(
+          endpoint,
+          async (route) => {
+            expect((await route.fetch()).status()).toBe(200);
+            await context.setOffline(true);
+            await route.abort();
+          },
+          { times: 1 },
+        );
+      } else await context.setOffline(true);
+      await verify.click();
+      await expect(alert(page)).toContainText(
+        "Verification was not confirmed. Select Verify email again with the same code.",
+      );
+      await expect(reload).toHaveCount(0);
+      await expect(field).toBeEditable();
+      await expect(field).toHaveValue(code);
+      await expect(verify).toBeEnabled();
+      await expect(send).toBeEnabled();
+      if (!saved) {
+        await send.click();
+        await expect(alert(page)).toContainText("Delivery was not confirmed.");
+        await expect(reload).toHaveCount(0);
+        await expect(field).toHaveValue(code);
+      }
+      await context.setOffline(false);
+      const response = page.waitForResponse(endpoint);
+      await verify.click();
+      const retry = await response;
+      expect(retry.status()).toBe(200);
+      expect(retry.request().postDataJSON()).toEqual({ action: "confirm", code });
+      await expect(
+        page
+          .getByRole("main")
+          .getByText(
+            path === inbox ? "No pending invitations for your verified email address." : "Verified",
+            { exact: true },
+          ),
+      ).toBeVisible();
+      await page.goto("/app/teams");
+      expect(dialogs).toEqual([]);
+    });
+  }
+}
+
+for (const storage of ["blocked", "full", "ignored"]) {
+  test(`Creation with ${storage} session storage warns before leaving and retries one Team`, async ({
+    page,
+  }) => {
+    await signUp(page, owner);
+    await page.goto("/app/teams");
+    await page.evaluate((mode) => {
+      if (mode === "blocked")
+        Object.defineProperty(window, "sessionStorage", {
+          get() {
+            throw new DOMException("Blocked", "SecurityError");
+          },
+        });
+      else if (mode === "ignored") Storage.prototype.setItem = () => {};
+      else {
+        for (const size of [1024 * 1024, 1024, 1]) {
+          try {
+            for (let i = 0; ; i++)
+              sessionStorage.setItem("quota-" + size + "-" + i, "x".repeat(size));
+          } catch (error) {
+            if (!(error instanceof DOMException && error.name === "QuotaExceededError"))
+              throw error;
+          }
+        }
+      }
+    }, storage);
+    const keys: string[] = [];
+    await page.route("**/api/v1/workspaces", async (route) => {
+      keys.push(route.request().postDataJSON().creationKey);
+      const response = await route.fetch();
+      if (keys.length === 1) {
+        expect(response.status()).toBe(201);
+        return route.abort();
+      }
+      expect(response.status()).toBe(409);
+      await route.fulfill({ response });
+    });
+    await page.route("**/api/v1/workspaces?limit=100", (route) => route.abort(), { times: 1 });
+    await page.getByLabel("Team workspace name").fill("North Studio");
+    await button(page, "Create team workspace").click();
+    await expect(alert(page)).toContainText(
+      "Stay on this page and retry. If you leave, check My teams before you create this Team again.",
+    );
+    await expect(alert(page)).not.toContainText(/reload/i);
+    await button(page, "Sign out").click();
+    await expect(
+      page.getByText(
+        "Stay here to retry. If you leave, check My teams before you create this Team again.",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await button(page, "Stay").click();
+    await button(page, "Retry creation").click();
+    await expect(page).toHaveURL(/\/team$/);
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).toBe(keys[0]);
+    await page.goto("/app/teams");
+    const teams = page.getByRole("list", { name: "My teams" }).getByRole("listitem");
+    await expect(teams).toHaveCount(1);
+    await expect(teams).toContainText("North Studio");
   });
-  const dialogs: string[] = [];
-  page.on("dialog", async (dialog) => {
-    dialogs.push(dialog.type());
-    await dialog.accept();
-  });
-  await button(page, "Verify email").click();
-  await expect(alert(page)).toContainText("Verification was not confirmed");
-  await expect(field).not.toHaveValue("");
-  await button(page, "Verify email").click();
-  await expect(
-    page.getByText("No pending invitations for your verified email address."),
-  ).toBeVisible();
-  await page.goto("/app/teams");
-  expect(dialogs).toEqual([]);
-  expect(attempts).toBe(2);
-});
+}
 
 for (const action of ["Cancel", "Reload", "Back"]) {
   test(
@@ -1068,5 +1167,170 @@ test("Open membership dialogs follow names and invalidate a replaced Member befo
     await second.close();
     await guest.close();
     await extra.close();
+  }
+});
+
+test("A rejoin cannot reopen details over an invalid removal", async ({ page, browser }) => {
+  const { guest, api, team, drop } = await setup(page, browser);
+  try {
+    await verified(guest, member.email);
+    await page.goto(team);
+    await details(page).click();
+    await button(page, "Remove member").click();
+    await expect(button(page, "Confirm removal")).toBeEnabled();
+    await drop();
+    const warning = page.getByText(/The membership changed/);
+    await expect(warning).toBeVisible({ timeout: 12000 });
+    await expect(button(page, "Close")).toHaveCount(0);
+    const invitationId = await offer(page, api, member.email);
+    expect(
+      (
+        await guest.request.post("/api/v1/team-invitations", { headers, data: { invitationId } })
+      ).ok(),
+    ).toBe(true);
+    await expect(details(page)).toBeVisible({ timeout: 12000 });
+    await expect(page.getByRole("dialog")).toHaveCount(1);
+    await expect(button(page, "Close")).toHaveCount(0);
+    await expect(warning).toBeVisible();
+    await expect(button(page, "Confirm removal")).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Members", exact: true })).toBeFocused();
+    await details(page).click();
+    await button(page, "Transfer ownership").click();
+    await expect(button(page, "Confirm transfer")).toBeEnabled();
+  } finally {
+    await guest.close();
+  }
+});
+
+for (const action of ["remove", "transfer", "management"]) {
+  test(`A delayed ${action} success keeps the confirmation until the reply and focuses one result`, async ({
+    page,
+    browser,
+  }) => {
+    const { guest, api, team, management, target } = await setup(page, browser);
+    let release!: () => void;
+    let committed!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const saved = new Promise<void>((resolve) => {
+      committed = resolve;
+    });
+    try {
+      const remove = action === "remove";
+      const fromDetails = action !== "management";
+      await page.goto(fromDetails ? team : management);
+      if (fromDetails) await details(page).click();
+      await button(page, remove ? "Remove member" : "Transfer ownership").click();
+      if (!fromDetails) await page.getByRole("combobox").selectOption(target.userId);
+      const success = remove ? "Member removed." : "Ownership transferred.";
+      await page.evaluate((message) => {
+        document.addEventListener("focusin", (event) => {
+          if (event.target instanceof HTMLElement && event.target.textContent === message)
+            document.body.dataset.resultFocus = String(
+              Number(document.body.dataset.resultFocus ?? 0) + 1,
+            );
+        });
+      }, success);
+      await page.route("**" + api + "/members", async (route) => {
+        const response = await route.fetch();
+        expect(response.ok()).toBe(true);
+        committed();
+        await held;
+        await route.fulfill({ response });
+      });
+      await button(page, remove ? "Confirm removal" : "Confirm transfer").click();
+      await saved;
+      if (remove) await expect(details(page)).toHaveCount(0, { timeout: 12000 });
+      else if (fromDetails)
+        await expect(button(page, "Remove member")).toHaveCount(0, { timeout: 12000 });
+      else await expect(button(page, "Leave Team")).toBeVisible({ timeout: 12000 });
+      await expect(page.getByText("Working…", { exact: true })).toBeVisible();
+      await expect(page.getByText(/The membership changed/)).toHaveCount(0);
+      release();
+      const result = page.getByRole("status").filter({ hasText: success });
+      await expect(result).toHaveCount(1);
+      await expect(result).toBeFocused();
+      if (action === "transfer") {
+        await expect(page.getByRole("dialog")).toContainText(success);
+        await button(page, "Close").click();
+        await expect(details(page)).toBeFocused();
+        await expect(result).toHaveCount(1);
+        await details(page).click();
+        await expect(page.getByRole("dialog")).toBeVisible();
+        await expect(result).toHaveCount(0);
+      } else await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(page.locator("body")).toHaveAttribute("data-result-focus", "1");
+    } finally {
+      release();
+      await guest.close();
+    }
+  });
+}
+
+for (const close of ["Escape", "Close"]) {
+  test(`A role change in another tab keeps details open and ${close} returns to the name`, async ({
+    page,
+    browser,
+  }) => {
+    const { guest, team, api, target } = await setup(page, browser);
+    const second = await page.context().newPage();
+    try {
+      await page.goto(team);
+      await details(page).click();
+      await expect(button(page, "Remove member")).toBeVisible();
+      const panel = page.getByRole("dialog");
+      await panel.evaluate((node) => node.setAttribute("data-original", "yes"));
+      expect((await second.request.patch(api + "/members", { headers, data: target })).ok()).toBe(
+        true,
+      );
+      await expect(button(page, "Remove member")).toHaveCount(0, { timeout: 12000 });
+      await expect(panel).toBeVisible();
+      await expect(panel).toHaveAttribute("data-original", "yes");
+      if (close === "Escape") await page.keyboard.press(close);
+      else await button(page, close).click();
+      await expect(details(page)).toBeFocused();
+    } finally {
+      await second.close();
+      await guest.close();
+    }
+  });
+}
+
+test("Leave Team waits for the server refusal when the Member becomes Owner during submission", async ({
+  page,
+  browser,
+}) => {
+  const { guest, api, management, target } = await setup(page, browser);
+  const path = "**" + api + "/members/self";
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  try {
+    await guest.goto(management);
+    await button(guest, "Leave Team").click();
+    await guest.route(path, async (route) => {
+      await held;
+      await route.continue();
+    });
+    const sending = guest.waitForRequest(path);
+    await button(guest, "Confirm leave").click();
+    expect((await sending).postDataJSON()).toEqual({ membershipVersion: target.membershipVersion });
+    expect((await page.request.patch(api + "/members", { headers, data: target })).ok()).toBe(true);
+    await expect(button(guest, "Rename Team")).toBeVisible({ timeout: 12000 });
+    await expect(guest.getByRole("dialog")).toContainText("Working…");
+    await expect(guest.getByText(/The membership changed/)).toHaveCount(0);
+    const reply = guest.waitForResponse(path);
+    release();
+    expect((await reply).status()).toBe(409);
+    await expect(guest.getByRole("dialog")).toHaveCount(0);
+    await expect(alert(guest)).toContainText("The membership changed");
+    await expect(alert(guest)).toBeFocused();
+  } finally {
+    release();
+    await guest.close();
   }
 });

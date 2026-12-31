@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { historyLabels } from "@/components/app/herdr-labels";
 import { WORKSPACE_ROLE_LABELS } from "@/components/app/workspace-role-labels";
@@ -10,8 +10,8 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/surfaces";
 import { Filters, Figures } from "../finance-list";
 import { Person, columns, fields, useOverview } from "./overview";
-import { Arrival } from "@/components/app/teams/change";
-import { MemberActions } from "./membership";
+import { Arrival, Feedback, useTeamChanges } from "@/components/app/teams/change";
+import { useMembership } from "./membership";
 import { MemberPanel } from "./member-panel";
 
 export function Members({
@@ -33,12 +33,26 @@ export function Members({
   const data = snapshot?.data ?? [];
   const member = data.find((item) => item.userId === selected);
   const hadPanel = useRef(false);
-  if (selected && !member && !snapshot?.owner) select(undefined);
+  if (selected && !member) select(undefined);
+  const canAct = !!snapshot?.owner && member?.role === "MEMBER";
+  const change = useTeamChanges(userId, canAct);
+  const { actions, confirmation } = useMembership({
+    change,
+    owner: !!snapshot?.owner,
+    team,
+    workspaceId,
+    userId,
+    reload,
+    overview: data,
+    memberId: selected,
+  });
+  const feedback = !confirmation && <Feedback change={change} />;
+  const showing = !!selected || !!confirmation;
   useEffect(() => {
-    if (hadPanel.current && !selected && document.activeElement === document.body)
+    if (hadPanel.current && !showing && document.activeElement === document.body)
       heading.current?.focus();
-    hadPanel.current = !!selected;
-  }, [selected]);
+    hadPanel.current = showing;
+  }, [showing]);
   const labels = historyLabels(data.map(({ name, userId }) => ({ id: userId, name })));
   const projects = historyLabels(data.flatMap((item) => (item.project ? [item.project] : [])));
   const status = params.get("status");
@@ -87,26 +101,10 @@ export function Members({
       </label>
     );
   }
-  // The confirmation can outlive the selected row. Remove its details immediately.
-  function panel(actions?: ReactNode) {
-    return (
-      member && (
-        <MemberPanel
-          key={member.userId}
-          workspaceId={workspaceId}
-          actions={member.role === "MEMBER" ? actions : null}
-          member={member}
-          label={labels.get(member.userId)}
-          projectName={member.project ? projects.get(member.project.id) : undefined}
-          failed={failed}
-          close={() => select(undefined)}
-        />
-      )
-    );
-  }
   const next = snapshot?.pagination.nextCursor;
   return (
     <section className="grid min-w-0 gap-4 text-sm">
+      {!member && feedback}
       <Arrival userId={userId} workspaceId={workspaceId} />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-semibold" tabIndex={-1} ref={heading}>
@@ -180,7 +178,10 @@ export function Members({
                   className="max-w-full rounded-lg hover:underline"
                   aria-haspopup="dialog"
                   onClick={(event) => {
-                    if (event.detail < 2) select(item.userId);
+                    if (event.detail >= 2) return;
+                    change.setError("");
+                    change.setNotice(undefined);
+                    select(item.userId);
                   }}
                 >
                   <Person member={item} label={labels.get(item.userId)} />
@@ -211,22 +212,20 @@ export function Members({
           My sharing preferences
         </a>
       </div>
-      {selected && snapshot?.owner && (!member || member.role === "MEMBER") ? (
-        <MemberActions
-          key={selected}
-          team={team}
+      {member && (
+        <MemberPanel
+          key={member.userId}
           workspaceId={workspaceId}
-          userId={userId}
-          reload={reload}
-          overview={data}
-          memberId={selected}
-          closePanel={() => select(undefined)}
-        >
-          {panel}
-        </MemberActions>
-      ) : (
-        panel()
+          actions={canAct && actions}
+          feedback={feedback}
+          member={member}
+          label={labels.get(member.userId)}
+          projectName={member.project ? projects.get(member.project.id) : undefined}
+          failed={failed}
+          close={() => select(undefined)}
+        />
       )}
+      {confirmation}
     </section>
   );
 }

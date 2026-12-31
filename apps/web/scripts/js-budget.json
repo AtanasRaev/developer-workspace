@@ -10,11 +10,11 @@
     "/admin/users/[userId]": 645451,
     "/app": 649856,
     "/app/invitations": 620176,
-    "/app/settings": 686870,
+    "/app/settings": 686751,
     "/app/settings/feedback": 646376,
     "/app/tasks": 694283,
-    "/app/teams": 764152,
-    "/app/teams/invitations": 666872,
+    "/app/teams": 764721,
+    "/app/teams/invitations": 666955,
     "/app/workspaces/[workspaceId]/budgets": 777433,
     "/app/workspaces/[workspaceId]/clients": 770627,
     "/app/workspaces/[workspaceId]/clients/[clientId]": 775071,
@@ -43,10 +43,10 @@
     "/app/workspaces/[workspaceId]/projects/[projectId]/time-entries": 959408,
     "/app/workspaces/[workspaceId]/projects/[projectId]/time-entries/[entryId]": 938888,
     "/app/workspaces/[workspaceId]/settings": 649368,
-    "/app/workspaces/[workspaceId]/team": 799024,
-    "/app/workspaces/[workspaceId]/team/invitations": 671141,
-    "/app/workspaces/[workspaceId]/team/management": 783244,
-    "/app/workspaces/[workspaceId]/team/sharing": 670325,
+    "/app/workspaces/[workspaceId]/team": 799200,
+    "/app/workspaces/[workspaceId]/team/invitations": 671343,
+    "/app/workspaces/[workspaceId]/team/management": 783343,
+    "/app/workspaces/[workspaceId]/team/sharing": 670379,
     "/app/workspaces/[workspaceId]/time": 864231,
     "/app/workspaces/[workspaceId]/time/new": 938888,
     "/app/workspaces/[workspaceId]/work-status": 649368,
@@ -59,5 +59,5 @@
     "/sign-up": 623690,
     "/verify-email": 624346
   },
-  "total": 1959975
+  "total": 1961363
 }

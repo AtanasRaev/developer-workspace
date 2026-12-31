@@ -62,7 +62,10 @@ Task details and the Time page show [saved attachments](github-attachments.md#sl
 
 Open **Teams** on the overview or in the Personal sidebar. **My teams** at `/app/teams` lists all your Teams and your role in each one. Select **Switch to team** to open **Members**.
 
-To create a Team, enter a name in **Team workspace name**. Select **Create team workspace**. You become the Owner. Sharing starts off. Your Personal workspace stays separate. If the reply is lost, the app checks your Teams for the creation key. **Retry creation** uses the same key. If you reload or go back in the same tab, enter the same name to try again. The app uses the key in session storage. If the Team already exists from that attempt, the app opens it and tells you. To end the attempt, select **Cancel** and confirm. The app deletes the key. You can then create another Team with the same name.
+To create a Team, enter a name in **Team workspace name**. Select **Create team workspace**. You become the Owner. Sharing starts off. Your Personal workspace stays separate. If the reply is lost, the app checks your Teams for the creation key. **Retry creation** uses the same key. To end the attempt, select **Cancel** and confirm. The app deletes the key. You can then create another Team with the same name.
+
+- If the app saves the key in session storage, you can retry after a reload or Back in the same tab. Enter the same name. If the Team already exists from that attempt, the app opens it and tells you.
+- If the app cannot save the key, stay on the page and select **Retry creation**. If you leave, check **My teams** before you create the Team again. The Team can open without a confirmation message.
 
 Open **Management** in a Team to check your role. The Owner can open **Members** and **Invitations** from this page. The old `/app/workspaces/{workspaceId}/members` address opens **Members** for the Owner only.
 
@@ -71,7 +74,7 @@ Open **Management** in a Team to check your role. The Owner can open **Members**
 - To remove a Member, open **Member details**. Select **Remove member**. Check the name and select **Confirm removal**.
 - To leave as a Member, select **Leave Team** in **Management**. Select **Confirm leave**. An Owner must transfer ownership first.
 
-An open confirmation shows changes to names when the page reads them. If the app detects a different membership or a missing Member, it clears the selection. In **Management**, select a current Member for transfer. In **Member details** or **Leave Team**, close the dialog and check the current members.
+Before you confirm, the dialog shows changes to names when the page reads them. If the app detects a different membership or a missing Member, it clears the selection. In **Management**, select a current Member for transfer. In **Member details** or **Leave Team**, close the dialog and check the current members. If the person leaves the list, the details panel closes. It stays closed if the person joins again. After you confirm, the dialog waits for the server reply.
 
 Removal and departure end access immediately. The app closes any unfinished timer and saves the time as non-billable. Recorded sessions stay with the Team. Rejoining does not restore the timer, open task assignments or sharing settings.
 
@@ -101,7 +104,7 @@ When online presence or last active is on, a visible Team page with focus can se
 - As the Owner, open **Invitations** in a Team. Select **Invite member**. Enter the verified email address of an existing account. The app sends no invitation email. If the reply is lost, check the list of pending invitations. The app does not send the request again.
 - To revoke an invitation, select **Revoke invitation**. Check the address and select **Confirm revocation**. Each list shows expiry in your saved time zone.
 - Open **Team invitations** from the workspace menu or **Incoming invitations** in **Teams**. The old `/app/invitations` address opens `/app/teams/invitations`.
-- If necessary, select **Send verification code**. Enter the code from your mailbox. Select **Verify email**. The code expires after 15 minutes. A new code replaces the previous code. If the reply is lost, the app checks your account. If your email address is verified, the inbox opens automatically.
+- If necessary, select **Send verification code**. Enter the code from your mailbox. Select **Verify email**. Use the code within 15 minutes. A new code replaces the previous code. If you lose the reply, select **Verify email** again with the same code. If the server already verified the code, the inbox opens even after the time limit.
 - Select **Accept invitation** within 7 days to open **Members**. You join as a Member with sharing off. A Team role gives no access to another person's Personal workspace.
 - For local tests, use [local mail capture](self-hosting.md#capture-mail-without-network-access-implemented-v08).
 - To use Resend in the `devws-development` Vercel project, verify the sender domain in Resend. Set `EMAIL_VERIFICATION_TRANSPORT=resend` and `EMAIL_VERIFICATION_FROM=verification@auth.example.com` on the Production target. Replace the example with one email address on the verified domain. Set `RESEND_API_KEY` as a Secret with a domain-restricted Sending access key (`re_…`). [Resend verified domains](https://resend.com/docs/dashboard/domains/introduction) · [Resend API keys](https://resend.com/changelog/new-api-key-permissions)
@@ -417,7 +420,7 @@ Opening the page leaves all read marks unchanged. **Mark all as read** includes 
 
 Open **Account settings** from the sidebar. Each tab has a link. The server sends the selected tab as HTML. You can read the settings without JavaScript. Enable JavaScript to change settings or download an export.
 
-- **Account** (`/app/settings`) shows your display name, sign-in email, verification status and membership date. You can change your display name. To verify your email, request a code and enter it on this tab.
+- **Account** (`/app/settings`) shows your display name, sign-in email, verification status and membership date. You can change your display name. To verify your email, request a code and enter it on this tab. If you lose the reply, select **Verify email** again with the same code.
 - **Preferences** (`?tab=preferences`) saves each change separately. The controls show the values that the server returns. You can select a theme, time zone and default currency. Existing amounts keep their original currency. You can show or hide the setup checklist. Agent notifications for requests, verified errors and finished turns appear only in DevAxis.
 - **Security** (`?tab=security`) lets you change your password, request a reset link or end sessions. You can sign out here or end all other sessions.
 - **Integrations** (`?tab=integrations`) links to projects and Herdr devices. Each project has its own read-only GitHub connection. You can create and revoke CLI tokens for your Personal projects.

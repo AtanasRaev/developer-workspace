@@ -12,6 +12,7 @@ import { Details, Person } from "./overview";
 
 export function MemberPanel({
   actions,
+  feedback,
   workspaceId,
   member,
   label,
@@ -20,6 +21,7 @@ export function MemberPanel({
   close,
 }: {
   actions?: ReactNode;
+  feedback: ReactNode;
   workspaceId: string;
   member: TeamOverviewItem;
   label?: string;
@@ -83,6 +85,7 @@ export function MemberPanel({
       <div className="text-base font-semibold">
         <Person member={member} label={label} />
       </div>
+      {feedback}
       {actions && <div className="mt-4">{actions}</div>}
       <h3 className="mt-6 font-semibold">Shared status</h3>
       {failed && <p role="alert">Live status is unavailable.</p>}
