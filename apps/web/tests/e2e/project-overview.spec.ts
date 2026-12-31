@@ -353,8 +353,11 @@ test("A minute and a return refresh each source once except GitHub and preserve 
   const p = await personal(page);
   await repository(page);
   await page.clock.install();
+  const expectedUser = (await (await page.request.get("/api/v1/me")).json()).data.user.id;
+  const accounts: (string | undefined)[] = [];
   const urls: string[] = [];
   page.on("request", (r) => {
+    if (r.url().endsWith("/timer")) accounts.push(r.headers()["x-expected-user-id"]);
     if (r.url().includes("/api/v1/")) urls.push(new URL(r.url()).pathname);
   });
   await page.goto(p.path);
@@ -380,6 +383,7 @@ test("A minute and a return refresh each source once except GitHub and preserve 
     await expect
       .poll(() => counted.map(reads))
       .toEqual(counted.map((path) => (path === "/api/v1/me" ? n + 1 : n)));
+    expect(accounts).toEqual(Array(n).fill(expectedUser));
     expect(urls.filter((u) => u.startsWith(repo))).toHaveLength(4);
   };
   await check(1);
@@ -489,6 +493,19 @@ for (const [part, path, loaded] of [
     if (t) await expect(main(page)).not.toContainText(loaded);
     else await expect(main(page)).toContainText(loaded);
     await ready(page);
+    const heading = {
+      timer: "Project timer",
+      tasks: "Tasks",
+      time: "Time",
+      finances: "Finances",
+      agents: "AI agents",
+      GitHub: "GitHub activity",
+    };
+    await expect(
+      part === "shared work"
+        ? main(page).locator("h1")
+        : main(page).getByRole("heading", { name: heading[part], exact: true }),
+    ).toBeFocused();
     expect(count).toBe(before);
   });
 test("Archived project keeps the history and has no write or live work controls", async ({
@@ -857,8 +874,12 @@ test("Team timer changes update Working now for the Owner and Member", async ({
       [page, owner],
       [t.guest, member],
     ] as const) {
+      const shared = t.api + "/work-status/shared";
+      await tab.route(shared, (route) => route.fulfill({ status: 503 }), { times: 1 });
       await tab.goto(t.path);
-      await ready(tab);
+      await expect(button(tab, "Try again")).toBeEnabled();
+      await expect(main(tab).getByText("Loading…")).toHaveCount(0);
+      await expect(main(tab).locator("dl").first()).toContainText(" of ");
       const reads: string[] = [];
       tab.on("request", (r) => {
         const path = new URL(r.url()).pathname;
@@ -871,7 +892,6 @@ test("Team timer changes update Working now for the Owner and Member", async ({
           reads.push(path);
       });
       const row = main(tab).getByRole("listitem").filter({ hasText: user.name });
-      const shared = t.api + "/work-status/shared";
       for (const [action, state] of [
         ["Start", "Working"],
         ["Pause", "Paused"],
@@ -879,7 +899,28 @@ test("Team timer changes update Working now for the Owner and Member", async ({
         ["Stop", null],
       ] as const) {
         reads.length = 0;
-        await button(tab, action + " timer").click();
+        if (action === "Start") {
+          let release!: () => void;
+          const gate = new Promise<void>((resolve) => (release = resolve));
+          await tab.route(
+            t.api + "/timer",
+            async (route) => {
+              await gate;
+              await route.continue();
+            },
+            { times: 1 },
+          );
+          const start = tab.waitForRequest(t.api + "/timer");
+          try {
+            await button(tab, "Start timer").press("Enter");
+            await start;
+            await tab.keyboard.press("Tab");
+            await expect(button(tab, "Try again")).toBeFocused();
+          } finally {
+            release();
+          }
+          await expect(main(tab).getByRole("heading", { name: "Working now" })).toBeFocused();
+        } else await button(tab, action + " timer").click();
         if (state) {
           await expect(row).toHaveText(user.name + " · " + state);
           expect(reads).toEqual([shared]);

@@ -12,6 +12,7 @@ import type {
   WorkHistory,
 } from "@devws/contracts";
 import type { HerdrMonitoring } from "@devws/contracts/herdr-monitoring";
+import { EXPECTED_USER_ID_HEADER } from "@/lib/api/expected-user";
 import { directoryReader } from "@/components/app/directory-read";
 import { checkList, query, type List } from "@/components/app/github/model";
 import { request } from "@/components/app/github/request";
@@ -45,7 +46,7 @@ async function consistent<T>(read: (retrying: boolean) => Promise<T | null>) {
 }
 
 export function readers(
-  { project, access: { workspaceId, owner } }: Scope,
+  { project, access: { workspaceId, owner, userId } }: Scope,
   signal: AbortSignal,
   deny: Deny,
   period: ReturnType<typeof month>,
@@ -156,7 +157,10 @@ export function readers(
       };
     },
     async timer() {
-      const snapshot = readSnapshot(await (await read(api + "/timer")).json(), false);
+      const response = await read(api + "/timer", {
+        headers: { [EXPECTED_USER_ID_HEADER]: userId },
+      });
+      const snapshot = readSnapshot(await response.json(), false);
       if (!hasElapsed(snapshot)) throw new Error();
       return snapshot;
     },

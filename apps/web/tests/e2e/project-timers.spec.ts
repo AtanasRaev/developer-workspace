@@ -121,7 +121,9 @@ test("retries a lost start and recovers a stale view of another project", async 
     await expect(timer.getByRole("alert")).toContainText("Retry to check the result.");
     await page.route(apiPath, (route) => route.abort(), { times: 1 });
     const reload = timer.getByRole("button", { name: "Reload timer", exact: true });
+    const read = page.waitForRequest(apiPath);
     await reload.press("Enter");
+    expect((await read).headers()["x-expected-user-id"]).toBe(expectedUser);
     await expect(timer.getByRole("alert")).toContainText("Could not read the timer.");
     await expect(reload).toHaveCount(1);
     const replay = page.waitForResponse(

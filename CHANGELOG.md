@@ -6,7 +6,9 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Projects
 
-- Timer changes and task creation stay with the account that opened the page. If the account changes before the server receives the request, the server refuses the write.
+- Timer reads, timer changes and task creation stay with the account that opened the page. The server refuses requests for a different account without renewing the session or repairing preferences.
+- **Tasks** checks the account before it shows draft text in the recovery panel. It discards the draft if a different account signs in.
+- If an **Overview** update removes a control that has focus, focus moves to the section heading. If the section disappears, focus moves to the project heading.
 - **Working now** updates after each confirmed Team timer change. The project header keeps the last confirmed GitHub connection if an activity list fails. Overview checks inconsistent task counts or time totals once more before it shows **Unknown**.
 - Project **Overview** shows tasks, GitHub activity, time and a timer for active projects. Owners see finances. Personal Owners see linked AI agents. Team members can see who shares work status for this project. Each section can recover from a failed read. Overview reads GitHub activity once when you open an active project with a verified connection. Select **Refresh** to update it. **In period** identifies the part of a work entry that falls in this month.
 - **Settings** keeps the confirmed archive or restore message when a return to the tab finds the same saved state before the page reloads.

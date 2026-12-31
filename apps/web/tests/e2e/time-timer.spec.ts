@@ -2,8 +2,16 @@ import { shortenPaste } from "./support/work-description";
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
-import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
-import { archiveSurvey, seedTaskPages, seedWorkHistory } from "./support/test-db";
+import {
+  expect,
+  expectNoHorizontalScroll,
+  expectPageCsp,
+  signIn,
+  signUp,
+  test,
+} from "./support/fixtures";
+import { team } from "./support/project-pages";
+import { deleteE2eUsers, archiveSurvey, seedTaskPages, seedWorkHistory } from "./support/test-db";
 import { scanAccessibility } from "./support/scan-accessibility";
 
 const headers = { origin: BASE_URL };
@@ -499,6 +507,9 @@ test("project and task changes, tab restore, Week, and expired access", async ({
   );
   await returnDuringRequest(page, id, "Pause");
   await expect(bar(page).getByText("Timer paused.")).toBeFocused();
+  expect((await checked).request().headers()["x-expected-user-id"]).toBe(
+    (await (await page.request.get("/api/v1/me")).json()).data.user.id,
+  );
   await (await checked).finished();
   expect(reads).toEqual(["/api/v1/me", "/api/v1/me", timer(id)]);
   await expect(description(page)).toHaveValue("Private draft");
@@ -717,3 +728,84 @@ test("the bar distinguishes equal names and follows a rename from another client
     project(page).getByRole("option", { name: "Atlas mobile", exact: true }),
   ).toHaveCount(1);
 });
+
+for (const action of ["Save details", "Stop"])
+  test(
+    action + " refuses a different account's timer after the access check",
+    async ({ page, browser }) => {
+      const owner = E2E_USERS.teamPageOwner,
+        member = E2E_USERS.teamPageMember;
+      await deleteE2eUsers([owner.email, member.email]);
+      await signUp(page, owner);
+      const t = await team(browser);
+      const path = timer(t.workspaceId);
+      const ownerId = (await (await page.request.get("/api/v1/me")).json()).data.user.id;
+      try {
+        for (const [tab, text] of [
+          [page, "Owner notes"],
+          [t.guest, "Member notes"],
+        ] as const) {
+          const response = await tab.request.patch(path, {
+            headers,
+            data: {
+              action: "start",
+              revision: 0,
+              requestKey: randomUUID(),
+              projectId: t.id,
+              description: text,
+            },
+          });
+          expect(response.status()).toBe(200);
+          expect((await response.json()).data.revision).toBe(1);
+        }
+      } finally {
+        await t.guest.close();
+      }
+      const second = await page.context().newPage();
+      await second.goto("/app");
+      await page.goto(time(t.workspaceId));
+      await expect(button(page, "Edit details")).toBeEnabled();
+      await expect(bar(page)).toContainText("Owner notes");
+      if (action === "Save details") {
+        await press(page, "Edit details");
+        await description(page).fill("Owner draft");
+      }
+      let hold!: () => void, release!: () => void;
+      const held = new Promise<void>((resolve) => (hold = resolve));
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      await page.route(
+        "/api/v1/me",
+        async (route) => {
+          const response = await route.fetch();
+          expect((await response.json()).data.user.id).toBe(ownerId);
+          hold();
+          await gate;
+          await route.fulfill({ response });
+        },
+        { times: 1 },
+      );
+      const writes: string[] = [];
+      page.on("request", (r) => {
+        if (r.url().includes(path) && r.method() !== "GET") writes.push(r.method());
+      });
+      const workspace = page.waitForResponse(t.api);
+      const read = page.waitForResponse(path);
+      try {
+        await press(page, action);
+        await Promise.all([held, workspace]);
+        await second.getByRole("button", { name: "Sign out" }).click();
+        await expect(second).toHaveURL("/sign-in");
+        await signIn(second, member.email);
+        await expect(second).toHaveURL("/app");
+      } finally {
+        release();
+      }
+      const response = await read;
+      expect(response.status()).toBe(401);
+      expect(response.request().headers()["x-expected-user-id"]).toBe(ownerId);
+      await expect(bar(page)).toContainText("Member notes");
+      expect(await page.content()).not.toMatch(/Owner draft|Owner notes/);
+      await expect(bar(page).getByRole("checkbox")).toHaveCount(0);
+      expect(writes).toEqual([]);
+    },
+  );

@@ -1,5 +1,5 @@
 "use client";
-import type { ReactNode } from "react";
+import { Component, createRef, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Panel } from "@/components/app/settings/panels";
 import { TaskTable } from "@/components/app/task-directory/results";
@@ -11,6 +11,44 @@ import { Figures, Finances, Time } from "./figures";
 import { Agents, GitHub, Working } from "./activity";
 import { useOverview } from "./use-overview";
 import type { Key, Scope } from "./read";
+
+// Capture the focused control before React removes it. A refresh elsewhere
+// must leave the current focus alone.
+class Blocks extends Component<{ children: ReactNode }> {
+  private root = createRef<HTMLDivElement>();
+
+  override getSnapshotBeforeUpdate() {
+    const control = document.activeElement;
+    if (!control || !this.root.current?.contains(control)) return null;
+    const heading = control.closest('[data-slot="card"]')?.querySelector("h2");
+    const timer = !!control.closest("[data-timer]");
+    return { control, heading, timer };
+  }
+
+  override componentDidUpdate(
+    _props: unknown,
+    _state: unknown,
+    previous: ReturnType<Blocks["getSnapshotBeforeUpdate"]>,
+  ) {
+    if (!previous || previous.control.isConnected || document.activeElement !== document.body)
+      return;
+    const heading = previous.heading?.isConnected
+      ? previous.heading
+      : document.querySelector<HTMLElement>(previous.timer ? "#project-timer" : "main h1");
+    if (heading) {
+      heading.tabIndex = -1;
+      heading.focus();
+    }
+  }
+
+  override render() {
+    return (
+      <div ref={this.root} className="grid min-w-0 grid-cols-1 gap-4 text-sm wrap-anywhere">
+        {this.props.children}
+      </div>
+    );
+  }
+}
 
 function link(href: string, label: string) {
   return (
@@ -46,7 +84,10 @@ export function Overview({
     const part = results[key];
     if (part?.error)
       return (
-        <div className="flex flex-wrap items-center gap-3 px-5 py-4">
+        <div
+          data-timer={key === "timer" ? "" : undefined}
+          className="flex flex-wrap items-center gap-3 px-5 py-4"
+        >
           {part.error}
           <Button variant="outline" onClick={() => retry(key)}>
             Try again
@@ -58,7 +99,7 @@ export function Overview({
   return (
     <CurrentProject value={{ ...current, repository }}>
       {children}
-      <div className="grid min-w-0 grid-cols-1 gap-4 text-sm wrap-anywhere">
+      <Blocks>
         {results.project?.error && status("project")}
         <Figures {...{ tasks, time, github, finances, owner, archived }} />
         {(time?.fallback || finances?.history.timeZoneFallback) && (
@@ -166,7 +207,7 @@ export function Overview({
             </Panel>
           )}
         </div>
-      </div>
+      </Blocks>
     </CurrentProject>
   );
 }

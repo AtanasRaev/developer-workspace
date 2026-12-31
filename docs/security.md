@@ -86,7 +86,9 @@ Next.js answers some requests before the route handler runs:
 
 After an HTTPS upgrade from the previous cookie name, users must sign in again.
 
-A session can change in another tab before the server receives a write. The browser sends the rendered account ID in `x-expected-user-id` for timer changes on Overview, All entries and Time and for task creation on Overview and Tasks. A retry keeps the same ID. The optional header cannot authenticate a user or select an account. After authentication and any route role check, `apiHandler` compares the header with the session or bearer user ID. A mismatch gives `401 UNAUTHENTICATED` before the write. The handler does not log or return the header value.
+A session can change in another tab before the server receives a request. The browser sends the rendered account ID in `x-expected-user-id` for timer reads and changes on Overview, All entries and Time and for task creation on Overview and Tasks. A retry keeps the same ID. The optional header cannot authenticate a user or select an account. After authentication and any route role check, `apiHandler` compares the header with the session or bearer user ID. A mismatch gives `401 UNAUTHENTICATED` without `Set-Cookie`. With this header, the standard session check reads the account before session renewal or Personal setup repair. If the ID matches, the handler checks it again after normal authentication. The handler does not log or return the header value.
+
+The Tasks recovery panel keeps draft text in memory. It checks `GET /api/v1/me` before it shows the text and each time you return. Only the original account or a signed-out browser can see the text. A different account causes the panel to discard the draft. A failed check keeps it hidden.
 
 The refresh occurs only on requests that can send the new cookie (from v0.0.5):
 

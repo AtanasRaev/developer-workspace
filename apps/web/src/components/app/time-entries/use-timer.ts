@@ -8,7 +8,7 @@ import { WORK_DESCRIPTION_LIMIT } from "@devws/contracts/work-description-values
 import { projectColors, projectIcons } from "@devws/contracts/project-mark";
 import { useRouter } from "next/navigation";
 import { useContext, useEffect, useEffectEvent, useRef, useState } from "react";
-import { jsonHeaders } from "@/lib/api/expected-user";
+import { EXPECTED_USER_ID_HEADER, jsonHeaders } from "@/lib/api/expected-user";
 import { isId } from "../directory-read";
 import { AccessDenied } from "../workspace-access";
 import { workspaceDenied } from "../projects/workspace-denied";
@@ -207,6 +207,7 @@ export function useTimer({ userId, workspaceId, initial, canBill, team, time, ov
 
   async function read(signal: AbortSignal) {
     const response = await fetch(apiPath, {
+      headers: { [EXPECTED_USER_ID_HEADER]: userId },
       credentials: "same-origin",
       cache: "no-store",
       signal,
