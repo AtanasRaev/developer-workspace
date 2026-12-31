@@ -373,9 +373,11 @@ async function stateChecks(
   const flows = f.flows;
   f.connection = disconnected;
   await page.goto(path);
-  await expect(main).toContainText("Not connected");
+  const repository = main.getByRole("region", { name: "GitHub App repository" });
+  await expect(repository.getByText("Not connected", { exact: true })).toBeVisible();
   if (!owner) await expect(controls).toHaveCount(0);
   else {
+    await expect(repository.getByRole("button", { name: "Connect GitHub" })).toBeVisible();
     await page.route(
       "**/github-repository/flow",
       (route) =>
@@ -386,7 +388,7 @@ async function stateChecks(
       { times: 1 },
     );
     await page.reload();
-    await expect(main).toContainText("GitHub App is not configured");
+    await expect(repository).toContainText("GitHub App is not configured");
     await expect(controls).toHaveCount(0);
   }
   for (const [code, text] of Object.entries(loss)) {
