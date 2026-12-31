@@ -1,9 +1,8 @@
 import { redirect } from "next/navigation";
-import { ProjectHead } from "./project-head";
+import { Overview } from "./overview/overview";
+import { ProjectHead, projectTasks } from "./project-head";
 import type { Metadata } from "next";
-import { ProjectTimer } from "@/components/app/time-entries/project-timer";
 import { requirePageSession } from "@/lib/page-session";
-import { getProjectTimer } from "@/modules/time-tracking/timer";
 import { loadProjectPage } from "../page-data";
 export const metadata: Metadata = { title: "Project · DevAxis" };
 import { getProjectDetail } from "@/modules/projects";
@@ -23,24 +22,29 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
       `/app/workspaces/${workspaceId}/projects/${projectId}/settings?cursor=${encodeURIComponent(cursor)}`,
     );
   }
-  const personal = workspace.type === "PERSONAL";
-  const timer =
-    !personal && project.archivedAt === null
-      ? await loadProjectPage(() => getProjectTimer(principal, workspaceId))
-      : undefined;
   return (
-    <main id="main-content" tabIndex={-1} className="grid min-w-0 gap-6">
-      <ProjectHead {...{ principal, project, workspace }} current="Overview" />
-      {timer ? (
-        <ProjectTimer
-          workspaceId={workspaceId}
-          projectId={project.id}
-          archived={false}
-          initial={timer}
-          team
-          canBill={workspace.isOwner}
-        />
-      ) : null}
+    <main id="main-content" tabIndex={-1} className="grid min-w-0 grid-cols-1 gap-4">
+      <Overview
+        key={project.id}
+        access={{
+          workspaceId,
+          userId: principal.userId,
+          role: workspace.role,
+          owner: workspace.isOwner,
+        }}
+        team={workspace.type === "TEAM"}
+        workspaceName={workspace.name}
+        project={{
+          id: project.id,
+          name: project.name,
+          icon: project.icon,
+          color: project.color,
+          archivedAt: project.archivedAt,
+        }}
+        tasksPath={projectTasks({ workspace, project })}
+      >
+        <ProjectHead {...{ principal, project, workspace }} current="Overview" />
+      </Overview>
     </main>
   );
 }

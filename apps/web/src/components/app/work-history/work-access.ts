@@ -23,7 +23,7 @@ export function matchesTimerAccess(
 
 export function useWorkAccess({ workspaceId, userId, role, owner }: WorkAccess) {
   const deny = useContext(AccessDenied);
-  async function checkAccess(signal: AbortSignal) {
+  async function checkAccess(signal: AbortSignal, preferences?: (zone: string | null) => void) {
     const read = directoryReader(signal, deny);
     const [me, workspace] = await Promise.all([
       read("/api/v1/me").then((response) => response.json()),
@@ -34,6 +34,7 @@ export function useWorkAccess({ workspaceId, userId, role, owner }: WorkAccess) 
       deny?.("Checking access…");
       throw new Error("Workspace access changed.");
     }
+    preferences?.(me.data.preferences?.timezone ?? null);
   }
 
   return checkAccess;

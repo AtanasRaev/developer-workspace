@@ -9,6 +9,7 @@ import { AccessDenied } from "@/components/app/workspace-access";
 import { Button } from "@/components/ui/button";
 import { ProjectMark } from "@/components/ui/project-mark";
 import { Figures, Filters } from "../finance-list";
+import { Share } from "@/components/app/budget-share";
 import { BudgetDialog } from "./dialog";
 
 type Totals = ProjectBudgets["projects"][number];
@@ -20,23 +21,6 @@ export type Row = Pick<ProjectItem, "id" | "name" | "color" | "icon" | "revision
   totals?: Totals;
   blocked?: "unknown" | "conflict";
 };
-
-function Share({ percent }: { percent?: string | null }) {
-  if (percent == null) return "Unknown";
-  return (
-    <>
-      {percent}%
-      <svg
-        aria-hidden="true"
-        viewBox="0 0 100 6"
-        preserveAspectRatio="none"
-        className="mt-2 h-1.5 w-full rounded-full bg-muted"
-      >
-        <rect height="6" width={Math.min(100, Number(percent))} className="fill-primary" />
-      </svg>
-    </>
-  );
-}
 
 function byUsage(a: Row, b: Row) {
   // Compare the decimal strings without losing digits on very large percentages.

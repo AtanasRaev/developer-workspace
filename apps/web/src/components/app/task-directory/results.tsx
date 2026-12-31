@@ -107,16 +107,26 @@ export function TaskTable({
 }: {
   items: Task[];
   tab: Controls["tab"];
-  actions: Actions;
+  actions?: Actions;
 }) {
-  const rows = items.map((task) =>
-    Object.entries({
-      ...fields(task, tab),
-      Actions: <div className="flex justify-end">{actions.menu(task)}</div>,
-    }).filter(([, value]) => value !== null),
-  );
+  const rows = items.map((task) => {
+    const cells = fields(task, tab);
+    return Object.entries(
+      actions
+        ? {
+            ...cells,
+            Actions: <div className="flex justify-end">{actions.menu(task)}</div>,
+          }
+        : { ...cells, Project: null, Workspace: null, Updated: null },
+    ).filter(([, value]) => value !== null);
+  });
   return (
-    <table className="w-full border-separate border-spacing-0 rounded-xl border bg-card text-left text-xs wrap-anywhere text-muted-foreground max-xl:block">
+    <table
+      className={
+        "w-full border-separate border-spacing-0 text-left text-xs wrap-anywhere text-muted-foreground max-xl:block" +
+        (actions ? " rounded-xl border bg-card" : " [&_th:first-child]:w-2/5")
+      }
+    >
       <caption className="sr-only">Tasks</caption>
       <thead className="max-xl:sr-only">
         <tr>

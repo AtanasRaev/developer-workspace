@@ -80,6 +80,8 @@ Press Enter on a session title or its stop time to open the page. The ordered li
 
 Use Tab to move through **Project sections**. Press Enter to open a page. The current section has `aria-current="page"`. The links wrap on small screens.
 
+On **Overview**, use the section headings to find the task list, GitHub activity and work information. Each bar has text with the values. An automatic check keeps focus on the active control. A failed section has its own **Try again** button. To close **New task**, press Escape or select **Cancel**. Confirm before you discard changes. Focus returns to **New task**.
+
 In project **Settings**, open **Edit project**. Tab and Shift+Tab stay in the dialog while the app checks access. Automatic checks keep keyboard focus on the current control. Each edited field has a live region. It announces **Saved now** and the new saved value if that value changes. If a save detects a conflict, focus moves to the first affected value. If all edits match the saved values, focus moves to the **No changes to save.** result. An automatic check lets you continue to type. Press Escape to cancel. If you changed the fields, confirm before you discard the changes. The **Remove repository link?** dialog also keeps focus inside it. A save moves focus to the result for that section. If the next read fails, **Try again** appears beside the result. Archive and restore move focus to the result after a successful reload. An error page can remove the result. If you lose access during a save, focus moves to the access message. A new CLI token receives focus so you can copy it once. The browser asks before you leave with unsaved changes.
 
 ## Tasks across projects (Implemented)

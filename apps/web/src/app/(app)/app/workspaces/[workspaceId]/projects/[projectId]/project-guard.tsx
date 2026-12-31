@@ -11,10 +11,11 @@ export { ProjectMark } from "@/components/ui/project-mark";
 
 export function useProjectVisibility(
   check: (signal: AbortSignal, returning: boolean) => Promise<void>,
-  mode: "guard" | "idle" | "editing" = "guard",
+  mode: "guard" | "overview" | "idle" | "editing" = "guard",
 ) {
   const deny = useContext(AccessDenied);
   const guard = mode === "guard";
+  const overview = mode === "overview";
   const request = useRef<AbortController | null>(null);
   function cancel() {
     request.current?.abort();
@@ -41,7 +42,7 @@ export function useProjectVisibility(
     function resume() {
       read(true);
     }
-    if (guard && history.state?.workspaceAccessReloaded) resume();
+    if (overview || (guard && history.state?.workspaceAccessReloaded)) resume();
     window.addEventListener("focus", resume, options);
     document.addEventListener("visibilitychange", resume, options);
     window.addEventListener(
@@ -71,7 +72,7 @@ export function useProjectVisibility(
       events.abort();
       cancel();
     };
-  }, [guard, deny]);
+  }, [guard, deny, overview]);
   return cancel;
 }
 
@@ -83,21 +84,41 @@ const bookmarks = new Set([
   "#terminal-tokens",
 ]);
 
-export function ProjectGuard({ access, settings }: { access: WorkAccess; settings?: string }) {
+export function useProjectGuard(access: WorkAccess) {
   const checkAccess = useWorkAccess(access);
+  return async (signal: AbortSignal) => {
+    let zone: string | null = null;
+    await checkAccess(signal, (value) => {
+      zone = value;
+    });
+    signal.throwIfAborted();
+    if (history.state?.workspaceAccessReloaded)
+      history.replaceState({ ...history.state, workspaceAccessReloaded: false }, "");
+    return zone;
+  };
+}
+
+export function ProjectGuard({ access }: { access: WorkAccess }) {
+  const check = useProjectGuard(access);
   useProjectVisibility(async (signal) => {
     try {
-      await checkAccess(signal);
-      if (!signal.aborted && history.state?.workspaceAccessReloaded)
-        history.replaceState({ ...history.state, workspaceAccessReloaded: false }, "");
+      await check(signal);
     } catch {
       // Only a confirmed access change can replace the timer view.
     }
   });
+  return null;
+}
+
+export function hasSettingsBookmark() {
+  return bookmarks.has(location.hash);
+}
+
+export function SettingsBookmark({ settings }: { settings: string }) {
   useLayoutEffect(() => {
     if (!settings) return;
     function follow() {
-      if (bookmarks.has(location.hash)) location.replace(settings + location.hash);
+      if (hasSettingsBookmark()) location.replace(settings + location.hash);
     }
     follow();
     window.addEventListener("hashchange", follow);

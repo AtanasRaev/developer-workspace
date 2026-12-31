@@ -1,0 +1,169 @@
+"use client";
+import type { ReactNode } from "react";
+import { Button } from "@/components/ui/button";
+import { Panel } from "@/components/app/settings/panels";
+import { TaskTable } from "@/components/app/task-directory/results";
+import { canCreate } from "@/components/app/task-directory/change";
+import { ProjectTimer } from "@/components/app/time-entries/project-timer";
+import { CurrentProject } from "./mark";
+import { NewTask } from "./new-task";
+import { Figures, Finances, Time } from "./figures";
+import { Agents, GitHub, Working } from "./activity";
+import { useOverview } from "./use-overview";
+import type { Key, Scope } from "./read";
+
+function link(href: string, label: string) {
+  return (
+    <a className="text-sm text-muted-foreground hover:underline" href={href}>
+      {label} <span aria-hidden="true">→</span>
+    </a>
+  );
+}
+export function Overview({
+  children,
+  workspaceName,
+  tasksPath,
+  ...scope
+}: Scope & { children: ReactNode; workspaceName: string; tasksPath: string }) {
+  const {
+    access: { owner, workspaceId, role },
+    team,
+    project,
+  } = scope;
+  const { results, retry, checkAccess, refreshTimer } = useOverview(scope);
+  const base = "/app/workspaces/" + workspaceId;
+  const filter = "?projectId=" + project.id;
+  const archived = !!project.archivedAt;
+  const current = results.project?.value ?? project;
+  const tasks = results.tasks?.value;
+  const timer = results.timer?.value;
+  const time = results.time?.value;
+  const github = results.github?.value;
+  const finances = results.finances?.value;
+  const agents = results.agents?.value;
+  const working = results.working?.value;
+  function status(key: Key) {
+    const part = results[key];
+    if (part?.error)
+      return (
+        <div className="flex flex-wrap items-center gap-3 px-5 py-4">
+          {part.error}
+          <Button variant="outline" onClick={() => retry(key)}>
+            Try again
+          </Button>
+        </div>
+      );
+    if (!part) return <p className="px-5 py-4 text-muted-foreground">Loading…</p>;
+  }
+  return (
+    <CurrentProject value={{ ...current, repository: github?.state }}>
+      {children}
+      <div className="grid min-w-0 grid-cols-1 gap-4 text-sm wrap-anywhere">
+        {results.project?.error && status("project")}
+        <Figures {...{ tasks, time, github, finances, owner, archived }} />
+        {(time?.fallback || finances?.history.timeZoneFallback) && (
+          <p>Your time zone is unavailable. Dates use UTC.</p>
+        )}
+        {!archived && (
+          <>
+            {status("timer")}
+            {timer && (
+              <ProjectTimer
+                archived={false}
+                team={team}
+                canBill={owner}
+                workspaceId={workspaceId}
+                projectId={project.id}
+                initial={timer}
+                overview={{ checkAccess, refresh: refreshTimer }}
+              />
+            )}
+          </>
+        )}
+        {team && !archived && (!working || working.length > 0) && (
+          <Panel title="Working now" icon="team">
+            {working ? <Working items={working} /> : status("working")}
+          </Panel>
+        )}
+        <Panel
+          title="Tasks"
+          icon="tasks"
+          actions={
+            <div className="flex flex-wrap items-center gap-4">
+              {link(tasksPath, "View all tasks")}
+              {!archived && canCreate(role, team) && (
+                <NewTask
+                  {...{ scope, workspaceName, checkAccess }}
+                  refresh={() => retry("tasks")}
+                />
+              )}
+            </div>
+          }
+        >
+          {tasks ? (
+            tasks.items.length ? (
+              <TaskTable items={tasks.items} tab={team ? "team" : "personal"} />
+            ) : (
+              <p className="px-5 py-4">No open tasks.</p>
+            )
+          ) : (
+            status("tasks")
+          )}
+        </Panel>
+        <Panel
+          title="GitHub activity"
+          icon="orbit"
+          actions={
+            <div className="flex flex-wrap items-center gap-4">
+              {link(base + "/projects/" + project.id + "/github", "View GitHub")}
+              {!archived && !results.github?.error && (
+                <Button aria-disabled={!github} variant="outline" onClick={() => retry("github")}>
+                  Refresh
+                </Button>
+              )}
+            </div>
+          }
+        >
+          {archived ? (
+            <p className="px-5 py-4">GitHub lists are unavailable for archived projects.</p>
+          ) : github ? (
+            <GitHub data={github} />
+          ) : (
+            status("github")
+          )}
+        </Panel>
+        <div
+          className={
+            "grid min-w-0 grid-cols-1 items-start gap-4 " + (owner && !team ? "lg:grid-cols-2" : "")
+          }
+        >
+          {owner && !team && (
+            <Panel
+              title="AI agents"
+              icon="activity"
+              actions={link(base + "/herdr-monitoring", "Open AI agents")}
+            >
+              {agents ? <Agents data={agents} /> : status("agents")}
+            </Panel>
+          )}
+          <div
+            className={"grid min-w-0 grid-cols-1 gap-4 " + (owner && team ? "lg:grid-cols-2" : "")}
+          >
+            <Panel title="Time" icon="time" actions={link(base + "/time" + filter, "View time")}>
+              {time ? <Time time={time} /> : status("time")}
+            </Panel>
+            {owner && (
+              <Panel
+                title="Finances"
+                icon="clients"
+                actions={link(base + "/finances" + filter, "View finances")}
+              >
+                {finances ? <Finances finance={finances} /> : status("finances")}
+              </Panel>
+            )}
+          </div>
+        </div>
+      </div>
+    </CurrentProject>
+  );
+}
