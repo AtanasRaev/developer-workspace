@@ -44,6 +44,7 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
     const personal = spaces.find((item) => item.type === "PERSONAL");
     if (!personal) throw new Error("Missing Personal workspace");
     const scope: Scope = {
+      userId: principal.userId,
       personal: personal.id,
       teams: teamChoices(
         personal.id,

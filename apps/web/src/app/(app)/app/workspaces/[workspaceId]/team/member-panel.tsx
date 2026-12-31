@@ -35,9 +35,13 @@ export function MemberPanel({
     return () => dialog.close();
   }, []);
   useEffect(() => {
-    const controller = new AbortController();
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
+    let pending: AbortController | undefined;
     async function read() {
+      pending?.abort();
+      if (document.visibilityState !== "visible") return;
+      const controller = new AbortController();
+      pending = controller;
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
       try {
         const response = await directoryReader(signal, deny)("/api/v1/tasks/search", {
           method: "POST",
@@ -45,13 +49,18 @@ export function MemberPanel({
           body: JSON.stringify({ workspaceId, assignee, sort: "status", limit: 50 }),
         });
         const { data }: { data: TaskSearch } = await response.json();
-        if (!signal.aborted) setTasks(data.items);
+        signal.throwIfAborted();
+        setTasks(data.items);
       } catch {
         if (!controller.signal.aborted) setTasks(null);
       }
     }
     void read();
-    return () => controller.abort();
+    document.addEventListener("visibilitychange", read);
+    return () => {
+      pending?.abort();
+      document.removeEventListener("visibilitychange", read);
+    };
   }, [workspaceId, assignee, deny]);
   return (
     <SidePanel

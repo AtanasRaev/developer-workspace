@@ -3,19 +3,17 @@
 import { useContext, useEffect, useRef } from "react";
 import { AccessDenied, useWorkspaceDenial } from "./workspace-access";
 import { directoryReader } from "./directory-read";
-import { channelName, readActivity } from "./team-sharing";
+import { channelName, readActivity, type ActivitySettings } from "./team-sharing";
 
 export function TeamPresenceActivity({
   workspaceId,
   membershipVersion,
-  initiallyEnabled,
-}: {
-  workspaceId: string;
-  membershipVersion: string | null;
-  initiallyEnabled: boolean;
-}) {
+  shareOnlinePresence,
+  shareLastActive,
+}: ActivitySettings & { workspaceId: string }) {
   const denied = useWorkspaceDenial();
   const deny = useContext(AccessDenied);
+  const opened = useRef<string>(null);
   const lastSent = useRef(-Infinity);
 
   useEffect(() => {
@@ -23,9 +21,12 @@ export function TeamPresenceActivity({
     const key = channelName(workspaceId);
     const channel = new BroadcastChannel(key);
     let version = membershipVersion;
-    let enabled = initiallyEnabled;
+    let enabled = shareOnlinePresence || shareLastActive;
     let pending: AbortController | undefined;
 
+    function checked(detail: ActivitySettings | null) {
+      window.dispatchEvent(new CustomEvent(key + "-checked", { detail }));
+    }
     function foreground() {
       return document.visibilityState === "visible" && document.hasFocus();
     }
@@ -37,8 +38,11 @@ export function TeamPresenceActivity({
       const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10000)]);
       try {
         // Another tab or device can revoke consent while this page stays open.
-        const current = await readActivity(directoryReader(signal, deny), base);
-        if (signal.aborted || !foreground() || current.membershipVersion !== version) return;
+        const current = await readActivity(directoryReader(signal, deny), base).catch(() => null);
+        if (request.signal.aborted) return;
+        checked(current);
+        if (!current || signal.aborted || !foreground() || current.membershipVersion !== version)
+          return;
         enabled = current.shareOnlinePresence || current.shareLastActive;
         if (!enabled) return;
         lastSent.current = performance.now();
@@ -84,7 +88,13 @@ export function TeamPresenceActivity({
       }
     };
     window.addEventListener(key, changed);
-    void recordActivity();
+    // A server refresh replaces the settings without opening another page.
+    if (opened.current !== workspaceId) {
+      opened.current = workspaceId;
+      void recordActivity();
+    } else {
+      checked({ membershipVersion, shareOnlinePresence, shareLastActive });
+    }
     window.addEventListener("pointerdown", recordActivity);
     window.addEventListener("keydown", recordActivity);
     window.addEventListener("wheel", recordActivity, { passive: true });
@@ -97,7 +107,7 @@ export function TeamPresenceActivity({
       window.removeEventListener("keydown", recordActivity);
       window.removeEventListener("wheel", recordActivity);
     };
-  }, [workspaceId, membershipVersion, initiallyEnabled, denied, deny]);
+  }, [workspaceId, membershipVersion, shareOnlinePresence, shareLastActive, denied, deny]);
 
   return null;
 }

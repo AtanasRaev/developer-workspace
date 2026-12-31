@@ -33,7 +33,8 @@ export default async function WorkspaceLayout({
           <TeamPresenceActivity
             workspaceId={preference.workspaceId}
             membershipVersion={preference.membershipVersion}
-            initiallyEnabled={preference.shareOnlinePresence || preference.shareLastActive}
+            shareOnlinePresence={preference.shareOnlinePresence}
+            shareLastActive={preference.shareLastActive}
           />
         ) : null}
         {children}

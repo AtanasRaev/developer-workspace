@@ -80,7 +80,7 @@ Open **Team** in a Team workspace. All current members can open **Members** and 
 
 **Members** shows up to 100 names and roles. Use **Next page** or **First page** to change pages. Name search and the role, project and work status filters apply to the loaded page. The address keeps the filters. Reload clears the search text.
 
-Select a name to open **Member details**. The panel shows shared information and up to 50 assigned tasks in this Team. Open tasks come first. Select **View all assigned tasks** to keep the Team and assignee filters on **Tasks**. Assignments do not identify the work in progress.
+Select a name to open **Member details**. The panel shows shared information and up to 50 assigned tasks in this Team. Open tasks come first. When you return to the tab, the panel reads the assignments again. It keeps the list until the new list or an error message arrives. Select **View all assigned tasks** to keep the Team and assignee filters on **Tasks**. Assignments do not identify the work in progress.
 
 The list, panel and preview use the same member overview. A dash means that the field has no value to show. A visible page checks every four seconds. It clears live values after five seconds or if the check fails. The page stops these checks while hidden. When you return, the work status and project filters pause until the page gets live values. These filters also pause if a check fails. The name and role filters stay active.
 
@@ -89,9 +89,11 @@ On **Sharing**, each switch saves separately for this Team. All switches start o
 - **Share online presence** shows a green dot for five minutes after activity.
 - **Share working or paused status** shows the state of a Team timer. If you turn this off, the app also turns off project sharing.
 - **Share active project** adds the project to the shared work status.
-- **Share last-active range** shows a time range. Confirm the change to turn this off and delete the stored value. The dialog closes if a check shows that sharing is off or your membership changed. It also closes if the app cannot verify your settings. If you start sharing again, you must confirm a new request to stop.
+- **Share last-active range** shows a time range. Confirm the change to turn this off and delete the stored value.
 
-When online presence or last active is on, a visible Team page with focus can send an activity signal. Opening the page, pressing a key or pointer button and using the scroll wheel count as activity. The page sends at most one signal every five seconds. Personal pages and idle tabs send no signals.
+The confirmation dialog closes if this tab reads that last active is off, detects a new membership version or cannot verify the settings. This includes checks before an activity signal and membership changes after a role update. Focus returns to the switch or, if the switch is unavailable, to the preferences panel. If someone stops and restarts sharing elsewhere between checks, the dialog stays open. Confirmation then deletes the current value.
+
+When online presence or last active is on, a visible Team page with focus can send an activity signal. Opening the page, pressing a key or pointer button, using the scroll wheel or turning on either switch in this tab counts as activity. The page checks both settings before each signal. A server refresh can change the role or settings without sending a signal. The page sends at most one signal every five seconds. Personal pages and idle tabs send no signals.
 
 ## Team invitations (Implemented, v0.4)
 
@@ -144,6 +146,7 @@ Open **Tasks** below **Overview**. **My tasks** shows your active Personal tasks
 - Filter by type or priority. In **Personal** and **Team**, you can select an active project. In **Archived**, you can also select a project with the label **(archived)**. When you change tabs, select the project again. In **Team**, select **Me**, **Unassigned** or another current member.
 - **List** also has a status filter and status sort. The count on the selected tab includes all statuses. **Board** has one column for each status. Each column has a separate count and a separate search.
 - Select a filter chip to remove one filter. **Clear filters** also clears the search text. The address keeps the tab, Team, view, sort and filters. Back and Forward restore these choices.
+- If a Team link names you as the assignee, **Tasks** selects **Me**. This also applies when you use **Back** or **Forward**.
 - If the assignee in a saved address is missing from the Team list, **Tasks** omits the assignee filter. A message tells you this until you select another filter. The message gives no name or reason.
 - If the server cannot get the project or member choices, select **Try again**. The server checks the filters in the current address again. The view and sort links keep only unchecked IDs and your current selections. A filter that you remove stays out of the address. A change of tab or Team removes them. The page shows and uses only filters that the server verified.
 - The server sends the first 20 results for the list or for each column. Select **Show more** to get the next page of that list or column. If the final count changes, the list or the full Board starts again at the first page.

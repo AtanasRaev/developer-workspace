@@ -1,8 +1,9 @@
 "use client";
-import { useLayoutEffect, useRef } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Panel, Row } from "@/components/app/settings/panels";
+import type { ActivitySettings } from "@/components/app/team-sharing";
 import { SavedNotice } from "@/components/app/finance-feedback";
 import { Details, Person, useOverview } from "../overview";
 import { usePreferences, names, type Key } from "./preferences";
@@ -18,28 +19,45 @@ export function Sharing({
 }) {
   const { snapshot, failed, reload } = useOverview(workspaceId, userId, null, true);
   const own = snapshot?.data[0];
-  const { settings, result, pending, save, error } = usePreferences(workspaceId, userId);
   const confirm = useRef<HTMLDialogElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const lastActive = useRef<HTMLButtonElement>(null);
-  const deletion = useRef<typeof settings>(undefined);
+  const deletion = useRef<ActivitySettings>(undefined);
 
-  function cancelDeletion() {
+  const restoringFocus = useRef(false);
+
+  const cancelDeletion = useCallback(() => {
     deletion.current = undefined;
     confirm.current?.close();
-  }
+  }, []);
 
+  const checkDeletion = useCallback(
+    (activity?: ActivitySettings | null) => {
+      if (!deletion.current) return;
+      if (
+        activity?.shareLastActive &&
+        activity.membershipVersion === deletion.current.membershipVersion
+      )
+        return;
+      cancelDeletion();
+      restoringFocus.current = true;
+      (lastActive.current ?? panel.current)?.focus();
+    },
+    [cancelDeletion],
+  );
+
+  const { settings, result, pending, save, error } = usePreferences(
+    workspaceId,
+    userId,
+    checkDeletion,
+  );
   useLayoutEffect(() => {
-    if (!deletion.current) return;
-    if (
-      !error &&
-      settings?.shareLastActive &&
-      settings.membershipVersion === deletion.current.membershipVersion
-    )
-      return;
-    cancelDeletion();
-    (lastActive.current ?? panel.current)?.focus();
-  }, [settings, error]);
+    checkDeletion(error ? null : settings);
+    // A failed follow-up read can remove the switch that just received focus.
+    if (restoringFocus.current && error && document.activeElement === document.body)
+      panel.current?.focus();
+    restoringFocus.current = false;
+  }, [settings, error, checkDeletion]);
 
   const hints = {
     shareOnlinePresence:

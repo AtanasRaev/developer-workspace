@@ -27,6 +27,7 @@ const filterKeys = Object.keys(filters) as (keyof typeof filters)[];
 export const statuses = Object.keys(TASK_STATUS_LABELS) as TaskStatus[];
 export type Option = { id: string; name: string };
 export type Scope = {
+  userId: string;
   personal: string;
   unchecked?: string;
   teams: Option[];
@@ -81,6 +82,7 @@ export function parse(params: Params, scope: Scope): Controls {
     const value = allowed[field]?.find((o) => o.id === params[field]);
     if (value) controls[field] = value.id;
   }
+  if (tab === "team" && params.assignee === scope.userId) controls.assignee = "me";
   if (tab === "team" && scope.members && isId(params.assignee) && !controls.assignee)
     controls.unavailableAssignee = true;
   return controls;

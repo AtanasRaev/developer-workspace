@@ -1,7 +1,14 @@
 import { randomUUID } from "node:crypto";
 import type { Browser, Page, Route } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
-import { expect, expectNoHorizontalScroll, signUp, test } from "./support/fixtures";
+import {
+  capturedMail,
+  expect,
+  expectNoHorizontalScroll,
+  signIn,
+  signUp,
+  test,
+} from "./support/fixtures";
 import { deleteE2eUsers, seedTaskPages, withTestDatabase } from "./support/test-db";
 import { scanAccessibility } from "./support/scan-accessibility";
 
@@ -587,6 +594,302 @@ test("Each switch reconciles refused, lost and late replies and blocks double pr
       "Your membership changed. Online presence sharing is off.",
     );
     await expect(toggle(page, 0)).not.toBeChecked();
+  } finally {
+    await lead.context().close();
+  }
+});
+
+const activitySignal = (page: Page) =>
+  page.waitForResponse((r) => r.url().endsWith("/presence") && r.request().method() === "POST", {
+    timeout: 10000,
+  });
+
+for (const [view, online] of [
+  ["Sharing", true],
+  ["Sharing", false],
+  ["Members", false],
+] as const) {
+  const mode = online ? "both switches on" : "only last active on";
+  test(
+    view + " updates the membership without an idle signal with " + mode,
+    async ({ page, browser }) => {
+      const { lead, team, sharing, api, id, uid } = await setup(page, browser);
+      try {
+        await withTestDatabase((db) =>
+          db.query(
+            'UPDATE "WorkspaceMember" SET "shareLastActive"=true, "shareOnlinePresence"=$3 WHERE "workspaceId"=$1 AND "userId"=$2',
+            [id, uid, online],
+          ),
+        );
+        const presence = api + "/presence";
+        const version = async () =>
+          (await (await page.request.get(presence)).json()).data.membershipVersion;
+        const membershipVersion = await version();
+        const posts: string[] = [];
+        page.on("request", (request) => {
+          if (request.method() === "POST" && request.url().endsWith(presence))
+            posts.push(request.postDataJSON().membershipVersion);
+        });
+        const opening = activitySignal(page);
+        await page.goto(view === "Sharing" ? sharing : team);
+        expect((await opening).status()).toBe(204);
+        expect(posts).toEqual([membershipVersion]);
+        posts.length = 0;
+        if (view === "Sharing") {
+          await toggle(page, 3).click();
+          await expect(page.getByRole("dialog")).toBeVisible();
+        }
+        const expired = await withTestDatabase((db) =>
+          db.query(
+            `UPDATE "WorkspaceMember" SET "onlineUntil"=CASE WHEN "shareOnlinePresence" THEN now()-interval '1 minute' END,
+         "lastActiveHour"=date_trunc('hour',now())-interval '2 days'
+         WHERE "workspaceId"=$1 AND "userId"=$2 RETURNING "onlineUntil","lastActiveHour"`,
+            [id, uid],
+          ),
+        );
+        await page.waitForTimeout(5100);
+        expect(
+          (
+            await lead.request.patch(api + "/members", {
+              headers,
+              data: { userId: uid, membershipVersion },
+            })
+          ).ok(),
+        ).toBe(true);
+        await expect(page.locator('aside a[href$="/finances"]')).toBeVisible({ timeout: 10000 });
+        await live(page);
+        expect(posts).toEqual([]);
+        const idle = await withTestDatabase((db) =>
+          db.query(
+            'SELECT "onlineUntil","lastActiveHour" FROM "WorkspaceMember" WHERE "workspaceId"=$1 AND "userId"=$2',
+            [id, uid],
+          ),
+        );
+        expect(idle.rows).toEqual(expired.rows);
+        if (view === "Sharing") {
+          await expect(page.getByRole("dialog")).toHaveCount(0);
+          await expect(toggle(page, 3)).toBeFocused();
+        }
+        const next = await version();
+        expect(next).not.toBe(membershipVersion);
+        const check = page.waitForResponse(
+          (r) => r.url().endsWith("/last-active") && r.request().method() === "GET",
+          { timeout: 3000 },
+        );
+        const sent = activitySignal(page);
+        await page.keyboard.press("Shift");
+        expect((await check).ok()).toBe(true);
+        expect((await sent).status()).toBe(204);
+        expect(posts).toEqual([next]);
+      } finally {
+        await lead.context().close();
+      }
+    },
+  );
+}
+
+test("Switching off after an idle interval does not send an extra signal", async ({
+  page,
+  browser,
+}) => {
+  const { lead, sharing, id, uid } = await setup(page, browser);
+  try {
+    await withTestDatabase((db) =>
+      db.query(
+        'UPDATE "WorkspaceMember" SET "shareLastActive"=true, "shareOnlinePresence"=true WHERE "workspaceId"=$1 AND "userId"=$2',
+        [id, uid],
+      ),
+    );
+    const opened = activitySignal(page);
+    await page.goto(sharing);
+    expect((await opened).status()).toBe(204);
+    let signals = 0;
+    page.on("request", (r) => {
+      if (r.url().endsWith("/presence") && r.method() === "POST") signals++;
+    });
+    // The key press is inside the sampling interval. The release changes the switch after it.
+    await toggle(page, 0).focus();
+    await page.keyboard.down("Space");
+    await page.waitForTimeout(5100);
+    await page.keyboard.up("Space");
+    await expect(toggle(page, 0)).not.toBeChecked();
+    await live(page);
+    expect(signals).toBe(0);
+  } finally {
+    await lead.context().close();
+  }
+});
+
+test("An unreadable activity check cancels the last-active question", async ({ page, browser }) => {
+  const { lead, sharing } = await setup(page, browser);
+  try {
+    await page.goto(sharing);
+    await toggle(page, 3).click();
+    await expect(toggle(page, 3)).toBeChecked();
+    await toggle(page, 3).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.waitForTimeout(5100);
+    await page.route("**/last-active", (route) => route.fulfill({ status: 503 }), { times: 1 });
+    await page.keyboard.press("Shift");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(toggle(page, 3)).toBeFocused();
+    await expect(toggle(page, 3)).toBeChecked();
+    await toggle(page, 3).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.waitForTimeout(5100);
+    await page.route("**/last-active", (route) => route.fulfill({ status: 503 }));
+    await page.keyboard.press("Shift");
+    await expect(page.getByText(/Cannot verify sharing settings/)).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(
+      page.getByRole("heading", { name: "My sharing preferences" }).locator(".."),
+    ).toBeFocused();
+  } finally {
+    await lead.context().close();
+  }
+});
+
+test("An activity check cancels a stale stop question across browser contexts", async ({
+  page,
+  browser,
+}) => {
+  const { lead, sharing, id, uid } = await setup(page, browser);
+  const second = await browser.newPage({ baseURL: BASE_URL });
+  try {
+    await second.goto("/sign-in");
+    await signIn(second, member.email);
+    await expect(second).toHaveURL("/app");
+    await page.goto(sharing);
+    await toggle(page, 3).click();
+    await expect(toggle(page, 3)).toBeChecked();
+    await second.goto(sharing);
+    await expect(toggle(second, 3)).toBeChecked();
+    await page.bringToFront();
+    await toggle(page, 3).click();
+    const question = page.getByRole("dialog", { name: "Stop sharing last active?" });
+    await expect(question).toBeVisible();
+    await toggle(second, 3).click();
+    await second.getByRole("button", { name: "Turn off and delete" }).click();
+    await expect(toggle(second, 3)).not.toBeChecked();
+    await page.waitForTimeout(5100);
+    await expect(question).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(question).toHaveCount(0);
+    await expect(toggle(page, 3)).toBeFocused();
+    await expect(toggle(page, 3)).not.toBeChecked();
+    await toggle(second, 3).click();
+    await expect(toggle(second, 3)).toBeChecked();
+    await expect(preview(second)).toContainText("Within the last hour", { timeout: 8000 });
+    await expect(page.getByRole("button", { name: "Turn off and delete" })).toHaveCount(0);
+    const saved = await withTestDatabase((db) =>
+      db.query(
+        'SELECT "shareLastActive", "lastActiveHour" FROM "WorkspaceMember" WHERE "workspaceId"=$1 AND "userId"=$2',
+        [id, uid],
+      ),
+    );
+    expect(saved.rows[0]).toEqual({ shareLastActive: true, lastActiveHour: expect.any(Date) });
+  } finally {
+    await second.close();
+    await lead.context().close();
+  }
+});
+
+test("An activity check updates online presence and detects a new membership on Sharing", async ({
+  page,
+  browser,
+}) => {
+  const { lead, sharing, id, uid } = await setup(page, browser);
+  try {
+    await page.goto(sharing);
+    await toggle(page, 3).click();
+    await expect(toggle(page, 3)).toBeChecked();
+    await toggle(page, 3).click();
+    const question = page.getByRole("dialog");
+    await expect(question).toBeVisible();
+    await withTestDatabase((db) =>
+      db.query(
+        'UPDATE "WorkspaceMember" SET "shareOnlinePresence"=true WHERE "workspaceId"=$1 AND "userId"=$2',
+        [id, uid],
+      ),
+    );
+    await page.waitForTimeout(5100);
+    await page.keyboard.press("Shift");
+    await expect(page.locator('[aria-describedby="shareOnlinePresence"]')).toBeChecked();
+    await expect(question).toBeVisible();
+    await withTestDatabase((db) =>
+      db.query(
+        'UPDATE "WorkspaceMember" SET "membershipVersion"=gen_random_uuid() WHERE "workspaceId"=$1 AND "userId"=$2',
+        [id, uid],
+      ),
+    );
+    await page.waitForTimeout(5100);
+    const reread = page.waitForResponse("**/work-status", { timeout: 5000 });
+    await page.keyboard.press("Shift");
+    expect((await reread).ok()).toBe(true);
+    await expect(question).toHaveCount(0);
+    await expect(toggle(page, 3)).toBeFocused();
+  } finally {
+    await lead.context().close();
+  }
+});
+
+test("Member details refresh assignments after removal and rejoining in another tab", async ({
+  page,
+  browser,
+}) => {
+  const { lead, team, api, uid } = await setup(page, browser);
+  try {
+    await page.goto(team);
+    await person(page, member.name).click();
+    const panel = page.getByRole("dialog");
+    await expect(panel.getByRole("listitem")).toHaveCount(3);
+    await visibility(page, "hidden");
+    const membershipVersion = (await (await page.request.get(api + "/presence")).json()).data
+      .membershipVersion;
+    expect(
+      (
+        await lead.request.delete(api + "/members", {
+          headers,
+          data: { userId: uid, membershipVersion },
+        })
+      ).ok(),
+    ).toBe(true);
+    const tab = await page.context().newPage();
+    await tab.goto("/app");
+    await tab.getByRole("link", { name: "Team invitations" }).click();
+    await tab.getByRole("button", { name: "Send verification code" }).click();
+    await expect(tab.getByText("Code sent.")).toBeVisible();
+    await tab.getByLabel("Verification code").fill(await capturedMail("invitation", member.email));
+    await tab.getByRole("button", { name: "Verify email" }).click();
+    await expect(
+      tab.getByText("No pending invitations for your verified email address."),
+    ).toBeVisible();
+    expect(
+      (
+        await lead.request.post(api + "/invitations", { headers, data: { email: member.email } })
+      ).ok(),
+    ).toBe(true);
+    await tab.reload();
+    await tab.getByRole("button", { name: "Accept invitation" }).click();
+    await expect(tab).toHaveURL("/app");
+    const search = "**/api/v1/tasks/search";
+    let pending: Route | undefined;
+    await page.route(
+      search,
+      (route) => {
+        pending = route;
+      },
+      { times: 1 },
+    );
+    await visibility(page, "visible");
+    await expect.poll(() => Boolean(pending)).toBe(true);
+    await expect(panel.getByRole("listitem")).toHaveCount(3);
+    await pending!.continue();
+    await expect(panel).toContainText("No assigned tasks.");
+    await visibility(page, "hidden");
+    await page.route(search, (route) => route.fulfill({ status: 503 }));
+    await visibility(page, "visible");
+    await expect(panel).toContainText("Assigned tasks are unavailable.");
   } finally {
     await lead.context().close();
   }

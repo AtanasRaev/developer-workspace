@@ -1,4 +1,4 @@
-import { useContext, useEffect, useCallback, useRef, useState } from "react";
+import { useContext, useEffect, useEffectEvent, useCallback, useRef, useState } from "react";
 import { AccessDenied } from "@/components/app/workspace-access";
 import { directoryReader } from "@/components/app/directory-read";
 import { sendChange } from "@/components/app/projects/send-change";
@@ -26,7 +26,11 @@ const routes = {
 };
 type Result = { key: Key; message: string; value: boolean };
 
-export function usePreferences(workspaceId: string, userId: string) {
+export function usePreferences(
+  workspaceId: string,
+  userId: string,
+  checkDeletion: (activity: ActivitySettings | null) => void,
+) {
   const key = channelName(workspaceId);
   const base = "/api/v1/workspaces/" + workspaceId + "/";
   const deny = useContext(AccessDenied);
@@ -71,6 +75,18 @@ export function usePreferences(workspaceId: string, userId: string) {
     [base, deny, userId],
   );
 
+  const needsRead = useEffectEvent((activity: ActivitySettings | null) => {
+    if (!settings) return false;
+    // Invalidate an old confirmation even if sharing restarts before our full read.
+    checkDeletion(activity);
+    return (
+      !activity ||
+      activity.membershipVersion !== settings.membershipVersion ||
+      activity.shareLastActive !== settings.shareLastActive ||
+      activity.shareOnlinePresence !== settings.shareOnlinePresence
+    );
+  });
+
   useEffect(() => {
     mounted.current = true;
     const changes = new BroadcastChannel(key);
@@ -103,7 +119,11 @@ export function usePreferences(workspaceId: string, userId: string) {
         if (!controller.signal.aborted) setError(true);
       }
     }
+    function checked(event: Event) {
+      if (needsRead((event as CustomEvent<ActivitySettings | null>).detail)) void load();
+    }
     changes.onmessage = load;
+    window.addEventListener(key + "-checked", checked);
     window.addEventListener("focus", load);
     document.addEventListener("visibilitychange", load);
     void load();
@@ -111,6 +131,7 @@ export function usePreferences(workspaceId: string, userId: string) {
       mounted.current = false;
       request.current?.abort();
       changes.close();
+      window.removeEventListener(key + "-checked", checked);
       window.removeEventListener("focus", load);
       document.removeEventListener("visibilitychange", load);
     };
@@ -132,6 +153,7 @@ export function usePreferences(workspaceId: string, userId: string) {
       if (!mounted.current || document.visibilityState !== "visible") return;
       const { membershipVersion } = before;
       let state = before;
+      let switchedOn = false;
       let message = "Sharing settings changed. Check them before you try again.";
       if (
         membershipVersion === previous.membershipVersion &&
@@ -165,6 +187,7 @@ export function usePreferences(workspaceId: string, userId: string) {
           return;
         }
         state = await current(AbortSignal.timeout(10000));
+        switchedOn = value && state[field] && state.membershipVersion === membershipVersion;
         if (state.membershipVersion !== membershipVersion) message = "Your membership changed.";
         else if (outcome.kind === "confirmed")
           message = state[field] === value ? "Saved." : "Sharing settings changed.";
@@ -183,7 +206,7 @@ export function usePreferences(workspaceId: string, userId: string) {
             detail: {
               membershipVersion: state.membershipVersion,
               enabled: state.shareOnlinePresence || state.shareLastActive,
-              signal: true,
+              signal: switchedOn,
             },
           }),
         );

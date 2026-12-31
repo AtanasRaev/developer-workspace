@@ -487,6 +487,22 @@ test("a former Owner keeps the assignee filter and a removed Member loses Team r
     await select(owner, "Assignee").selectOption({ label: E2E_USERS.taskRemoved.name });
     await expect(rows(owner)).toHaveCount(3);
     const saved = owner.url();
+    async function ownTasks() {
+      await expect(select(page, "Assignee")).toHaveValue("me");
+      await expect(rows(page)).toHaveCount(3);
+      await expect(main(page)).not.toContainText("This person is no longer available");
+    }
+    await page.goto(path);
+    await page.goto(saved);
+    await ownTasks();
+    await select(page, "Assignee").selectOption("");
+    await expect(rows(page)).toHaveCount(5);
+    await page.goBack();
+    await ownTasks();
+    await page.goBack();
+    await expect(rows(page)).toHaveCount(5);
+    await page.goForward();
+    await ownTasks();
     await change(owner, "PATCH");
     await link(owner, "Board").press("Enter");
     await expect(active(owner)).toHaveText("Team3");
