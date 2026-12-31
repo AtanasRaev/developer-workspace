@@ -2262,3 +2262,37 @@ test("A save still gives a focused result when the saved name returns to its sta
   await button(page, "Save changes").click();
   await expect(page.getByText("Project details saved.")).toBeFocused();
 });
+
+test("A return during archive or restore keeps the confirmed status until the document loads", async ({
+  page,
+}) => {
+  const p = await personal(page);
+  await page.goto(p.settings);
+  for (const restore of [false, true]) {
+    await projectSettings(page);
+    const write = delayedAnswer();
+    await page.route("**" + p.project, (route) =>
+      route.request().method() === "PATCH" ? write.handle(route) : route.continue(),
+    );
+    const document = delayedAnswer();
+    await page.route("**" + p.settings, document.handle);
+    await changeProjectState(page, restore);
+    await write.ready;
+    await resume(page);
+    const read = page.waitForResponse(
+      (r) => r.url().endsWith(p.project) && r.request().method() === "GET",
+    );
+    write.release();
+    await document.ready;
+    await (await read).finished();
+    // Keep the new document pending while the old page processes the response.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    document.release();
+    const status = main(page)
+      .getByRole("status")
+      .filter({ hasText: restore ? "Project restored." : "Project archived." });
+    await expect(status).toBeFocused();
+    await page.unroute("**" + p.project);
+    await page.unroute("**" + p.settings, document.handle);
+  }
+});

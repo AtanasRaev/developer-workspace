@@ -187,11 +187,11 @@ export function ProjectSettings({
     refresh(update);
   }
   function reloadStatus(external = false) {
+    const change = archived ? "restored" : "archived";
+    // A deferred read can see our confirmed change before the new document loads.
+    if (external && history.state?.projectChange === change) return;
     history.replaceState(
-      {
-        ...history.state,
-        projectChange: (external ? "external-" : "") + (archived ? "restored" : "archived"),
-      },
+      { ...history.state, projectChange: (external ? "external-" : "") + change },
       "",
     );
     reload();
