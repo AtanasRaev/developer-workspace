@@ -1,9 +1,9 @@
 import { ProjectHead } from "../project-head";
 import { ProjectSettings } from "./project-settings";
-import { ListProjectRatesQuery, ProjectCurrency, type ProjectRateItem } from "@devws/contracts";
+import { ListProjectRatesQuery, ProjectCurrency } from "@devws/contracts";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { buttonVariants } from "@/components/ui/button";
+
 import { requirePageSession } from "@/lib/page-session";
 import { listClients } from "@/modules/clients";
 import { getPageMe } from "@/modules/identity/me";
@@ -14,23 +14,9 @@ import { loadProjectPage } from "../../page-data";
 
 export const metadata: Metadata = { title: "Project settings · DevAxis" };
 
-const RATE_TIME = new Intl.DateTimeFormat("en", {
-  dateStyle: "medium",
-  timeStyle: "medium",
-  timeZone: "UTC",
-});
-
 interface ProjectPageProps {
   params: Promise<{ workspaceId: string; projectId: string }>;
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
-}
-
-function RateAmount({ amount, currency }: Pick<ProjectRateItem, "amount" | "currency">) {
-  return (
-    <span className="font-medium tabular-nums">
-      {amount} {currency}
-    </span>
-  );
 }
 
 export default async function ProjectPage({ params, searchParams }: ProjectPageProps) {
@@ -71,63 +57,14 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
     });
   return (
     <main id="main-content" tabIndex={-1} className="grid min-w-0 gap-6">
-      <ProjectHead {...{ principal, project, workspace, clients }} current="Settings" />
       <ProjectSettings
-        key={principal.userId + project.id}
+        key={principal.userId + pagePath + (query.data.cursor ?? "")}
         userId={principal.userId}
-        {...{
-          workspaceId,
-          project,
-          clients,
-          currentRate,
-          preferredCurrency,
-          repositoryLinks,
-          terminalTokens,
-          pagePath,
-        }}
+        initial={{ project, clients, currentRate, rates, repositoryLinks, terminalTokens }}
+        cursor={query.data.cursor}
+        {...{ workspaceId, preferredCurrency, pagePath }}
       >
-        <section aria-labelledby="rate-history" className="grid gap-3">
-          <h2 id="rate-history" className="font-semibold">
-            Rate history
-          </h2>
-          {rates.items.length > 0 ? (
-            <ul
-              aria-label="Rate history"
-              className="divide-y divide-border rounded-lg border border-border"
-            >
-              {rates.items.map((rate) => (
-                <li
-                  key={rate.revision}
-                  className="flex flex-wrap justify-between gap-x-4 gap-y-1 px-4 py-3 text-sm"
-                >
-                  <RateAmount amount={rate.amount} currency={rate.currency} />
-                  <time dateTime={rate.effectiveAt} className="text-muted-foreground">
-                    {RATE_TIME.format(new Date(rate.effectiveAt))} UTC
-                  </time>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-sm text-muted-foreground">No rate history.</p>
-          )}
-          {query.data.cursor || rates.pagination.nextCursor ? (
-            <nav aria-label="Rate history pages" className="flex flex-wrap gap-2">
-              {query.data.cursor ? (
-                <a href={pagePath} className={buttonVariants({ variant: "outline" })}>
-                  Latest rates
-                </a>
-              ) : null}
-              {rates.pagination.nextCursor ? (
-                <a
-                  href={`${pagePath}?${new URLSearchParams({ cursor: rates.pagination.nextCursor })}`}
-                  className={buttonVariants({ variant: "outline" })}
-                >
-                  Earlier rates
-                </a>
-              ) : null}
-            </nav>
-          ) : null}
-        </section>
+        <ProjectHead {...{ principal, project, workspace }} current="Settings" />
       </ProjectSettings>
     </main>
   );

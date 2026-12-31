@@ -1,3 +1,4 @@
+import { SettingsTitle } from "./settings/saved-head";
 import { ProjectGuard, Icon, ProjectMark } from "./project-guard";
 import type { IconName } from "@/components/ui/icon";
 import { status } from "@/components/app/github/status";
@@ -27,17 +28,17 @@ export async function ProjectHead({
   project,
   workspace,
   current,
-  clients,
 }: Detail & {
   principal: SessionPrincipal;
   current: "Overview" | "GitHub" | "Time" | "Settings" | "Reports";
-  clients?: Awaited<ReturnType<typeof listClients>>;
 }) {
   const { workspaceId, isOwner } = workspace;
   const [repo, choices] = await loadProjectPage(() =>
     Promise.all([
       readGitHubRepository(principal, workspaceId, project.id),
-      isOwner && project.clientId ? (clients ?? listClients(principal, workspaceId)) : [],
+      current !== "Settings" && isOwner && project.clientId
+        ? listClients(principal, workspaceId)
+        : [],
     ]),
   );
   const client = choices.find((c) => c.id === project.clientId);
@@ -89,12 +90,16 @@ export async function ProjectHead({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 flex-wrap items-center gap-3">
               <h1 className="min-w-0 text-2xl font-semibold tracking-tight [&_svg]:size-7">
-                <ProjectMark
-                  id={project.id}
-                  name={project.name}
-                  color={project.color}
-                  icon={project.icon}
-                />
+                {current === "Settings" ? (
+                  <SettingsTitle />
+                ) : (
+                  <ProjectMark
+                    id={project.id}
+                    name={project.name}
+                    icon={project.icon}
+                    color={project.color}
+                  />
+                )}
               </h1>
               <span
                 className={
@@ -137,7 +142,13 @@ export async function ProjectHead({
             {isOwner && (
               <span className="flex min-w-0 items-center gap-1">
                 <Icon name="clients" className="size-4" />
-                <bdi>{client?.name ?? (project.clientId ? "Client unavailable" : "No client")}</bdi>
+                {current === "Settings" ? (
+                  <SettingsTitle client />
+                ) : (
+                  <bdi>
+                    {client?.name ?? (project.clientId ? "Client unavailable" : "No client")}
+                  </bdi>
+                )}
               </span>
             )}
           </div>

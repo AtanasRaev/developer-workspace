@@ -28,7 +28,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { MutationFeedback, SAVE_NO_SCRIPT, useResourceMutation } from "../resource-mutation";
+import { MutationFeedback, SAVE_NO_SCRIPT, useApiMutation } from "../resource-mutation";
 
 import { ChangeDialog as RemoveDialog } from "../projects/change-dialog";
 import type { Change } from "../github/change-dialog";
@@ -75,12 +75,11 @@ export function ManualLinksSection({
   apiPath: string;
   beforeChange?: () => Promise<boolean>;
   afterChange?: () => void;
-  refreshPage?: () => void;
+  refreshPage?: (saved?: ManualLinkItem | string) => void;
   onDraft?: (dirty: boolean) => void;
   busy?: boolean;
   removal?: {
     link?: ManualLinkItem;
-    disabled: boolean;
     feedback: ReactNode;
     ask: (link: ManualLinkItem) => void;
     dismiss: () => void;
@@ -102,10 +101,14 @@ export function ManualLinksSection({
   useEffect(() => {
     if (notice && repository) result.current?.focus();
   }, [notice, repository]);
-  const { issue, setIssue, pending, blocked, refresh, submit } = useResourceMutation(
-    ManualLinkId,
-    ManualLinkRevision,
-    kind === "pullRequest" ? { timeout: 30_000 } : undefined,
+  const { issue, setIssue, pending, blocked, refresh, submit } = useApiMutation(
+    (data) => {
+      const item = data as ManualLinkItem;
+      ManualLinkId.parse(item.id);
+      ManualLinkRevision.parse(item.revision);
+      return item;
+    },
+    repository ? { timeout: 30_000 } : {},
   );
   const router = useRouter();
   const writing = useRef<AbortController | null>(null);
@@ -121,10 +124,10 @@ export function ManualLinksSection({
       window.removeEventListener("pageshow", restore);
       if (writing.current) {
         writing.current.abort();
-        router.refresh();
+        if (!repository) router.refresh();
       }
     };
-  }, [router]);
+  }, [router, repository]);
   const copy = COPY[kind];
   const edit = selection?.mode === "edit" ? selection.link : undefined;
   const remove = removal?.link ?? (selection?.mode === "remove" ? selection.link : undefined);
@@ -181,12 +184,13 @@ export function ManualLinksSection({
     (refreshPage ?? refresh)();
   }
 
-  function complete(message: string) {
+  function complete(message: string, saved: ManualLinkItem | string) {
     clearFields();
     setSelection(null);
     setNotice(message);
     if (!repository) headingRef.current?.focus();
-    (refreshPage ?? refresh)();
+    if (refreshPage) refreshPage(saved);
+    else refresh();
   }
 
   function cancel() {
@@ -230,7 +234,7 @@ export function ManualLinksSection({
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if ((removal?.link ? locked || removal.disabled : cannotSubmit) || writing.current) return;
+    if ((removal?.link ? locked : cannotSubmit) || writing.current) return;
     setNotice("");
     setInvalidField(undefined);
 
@@ -273,7 +277,7 @@ export function ManualLinksSection({
         `${apiPath}/${remove.id}`,
         { revision: remove.revision },
         "The link or project changed. Reload links.",
-        () => complete(beforeChange ? "Link removed. " + remove.url : "Link removed."),
+        (item) => complete(beforeChange ? "Link removed. " + remove.url : "Link removed.", item.id),
         describeIssue,
         signal,
       );
@@ -312,7 +316,7 @@ export function ManualLinksSection({
       `${apiPath}/${edit.id}`,
       { url: url.data, label: label.data, revision: edit.revision },
       "The link or project changed. Reload links.",
-      () => complete(beforeChange ? "Link saved. " + url.data : "Link saved."),
+      (item) => complete(beforeChange ? "Link saved. " + url.data : "Link saved.", item),
       describeIssue,
       signal,
     );
@@ -338,7 +342,7 @@ export function ManualLinksSection({
       apiPath,
       payload,
       "The request or project changed. Reload links to check the result.",
-      () => complete(beforeChange ? "Link added. " + payload.url : "Link added."),
+      (item) => complete(beforeChange ? "Link added. " + payload.url : "Link added.", item),
       describeIssue,
       signal,
     );
@@ -362,7 +366,7 @@ export function ManualLinksSection({
       issue={feedback}
       reloadLabel="Reload links"
       onReload={reload}
-      pending={pending || checking || (removal?.link ? removal.disabled : busy)}
+      pending={pending || checking || (!removal?.link && busy)}
       alertId={alertId}
       reloadOnUnknown
     />
@@ -441,7 +445,7 @@ export function ManualLinksSection({
               dismiss={cancel}
               submit={save}
               pending={pending || checking}
-              disabled={locked || removal.disabled}
+              disabled={locked}
             >
               <p>Remove this link? {removal.link.url}</p>
               {removal.feedback}

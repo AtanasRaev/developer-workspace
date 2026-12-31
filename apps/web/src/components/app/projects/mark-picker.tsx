@@ -24,19 +24,17 @@ export function MarkPicker({
   project,
   pick,
   saved,
+  compare,
 }: {
   project: Mark;
   pick: (mark: Partial<Mark>) => void;
-  saved?: Mark;
+  saved: Mark;
+  compare: (key: keyof Mark, text: string) => React.ReactNode;
 }) {
   return (["icon", "color"] as const).map((field) => (
     <fieldset key={field}>
       <legend className="mb-2 font-medium">{field === "icon" ? "Icon" : "Color"}</legend>
-      {saved && saved[field] !== project[field] && (
-        <p>
-          Saved {field}: {options[field].find((o) => o.value === saved[field])?.name ?? "Default"}
-        </p>
-      )}
+      {compare(field, options[field].find((o) => o.value === saved[field])?.name ?? "Default")}
       <div className="flex flex-wrap gap-2">
         {[automatic, ...options[field]].map(({ value, name, preview }) => (
           <label

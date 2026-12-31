@@ -4,9 +4,8 @@ import { ProjectName } from "@devws/contracts/project-values";
 import { useContext, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { ChangeDialog } from "./change-dialog";
-import { Input } from "@/components/ui/input";
+import { ProjectFields, useProjectFields } from "./project-fields";
 import { AccessDenied } from "../workspace-access";
-import { MarkPicker } from "./mark-picker";
 import { change } from "./change";
 import type { Action } from "./directory";
 
@@ -168,7 +167,18 @@ export function ProjectDialog({
         </p>
       )}
       {form ? (
-        <ProjectFields fields={fields} compare={!!current} disabled={pending || !!attempt} />
+        <ProjectFields
+          fields={fields}
+          compare={(key, text) =>
+            current &&
+            key in fields.patch && (
+              <p>
+                Saved {key}: <bdi>{text}</bdi>
+              </p>
+            )
+          }
+          disabled={pending || !!attempt}
+        />
       ) : (
         <p>
           {kind === "archive"
@@ -187,64 +197,5 @@ export function ProjectDialog({
         </div>
       )}
     </ChangeDialog>
-  );
-}
-
-type Details = Pick<ProjectItem, "name" | "color" | "icon">;
-export function useProjectFields(saved: Details = { name: "", color: null, icon: null }) {
-  const [draft, setDraft] = useState<Partial<Details>>({});
-  const value = { ...saved, ...draft };
-  const patch = {
-    ...(value.name.trim() !== saved.name && { name: value.name.trim() }),
-    ...(value.icon !== saved.icon && { icon: value.icon }),
-    ...(value.color !== saved.color && { color: value.color }),
-  };
-  function edit(change: Partial<Details>) {
-    const next = { ...draft, ...change };
-    for (const key of Object.keys(next) as (keyof Details)[]) {
-      if (next[key] === saved[key]) delete next[key];
-    }
-    setDraft(next);
-  }
-  return {
-    value,
-    patch,
-    saved,
-    edit,
-    dirty: Object.keys(patch).length > 0,
-    reset: () => setDraft({}),
-  };
-}
-
-export function ProjectFields({
-  fields: { value, edit, saved, patch },
-  disabled,
-  compare,
-}: {
-  fields: ReturnType<typeof useProjectFields>;
-  disabled: boolean;
-  compare: boolean;
-}) {
-  return (
-    <fieldset disabled={disabled} className="grid min-w-0 gap-4">
-      <label className="grid gap-2 font-medium">
-        Project name
-        <Input
-          id="create-project-name"
-          name="name"
-          autoComplete="off"
-          value={value.name}
-          onChange={(event) => edit({ name: event.target.value })}
-          required
-          maxLength={200}
-        />
-      </label>
-      {compare && patch.name !== undefined && (
-        <p>
-          Saved name: <bdi>{saved.name}</bdi>
-        </p>
-      )}
-      <MarkPicker project={value} saved={compare ? saved : undefined} pick={edit} />
-    </fieldset>
   );
 }

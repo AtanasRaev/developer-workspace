@@ -95,7 +95,10 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
   await page.getByLabel("New client name").fill("First client");
   await page.getByRole("button", { name: "Create client" }).press("Enter");
   await expect(page.getByRole("status").filter({ hasText: "Client created." })).toBeFocused();
-  await page.getByRole("link", { name: "First client" }).press("Enter");
+  // The totals replace the temporary row and its link.
+  const firstClient = page.getByRole("link", { name: "First client" });
+  await expect(page.getByRole("row").filter({ has: firstClient })).toContainText("No currency");
+  await firstClient.press("Enter");
   const clientName = page.getByLabel("Client name", { exact: true });
   await expect(clientName).toHaveValue("First client");
   await clientName.fill("Renamed client");

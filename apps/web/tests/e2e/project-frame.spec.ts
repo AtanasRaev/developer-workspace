@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Browser, Page, Route } from "@playwright/test";
+import type { Browser, BrowserContext, Page, Route } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
 import {
@@ -25,7 +25,31 @@ const main = (page: Page) => page.getByRole("main");
 const alert = (page: Page) => main(page).getByRole("alert");
 const budget = (page: Page) => page.getByLabel("Budget amount");
 const secret = (page: Page) => page.getByLabel("New terminal token");
-test.beforeEach(() => deleteE2eUsers([owner.email, member.email, other.email]));
+// Hydration of the sidebar can finish before the project guard installs both listeners.
+async function observeGuard(context: BrowserContext) {
+  await context.addInitScript(() => {
+    const add = EventTarget.prototype.addEventListener;
+    const listeners = new WeakMap<object, AbortSignal>();
+    EventTarget.prototype.addEventListener = function (type, listener, options) {
+      add.call(this, type, listener, options);
+      if (!listener || typeof options !== "object" || !options?.signal) return;
+      if (this === window && type === "focus") listeners.set(listener, options.signal);
+      if (
+        this === document &&
+        type === "visibilitychange" &&
+        listeners.get(listener) === options.signal
+      ) {
+        const root = document.documentElement;
+        root.dataset.guard = "active";
+        options.signal.addEventListener("abort", () => delete root.dataset.guard);
+      }
+    };
+  });
+}
+test.beforeEach(async ({ context }) => {
+  await observeGuard(context);
+  await deleteE2eUsers([owner.email, member.email, other.email]);
+});
 
 function paths(workspaceId: string, id: string) {
   const root = "/app/workspaces/" + workspaceId;
@@ -444,7 +468,7 @@ for (const mode of [403, 409, 429, 503, "lost"] as const) {
     let refresh = 0;
     page.on("dialog", (d) => d.accept());
     page.on("request", (r) => {
-      if (r.headers().rsc === "1" && new URL(r.url()).pathname === p.settings) refresh++;
+      if (r.method() === "GET" && r.url().endsWith(p.project + "/rates")) refresh++;
     });
     await page.route("**" + p.project + "**", async (route) => {
       const method = route.request().method();
@@ -465,8 +489,23 @@ for (const mode of [403, 409, 429, 503, "lost"] as const) {
       const before = refresh;
       await expect(submit).toBeEnabled();
       await submit.click();
-      await expect(alert(page), label).toBeFocused();
-      if (lost || mode === 503) await expect(alert(page)).toContainText("did not confirm");
+      if (lost && (label === "Archive project" || label === "Restore project")) {
+        await expect(
+          alert(page).filter({
+            hasText:
+              label === "Archive project"
+                ? "The project was archived."
+                : "The project was restored.",
+          }),
+        ).toBeFocused();
+        expect(writes.slice(count)).toEqual([method]);
+        return;
+      }
+      await expect(alert(page).filter({ hasNotText: "Saved now:" }), label).toBeFocused();
+      if (lost || mode === 503)
+        await expect(alert(page).filter({ hasNotText: "Saved now:" })).toContainText(
+          "did not confirm",
+        );
       await expect.poll(() => refresh).toBeGreaterThan(before);
       expect(writes.slice(count)).toEqual([method]);
     }
@@ -475,7 +514,7 @@ for (const mode of [403, 409, 429, 503, "lost"] as const) {
     await page.getByLabel("Project name").fill("New project name");
     await write("Save changes", "PATCH");
     await expect(page.getByLabel("Project name")).toHaveValue("New project name");
-    if (lost) await expect(page.getByRole("dialog")).toContainText("New project name");
+    if (lost) await expect(page.getByRole("heading", { level: 1 })).toHaveText("New project name");
     await load();
     await page.getByLabel("Client", { exact: true }).selectOption(clientId);
     await write("Save client", "PATCH");
@@ -633,9 +672,7 @@ test("The project tabs open existing filters and keep Projects selected on the p
   await expect(main(page)).toContainText("Time entries are read-only");
 });
 
-test("Every Settings control checks the project revision before sending a change", async ({
-  page,
-}) => {
+test("Every Settings control uses the new revision after an unrelated change", async ({ page }) => {
   const p = await personal(page);
   const second = await page.context().newPage();
   try {
@@ -671,43 +708,43 @@ test("Every Settings control checks the project revision before sending a change
     page.on("request", (r) => {
       if (r.url().includes(p.project) && r.method() !== "GET") writes.push(r.method());
     });
-    let revision = 1;
-    async function conflict(label: string) {
-      const name = "Other tab " + revision;
-      const response = await second.request.patch(p.project, { headers, data: { revision, name } });
+    async function change(label: string, method: string) {
+      const current = (await (await second.request.get(p.project)).json()).data;
+      const name = "Other tab " + current.revision;
+      const response = await second.request.patch(p.project, {
+        headers,
+        data: { revision: current.revision, name },
+      });
       expect(response.status()).toBe(200);
-      revision++;
-      await button(page, label).press("Enter");
-      await expect(alert(page)).toBeFocused();
-      await expect(alert(page)).toContainText("The project changed.");
+      const count = writes.length;
+      await button(page, label).first().press("Enter");
       await expect(main(page).getByRole("heading", { level: 1 })).toHaveText(name);
-      if (label === "Confirm remove") await expect(button(page, "Save rate")).toBeDisabled();
-      else await expect(button(page, "Save rate")).toBeEnabled();
-      expect(writes).toEqual([]);
+      await expect(button(page, "Save rate")).toBeEnabled();
+      await expect(alert(page)).toHaveCount(0);
+      expect(writes.slice(count)).toEqual([method]);
     }
     await page.getByLabel("Client", { exact: true }).selectOption(clientId);
-    await conflict("Save client");
+    await change("Save client", "PATCH");
     await page.getByLabel("Hourly rate", { exact: true }).fill("75");
-    await conflict("Save rate");
-    await conflict("Clear budget");
+    await change("Save rate", "POST");
+    await change("Clear budget", "PATCH");
     await budget(page).fill("212");
-    await conflict("Save budget");
-    await conflict("Create terminal token");
-    await conflict("Create timer control token");
-    await conflict("Create task read token");
-    await conflict("Revoke terminal token");
-    await button(page, "Remove link").click();
-    await conflict("Confirm remove");
-    await button(page, "Cancel").click();
-    await expect(button(page, "Save rate")).toBeEnabled();
+    await change("Save budget", "PATCH");
+    await change("Create terminal token", "POST");
+    await change("Create timer control token", "POST");
+    await change("Create task read token", "POST");
+    await change("Revoke terminal token", "DELETE");
+    await expect(button(page, "Revoke terminal token")).toHaveCount(3);
     await button(page, "Edit link").click();
-    await conflict("Save link");
-    await button(page, "Cancel").click();
+    await page.getByLabel("Label (optional)").fill("New label");
+    await change("Save link", "PATCH");
+    await button(page, "Remove link").click();
+    await change("Confirm remove", "DELETE");
     await page.getByLabel("GitHub URL").fill(url + "-docs");
-    await conflict("Add link");
-    await expect(page.getByLabel("GitHub URL")).toHaveValue(url + "-docs");
-    await expect(budget(page)).toHaveValue("212");
-    await expect(page.getByLabel("Hourly rate", { exact: true })).toHaveValue("75");
+    await change("Add link", "POST");
+    await expect(page.getByRole("link", { name: url + "-docs" })).toBeVisible();
+    await expect(budget(page)).toHaveValue("212.00");
+    await expect(page.getByLabel("Hourly rate", { exact: true })).toHaveValue("75.0000");
     await expect(page.getByLabel("Client", { exact: true })).toHaveValue(clientId);
   } finally {
     await second.close();
@@ -715,6 +752,7 @@ test("Every Settings control checks the project revision before sending a change
 });
 
 async function resume(page: Page, visibility = false) {
+  await expect(page.locator("html")).toHaveAttribute("data-guard", "active");
   await page.evaluate((visible) => {
     if (visible) document.dispatchEvent(new Event("visibilitychange"));
     else window.dispatchEvent(new Event("focus"));
@@ -896,14 +934,14 @@ test("Only edited fields are sent after a late project read and a competing chan
     await editProject(page);
     const dialog = page.getByRole("dialog");
     const name = dialog.getByLabel("Project name");
-    await expect(alert(page)).toContainText("project changed");
+    await expect(alert(page)).toHaveCount(0);
     await expect(name).toHaveValue("Ocean");
     for (const label of ["Blue", "Bug"])
       await expect(dialog.getByRole("radio", { name: label })).toBeChecked();
     await expect(dialog).not.toContainText("Current project");
     await expect(dialog).not.toContainText(/Saved (name|icon|color)/);
     await name.fill("Ocean survey");
-    await expect(dialog).toContainText("Saved name: Ocean");
+    await expect(dialog).not.toContainText("Saved now:");
     await expect(dialog).not.toContainText(/Saved (icon|color)/);
     const writes: unknown[] = [];
     page.on("request", (r) => {
@@ -922,15 +960,9 @@ test("Only edited fields are sent after a late project read and a competing chan
       ).ok(),
     ).toBe(true);
     await button(page, "Save changes").click();
-    await expect(name).toHaveValue("Atlantic");
-    await expect(dialog).toContainText("Saved color: Blue");
-    await expect(dialog).toContainText("Saved icon: Bug");
-    await expect(dialog).not.toContainText("Saved name");
-    await dialog.getByRole("radio", { name: "Bug" }).check();
-    await expect(dialog).not.toContainText("Saved icon");
-    await button(page, "Save changes").click();
     await expect(dialog).toHaveCount(0);
-    expect(writes[1]).toEqual({ revision: 3, color: "mint" });
+    expect(writes[1]).toEqual({ revision: 3, color: "mint", icon: "layers" });
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Atlantic");
     await editProject(page);
     await name.fill("Local draft");
     expect(
@@ -944,10 +976,10 @@ test("Only edited fields are sent after a late project read and a competing chan
     await resume(page);
     await expect(dialog.getByRole("radio", { name: "Logo" })).toBeChecked();
     await expect(name).toHaveValue("Local draft");
-    await expect(dialog).toContainText("Saved name: Atlantic coast");
+    await expect(dialog).toContainText("Saved now: Atlantic coast");
     await expect(dialog).not.toContainText(/Saved (icon|color)/);
     await name.fill("Atlantic coast");
-    await expect(dialog).not.toContainText("Saved name");
+    await expect(dialog).not.toContainText("Saved now:");
     await button(page, "Cancel").click();
     await expect(button(page, "Archive project")).toBeEnabled();
     await button(page, "Archive project").click();
@@ -982,7 +1014,9 @@ test("Settings checks once a minute when idle and every five seconds with edits 
   await budget(page).fill("90");
   await check(() => page.clock.fastForward(5100));
   expect(reads).toBe(3);
+  const fresh = page.waitForResponse("**" + p.project + "/rates");
   await button(page, "Save budget").click();
+  await fresh;
   await expect(main(page)).toContainText("Project budget saved.");
   await expect(button(page, "Edit project")).toBeEnabled();
   const saved = reads;
@@ -1306,7 +1340,8 @@ for (const [label, method, result] of [
         action.release();
       }
       await expect(main(page)).toContainText(result);
-      expect(calls).toEqual(["GET", "GET", "GET", method]);
+      expect(calls.slice(0, 4)).toEqual(["GET", "GET", "GET", method]);
+      expect(calls.filter((m) => m !== "GET")).toEqual([method]);
     } finally {
       slow.release();
     }
@@ -1330,7 +1365,7 @@ test("An automatic edit conflict announces the saved values without interrupting
     ).ok(),
   ).toBe(true);
   const check = await holdAnswer(page, p.project);
-  const refresh = await holdAnswer(page, p.settings + "?*");
+  const refresh = await holdAnswer(page, p.project + "/rates");
   let reads = 0;
   page.on("request", (r) => {
     if (r.url().endsWith(p.project)) reads++;
@@ -1341,21 +1376,18 @@ test("An automatic edit conflict announces the saved values without interrupting
   check.release();
   await refresh.ready;
   try {
-    await expect(alert(page)).toContainText("project changed");
+    await expect(alert(page)).toHaveCount(0);
     await expect(name).toBeFocused();
     await page.keyboard.type(" work");
     await expect(name).toHaveValue("Local survey work");
-    await expect(page.getByRole("dialog").locator("[aria-live=polite]")).toContainText(
-      "Saved name: Atlantic",
-    );
-    await expect(page.getByRole("radio", { name: "Blue" })).toBeChecked();
-    await resume(page);
-    await resume(page, true);
-    await expect(name).toBeFocused();
     expect(reads).toBe(1);
   } finally {
     refresh.release();
   }
+  await expect(
+    page.getByRole("dialog").locator("[aria-live=polite]").filter({ hasText: "Saved now:" }),
+  ).toHaveText("Saved now: Atlantic");
+  await expect(page.getByRole("radio", { name: "Blue" })).toBeChecked();
   await expect(page.getByRole("heading", { name: "Atlantic" })).toBeVisible();
   await expect(name).toBeFocused();
   await button(page, "Save changes").focus();
@@ -1368,7 +1400,7 @@ test("An automatic edit conflict announces the saved values without interrupting
     ).ok(),
   ).toBe(true);
   await resume(page);
-  await expect(page.getByRole("dialog")).toContainText("Saved name: Pacific");
+  await expect(page.getByRole("dialog")).toContainText("Saved now: Pacific");
   await expect(page.getByRole("heading", { name: "Pacific" })).toBeVisible();
   await expect(button(page, "Save changes")).toBeFocused();
   await expect(name).toHaveValue("Local survey work");
@@ -1437,6 +1469,7 @@ test("A verified Member account switch allows a later transfer on every guarded 
 }) => {
   await personal(page);
   const context = await browser.newContext({ baseURL: BASE_URL });
+  await observeGuard(context);
   const tabs = [await context.newPage(), await context.newPage(), await context.newPage()];
   await signUp(tabs[0]!, member);
   const { workspaceId, id } = await seedTaskPages("teamPageMember");
@@ -1509,4 +1542,406 @@ test("Repeated access denial stops at Retry after a single reload", async ({ pag
   expect(loads).toBe(1);
   expect(checks).toBe(2);
   await expect(main(page)).not.toContainText("Coastal survey");
+});
+
+for (const fault of ["failed", "unreachable", "slow"] as const) {
+  test(
+    "Confirmed Settings writes survive " + fault + " reads without a page request",
+    async ({ page }) => {
+      const p = await personal(page);
+      const id = await client(page, p.api);
+      await page.goto(p.settings);
+      await projectSettings(page);
+      const pageRequests: string[] = [];
+      const writes: string[] = [];
+      page.on("request", (r) => {
+        if (r.headers().rsc === "1" || r.isNavigationRequest())
+          pageRequests.push(new URL(r.url()).pathname);
+        if (r.url().includes(p.project) && r.method() !== "GET") writes.push(r.method());
+      });
+      const again = button(page, "Try again");
+      const warning = page
+        .getByText("Could not load the current values.", { exact: false })
+        .filter({ has: again });
+      const rate = page.getByLabel("Hourly rate", { exact: true });
+      const heading = page.getByRole("heading", { level: 1 });
+      const url = "https://github.com/synthetic/navigation";
+      await budget(page).fill("245");
+      let previous: ReturnType<typeof delayedAnswer> | undefined;
+      let hold: ReturnType<typeof delayedAnswer> | undefined;
+      await page.route("**" + p.project + "/terminal-tokens", async (route) => {
+        if (route.request().method() !== "GET" || !hold) return route.continue();
+        const current = hold;
+        hold = undefined;
+        if (fault === "slow") return current.handle(route);
+        if (fault === "unreachable") return route.abort("internetdisconnected");
+        return route.fulfill({ status: 503 });
+      });
+      async function change(
+        label: string,
+        result: ReturnType<typeof button>,
+        check: () => Promise<void>,
+      ) {
+        const delayed = delayedAnswer();
+        const count = writes.length;
+        hold = delayed;
+        try {
+          await button(page, label).click();
+          previous?.release();
+          if (fault === "slow") await delayed.ready;
+          else await expect(warning).toBeVisible();
+          await expect(result, label).toBeFocused();
+          await expect(button(page, "Save rate")).toBeEnabled();
+          await expect(button(page, "Create terminal token")).toBeEnabled();
+          await check();
+          if (label !== "Create terminal token") await expect(secret(page)).toBeVisible();
+          if (fault !== "slow") {
+            await again.click();
+            await expect(warning).toHaveCount(0);
+            await check();
+          }
+          expect(writes.slice(count)).toHaveLength(1);
+          expect(pageRequests).toEqual([]);
+        } finally {
+          previous = delayed;
+        }
+      }
+      await change("Create terminal token", secret(page), async () => {
+        await expect(button(page, "Revoke terminal token")).toHaveCount(1);
+        await expect(budget(page)).toHaveValue("245");
+      });
+      const token = await secret(page).inputValue();
+      await page.getByLabel("GitHub URL").fill(url);
+      await change("Add link", page.getByText("Link added. " + url, { exact: true }), async () => {
+        await expect(page.getByRole("link", { name: url })).toBeVisible();
+        await expect(budget(page)).toHaveValue("245");
+      });
+      await editProject(page);
+      await page.getByLabel("Project name").fill("Tide tables");
+      await page.getByRole("radio", { name: "Mint" }).check();
+      await change("Save changes", page.getByText("Project details saved."), async () => {
+        await expect(heading).toHaveText("Tide tables");
+        await expect(budget(page)).toHaveValue("245");
+      });
+      await page.getByLabel("Client", { exact: true }).selectOption(id);
+      await change("Save client", page.getByText("Client saved."), async () => {
+        await expect(main(page).locator("header")).toContainText("Harbour survey office");
+        await expect(budget(page)).toHaveValue("245");
+      });
+      await rate.fill("52");
+      await change("Save rate", page.getByText("Hourly rate saved."), async () => {
+        await expect(rate).toHaveValue("52.0000");
+        await expect(page.getByRole("list", { name: "Rate history" })).toContainText("52.0000 EUR");
+        await expect(budget(page)).toHaveValue("245");
+      });
+      await rate.fill("73");
+      for (const clear of [false, true]) {
+        await change(
+          clear ? "Clear budget" : "Save budget",
+          page.getByText("Project budget saved."),
+          async () => {
+            await expect(budget(page)).toHaveValue(clear ? "" : "245.00");
+            await expect(rate).toHaveValue("73");
+          },
+        );
+      }
+      await expect(secret(page)).toHaveValue(token);
+      await editProject(page);
+      previous?.release();
+      await button(page, "Cancel").click();
+      for (const visible of [false, true]) {
+        const read = page.waitForResponse("**" + p.project);
+        await resume(page, visible);
+        await (await read).finished();
+      }
+      expect(pageRequests).toEqual([]);
+      await expect(rate).toHaveValue("73");
+      await expect(secret(page)).toHaveValue(token);
+    },
+  );
+}
+
+test("A budget change is visible behind Edit project after a separate name change", async ({
+  page,
+}) => {
+  const p = await personal(page);
+  const second = await page.context().newPage();
+  try {
+    await page.goto(p.settings);
+    await projectSettings(page);
+    await budget(page).fill("250");
+    await editProject(page);
+    await page.getByLabel("Project name").fill("East");
+    await second.goto(p.settings);
+    await editProject(second);
+    await second.getByLabel("Project name").fill("North");
+    await button(second, "Save changes").click();
+    await expect(second.getByText("Project details saved.")).toBeFocused();
+    await resume(page);
+    await expect(page.getByRole("dialog")).toContainText("Saved now: North");
+    await budget(second).fill("900");
+    await button(second, "Save budget").click();
+    await expect(budget(second)).toHaveValue("900.00");
+    await resume(page, true);
+    const line = page.locator("[aria-live=polite]").filter({ hasText: "Saved now: 900.00 EUR" });
+    await expect(line).toHaveCount(1);
+    page.once("dialog", (d) => d.accept());
+    await button(page, "Cancel").click();
+    await expect(line).toBeVisible();
+    await expect(budget(page)).toHaveValue("250");
+    await button(page, "Save budget").click();
+    await expect(budget(page)).toHaveValue("250.00");
+  } finally {
+    await second.close();
+  }
+});
+
+test("An archive or restore replaces drafts and dialogs once and announces the new state", async ({
+  page,
+}) => {
+  const p = await personal(page);
+  const prompts: string[] = [];
+  page.on("dialog", async (d) => {
+    prompts.push(d.type());
+    await d.accept();
+  });
+  await page.goto(p.settings);
+  for (const external of [false, true]) {
+    for (const archive of [true, false]) {
+      await projectSettings(page);
+      if (archive) await budget(page).fill("93");
+      if (external) {
+        if (archive) {
+          await editProject(page);
+          await page.getByLabel("Project name").fill("Local");
+        } else {
+          await button(page, "Restore project").click();
+          await expect(
+            page.getByRole("dialog").getByRole("button", { name: "Restore project" }),
+          ).toBeEnabled();
+        }
+        const { revision } = (await (await page.request.get(p.project)).json()).data;
+        expect(
+          (await page.request.patch(p.project, { headers, data: { archive, revision } })).ok(),
+        ).toBe(true);
+        await resume(page);
+      } else await changeProjectState(page, !archive);
+      const notice = page.getByText(
+        (external ? "The project was " : "Project ") + (archive ? "archived." : "restored."),
+        { exact: true },
+      );
+      await expect(notice).toBeFocused();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await page.reload();
+      await projectSettings(page);
+      await expect(notice).toHaveCount(0);
+      if (!archive) await expect(budget(page)).toHaveValue("");
+    }
+  }
+  expect(prompts).toEqual([]);
+});
+
+for (const field of ["name", "icon", "color", "rate", "budget", "client"] as const) {
+  test("Only a visible saved value can be replaced by a " + field + " draft", async ({ page }) => {
+    const p = await personal(page);
+    const detail = field === "name" || field === "icon" || field === "color";
+    const mark = field === "color" || field === "icon";
+    const values = {
+      name: ["North", "South", "East", "West"],
+      color: ["blue", "mint", "orange", "pink"],
+      icon: ["bug", "layers", "logo", "sun"],
+      budget: ["100", "200", "300", "400"],
+      rate: ["10", "20", "30", "40"],
+      client: [] as string[],
+    }[field];
+    if (field === "client") {
+      for (const name of ["North", "South", "East", "West"]) {
+        const response = await page.request.post(p.api + "/clients", { headers, data: { name } });
+        expect(response.ok()).toBe(true);
+        values.push((await response.json()).data.id);
+      }
+    }
+    const path = p.project + (field === "rate" ? "/rates" : "");
+    const method = field === "rate" ? "POST" : "PATCH";
+    async function other(index: number) {
+      const { revision } = (await (await page.request.get(p.project)).json()).data;
+      const value = values[index]!;
+      const money = { amount: value, currency: "EUR" };
+      const body =
+        field === "rate"
+          ? money
+          : field === "budget"
+            ? { budget: money }
+            : field === "client"
+              ? { clientId: value }
+              : { [field]: value };
+      const r = await page.request.fetch(path, { method, headers, data: { revision, ...body } });
+      expect(r.status()).toBe(200);
+    }
+    const display = (i: number) =>
+      field === "client"
+        ? ["North", "South", "East", "West"][i]!
+        : field === "rate"
+          ? values[i] + ".0000 EUR"
+          : field === "budget"
+            ? values[i] + ".00 EUR"
+            : mark
+              ? values[i]![0]!.toUpperCase() + values[i]!.slice(1)
+              : values[i]!;
+    const input =
+      field === "client"
+        ? page.getByLabel("Client", { exact: true })
+        : field === "budget"
+          ? budget(page)
+          : page.getByLabel(field === "name" ? "Project name" : "Hourly rate", { exact: true });
+    const radio = (i: number) => page.getByRole("radio", { name: display(i), exact: true });
+    const line = page.locator("[aria-live=polite] > p").filter({ hasText: "Saved now:" });
+    const save = button(page, detail ? "Save changes" : "Save " + field);
+    await page.goto(p.settings);
+    if (detail) await editProject(page);
+    else await projectSettings(page);
+    await other(0);
+    await resume(page);
+    if (mark) await expect(radio(0)).toBeChecked();
+    else
+      await expect(input).toHaveValue(
+        field === "rate" || field === "budget" ? display(0).split(" ")[0]! : values[0]!,
+      );
+    if (mark) await radio(3).check();
+    else if (field === "client") await input.selectOption(values[3]!);
+    else await input.fill(values[3]!);
+    await expect(line).toHaveCount(0);
+    for (const i of [1, 2, 0]) {
+      await other(i);
+      await resume(page);
+      if (i) await expect(line).toContainText("Saved now: " + display(i));
+      else await expect(line).toHaveCount(0);
+      if (mark) await expect(radio(3)).toBeChecked();
+      else await expect(input).toHaveValue(values[3]!);
+    }
+    const writes: number[] = [];
+    await page.route("**" + path, async (route) => {
+      if (route.request().method() === method) {
+        writes.push(route.request().postDataJSON().revision);
+        if (writes.length === 1) await other(2);
+      }
+      await route.continue();
+    });
+    await other(1);
+    await save.click();
+    await expect(line).toContainText("Saved now: " + display(1));
+    await expect(line).toBeFocused();
+    expect(writes).toEqual([]);
+    await save.click();
+    await expect(line).toContainText("Saved now: " + display(2));
+    await expect(line).toBeFocused();
+    expect(writes).toEqual([5]);
+    if (mark) await expect(radio(3)).toBeChecked();
+    else await expect(input).toHaveValue(values[3]!);
+    const unrelated =
+      field === "name" ? { budget: { amount: "550", currency: "EUR" } } : { name: "Dunes" };
+    const changed = await page.request.patch(p.project, {
+      headers,
+      data: { revision: 6, ...unrelated },
+    });
+    expect(changed.ok()).toBe(true);
+    await save.click();
+    await expect(main(page).getByRole("status").filter({ hasText: "saved." })).toBeFocused();
+    expect(writes).toEqual([5, 7]);
+    await expect(line).toHaveCount(0);
+    const data = (await (await page.request.get(path)).json()).data;
+    const stored =
+      field === "rate"
+        ? data[0].amount
+        : field === "budget"
+          ? data.budget.amount
+          : field === "client"
+            ? data.clientId
+            : data[field];
+    expect(stored).toEqual(
+      field === "rate" || field === "budget" ? display(3).split(" ")[0] : values[3],
+    );
+  });
+}
+
+test("Settings replaces all values together and recovers a failed read without a write", async ({
+  page,
+}) => {
+  const p = await personal(page);
+  await page.goto(p.settings);
+  await projectSettings(page);
+  const old = await (await page.request.get(p.project)).json();
+  const heading = main(page).getByRole("heading", { level: 1 });
+  const result = page.getByText("Project budget saved.");
+  const retry = button(page, "Try again");
+  const rates = "**" + p.project + "/rates";
+  const project = "**" + p.project;
+  let writes = 0;
+  page.on("request", (r) => {
+    if (r.method() === "PATCH") writes++;
+  });
+  await page.route(rates, (r) => r.fulfill({ status: 503 }), { times: 1 });
+  await budget(page).fill("124");
+  await button(page, "Save budget").click();
+  await expect(retry).toBeVisible();
+  await expect(result).toBeFocused();
+  await page.route(project, (r) => r.fulfill({ json: old }), { times: 1 });
+  await button(page, "Edit project").click();
+  await expect(page.getByRole("dialog")).toContainText("Could not check the project.");
+  await expect(budget(page)).toHaveValue("124.00");
+  await button(page, "Cancel").click();
+  await resume(page);
+  await expect(retry).toHaveCount(0);
+  await expect(budget(page)).toHaveValue("124.00");
+  await budget(page).fill("525");
+  const rename = await page.request.patch(p.project, {
+    headers,
+    data: { revision: 1, name: "West" },
+  });
+  expect(rename.ok()).toBe(true);
+  const change = await page.request.patch(p.project, {
+    headers,
+    data: { revision: 2, budget: { amount: "235", currency: "EUR" } },
+  });
+  expect(change.ok()).toBe(true);
+  await page.route(rates, (r) => r.abort(), { times: 1 });
+  const aborted = page.waitForEvent("requestfailed", (r) => r.url().endsWith(p.project + "/rates"));
+  await resume(page);
+  await aborted;
+  await expect(heading).toHaveText("Coastal survey");
+  await expect(page.getByText("124.00 EUR", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Saved now:/)).toHaveCount(0);
+  await resume(page, true);
+  await expect(heading).toHaveText("West");
+  await expect(page.getByText("Saved now: 235.00 EUR")).toBeVisible();
+  await expect(budget(page)).toHaveValue("525");
+  await expect(budget(page)).toBeFocused();
+  expect(writes).toBe(1);
+});
+
+test("An unrelated change during the budget write uses the new revision without another press", async ({
+  page,
+}) => {
+  const p = await personal(page);
+  await page.goto(p.settings);
+  await projectSettings(page);
+  await budget(page).fill("880");
+  const revisions: number[] = [];
+  await page.route("**" + p.project, async (route) => {
+    if (route.request().method() === "PATCH") {
+      revisions.push(route.request().postDataJSON().revision);
+      if (revisions.length === 1)
+        expect(
+          (
+            await page.request.patch(p.project, { headers, data: { revision: 0, name: "Estuary" } })
+          ).ok(),
+        ).toBe(true);
+    }
+    await route.continue();
+  });
+  await button(page, "Save budget").click();
+  await expect(page.getByText("Project budget saved.")).toBeFocused();
+  await expect(main(page).getByRole("heading", { level: 1 })).toHaveText("Estuary");
+  await expect(budget(page)).toHaveValue("880.00");
+  expect(revisions).toEqual([0, 1]);
 });

@@ -24,7 +24,7 @@ export function TerminalTokens({
   tokens: TerminalTokenSummary[];
   busy: boolean;
   beforeChange: () => Promise<boolean>;
-  afterChange: () => void;
+  afterChange: (summary?: TerminalTokenSummary) => void;
 }) {
   const [secret, setSecret] = useState<{ token: string; id: string } | null>(null);
   const [pending, setPending] = useState(false);
@@ -74,11 +74,11 @@ export function TerminalTokens({
       return;
     }
     const result = await changeToken(apiPath, input, controller.signal);
-    afterChange();
+    afterChange("summary" in result ? result.summary : undefined);
     operation.current = null;
     setPending(false);
     if (controller.signal.aborted) return;
-    if (result.kind === "issued") setSecret(result);
+    if (result.kind === "issued") setSecret({ id: result.summary.id, token: result.token });
     else if (result.kind === "revoked" && revoke) {
       setRevoked(input.id);
       setSecret((shown) => (shown?.id === input.id ? null : shown));

@@ -1,37 +1,86 @@
-import type { ProjectDetailItem } from "@devws/contracts";
-import { ProjectRevision } from "@devws/contracts/project-values";
+import type {
+  ClientItem,
+  ManualLinkItem,
+  ProjectDetailItem,
+  ProjectRateItem,
+  TerminalTokenSummary,
+} from "@devws/contracts";
+import { projectCurrencyMinorUnitDigits, ProjectRevision } from "@devws/contracts/project-values";
 import { sendChange } from "@/components/app/projects/send-change";
 import { readIssueCode } from "@/components/app/resource-mutation";
 
 export const conflict = "The project changed. Check the current values before you try again.";
 
-// A project revision covers the name, client, rate, budget and archive state.
-// Check the account too. A new session can have a different Owner.
-export async function checkProject(
+type Rate = Omit<ProjectRateItem, "effectiveAt"> & { effectiveAt?: string };
+export type Saved = {
+  project: ProjectDetailItem;
+  clients: ClientItem[];
+  rates: { items: Rate[]; pagination: { nextCursor: string | null } };
+  currentRate?: Rate;
+  repositoryLinks?: ManualLinkItem[];
+  terminalTokens?: TerminalTokenSummary[];
+};
+
+export async function readSettings(
   api: string,
   userId: string,
-  project: ProjectDetailItem,
+  saved: Saved,
   signal: AbortSignal,
+  cursor?: string,
+  full = false,
 ) {
+  const options = {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+    cache: "no-store" as const,
+  };
+  async function get<T>(
+    path: string,
+  ): Promise<{ data: T; pagination: Saved["rates"]["pagination"] }> {
+    const response = await fetch(path, options);
+    if (!response.ok) throw response.status;
+    return response.json();
+  }
   try {
-    const options = {
-      signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
-      cache: "no-store" as const,
-    };
-    const account = await fetch("/api/v1/me", options);
-    if (account.status === 401) return "expired";
-    if (!account.ok) return "unknown";
-    if ((await account.json()).data.user.id !== userId) return "lost";
-    const response = await fetch(api, options);
-    if ([401, 403, 404].includes(response.status)) return "lost";
-    if (!response.ok) return "unknown";
-    const { data }: { data: ProjectDetailItem } = await response.json();
-    if (data.id !== project.id) return "unknown";
-    if (!("clientId" in data && "budget" in data)) return "lost";
-    if (!!data.archivedAt !== !!project.archivedAt) return "state";
-    return data.revision === project.revision ? "ok" : data;
-  } catch {
-    return "unknown";
+    if ((await get<{ user: { id: string } }>("/api/v1/me")).data.user.id !== userId) return "lost";
+    const { data: project } = await get<ProjectDetailItem>(api);
+    if (!("clientId" in project && "budget" in project)) return "lost";
+    if (project.id !== saved.project.id || project.revision < saved.project.revision)
+      return "unknown";
+    if (!!project.archivedAt !== !!saved.project.archivedAt) return "state";
+    if (!full && project.revision === saved.project.revision) return saved;
+    const ratesPath = api + "/rates";
+    const [page, latest, clients, links, tokens] = await Promise.all([
+      get<ProjectRateItem[]>(ratesPath + (cursor ? "?" + new URLSearchParams({ cursor }) : "")),
+      cursor ? get<ProjectRateItem[]>(ratesPath + "?limit=1") : undefined,
+      get<ClientItem[]>(api.split("/projects/")[0] + "/clients"),
+      saved.repositoryLinks && get<ManualLinkItem[]>(api + "/repository-links"),
+      saved.terminalTokens && get<TerminalTokenSummary[]>(api + "/terminal-tokens"),
+    ]);
+    if (
+      !page.pagination ||
+      !Array.isArray(page.data) ||
+      !Array.isArray(clients.data) ||
+      (latest && !Array.isArray(latest.data)) ||
+      (links && !Array.isArray(links.data)) ||
+      (tokens && !Array.isArray(tokens.data))
+    )
+      return "unknown";
+    const currentRate = (latest ?? page).data[0];
+    if (
+      (currentRate?.revision ?? -1) > project.revision ||
+      (currentRate?.revision ?? -1) < (saved.currentRate?.revision ?? -1)
+    )
+      return "unknown";
+    return {
+      project,
+      clients: clients.data,
+      rates: { items: page.data, pagination: page.pagination },
+      currentRate,
+      repositoryLinks: links?.data,
+      terminalTokens: tokens?.data,
+    } satisfies Saved;
+  } catch (status) {
+    return status === 401 ? "expired" : status === 403 || status === 404 ? "lost" : "unknown";
   }
 }
 
@@ -68,4 +117,30 @@ export function saveProject(
         };
     },
   );
+}
+
+export function confirmed(
+  saved: Saved,
+  part: "edit" | "client" | "rate" | "budget",
+  body: object,
+  revision: number,
+  earlier: boolean,
+): Saved {
+  if (revision <= saved.project.revision) return saved;
+  const project = { ...saved.project, revision };
+  if (part === "edit" || part === "client") return { ...saved, project: { ...project, ...body } };
+  const input = part === "rate" ? body : (body as { budget: object | null }).budget;
+  if (!input) return { ...saved, project: { ...project, budget: null } };
+  const { amount, currency } = input as Pick<ProjectRateItem, "amount" | "currency">;
+  const [units, fraction = ""] = amount.split(".");
+  const digits = part === "rate" ? 4 : projectCurrencyMinorUnitDigits(currency);
+  const value = { currency, amount: digits ? units + "." + fraction.padEnd(digits, "0") : amount };
+  if (part === "budget") return { ...saved, project: { ...project, budget: value } };
+  const currentRate = { ...value, revision };
+  return {
+    ...saved,
+    project,
+    currentRate,
+    rates: earlier ? saved.rates : { ...saved.rates, items: [currentRate, ...saved.rates.items] },
+  };
 }
