@@ -1,5 +1,5 @@
 import { useContext, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import type { ProjectSearch } from "@devws/contracts";
+import type { ProjectSearch, WorkspaceRole } from "@devws/contracts";
 import { Button } from "@/components/ui/button";
 import { ChangeDialog } from "../projects/change-dialog";
 import { directoryReader } from "../directory-read";
@@ -46,7 +46,7 @@ async function loadOptions(
     const { data, pagination } = await response.json();
     if (assign) {
       options.push(
-        ...(data as { userId: string; name: string; role: string }[]).map(
+        ...(data as { userId: string; name: string; role: WorkspaceRole }[]).map(
           ({ userId, name, role }) => ({ id: userId, name, role }),
         ),
       );

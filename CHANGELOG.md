@@ -6,8 +6,9 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Team
 
-- Current Team members can search the member list, check shared status and open assigned tasks. The Tasks page keeps the selected member.
-- **Sharing** has separate settings for online presence, work status, active project and last active. Members can check their own entry. Activity on a Team page can update last active even when online presence is off.
+- Current Team members can search the member list, check shared status and open assigned tasks. The work status and project filters pause while live values are unavailable.
+- **Tasks** uses Team roles to distinguish members with the same name. If the assignee in a link is unavailable, **Tasks** tells you that it did not apply the filter.
+- **Sharing** has separate settings for online presence, work status, active project and last active. Members can check their own entry. Each request to stop sharing last active requires confirmation for the current membership and setting. Activity on a Team page can update last active even when online presence is off.
 - The previous presence and work status addresses open **Sharing**. Owners can still manage members and invitations.
 
 ### Finances

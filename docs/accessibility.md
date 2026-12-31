@@ -12,7 +12,7 @@ By default, the pages use the browser color scheme. The tests scan both schemes 
 
 On **Members**, press Enter on a member name to open **Member details**. Press Escape to return to the name. If the member leaves the list, focus moves to the **Members** heading. A status update keeps the panel open. A dash gives no reason for an empty field.
 
-On **Sharing**, use Space to change a switch. Focus moves to the result. To turn off last active, confirm the deletion or press Escape to cancel. Browser checks cover both themes at 360 and 1440 pixels.
+On **Sharing**, use Space to change a switch. Focus moves to the result. To turn off last active, confirm the deletion or press Escape to cancel. If a settings check cancels the request, focus returns to **Share last-active range**. If the switch is unavailable, focus moves to the **My sharing preferences** panel. Browser checks cover both themes at 360 and 1440 pixels.
 
 ## Finances (Implemented)
 

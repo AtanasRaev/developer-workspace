@@ -23,6 +23,7 @@ export const filters = {
   project: "Project",
   assignee: "Assignee",
 };
+const filterKeys = Object.keys(filters) as (keyof typeof filters)[];
 export const statuses = Object.keys(TASK_STATUS_LABELS) as TaskStatus[];
 export type Option = { id: string; name: string };
 export type Scope = {
@@ -35,6 +36,7 @@ export type Scope = {
 export type Controls = {
   tab: keyof typeof tabs;
   team?: string;
+  unavailableAssignee?: boolean;
   view: "list" | "board";
   sort: keyof typeof sorts;
 } & Partial<Record<keyof typeof filters, string>>;
@@ -75,21 +77,17 @@ export function parse(params: Params, scope: Scope): Controls {
   if (tab === "team" && !team) tab = "my";
   const controls: Controls = { tab, team, view, sort: (sort as Controls["sort"]) ?? "updated" };
   const allowed = choices(controls, scope);
-  for (const field of Object.keys(filters) as (keyof typeof filters)[]) {
+  for (const field of filterKeys) {
     const value = allowed[field]?.find((o) => o.id === params[field]);
     if (value) controls[field] = value.id;
   }
+  if (tab === "team" && scope.members && isId(params.assignee) && !controls.assignee)
+    controls.unavailableAssignee = true;
   return controls;
 }
 export function address(controls: Controls) {
   const params = new URLSearchParams();
-  for (const key of [
-    "tab",
-    "team",
-    "view",
-    "sort",
-    ...Object.keys(filters),
-  ] as (keyof Controls)[]) {
+  for (const key of ["tab", "team", "view", "sort", ...filterKeys] as const) {
     const value = controls[key];
     if (value && value !== "my" && value !== "updated" && value !== "list") params.set(key, value);
   }

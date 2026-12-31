@@ -6,7 +6,7 @@ import { Avatar, Badge } from "@/components/ui/surfaces";
 import { ProjectMark } from "@/components/ui/project-mark";
 import { WORKSPACE_ROLE_LABELS } from "@/components/app/workspace-role-labels";
 
-type Snapshot = { data: Member[]; pagination: Pagination; owner: boolean };
+type Snapshot = { data: Member[]; pagination: Pagination; owner: boolean; live: boolean };
 const ranges = {
   last_hour: "Within the last hour",
   last_24_hours: "Within the last 24 hours",
@@ -38,6 +38,7 @@ export function useOverview(
         (previous) =>
           previous && {
             ...previous,
+            live: false,
             data: previous.data.map((member) => ({
               ...member,
               online: null,
@@ -107,6 +108,7 @@ export function useOverview(
           data: page?.data ?? [mine],
           pagination: page?.pagination ?? { nextCursor: null },
           owner,
+          live: true,
         });
         setFailed(false);
         // Refresh the server-rendered sidebar when the viewer's role or name changes.

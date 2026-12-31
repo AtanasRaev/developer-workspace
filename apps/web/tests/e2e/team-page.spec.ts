@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Browser, Page } from "@playwright/test";
+import type { Browser, Page, Route } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, signUp, test } from "./support/fixtures";
 import { deleteE2eUsers, seedTaskPages, withTestDatabase } from "./support/test-db";
@@ -156,6 +156,35 @@ test("Members, details and Sharing support keyboard input, both themes and narro
   }
 });
 
+test("A Member can distinguish an Admin from an Owner with the same name on Tasks", async ({
+  page,
+  browser,
+}) => {
+  const { team, id, lead } = await setup(page, browser);
+  const admin = await browser.newPage({ baseURL: BASE_URL });
+  try {
+    await signUp(admin, { ...other, name: owner.name });
+    const adminId = await idOf(admin);
+    await withTestDatabase((db) =>
+      db.query(
+        `INSERT INTO "WorkspaceMember" ("workspaceId","userId",role,"updatedAt") VALUES($1,$2,'ADMIN',now())`,
+        [id, adminId],
+      ),
+    );
+    await page.goto(team);
+    await person(page, "Admin").click();
+    await expect(page.getByRole("dialog")).toContainText(owner.name);
+    await page.getByRole("link", { name: "View all assigned tasks" }).click();
+    const assignee = page.getByRole("combobox", { name: "Assignee", exact: true });
+    await expect(assignee).toHaveValue(adminId);
+    await expect(assignee.locator("option:checked")).toHaveText(owner.name + " · Admin");
+    await expect(assignee.getByRole("option", { name: owner.name + " · Owner" })).toHaveCount(1);
+  } finally {
+    await admin.close();
+    await lead.context().close();
+  }
+});
+
 test("The two reasons for empty activity have identical answers and identical pages. Each consent exposes only its field", async ({
   page,
   browser,
@@ -307,6 +336,68 @@ test("Only current Team members reach either tab or the old addresses", async ({
   }
 });
 
+async function visibility(page: Page, value: string) {
+  await page.evaluate((state) => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: state });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, value);
+}
+
+test("Work status and project filters pause until live values return", async ({
+  page,
+  browser,
+}) => {
+  const { team, id, lead, uid, project } = await setup(page, browser);
+  try {
+    await timer(id, project, uid);
+    await withTestDatabase((db) =>
+      db.query(
+        'UPDATE "WorkspaceMember" SET "shareWorkStatus"=true, "shareWorkProject"=true WHERE "workspaceId"=$1 AND "userId"=$2',
+        [id, uid],
+      ),
+    );
+    await page.goto(team);
+    await expect(rows(page).filter({ hasText: "Working" })).toHaveCount(1);
+    const work = page.getByRole("combobox", { name: "Work status", exact: true });
+    const activeProject = page.getByRole("combobox", { name: "Project", exact: true });
+    await work.selectOption("Working");
+    await activeProject.selectOption(project);
+    await expect(rows(page)).toHaveCount(1);
+    await work.focus();
+    await visibility(page, "hidden");
+    const pending = new Promise<Route>((resolve) => {
+      void page.route(overview, resolve, { times: 1 });
+    });
+    await visibility(page, "visible");
+    const request = await pending;
+    await expect(rows(page)).toHaveCount(2, { timeout: 2000 });
+    await expect(page.getByText("No matching members")).toHaveCount(0);
+    await expect(
+      page.getByText(/Work status and project filters are paused until live status loads/),
+    ).toBeVisible();
+    await expect(rows(page).filter({ hasText: /Working|Atlas mobile/ })).toHaveCount(0);
+    await expect(work).toBeFocused();
+    await request.continue();
+    await expect(rows(page)).toHaveCount(1);
+    await expect(rows(page)).toContainText("Working");
+    await expect(activeProject).toHaveValue(project);
+    await expect(work).toHaveValue("Working");
+    await expect(page.getByText(/filters are paused/)).toHaveCount(0);
+    await page.route(overview, (route) => route.fulfill({ status: 503 }));
+    await visibility(page, "hidden");
+    await visibility(page, "visible");
+    await expect(page.getByRole("main").getByRole("alert")).toContainText(
+      "Live status is unavailable. Work status and project filters are paused.",
+    );
+    await expect(rows(page)).toHaveCount(2);
+    await page.getByRole("combobox", { name: "Role", exact: true }).selectOption("OWNER");
+    await expect(rows(page)).toHaveCount(1);
+    await expect(rows(page)).toContainText(owner.name);
+  } finally {
+    await lead.context().close();
+  }
+});
+
 test("Paging, equal names, local filters, focus and expiry keep the right member in view", async ({
   page,
   browser,
@@ -396,18 +487,14 @@ test("Paging, equal names, local filters, focus and expiry keep the right member
     await expect(rows(page).filter({ hasText: "Working" })).toHaveCount(1);
     await expect(search).toBeFocused();
     await search.fill("");
-    const hide = (value: string) =>
-      page.evaluate((state) => {
-        Object.defineProperty(document, "visibilityState", { configurable: true, value: state });
-        document.dispatchEvent(new Event("visibilitychange"));
-      }, value);
-    await hide("hidden");
+
+    await visibility(page, "hidden");
     await expect(rows(page).filter({ hasText: "Working" })).toHaveCount(0);
     const hiddenCount = count;
     await page.waitForTimeout(4300);
     expect(count).toBe(hiddenCount);
     total = 101;
-    await hide("visible");
+    await visibility(page, "visible");
     await expect(page.getByText("100 of 100 members on this page")).toBeVisible();
     await page.getByRole("link", { name: "Next page" }).click();
     await expect(rows(page)).toHaveCount(1);
@@ -505,6 +592,79 @@ test("Each switch reconciles refused, lost and late replies and blocks double pr
   }
 });
 
+test("A stop question cannot delete last active after another tab restarts sharing", async ({
+  page,
+  browser,
+}) => {
+  const { lead, sharing, id, uid } = await setup(page, browser);
+  const second = await page.context().newPage();
+  try {
+    await page.goto(sharing);
+    await toggle(page, 3).click();
+    await expect(toggle(page, 3)).toBeChecked();
+    await second.goto(sharing);
+    await expect(toggle(second, 3)).toBeChecked();
+    await page.bringToFront();
+    await toggle(page, 3).click();
+    const question = page.getByRole("dialog", { name: "Stop sharing last active?" });
+    await expect(question).toBeVisible();
+    await second.bringToFront();
+    await toggle(second, 3).click();
+    await second.getByRole("button", { name: "Turn off and delete" }).click();
+    await expect(toggle(second, 3)).not.toBeChecked();
+    await page.bringToFront();
+    await expect(page.locator('[aria-describedby="shareLastActive"]')).not.toBeChecked();
+    await expect(question).toHaveCount(0);
+    await expect(toggle(page, 3)).toBeFocused();
+    await second.bringToFront();
+    await toggle(second, 3).click();
+    await expect(toggle(second, 3)).toBeChecked();
+    await second.waitForTimeout(5100);
+    await second.keyboard.press("Shift");
+    await expect(preview(second)).toContainText("Within the last hour", { timeout: 8000 });
+    await page.bringToFront();
+    await expect(toggle(page, 3)).toBeChecked();
+    await expect(page.getByRole("button", { name: "Turn off and delete" })).toHaveCount(0);
+    await toggle(page, 3).click();
+    await expect(question).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(toggle(page, 3)).toBeFocused();
+    const saved = await withTestDatabase((db) =>
+      db.query(
+        'SELECT "shareLastActive", "lastActiveHour" FROM "WorkspaceMember" WHERE "workspaceId"=$1 AND "userId"=$2',
+        [id, uid],
+      ),
+    );
+    expect(saved.rows[0]).toEqual({ shareLastActive: true, lastActiveHour: expect.any(Date) });
+  } finally {
+    await second.close();
+    await lead.context().close();
+  }
+});
+
+test("An unverifiable setting closes the stop question and focuses the preferences panel", async ({
+  page,
+  browser,
+}) => {
+  const { lead, sharing } = await setup(page, browser);
+  try {
+    await page.goto(sharing);
+    await toggle(page, 3).click();
+    await expect(toggle(page, 3)).toBeChecked();
+    await toggle(page, 3).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.route("**/work-status", (route) => route.fulfill({ status: 503 }));
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(page.getByText(/Cannot verify sharing settings/)).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(
+      page.getByRole("heading", { name: "My sharing preferences" }).locator(".."),
+    ).toBeFocused();
+  } finally {
+    await lead.context().close();
+  }
+});
+
 test("Last active alone uses foreground Team signals. Other tabs follow consent and stale writes cannot enable project sharing", async ({
   page,
   browser,
@@ -593,10 +753,8 @@ test("Last active alone uses foreground Team signals. Other tabs follow consent 
     );
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(page.locator('[aria-describedby="shareWorkStatus"]')).toBeChecked();
-    await page.getByRole("button", { name: "Turn off and delete" }).click();
-    await expect(status(page)).toHaveText(
-      "Sharing settings changed. Check them before you try again. Last-active sharing is on.",
-    );
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(toggle(page, 3)).toBeFocused();
     await expect(toggle(page, 3)).toBeChecked();
     expect((await (await page.request.get(api + "/last-active")).json()).data.shareLastActive).toBe(
       true,

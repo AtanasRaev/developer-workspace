@@ -184,7 +184,7 @@ export function TaskDirectory(props: Props) {
       "",
       nextAddress(controls, next, scope, new URLSearchParams(location.search)),
     );
-    setControls(next);
+    setControls({ ...next, unavailableAssignee: false });
   }
 
   return (

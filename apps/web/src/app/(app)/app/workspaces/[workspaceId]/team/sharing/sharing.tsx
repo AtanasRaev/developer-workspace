@@ -1,5 +1,5 @@
 "use client";
-import { useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Panel, Row } from "@/components/app/settings/panels";
@@ -20,8 +20,27 @@ export function Sharing({
   const own = snapshot?.data[0];
   const { settings, result, pending, save, error } = usePreferences(workspaceId, userId);
   const confirm = useRef<HTMLDialogElement>(null);
-  // Keep the membership and the requested change from the original press.
-  const deletion = useRef<() => Promise<void>>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const lastActive = useRef<HTMLButtonElement>(null);
+  const deletion = useRef<typeof settings>(undefined);
+
+  function cancelDeletion() {
+    deletion.current = undefined;
+    confirm.current?.close();
+  }
+
+  useLayoutEffect(() => {
+    if (!deletion.current) return;
+    if (
+      !error &&
+      settings?.shareLastActive &&
+      settings.membershipVersion === deletion.current.membershipVersion
+    )
+      return;
+    cancelDeletion();
+    (lastActive.current ?? panel.current)?.focus();
+  }, [settings, error]);
+
   const hints = {
     shareOnlinePresence:
       "A green dot shows activity on a page of this Team in the last five minutes. Editor activity does not count.",
@@ -33,13 +52,19 @@ export function Sharing({
     shareLastActive:
       "Tracking starts when you turn this on. Only a broad range is shown. Turning it off deletes the stored value.",
   };
+  function requestChange(field: Key) {
+    if (field === "shareLastActive" && settings?.shareLastActive) {
+      deletion.current = settings;
+      confirm.current?.showModal();
+    } else void change(field);
+  }
   async function change(field: Key) {
     await save(field);
     reload();
   }
   return (
     <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[3fr_2fr]">
-      <Panel title="My sharing preferences" icon="settings">
+      <Panel ref={panel} title="My sharing preferences" icon="settings">
         <p className="px-5 py-4 wrap-anywhere text-muted-foreground">
           Only current members of {name} can see what you share here. All switches start off for
           each Team. Personal workspace activity stays private.
@@ -66,6 +91,7 @@ export function Sharing({
               }
             >
               <button
+                ref={field === "shareLastActive" ? lastActive : undefined}
                 type="button"
                 disabled={pending || (field === "shareWorkProject" && !settings.shareWorkStatus)}
                 role="switch"
@@ -74,11 +100,7 @@ export function Sharing({
                 aria-describedby={field}
                 className="group flex h-6 w-11 shrink-0 items-center rounded-full bg-muted-foreground p-1 disabled:opacity-70 aria-checked:bg-primary"
                 onClick={(event) => {
-                  if (event.detail > 1) return;
-                  if (field === "shareLastActive" && settings.shareLastActive) {
-                    deletion.current = () => change(field);
-                    confirm.current?.showModal();
-                  } else void change(field);
+                  if (event.detail < 2) requestChange(field);
                 }}
               >
                 <span className="size-4 rounded-full bg-primary-foreground group-aria-checked:translate-x-5" />
@@ -100,7 +122,12 @@ export function Sharing({
           )}
         </div>
       </Panel>
-      <Dialog ref={confirm} aria-labelledby="stop-title" className="gap-4 wrap-anywhere open:grid">
+      <Dialog
+        ref={confirm}
+        onCancel={cancelDeletion}
+        aria-labelledby="stop-title"
+        className="gap-4 wrap-anywhere open:grid"
+      >
         <h2 className="text-lg font-semibold" id="stop-title">
           Stop sharing last active?
         </h2>
@@ -109,13 +136,14 @@ export function Sharing({
           tracking starts from that point.
         </p>
         <div className="flex flex-wrap justify-end gap-3">
-          <Button variant="outline" onClick={() => confirm.current?.close()}>
+          <Button variant="outline" onClick={cancelDeletion}>
             Cancel
           </Button>
           <Button
             onClick={() => {
-              confirm.current?.close();
-              void deletion.current?.();
+              if (!deletion.current) return;
+              cancelDeletion();
+              void change("shareLastActive");
             }}
           >
             Turn off and delete

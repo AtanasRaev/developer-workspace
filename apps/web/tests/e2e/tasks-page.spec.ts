@@ -486,6 +486,7 @@ test("a former Owner keeps the assignee filter and a removed Member loses Team r
     await owner.goto(path);
     await select(owner, "Assignee").selectOption({ label: E2E_USERS.taskRemoved.name });
     await expect(rows(owner)).toHaveCount(3);
+    const saved = owner.url();
     await change(owner, "PATCH");
     await link(owner, "Board").press("Enter");
     await expect(active(owner)).toHaveText("Team3");
@@ -501,6 +502,21 @@ test("a former Owner keeps the assignee filter and a removed Member loses Team r
     await expect(active(page)).toHaveText("All tasks26");
     await expect(rows(page).filter({ hasText: "Atlas mobile" })).toHaveCount(5);
     await change(owner, "DELETE");
+    const notice = main(owner).getByText(
+      "This person is no longer available in this Team, so the assignee filter was not applied.",
+    );
+    for (const url of [saved, path + "&assignee=" + crypto.randomUUID()]) {
+      await owner.goto(url);
+      await expect(notice).toBeVisible();
+      await expect(select(owner, "Assignee")).toHaveValue("");
+      await expect(rows(owner)).toHaveCount(5);
+      await expect(main(owner)).not.toContainText(E2E_USERS.taskRemoved.name);
+      await select(owner, "Status").selectOption("todo");
+      await expect(notice).toHaveCount(0);
+      expect(new URL(owner.url()).searchParams.has("assignee")).toBe(false);
+      await owner.goBack();
+      await expect(notice).toBeVisible();
+    }
     await main(page).getByRole("button", { name: "Show more" }).click();
     await expect(active(page)).toHaveText("All tasks21");
     await expect(link(page, "Team")).toHaveCount(0);

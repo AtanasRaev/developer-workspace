@@ -191,6 +191,11 @@ export function Toolbar({ scope, controls: c, text, count, create, select, searc
             Clear filters
           </button>
         )}
+        {c.unavailableAssignee && (
+          <p role="status">
+            This person is no longer available in this Team, so the assignee filter was not applied.
+          </p>
+        )}
         {(scope.projects === null || scope.members === null) && (
           <p role="alert">
             Some filter choices are unavailable.{" "}

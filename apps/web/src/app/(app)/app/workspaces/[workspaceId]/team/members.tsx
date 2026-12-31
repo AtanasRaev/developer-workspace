@@ -38,7 +38,7 @@ export function Members({ workspaceId, userId }: { workspaceId: string; userId: 
     (item) =>
       item.name.toLowerCase().includes(search.trim().toLowerCase()) &&
       (!role || item.role === role) &&
-      (failed ||
+      (!snapshot?.live ||
         ((!project || item.project?.id === project) &&
           (!status || (item.workStatus ?? "none") === status))),
   );
@@ -125,6 +125,12 @@ export function Members({ workspaceId, userId }: { workspaceId: string; userId: 
         <p className="text-muted-foreground">
           {filtered.length} of {data.length} {data.length === 1 ? "member" : "members"}
           {cursor || next ? " on this page" : ""}
+          {!snapshot.live && !failed && (status || project) && (
+            <span role="status">
+              {" "}
+              Work status and project filters are paused until live status loads.
+            </span>
+          )}
         </p>
       )}
       {failed && (
