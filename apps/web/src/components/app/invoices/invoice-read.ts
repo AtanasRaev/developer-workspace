@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/api/client";
 import type { InvoiceItem, InvoicePaymentSummary } from "@devws/contracts";
 import type { Outcome } from "../projects/send-change";
 
@@ -14,7 +15,7 @@ export async function checkInvoice(
   id: string,
 ): Promise<Outcome<{ invoice: Detail }>> {
   try {
-    const response = await fetch(endpoint, {
+    const response = await apiFetch(endpoint, {
       cache: "no-store",
       signal: AbortSignal.timeout(15000),
     });

@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/api/client";
 import type {
   ClientItem,
   ManualLinkItem,
@@ -36,7 +37,7 @@ export async function readSettings(
   async function get<T>(
     path: string,
   ): Promise<{ data: T; pagination: Saved["rates"]["pagination"] }> {
-    const response = await fetch(path, options);
+    const response = await apiFetch(path, options);
     if (!response.ok) throw response.status;
     return response.json();
   }

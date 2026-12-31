@@ -1,4 +1,5 @@
 "use client";
+import { apiFetch } from "@/lib/api/client";
 import { type FormEvent, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogWorking } from "@/components/ui/dialog";
@@ -123,7 +124,7 @@ export function Security({ email }: { email: string }) {
   }, []);
 
   async function checkSession() {
-    const session = await fetch("/api/v1/me", {
+    const session = await apiFetch("/api/v1/me", {
       cache: "no-store",
       signal: AbortSignal.timeout(10_000),
     }).catch(() => null);
@@ -155,7 +156,9 @@ export function Security({ email }: { email: string }) {
     record(action, { kind: "pending", message: "Working…" });
     const controller = new AbortController();
     setIssue("");
-    const response = await fetch(actions[action].path, {
+    const path = actions[action].path;
+    const send = path.startsWith("/api/auth/") ? fetch : apiFetch;
+    const response = await send(path, {
       method: "POST",
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
       ...(body && {

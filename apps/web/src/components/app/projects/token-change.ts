@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/api/client";
 import type { TerminalTokenSummary, IssuedTerminalToken } from "@devws/contracts";
 import { readIssueCode } from "../resource-mutation";
 
@@ -49,7 +50,7 @@ export async function changeToken(
 ): Promise<Outcome> {
   const revoke = "id" in input;
   try {
-    const result = await fetch(revoke ? `${apiPath}/${input.id}` : apiPath, {
+    const result = await apiFetch(revoke ? `${apiPath}/${input.id}` : apiPath, {
       method: revoke ? "DELETE" : "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "same-origin",

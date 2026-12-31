@@ -1,4 +1,5 @@
 "use client";
+import { apiFetch } from "@/lib/api/client";
 import { useRowPointerGuard } from "./use-row-pointer-guard";
 import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -156,7 +157,7 @@ export function AgentNames({ initial, workspaceId, userId }: Props) {
   async function save(change: Change) {
     const { method, suffix, body } = requestFor(change);
     const signal = AbortSignal.timeout(30000);
-    const response = await fetch(path + suffix, {
+    const response = await apiFetch(path + suffix, {
       method,
       signal,
       redirect: "error",

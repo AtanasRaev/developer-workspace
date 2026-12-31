@@ -1,3 +1,4 @@
+import { githubDestination } from "@/lib/api/github-destination";
 import { CompletedSessionAssociationParams } from "@devws/contracts";
 import { getOnlyRouteHandlers } from "@/lib/api/fallback";
 import { apiHandler } from "@/lib/api/handler";
@@ -10,7 +11,7 @@ export const GET = apiHandler({
   route,
   auth: true,
   params: CompletedSessionAssociationParams,
-  async handle({ principal, params }) {
+  async handle({ request, principal, params }) {
     const url = await resolveCompletedSessionPullRequest(
       principal,
       params.id,
@@ -18,10 +19,7 @@ export const GET = apiHandler({
       params.sessionId,
       params.associationId,
     );
-    return new Response(null, {
-      status: 303,
-      headers: { location: url, "referrer-policy": "no-referrer" },
-    });
+    return githubDestination(request, url);
   },
 });
 

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { buttonVariants } from "@/components/ui/button";
+import { Download } from "@/components/app/settings/download";
 import { ApiError } from "@/lib/api/errors";
 import { withPageErrors } from "@/lib/page-errors";
 import { requirePageSession } from "@/lib/page-session";
@@ -47,12 +47,7 @@ export default async function WorkspaceSettingsPage({
           payments, member names and roles, GitHub links, and your Herdr links in this workspace.
         </p>
         <p>The download limit is 4 MB or 20,000 records. The file contains private data.</p>
-        <a
-          href={`/api/v1/workspaces/${workspaceId}/export.zip`}
-          className={buttonVariants({ variant: "outline" })}
-        >
-          Download workspace export
-        </a>
+        <Download workspaceId={workspaceId} />
       </section>
     </main>
   );

@@ -1,12 +1,15 @@
 "use client";
 
+import { apiFetch } from "@/lib/api/client";
 import { type FormEvent, useEffect, useState } from "react";
+import { useHydrated } from "../use-hydrated";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
 const DOWNLOAD_ERROR = "The download failed. Try again.";
 
 export function TimesheetCsvForm({ action }: { action: string }) {
+  const ready = useHydrated();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
 
@@ -40,7 +43,8 @@ export function TimesheetCsvForm({ action }: { action: string }) {
     setError("");
 
     try {
-      const response = await fetch(`${action}?${query}`);
+      const response = await apiFetch(`${action}?${query}`);
+      if (response.status === 401) return location.replace("/sign-in");
       if (!response.ok) {
         const body = (await response.json()) as { error?: { code?: string; message?: string } };
         setError(
@@ -68,7 +72,7 @@ export function TimesheetCsvForm({ action }: { action: string }) {
   }
 
   return (
-    <form action={action} method="get" onSubmit={download} className="grid gap-2">
+    <form onSubmit={download} className="grid gap-2">
       <p className="text-sm text-muted-foreground">The export includes both dates in UTC.</p>
       <div className="flex flex-wrap items-end gap-2">
         <div className="grid gap-1">
@@ -83,7 +87,7 @@ export function TimesheetCsvForm({ action }: { action: string }) {
           </label>
           <Input id="timesheet-end" name="end" type="date" max="9999-12-31" required />
         </div>
-        <Button type="submit" variant="outline" disabled={pending}>
+        <Button type="submit" variant="outline" disabled={!ready || pending}>
           {pending ? "Preparing CSV…" : "Download CSV"}
         </Button>
       </div>

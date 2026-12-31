@@ -21,7 +21,7 @@ class Blocks extends Component<{ children: ReactNode }> {
     const control = document.activeElement;
     if (!control || !this.root.current?.contains(control)) return null;
     const heading = control.closest('[data-slot="card"]')?.querySelector("h2");
-    const timer = !!control.closest("[data-timer]");
+    const timer = !!control.closest('[data-timer], [aria-labelledby="project-timer"]');
     return { control, heading, timer };
   }
 
@@ -110,7 +110,6 @@ export function Overview({
             {status("timer")}
             {timer && (
               <ProjectTimer
-                userId={scope.access.userId}
                 archived={false}
                 team={team}
                 canBill={owner}

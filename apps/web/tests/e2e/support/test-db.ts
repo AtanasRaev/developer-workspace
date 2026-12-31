@@ -313,7 +313,7 @@ export function seedSessionPullRequest(
   projectId: string,
   creationKey: string,
   number: number,
-  owner: "githubPullRequests" | "sessionPersonal" = "githubPullRequests",
+  owner: "githubPullRequests" | "sessionPersonal" | "teamPageOwner" = "githubPullRequests",
 ): Promise<string> {
   return withTestDatabase(async (client) => {
     const { rows } = await client.query<{ id: string }>(
@@ -598,7 +598,7 @@ export async function seedBranchAttachment(
   parent: { taskId: string } | { sessionId: string },
   branch: string,
   sha: string,
-  owner: "githubPullRequests" | "sessionPersonal" = "githubPullRequests",
+  owner: "githubPullRequests" | "sessionPersonal" | "teamPageOwner" = "githubPullRequests",
 ) {
   return withTestDatabase(async (client) => {
     const { rows } = await client.query<{ id: string }>(

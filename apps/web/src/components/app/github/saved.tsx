@@ -1,3 +1,4 @@
+import { OpenGitHub } from "../github/open";
 import { visibleBranch } from "./display";
 import Link from "next/link";
 import type { attachmentPage } from "@/modules/github-repositories/attachments";
@@ -46,15 +47,7 @@ export function Saved({
         return (
           <div key={item.id} className="grid min-w-0 gap-2 rounded-lg border p-3">
             {item.canOpen ? (
-              <a
-                href={url}
-                target="_blank"
-                rel="noreferrer"
-                referrerPolicy="no-referrer"
-                className="underline underline-offset-4"
-              >
-                Open {label}
-              </a>
+              <OpenGitHub path={url}>Open {label}</OpenGitHub>
             ) : (
               <p>{label} · Destination unavailable</p>
             )}

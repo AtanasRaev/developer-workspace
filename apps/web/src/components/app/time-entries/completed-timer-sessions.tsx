@@ -1,3 +1,4 @@
+import { OpenGitHub } from "../github/open";
 import { visibleBranch } from "../github/display";
 import type { CompletedTimerSessionItem } from "@devws/contracts";
 import { Saved } from "@/components/app/github/saved";
@@ -137,15 +138,7 @@ export function SessionLinks({
       {pullRequest ? (
         <>
           {pullRequest.canOpen ? (
-            <a
-              target="_blank"
-              href={`${path}/${pullRequest.id}`}
-              rel="noreferrer"
-              referrerPolicy="no-referrer"
-              className="w-fit max-w-full wrap-anywhere underline underline-offset-4"
-            >
-              Open saved pull request ({name})
-            </a>
+            <OpenGitHub path={`${path}/${pullRequest.id}`}>Open saved pull request ({name})</OpenGitHub>
           ) : (
             <p className="wrap-anywhere">{name} · Saved link destination unavailable</p>
           )}

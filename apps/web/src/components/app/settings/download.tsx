@@ -1,4 +1,5 @@
 "use client";
+import { apiFetch } from "@/lib/api/client";
 import { useState } from "react";
 import { buttonVariants } from "@/components/ui/button";
 import { useHydrated } from "../use-hydrated";
@@ -17,7 +18,7 @@ export function Download({ workspaceId }: { workspaceId?: string }) {
     setPending(true);
     setMessage("Preparing export…");
     try {
-      const response = await fetch(path, { cache: "no-store", redirect: "error" });
+      const response = await apiFetch(path, { cache: "no-store", redirect: "error" });
       if (response.status === 401) return window.location.replace("/sign-in");
       if (response.status === 400 && (await response.json()).error?.code === "DATA_EXPORT_LIMIT")
         return setMessage("The export exceeds 4 MB or 20,000 records.");
@@ -40,7 +41,7 @@ export function Download({ workspaceId }: { workspaceId?: string }) {
     <div className="grid min-w-0 gap-2">
       <a
         className={buttonVariants({ variant: "outline" })}
-        href={path}
+        href="#download"
         aria-disabled={pending}
         onClick={(event) => {
           event.preventDefault();

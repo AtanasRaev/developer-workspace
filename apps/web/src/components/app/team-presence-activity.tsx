@@ -1,5 +1,6 @@
 "use client";
 
+import { apiFetch } from "@/lib/api/client";
 import { useContext, useEffect, useRef } from "react";
 import { AccessDenied, useWorkspaceDenial } from "./workspace-access";
 import { directoryReader } from "./directory-read";
@@ -21,6 +22,7 @@ export function TeamPresenceActivity({
     const key = channelName(workspaceId);
     const channel = new BroadcastChannel(key);
     let version = membershipVersion;
+    let expired = false;
     let enabled = shareOnlinePresence || shareLastActive;
     let pending: AbortController | undefined;
 
@@ -31,14 +33,16 @@ export function TeamPresenceActivity({
       return document.visibilityState === "visible" && document.hasFocus();
     }
     async function recordActivity(event?: Event) {
-      if (!enabled || pending || (event && !event.isTrusted) || !foreground()) return;
+      if (expired || !enabled || pending || (event && !event.isTrusted) || !foreground()) return;
       if (performance.now() - lastSent.current < 5000) return;
       const request = new AbortController();
       pending = request;
       const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10000)]);
       try {
         // Another tab or device can revoke consent while this page stays open.
-        const current = await readActivity(directoryReader(signal, deny), base).catch(() => null);
+        const read = directoryReader(signal, deny, () => { expired = true; });
+        const current = await readActivity(read, base).catch(() => null);
+        if (expired) return;
         if (request.signal.aborted) return;
         checked(current);
         if (!current || signal.aborted || !foreground() || current.membershipVersion !== version)
@@ -46,14 +50,15 @@ export function TeamPresenceActivity({
         enabled = current.shareOnlinePresence || current.shareLastActive;
         if (!enabled) return;
         lastSent.current = performance.now();
-        const response = await fetch(base + "presence", {
+        const response = await apiFetch(base + "presence", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ membershipVersion: version }),
           signal,
           referrerPolicy: "no-referrer",
         });
-        await denied(response, signal);
+        if (response.status === 401) expired = true;
+        else await denied(response, signal);
       } catch {
         // Without confirmed consent, wait for the next activity.
       } finally {

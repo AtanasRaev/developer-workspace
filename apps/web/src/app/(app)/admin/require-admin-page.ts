@@ -8,4 +8,5 @@ import { isPlatformAdmin } from "@/modules/plans/authorization";
 export async function requireAdminPage() {
   const principal = await getPageSession();
   if (!principal || !(await withPageErrors(() => isPlatformAdmin(principal.userId)))) notFound();
+  return principal;
 }

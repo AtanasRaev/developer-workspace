@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/api/client";
 export class Failure {
   constructor(
     readonly status: number,
@@ -21,7 +22,7 @@ export async function readFailure(
   if (code === "NOT_FOUND" && project) {
     // The API deliberately gives the same answer for a missing record and a
     // missing project. Check the project once without repeating the write.
-    const check = await fetch(project, {
+    const check = await apiFetch(project, {
       signal,
       redirect: "error",
       cache: "no-store",
@@ -45,7 +46,7 @@ export async function request<T>(
   } = {},
 ) {
   const { method, body, signal } = options;
-  const res = await fetch(path, {
+  const res = await apiFetch(path, {
     method,
     signal,
     redirect: "error",

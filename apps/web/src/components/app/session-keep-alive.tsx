@@ -1,7 +1,14 @@
 "use client";
 
+import { apiFetch } from "@/lib/api/client";
 import { useRouter } from "next/navigation";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+
+// Keep the initial account across router refreshes, including during draft recovery.
+export function AccountMarker({ userId }: { userId: string }) {
+  const [account] = useState(userId);
+  return <span hidden id="page-account" data-user-id={account} />;
+}
 
 export const SESSION_EXPIRED = "devaxis:session-expired";
 
@@ -20,7 +27,7 @@ export function SessionKeepAlive() {
   const router = useRouter();
   useEffect(() => {
     const controller = new AbortController();
-    fetch("/api/v1/me", {
+    apiFetch("/api/v1/me", {
       credentials: "same-origin",
       cache: "no-store",
       signal: controller.signal,

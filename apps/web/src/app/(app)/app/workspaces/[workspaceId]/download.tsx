@@ -1,5 +1,6 @@
 "use client";
 
+import { apiFetch } from "@/lib/api/client";
 import type { ExportWorkspaceInvoicesInput } from "@devws/contracts";
 import { type Ref, useContext, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { workspaceDenied } from "@/components/app/projects/workspace-denied";
@@ -49,7 +50,7 @@ export function DownloadCsv(props: Props) {
         ? "development-cost-report.csv?" +
           new URLSearchParams({ start: props.start, end: props.end, dates: "local" })
         : "invoices/search.csv";
-      const response = await fetch(`/api/v1/workspaces/${workspaceId}/${path}`, {
+      const response = await apiFetch(`/api/v1/workspaces/${workspaceId}/${path}`, {
         cache: "no-store",
         redirect: "error",
         signal,

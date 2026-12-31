@@ -15,7 +15,6 @@ function Elapsed({ snapshot }: { snapshot: TimerSnapshot }) {
 }
 
 export function ProjectTimer({
-  userId,
   workspaceId,
   projectId,
   archived,
@@ -24,7 +23,6 @@ export function ProjectTimer({
   canBill = true,
   overview,
 }: {
-  userId: string;
   workspaceId: string;
   projectId: string;
   archived: boolean;
@@ -34,7 +32,7 @@ export function ProjectTimer({
   overview?: Parameters<typeof useTimer>[0]["overview"];
 }) {
   const { snapshot, pending, issue, retry, execute, change, disabled, billable, setBillable } =
-    useTimer({ userId, workspaceId, initial, canBill, team, overview });
+    useTimer({ workspaceId, initial, canBill, team, overview });
   const active = snapshot.state !== "idle";
   const otherProject = active && snapshot.projectId !== projectId;
   // A project edit can refresh the display without changing the timer revision.

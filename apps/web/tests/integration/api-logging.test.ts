@@ -7,7 +7,7 @@ import { GET as getWorkspace } from "@/app/api/v1/workspaces/[id]/route";
 import { GET as listWorkspaces } from "@/app/api/v1/workspaces/route";
 import { PrismaClient } from "@/generated/prisma/client";
 import { apiHandler } from "@/lib/api/handler";
-import { getAuth } from "@/lib/auth";
+import { getAuth, getReadOnlySessionAuth } from "@/lib/auth";
 import { getDb, poolConfig } from "@/lib/db";
 import { checkReadiness } from "@/lib/readiness";
 import { uuidv7 } from "@/lib/uuidv7";
@@ -218,6 +218,21 @@ describe("readiness against a real database and a refused connection", () => {
 });
 
 describe("x-expected-user-id", () => {
+  it("reads a fresh matching session once and repairs missing preferences", async () => {
+    const regular = vi.spyOn((await getAuth().$context).internalAdapter, "findSession");
+    const deferred = vi.spyOn((await getReadOnlySessionAuth().$context).internalAdapter, "findSession");
+    const where = { userId: user.userId };
+    await db.userPreferences.deleteMany({ where });
+    const response = await apiRequest(getMe, "/me", {
+      cookie: user.cookie,
+      headers: { "x-expected-user-id": user.userId },
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.has("set-cookie")).toBe(false);
+    expect(await db.userPreferences.count({ where })).toBe(1);
+    expect(regular.mock.calls.length + deferred.mock.calls.length).toBe(1);
+  });
+
   it("only renews the session and repairs preferences for the expected account", async () => {
     const where = { userId: user.userId };
     await db.session.updateMany({
@@ -298,7 +313,10 @@ describe("x-expected-user-id", () => {
         const response = await send(id, invalid);
         expect(response.status).toBe(401);
         const body = await response.text();
-        expect(JSON.parse(body).error.code).toBe("UNAUTHENTICATED");
+        expect(JSON.parse(body).error).toMatchObject({
+          code: "UNAUTHENTICATED", details: [{ path: [], code: "account_changed" }],
+        });
+        expect(body).not.toContain(user.userId);
         if (id) {
           expect(body).not.toContain(id);
           expect(logs.text()).not.toContain(id);

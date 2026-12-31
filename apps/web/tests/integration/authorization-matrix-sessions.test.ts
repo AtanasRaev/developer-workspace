@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { buildOpenApiDocument, ERROR_STATUS, WorkspaceRole, WorkspaceType } from "@devws/contracts";
 import { EXPECTED_FEEDBACK_UPDATED_AT_HEADER } from "@devws/contracts/feedback-values";
 import { Ajv2020 } from "ajv/dist/2020";
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { teamProvider, teamConnection, completed } from "../setup/github-team-items";
 import { configureApp } from "../setup/github-pilot";
 import { getDb } from "@/lib/db";
@@ -142,7 +142,9 @@ async function personalWorkspace(person: TestUser) {
   ).id;
 }
 
-beforeAll(async () => {
+async function setup() {
+  deniedWriteFixtures.clear();
+  fixtureNumber = 0;
   await resetTestDatabase(db);
   people = {
     unrelated: await createSignedInUser(db, "matrix-session-unrelated@example.com"),
@@ -205,7 +207,7 @@ beforeAll(async () => {
   vi.stubEnv("REPORT_INTAKE_PROJECT_ID", personal.projectId);
   vi.stubEnv("REPORT_INTAKE_SECRET", reportSecret);
   vi.stubEnv("REPORT_STATUS_SYNC_OWNER_ID", people.personalOwner.userId);
-}, 60_000);
+}
 
 afterAll(async () => {
   vi.unstubAllEnvs();
@@ -729,6 +731,7 @@ async function prepare(operation: Operation, principal: Principal, allowed: bool
     expect(params[field as keyof typeof params], `${op}: ${field}`).toBeDefined();
   }
   return {
+    account: person?.userId,
     options: {
       params,
       cookie: person?.cookie,
@@ -780,6 +783,9 @@ it("has one case per published operation and session principal", () => {
   }
 });
 
+describe.each([false, true])("matching account header: %s", (matching) => {
+  beforeAll(setup, 60_000);
+
 it("covers every workspace role in the contract for each workspace type", async () => {
   const rolePrincipals: Record<WorkspaceType, Partial<Record<WorkspaceRole, SessionPrincipal>>> = {
     PERSONAL: { OWNER: "personalOwner" },
@@ -824,7 +830,8 @@ it("does not permit invitations to add members to a Personal workspace", async (
 
 it.each(cases)("$operationId: $principal", async ({ operation, principal }) => {
   const code = sessionDenialCode(operation, principal);
-  const { options, status } = await prepare(operation, principal, code === undefined);
+  const { options, status, account } = await prepare(operation, principal, code === undefined);
+  if (matching && account) options.headers["x-expected-user-id"] = account;
   const response = await request(operation, options, code !== undefined);
   if (
     principal === "anonymous" &&
@@ -844,4 +851,20 @@ it.each(cases)("$operationId: $principal", async ({ operation, principal }) => {
       people[principal].cookie = sessionCookie(response)!;
     }
   }
+});
+
+
+if (matching) it.each(["teamMember", "teamViewer", "removedMember", "unrelated", "anonymous"] as const)(
+  "does not grant Owner access to %s",
+  async (principal) => {
+    const operation = operations.find((item) => item.operationId === "createProject")!;
+    const { options } = await prepare(operation, principal, false);
+    options.headers["x-expected-user-id"] = people.teamOwner.userId;
+    const response = await request(operation, options);
+    expect(response.status).toBe(401);
+    const {error} = await response.json();
+    expect(error.code).toBe("UNAUTHENTICATED");
+    expect(error.details).toEqual(principal === "anonymous" ? undefined : [{path: [], code:"account_changed"}]);
+  },
+);
 });

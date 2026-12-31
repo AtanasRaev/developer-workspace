@@ -1,3 +1,4 @@
+import "../setup/page-account";
 import { afterEach, expect, it, vi } from "vitest";
 import { changeToken, type TokenChange } from "@/components/app/projects/token-change";
 

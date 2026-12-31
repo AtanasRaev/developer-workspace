@@ -1,17 +1,23 @@
 "use client";
 
+import { apiFetch } from "@/lib/api/client";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
 
 async function setHidden(hidden: boolean) {
-  const response = await fetch("/api/v1/account/onboarding", {
+  const response = await apiFetch("/api/v1/account/onboarding", {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ hidden }),
   });
+  if (response.status === 401) {
+    if (hidden) location.replace("/sign-in");
+    return false;
+  }
   const result = await response.json();
   if (!response.ok || result.data?.hidden !== hidden) throw new Error();
+  return true;
 }
 
 function subscribeToHydration() {
@@ -39,7 +45,7 @@ export function DismissOnboarding({ restore }: { restore: boolean }) {
     setPending(true);
     setError(false);
     try {
-      await setHidden(true);
+      if (!(await setHidden(true))) return;
       const url = new URL(window.location.href);
       url.searchParams.delete("help");
       url.hash = "";

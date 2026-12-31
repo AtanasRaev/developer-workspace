@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/api/client";
 import type {
   SetTimerDetailsInput,
   TeamTimerSnapshot,
@@ -8,7 +9,6 @@ import { WORK_DESCRIPTION_LIMIT } from "@devws/contracts/work-description-values
 import { projectColors, projectIcons } from "@devws/contracts/project-mark";
 import { useRouter } from "next/navigation";
 import { useContext, useEffect, useEffectEvent, useRef, useState } from "react";
-import { EXPECTED_USER_ID_HEADER, jsonHeaders } from "@/lib/api/expected-user";
 import { isId } from "../directory-read";
 import { AccessDenied } from "../workspace-access";
 import { workspaceDenied } from "../projects/workspace-denied";
@@ -154,7 +154,6 @@ type TimePage = {
   updated: (before: TimerSnapshot, after: TimerSnapshot, change?: Change) => void;
 };
 type Options = {
-  userId: string;
   workspaceId: string;
   initial: TimerSnapshot;
   canBill: boolean;
@@ -172,7 +171,7 @@ export function sameDetails(a: TimerSnapshot, b: TimerSnapshot) {
 }
 
 const unknown = "The server did not confirm the change. Retry to check the result.";
-export function useTimer({ userId, workspaceId, initial, canBill, team, time, overview }: Options) {
+export function useTimer({ workspaceId, initial, canBill, team, time, overview }: Options) {
   const router = useRouter();
   const deny = useContext(AccessDenied);
   const busy = useRef(false);
@@ -181,8 +180,7 @@ export function useTimer({ userId, workspaceId, initial, canBill, team, time, ov
   const [local, setLocal] = useState<TimerSnapshot | TeamState>();
   const [pending, setPending] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState<{
-    userId: string;
-    input: Change;
+      input: Change;
     before: TimerSnapshot | TeamState;
   }>();
   const retry = unconfirmed?.input;
@@ -206,8 +204,7 @@ export function useTimer({ userId, workspaceId, initial, canBill, team, time, ov
   }
 
   async function read(signal: AbortSignal) {
-    const response = await fetch(apiPath, {
-      headers: { [EXPECTED_USER_ID_HEADER]: userId },
+    const response = await apiFetch(apiPath, {
       credentials: "same-origin",
       cache: "no-store",
       signal,
@@ -302,11 +299,11 @@ export function useTimer({ userId, workspaceId, initial, canBill, team, time, ov
         ? { revision: input.revision, taskId: input.taskId, description: input.description }
         : input;
       sent = true;
-      const response = await fetch(apiPath + (details ? "/details" : ""), {
+      const response = await apiFetch(apiPath + (details ? "/details" : ""), {
         method: details ? "PUT" : "PATCH",
         credentials: "same-origin",
         signal,
-        headers: jsonHeaders(unconfirmed?.userId ?? userId),
+        headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
       });
       if (response.ok) {
@@ -350,7 +347,7 @@ export function useTimer({ userId, workspaceId, initial, canBill, team, time, ov
     } catch {
       if (controller.signal.aborted || deferred) return;
       if (input && sent) {
-        setUnconfirmed(unconfirmed ?? { userId, input, before: snapshot });
+        setUnconfirmed(unconfirmed ?? { input, before: snapshot });
         setIssue({ kind: "unknown", message: unknown });
       } else {
         if (time) setNeedsReload(true);
