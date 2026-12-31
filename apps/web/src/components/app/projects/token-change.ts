@@ -1,9 +1,10 @@
+import type { TerminalTokenSummary, IssuedTerminalToken } from "@devws/contracts";
 import { readIssueCode } from "../resource-mutation";
 
 export type TokenChange = { id: string } | { control: boolean } | { purpose: "TASK_READ" };
 type Outcome =
-  | { kind: "issued"; id: string; token: string }
-  | { kind: "revoked" }
+  | { kind: "issued"; token: string; summary: TerminalTokenSummary }
+  | { kind: "revoked"; summary: TerminalTokenSummary }
   | { kind: "refused"; code?: string }
   | { kind: "expired" | "unknown" };
 
@@ -26,7 +27,7 @@ function confirmedChange(payload: unknown, input: TokenChange): Outcome {
       "revokedAt" in data &&
       typeof data.revokedAt === "string" &&
       Number.isFinite(Date.parse(data.revokedAt))
-      ? { kind: "revoked" }
+      ? { kind: "revoked", summary: data as TerminalTokenSummary }
       : { kind: "unknown" };
   }
   const prefix = ("purpose" in input ? "dwsq_" : "dwst_") + data.id + "_";
@@ -37,7 +38,8 @@ function confirmedChange(payload: unknown, input: TokenChange): Outcome {
     !/^[A-Za-z0-9_-]{43}$/.test(data.token.slice(prefix.length))
   )
     return { kind: "unknown" };
-  return { kind: "issued", id: data.id, token: data.token };
+  const { token, ...summary } = data as IssuedTerminalToken;
+  return { kind: "issued", token, summary };
 }
 
 export async function changeToken(

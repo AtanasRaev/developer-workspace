@@ -1,3 +1,4 @@
+import { changeProjectState } from "./support/new-project";
 import { newProject, openCreatedProject } from "./support/new-project";
 import { readFile } from "node:fs/promises";
 import { BASE_URL, E2E_USERS } from "./support/env";
@@ -80,7 +81,7 @@ test("navigates the owner-local calendar and reads corrected and archived time",
 
   const summaryUrl = page.url();
   await page.goto(projectPath);
-  await page.getByRole("button", { name: "Archive project" }).press("Enter");
+  await changeProjectState(page);
   await expect(page.getByText("Archived", { exact: true })).toBeVisible();
   await page.goto(summaryUrl);
   await expect(projects.getByText("Archived", { exact: true })).toBeVisible();

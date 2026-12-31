@@ -27,7 +27,7 @@ export function Members({
 }) {
   const params = useSearchParams();
   const cursor = params.get("cursor");
-  const { snapshot, failed, reload } = useOverview(workspaceId, userId, cursor);
+  const { snapshot, failed, reload } = useOverview(workspaceId, userId, cursor, false, owner);
   const [search, setSearch] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
   useLeaveWarning(!!search, "Your member search will be lost.");

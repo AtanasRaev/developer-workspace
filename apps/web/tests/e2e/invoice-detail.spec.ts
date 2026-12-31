@@ -13,7 +13,11 @@ const headers = { origin: BASE_URL };
 const zone = "Pacific/Kiritimati";
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const line = (page: Page) => page.getByLabel("Line 1 text", { exact: true });
-const press = (page: Page, name: string) => button(page, name).press("Enter");
+async function press(page: Page, name: string) {
+  const target = button(page, name);
+  await expect(target).toBeEnabled();
+  await target.press("Enter");
+}
 const markup = "<b>Layout</b> · مراجعة";
 async function setup(page: Page, user: { email: string; name: string }, team = false) {
   await signUp(page, user);
@@ -972,8 +976,10 @@ test("undo removes only the multiline paste and preserves a separate draft edit"
     .grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE_URL });
   const first = line(page);
   const second = page.getByLabel("Line 2 text");
+  await expect(first).toBeEditable();
   await first.selectText();
   await page.keyboard.type("Revised fee 52");
+  await expect(first).toHaveValue("Revised fee 52");
   async function paste(value: string) {
     await page.evaluate((text) => navigator.clipboard.writeText(text), value);
     await second.selectText();

@@ -244,7 +244,7 @@ test("Personal overview agrees with the four finance reads", async ({ page }, in
       );
       await expect(link(page, "Project rates")).toHaveAttribute(
         "href",
-        path.replace(/finances$/, "projects/" + p.projectId + "#current-hourly-rate"),
+        path.replace(/finances$/, "projects/" + p.projectId + "/settings#current-hourly-rate"),
       );
     }
     for (const c of p.currencies) {
@@ -579,7 +579,7 @@ test("Reports reconciles each project row with local dates and the downloaded CS
   );
   await expect(link(page, "Project rates")).toHaveAttribute(
     "href",
-    `/app/workspaces/${id}/projects/${project}#current-hourly-rate`,
+    `/app/workspaces/${id}/projects/${project}/settings#current-hourly-rate`,
   );
   await expect(download).toHaveAttribute("type", "button");
   await expect(download).toBeEnabled();

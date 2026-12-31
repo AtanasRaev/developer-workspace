@@ -27,7 +27,7 @@ describe("onboarding steps", () => {
     });
     expect(steps.find((step) => step.id === "task")).toMatchObject({
       done: true,
-      href: `${projects}/task-project/tasks#create-task`,
+      href: `/app/tasks?tab=personal&project=task-project`,
     });
     expect(steps.find((step) => step.id === "timer")).toMatchObject({
       done: false,
@@ -47,7 +47,7 @@ describe("onboarding steps", () => {
     });
     expect(steps.every((step) => step.done)).toBe(true);
     expect(steps.find((step) => step.id === "github")?.href).toBe(
-      `${projects}/linked-project#repository-links`,
+      `${projects}/linked-project/settings#repository-links`,
     );
   });
 });

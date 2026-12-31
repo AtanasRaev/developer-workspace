@@ -320,6 +320,14 @@ Only the current Owner can read or edit invoice line text. The Owner can read al
 
 Daily work uses the work history access checks. Only the current Owner with the Owner role can read all work, including work of former members. For other Team members, the query checks the entry recorder and the start receipt of each linked session. It excludes billing fields from the query and the response. No response contains amounts or recorder IDs.
 
+## Project pages (Implemented)
+
+The server checks project membership before it opens a project or redirects a project task list. Only the current Owner can open project **Settings** or **All entries**. The server checks ownership before it loads client choices, rates, repository links or CLI token records for Settings. The Team project header and project response omit the client and budget for other members.
+
+Overview, GitHub and Reports check the account and workspace role when the tab regains focus or becomes visible. They repeat this check each minute while visible. Each return cancels an earlier check. A timer waits for the current check to finish. A change of account, role or membership clears the page before it reloads. The page checks access again after the reload. If access is denied again before a successful check, the page shows **Retry**.
+
+Settings checks the account, access and archive state on return and before a write. While visible, it checks each minute. With unsaved input or an open dialog, it checks every five seconds. A return cancels a background read and starts a new check of the account. If some values are missing, Settings reads the full set again. If you return during an action, Settings checks once when the action ends, even after cancellation. The timer starts no check during an action or a read. A new action can interrupt a background read. Settings ignores canceled replies. Settings accepts a complete set of values only for the same account and project. It ignores older revisions. After archive or restore, the page uses a status word in browser history to announce the result once. This word contains no project data. An error page can remove it. In this case the next load shows the saved state without the result message. If the Owner loses access during a save, Settings clears the private data and shows the access message. The API checks authorization on each request. Project changes include the saved revision. A returned token is available only in the current document. The page clears it when you leave. If you save a copy of the page while the token is visible, the copy can contain the token.
+
 ## Project search access (Implemented, P2)
 
 `POST /api/v1/workspaces/{id}/projects/search` requires a browser session and the exact Origin. The server rejects tokens and skips session refresh. It accepts filters only in a strict JSON body. Responses use `Cache-Control: no-store`. Logs and errors omit the search text.

@@ -1,3 +1,4 @@
+import { changeProjectState } from "./support/new-project";
 import { controlDeadline } from "./support/deadline";
 import { newProject, openCreatedProject } from "./support/new-project";
 import type { Page, Route } from "@playwright/test";
@@ -1379,7 +1380,7 @@ test("CLI tokens report the active limit and a project archived after opening", 
   await button(page, "Create token").click();
   const other = await page.context().newPage();
   await other.goto(project);
-  await other.getByRole("button", { name: "Archive project", exact: true }).click();
+  await changeProjectState(other);
   await expect(other.getByRole("button", { name: "Restore project" })).toBeVisible();
   await other.close();
   await confirm(page, "Create token").click();

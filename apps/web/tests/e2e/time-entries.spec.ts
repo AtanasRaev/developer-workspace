@@ -1,3 +1,4 @@
+import { projectTab, changeProjectState } from "./support/new-project";
 import { newProject, openCreatedProject } from "./support/new-project";
 import type { Page } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
@@ -22,8 +23,8 @@ async function openProjectTime(
   await expect(
     page.getByRole("heading", { level: 1, name: "Synthetic time project" }),
   ).toBeVisible();
-  await page.getByRole("link", { name: "Time", exact: true }).press("Enter");
-  await expect(page.getByRole("heading", { level: 1, name: "Time", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "All entries", exact: true }).press("Enter");
+  await expect(page.getByRole("heading", { level: 2, name: "Time", exact: true })).toBeVisible();
   await expect(page.getByText(`Time zone: ${timeZone}`, { exact: true })).toBeVisible();
   return new URL(page.url()).pathname.replace(/^\/app/, "/api/v1");
 }
@@ -85,10 +86,10 @@ test("checks Sofia transitions, saves the selected offset, and reads archived ti
   await expectNoHorizontalScroll(page);
 
   await page.getByRole("link", { name: "Back to time entries" }).press("Enter");
-  await page.getByRole("link", { name: "Back to project" }).press("Enter");
-  await page.getByRole("button", { name: "Archive project" }).press("Enter");
+  await projectTab(page, "Overview").press("Enter");
+  await changeProjectState(page);
   await expect(page.getByText("Archived", { exact: true })).toBeVisible();
-  await page.getByRole("link", { name: "Time", exact: true }).press("Enter");
+  await page.getByRole("link", { name: "All entries", exact: true }).press("Enter");
   await expect(
     page.getByText("This project is archived. Time entries are read-only."),
   ).toBeVisible();

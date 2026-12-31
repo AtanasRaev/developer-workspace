@@ -76,6 +76,12 @@ Press Enter on a session title or its stop time to open the page. The ordered li
 
 **Edit details** moves focus to the description. Use Shift+Tab to reach the task controls. **Cancel** returns focus to **Edit details**. A new save message receives focus once. A conflict keeps your entries in the form. Compare them with the saved values before you use **Reload session**.
 
+## Project pages (Implemented)
+
+Use Tab to move through **Project sections**. Press Enter to open a page. The current section has `aria-current="page"`. The links wrap on small screens.
+
+In project **Settings**, open **Edit project**. Tab and Shift+Tab stay in the dialog while the app checks access. Automatic checks keep keyboard focus on the current control. Each edited field has a live region. It announces **Saved now** and the new saved value if that value changes. If a save detects a conflict, focus moves to the first affected value. If all edits match the saved values, focus moves to the **No changes to save.** result. An automatic check lets you continue to type. Press Escape to cancel. If you changed the fields, confirm before you discard the changes. The **Remove repository link?** dialog also keeps focus inside it. A save moves focus to the result for that section. If the next read fails, **Try again** appears beside the result. Archive and restore move focus to the result after a successful reload. An error page can remove the result. If you lose access during a save, focus moves to the access message. A new CLI token receives focus so you can copy it once. The browser asks before you leave with unsaved changes.
+
 ## Tasks across projects (Implemented)
 
 The task tabs, views and sort options are links. They work without JavaScript. Press Enter on the sort control to show the options. Use Tab to move to an option. Press Enter to select it.
@@ -88,7 +94,7 @@ Press Enter on **Actions for** the task. Use Tab to select an action. Press Ente
 
 During a save, a link that must load a page in the same tab shows **Waiting…**. You can select a different link. A different link in the same tab, **Back** or **Forward** cancels the waiting link. A refusal or an unknown result also cancels it.
 
-On first use of **New task** or **Assign task**, a status message outside the menu shows **Loading…**. If the download fails, focus moves to an alert with **Try again**. The dialog keeps focus during a save. A validation error gets focus next to the field. After creation, focus moves to the message with the **Open task** link.
+On first use, **New task** shows **Loading…** and keeps focus until the dialog opens. Escape and **Cancel** return focus to **New task**. On first use of **Assign task**, a status message outside the menu shows **Loading…**. If the download fails, focus moves to an alert with **Try again**. The dialog keeps focus during a save. A validation error gets focus next to the field. After creation, focus moves to the message with the **Open task** link.
 
 If the app cannot confirm creation, the fields stay disabled. A conflict after **Try again** keeps the fields disabled. Select **Try again** to send the same request. Select **Start a new task** to edit the entries. Focus moves to a warning about a possible duplicate. Press Escape or select **Cancel** to discard the entries and the key. If the result is unknown, the page tells you to check the list. The workspace, project and member controls give different labels to choices with the same name.
 

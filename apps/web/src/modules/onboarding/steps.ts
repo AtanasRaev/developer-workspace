@@ -42,7 +42,9 @@ export function deriveOnboardingSteps(evidence: OnboardingEvidence) {
         : taskProject
           ? "Enter a task title"
           : "Create a project first",
-      href: taskProject ? `${taskProject}/tasks#create-task` : createProject,
+      href: taskProject
+        ? `/app/tasks?tab=personal&project=${evidence.taskProjectId ?? evidence.projectId}`
+        : createProject,
       done: Boolean(evidence.taskProjectId),
     },
     {
@@ -56,7 +58,7 @@ export function deriveOnboardingSteps(evidence: OnboardingEvidence) {
       id: "cli",
       label: "Start a timer with the CLI",
       action: project ? "Open terminal tokens" : "Create a project first",
-      href: project ? `${project}#terminal-tokens` : createProject,
+      href: project ? `${project}/settings#terminal-tokens` : createProject,
       done: evidence.cliStart,
       optional: true,
     },
@@ -64,7 +66,7 @@ export function deriveOnboardingSteps(evidence: OnboardingEvidence) {
       id: "github",
       label: "Link a GitHub repository",
       action: repositoryProject ? "Open repository links" : "Create a project first",
-      href: repositoryProject ? `${repositoryProject}#repository-links` : createProject,
+      href: repositoryProject ? `${repositoryProject}/settings#repository-links` : createProject,
       done: Boolean(evidence.repositoryProjectId),
       optional: true,
     },

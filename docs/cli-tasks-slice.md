@@ -14,7 +14,7 @@ Before each request, check the displayed server, workspace, and project. Enter a
 
 ## Permissions (Implemented, v0.2)
 
-Issue a task read token in the project's **Terminal tokens** section. Copy it when it first appears. The server stores its digest and sets expiry to 30 days. Revoke the token in the same section.
+Issue a task read token in **Terminal tokens** under project **Settings**. Copy it when it first appears. The server stores its digest and sets expiry to 30 days. Revoke the token in the same section.
 
 The token permits the two task GET routes for its project. The server checks current Personal workspace ownership and membership and the token's workspace and project before it reads a task or resolves a cursor. An existing task read token can read an archived project. Token issuance requires an active project. Task writes and timer actions require their existing credentials.
 

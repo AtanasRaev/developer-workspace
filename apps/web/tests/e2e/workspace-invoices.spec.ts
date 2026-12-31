@@ -155,7 +155,7 @@ test("Personal list and totals agree with search, including reversed payments, d
   );
   await expect(
     details.getByRole("link", { name: /Archived.*Restore the project and assign a client first/ }),
-  ).toHaveAttribute("href", root + "/projects/" + archived);
+  ).toHaveAttribute("href", root + "/projects/" + archived + "/settings#client");
   await capture("prepare");
   await summary.press("Enter");
   await page.getByRole("searchbox").fill("Absent");
@@ -665,12 +665,12 @@ test("Archived work requires restoration only for client assignment", async ({ p
   await details.locator("summary").click();
   await expect(details.getByRole("link", { name: /Assign a client first/ })).toHaveAttribute(
     "href",
-    root + "/projects/" + project,
+    root + "/projects/" + project + "/settings#client",
   );
   const ready = details.getByRole("link", { name: /Archived/ });
   await expect(ready).toContainText("Restore the project and assign a client first");
   await ready.click();
-  await expect(page).toHaveURL(root + "/projects/" + archived);
+  await expect(page).toHaveURL(root + "/projects/" + archived + "/settings#client");
   await expect(button(page, "Restore project")).toBeVisible();
   await withTestDatabase(async (db) => {
     await db.query('UPDATE "Project" SET "clientId"=$1 WHERE id=$2', [other, archived]);

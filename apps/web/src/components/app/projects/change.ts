@@ -36,6 +36,7 @@ export function change(path: string, body: object, id?: string) {
       const timer = (await readIssueCode(response)) === "timer_unfinished";
       return {
         kind: "refused",
+        ...(("name" in body || "icon" in body || "color" in body) && { conflict: true as const }),
         message: timer
           ? "Unfinished timer. Finish all running and paused timers on this project before archiving. Pausing a timer keeps the session open."
           : "The project changed elsewhere or reached its revision limit. Reload the projects to check it.",

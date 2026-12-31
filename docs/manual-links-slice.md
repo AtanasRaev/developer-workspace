@@ -2,7 +2,7 @@
 
 ## Scope (Implemented, v0.1 slice 8)
 
-The Personal workspace owner can add, view, edit, and remove repository links on project details and pull-request links on task details. Each project and each task can have 20 active links. The list shows the newest links first. An edit does not change the order. The owner can add an optional label. The link always shows its GitHub address. Archived projects and their tasks keep links available for reading.
+The Personal workspace owner can add, view, edit, and remove repository links in project **Settings** and pull-request links on task details. Each project and each task can have 20 active links. The list shows the newest links first. An edit does not change the order. The owner can add an optional label. The link always shows its GitHub address. Archived projects and their tasks keep links available for reading.
 
 A repository address has the form `https://github.com/OWNER/REPO`. A pull-request address has the form `https://github.com/OWNER/REPO/pull/NUMBER`. The pull-request number is positive and has no leading zero. The server checks the raw address format. It removes optional outer ASCII spaces and one optional final slash. It uses lower case for the scheme, host, owner, and repository. It rejects duplicate canonical addresses on the same project or task. The address limit is 512 characters before normalization. The label limit is 120 UTF-16 code units before trimming.
 

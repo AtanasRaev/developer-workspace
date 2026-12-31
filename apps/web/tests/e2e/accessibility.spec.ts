@@ -1,3 +1,4 @@
+import { editProject, newProjectTask } from "./support/new-project";
 import { enrollDevice, sendObservation } from "./support/enrollment";
 import { prFields } from "./support/github-items";
 import { randomUUID } from "node:crypto";
@@ -290,14 +291,15 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
       [projects, "Projects"],
       [project, projectName],
       [`${project}/tasks`, "Tasks", populated ? "Accessibility task" : undefined],
-      [`${project}/time-entries`, "Time", populated ? "Timer running." : undefined],
+      [`${project}/settings`, projectName, "Rate history"],
+      [`${project}/time-entries`, projectName, populated ? "Timer running." : undefined],
       [`${project}/invoices`, "Finances", "Prepare invoice"],
       [
         `${project}/invoices/new`,
         "Finances",
         populated ? "Select entries in one currency" : undefined,
       ],
-      [`${project}/reports`, "Received reports", populated ? "Report with a task" : undefined],
+      [`${project}/reports`, projectName, populated ? "Report with a task" : undefined],
       [`${workspace}/time?date=2024-12-30`, "Time overview"],
       [`${workspace}/development-cost-report?start=2024-12-30&end=2024-12-30`, "Finances"],
       [`${workspace}/herdr-devices`, "AI agents"],
@@ -490,27 +492,38 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
     );
     await expect(page.getByRole("link", { name: "#1 Synthetic pull request" })).toBeVisible();
     await scan(page, "GitHub pull requests loaded");
-    await page.goto(project);
+    await page.goto(project + "/settings");
+    await editProject(page);
+    const editor = page.getByRole("dialog");
+    const nameField = editor.getByLabel("Project name");
+    await expectFocusIndicator(nameField);
     await expectTabOrder(
       page,
       [
-        page.getByLabel("Project name", { exact: true }),
-        page.getByRole("button", { name: "Save name", exact: true }),
+        editor.getByRole("group", { name: "Icon" }).getByRole("radio", { name: "Default" }),
+        editor.getByRole("group", { name: "Color" }).getByRole("radio", { name: "Default" }),
+        editor.getByRole("button", { name: "Cancel" }),
+        editor.getByRole("button", { name: "Save changes" }),
       ],
-      page.getByRole("button", { name: "Create task read token" }),
+      nameField,
     );
-    await page.goto(`${project}/tasks`);
+    await page.keyboard.press("Escape");
+    await expectFocusIndicator(page.getByRole("button", { name: "Edit project" }));
+    await page.goto(project + "/tasks");
+    const taskEditor = await newProjectTask(page);
     await expectTabOrder(
       page,
       [
-        page.getByLabel("Title", { exact: true }),
+        taskEditor.getByLabel("Title", { exact: true }),
         ...["Description", "Type", "Priority", "Status"].map((name) =>
-          page.getByLabel(name, { exact: true }),
+          taskEditor.getByLabel(name, { exact: true }),
         ),
-        page.getByRole("button", { name: "Create task" }),
+        taskEditor.getByRole("button", { name: "Cancel" }),
+        taskEditor.getByRole("button", { name: "Create task" }),
       ],
-      page.getByRole("link", { name: "Back to project", exact: true }),
+      taskEditor.getByRole("combobox", { name: "Project", exact: true }),
     );
+    await page.keyboard.press("Escape");
     await page.goto(`${project}/time-entries`);
     const newEntry = page.getByRole("region", { name: "New time entry" });
     await expectTabOrder(

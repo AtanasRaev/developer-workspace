@@ -26,12 +26,13 @@ export const filters = {
 const filterKeys = Object.keys(filters) as (keyof typeof filters)[];
 export const statuses = Object.keys(TASK_STATUS_LABELS) as TaskStatus[];
 export type Option = { id: string; name: string };
+export type ProjectOption = Option & { workspaceId?: string; archived?: boolean };
 export type Scope = {
   userId: string;
   personal: string;
   unchecked?: string;
   teams: Option[];
-  projects?: Option[] | null;
+  projects?: ProjectOption[] | null;
   members?: Option[] | null;
 };
 export type Controls = {

@@ -25,6 +25,7 @@ export function useOverview(
   userId: string,
   cursor: string | null,
   ownOnly = false,
+  pageOwner?: boolean,
 ) {
   const router = useRouter();
   const denied = useWorkspaceDenial();
@@ -119,7 +120,12 @@ export function useOverview(
         });
         setFailed(false);
         // Refresh the server-rendered sidebar when the viewer's role or name changes.
-        if (viewer && (viewer.role !== mine.role || viewer.name !== mine.name)) router.refresh();
+        if (
+          viewer
+            ? viewer.role !== mine.role || viewer.name !== mine.name
+            : pageOwner !== undefined && owner !== pageOwner
+        )
+          router.refresh();
         viewer = mine;
         expiry = window.setTimeout(() => {
           clear();
@@ -157,7 +163,7 @@ export function useOverview(
       window.clearTimeout(expiry);
       document.removeEventListener("visibilitychange", visibility);
     };
-  }, [workspaceId, userId, cursor, ownOnly, denied, deny, router]);
+  }, [workspaceId, userId, cursor, ownOnly, pageOwner, denied, deny, router]);
   return { snapshot, failed, reload: () => refresh.current?.() };
 }
 

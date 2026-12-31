@@ -1,4 +1,4 @@
-import { ProjectMark } from "@/components/ui/project-mark";
+import { ProjectHead } from "../project-head";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -21,36 +21,36 @@ export default async function ReceivedReportsPage({
   const principal = await requirePageSession();
   const [{ workspaceId, projectId }, { cursor }] = await Promise.all([params, searchParams]);
   if (Array.isArray(cursor)) notFound();
-  const { project, items, nextCursor } = await loadProjectPage(() =>
+  const { project, workspace, items, nextCursor } = await loadProjectPage(() =>
     listReceivedReports(principal, workspaceId, projectId, cursor),
   );
   const projectPath = `/app/workspaces/${workspaceId}/projects/${project.id}`;
   const pagePath = `${projectPath}/reports`;
 
   return (
-    <main id="main-content" tabIndex={-1} className="grid gap-6">
-      <Link href={projectPath} className="w-fit text-sm underline underline-offset-4">
-        Back to project
-      </Link>
-      <header className="grid gap-1">
-        <h1 className="text-2xl font-semibold tracking-tight">Received reports</h1>
-        <p className="text-sm wrap-anywhere text-muted-foreground">
-          <ProjectMark {...project} />
-        </p>
-      </header>
+    <main id="main-content" tabIndex={-1} className="grid min-w-0 gap-4">
+      <ProjectHead {...{ principal, project, workspace }} current="Reports" />
+      <h2 className="text-lg font-semibold">Received reports</h2>
       {items.length > 0 ? (
         <ul
           aria-label="Received reports"
-          className="divide-y divide-border rounded-lg border border-border"
+          className="min-w-0 divide-y divide-border rounded-xl border bg-card"
         >
           {items.map((report) => (
-            <li key={report.id} className="grid gap-1 px-4 py-3 text-sm wrap-anywhere">
-              <h2 className="font-medium">{report.title}</h2>
-              <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-muted-foreground">
+            <li
+              key={report.id}
+              className="grid min-w-0 gap-2 px-5 py-4 text-sm wrap-anywhere sm:grid-cols-2"
+            >
+              <h3 className="font-semibold">{report.title}</h3>
+              <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-muted-foreground">
                 <dt>External ID</dt>
                 <dd>{report.externalId}</dd>
                 <dt>Status</dt>
-                <dd>{report.status}</dd>
+                <dd>
+                  <span className="rounded-md bg-accent px-2 py-1 text-xs font-medium text-accent-foreground">
+                    {report.status}
+                  </span>
+                </dd>
                 {report.taskId ? (
                   <>
                     <dt>{report.hasTaskNotification ? "Notification" : "Task"}</dt>

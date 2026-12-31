@@ -154,7 +154,7 @@ test("Team client and budget figures agree with both reports and keep saved invo
     );
     await expect(row.locator('a[href$="#current-hourly-rate"]')).toHaveAttribute(
       "href",
-      path + "/projects/" + p.projectId + "#current-hourly-rate",
+      path + "/projects/" + p.projectId + "/settings#current-hourly-rate",
     );
   }
   await expect(rows.first()).toContainText("Over budget by");
@@ -182,7 +182,7 @@ test("Team client and budget figures agree with both reports and keep saved invo
     );
   });
   await page.goto(clients + "/" + client);
-  await expect(main).toContainText("Assign a client on the project page");
+  await expect(main).toContainText("Open a project and assign a client in Settings");
   await expect(link(page, "INV-3")).toBeVisible();
   await expect(rows.locator("td > div")).toHaveText([
     "0",

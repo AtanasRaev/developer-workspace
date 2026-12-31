@@ -452,7 +452,7 @@ export function expireTeamPresence(workspaceId: string): Promise<void> {
 /** Adds two reports to the synthetic Personal project and processes one. */
 export function seedReceivedReports(
   projectId: string,
-  owner: "receivedReports" | "accessibility" = "receivedReports",
+  owner: "receivedReports" | "accessibility" | "teamPageOwner" = "receivedReports",
 ): Promise<void> {
   return withTestDatabase(async (client) => {
     const processed = randomUUID();
@@ -903,7 +903,7 @@ export function moveSurvey(projectId: string, title: string, status: "IN_PROGRES
 
 export function seedWorkHistory(
   workspace: string,
-  mode: "team" | "sessionTeam" | "personal" | "pages" | "timer",
+  mode: "team" | "sessionTeam" | "personal" | "pages" | "timer" | "manual",
 ) {
   return withTestDatabase(async (db) => {
     const projectId = randomUUID(),
@@ -1004,6 +1004,11 @@ export function seedWorkHistory(
       ]);
       await work(null, "", [["2024-03-31T20:45Z", "2024-03-31T21:15Z", null]]);
     }
+    // The completed session used revision zero to start. A new start must have a later revision.
+    if (mode === "manual")
+      await db.query('INSERT INTO "ProjectTimer" ("workspaceId", revision) VALUES ($1, 2)', [
+        workspace,
+      ]);
     if (mode === "pages" || team)
       await db.query(
         `INSERT INTO "TimeEntry"(id,"workspaceId","projectId","creationKey","startsAt","endsAt",billable,"updatedAt",description)

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Page } from "@playwright/test";
+import type { APIResponse, Page } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
 import { seed } from "./support/finance";
@@ -103,9 +103,21 @@ test("equal sessions stay distinct and the rounded selection matches the draft a
   page.on("request", (r) => {
     if (r.url().endsWith(api) && r.method() === "POST") writes++;
   });
+  // Keep the real response body available after the browser opens the draft.
+  let created!: APIResponse;
+  await page.route(
+    "**" + api,
+    async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      created = await route.fetch({ maxRedirects: 0 });
+      await route.fulfill({ response: created });
+    },
+    { times: 1 },
+  );
   const response = page.waitForResponse((r) => r.url().endsWith(api) && r.status() === 201);
   await create(page).dblclick();
-  const draft = (await (await response).json()).data;
+  await response;
+  const draft = (await created.json()).data;
   expect(draft).toMatchObject({
     total: "0.01",
     currency: "EUR",
@@ -396,11 +408,11 @@ test("project mark, rates, archive and empty reasons in both themes and widths",
   await page.reload();
   await expect(
     page.getByRole("link", { name: "Restore the project and assign a client first" }),
-  ).toHaveAttribute("href", archivePath);
+  ).toHaveAttribute("href", archivePath + "/settings#client");
   await page.goto(path);
   await expect(
-    page.getByRole("link", { name: "Assign a client on the project page" }),
-  ).toHaveAttribute("href", projectPath);
+    page.getByRole("link", { name: "Assign a client in project Settings" }),
+  ).toHaveAttribute("href", projectPath + "/settings#client");
   await expect(create(page)).toHaveCount(0);
   await capture("no-client");
   const [id] = await entries(project, 1);

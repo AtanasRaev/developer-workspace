@@ -1,3 +1,4 @@
+import { editProject, projectTab, changeProjectState } from "./support/new-project";
 import { controlDeadline } from "./support/deadline";
 import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
@@ -423,6 +424,8 @@ test("Owner creates with a mark, edits, handles a conflict, archives and restore
   expect(changed.ok()).toBe(true);
   await button(page, "Save changes").click();
   await expect(dialog).toContainText("changed elsewhere");
+  await expect(dialog).toContainText("Saved name: Studio design");
+  await expect(name).toHaveValue("Outdated");
   await button(page, "Reload projects").click();
   await act(page, "Studio design", "Edit");
   await name.fill("Archive demo");
@@ -578,15 +581,20 @@ test("Leaving an unconfirmed change reloads the list and both counts", async ({ 
   await expect(link(page, "Active 2")).toBeVisible();
   await expect(link(page, "Archived 1")).toBeVisible();
   await link(page, "Saved 1").click();
+  await editProject(page);
   await page.getByLabel("Project name").fill("From project");
-  await button(page, "Save name").click();
+  await button(page, "Save changes").click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("From project");
+  await page.goBack();
+  await expect(projectTab(page, "Overview")).toHaveAttribute("aria-current", "page");
   await page.goBack();
   await expect(link(page, "From project")).toBeVisible();
   await expect(link(page, "Saved 1")).toHaveCount(0);
   await link(page, "From project").click();
-  await button(page, "Archive project").click();
+  await changeProjectState(page);
   await expect(button(page, "Restore project")).toBeVisible();
+  await page.goBack();
+  await expect(projectTab(page, "Overview")).toHaveAttribute("aria-current", "page");
   await page.goBack();
   await expect(link(page, "Active 1")).toBeVisible();
   await expect(link(page, "Archived 2")).toBeVisible();
@@ -686,7 +694,11 @@ test("creation stays on the list and the next edit dismisses the status", async 
   await act(page, "Other", "Edit");
   await page.getByLabel("Project name").fill("Renamed");
   await expect(status).toHaveCount(0);
+  const patch = page.waitForRequest(
+    (r) => r.method() === "PATCH" && r.url().includes("/projects/"),
+  );
   await button(page, "Save changes").click();
+  expect((await patch).postDataJSON()).toEqual({ revision: expect.any(Number), name: "Renamed" });
   await expect(link(page, "Renamed")).toBeVisible();
   await expect(link(page, "Saved")).toBeVisible();
 });

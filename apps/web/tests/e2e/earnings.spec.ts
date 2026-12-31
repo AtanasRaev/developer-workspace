@@ -1,3 +1,4 @@
+import { changeProjectState } from "./support/new-project";
 import { newProject, openCreatedProject } from "./support/new-project";
 import { E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
@@ -21,7 +22,7 @@ test("classifies saved time, excludes unfinished work, and shows historical Earn
   const projectPath = new URL(page.url()).pathname;
   await addE2eUnreviewedEntry();
 
-  await page.getByRole("link", { name: "Time", exact: true }).press("Enter");
+  await page.getByRole("link", { name: "All entries", exact: true }).press("Enter");
   const create = page.getByRole("region", { name: "New time entry" });
   const createBillable = create.getByRole("checkbox", { name: "Billable", exact: true });
   await expect(createBillable).not.toBeChecked();
@@ -80,7 +81,7 @@ test("classifies saved time, excludes unfinished work, and shows historical Earn
   await expect(earnings).toContainText("3 s");
 
   await page.goto(projectPath);
-  await page.getByRole("button", { name: "Archive project" }).press("Enter");
+  await changeProjectState(page);
   await expect(page.getByText("Archived", { exact: true })).toBeVisible();
   await page.goto(summaryUrl);
   await expect(earnings).toContainText("3 s");

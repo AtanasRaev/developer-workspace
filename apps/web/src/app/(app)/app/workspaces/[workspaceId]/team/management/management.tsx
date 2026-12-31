@@ -24,7 +24,7 @@ export function Management({
   viewer: Person;
   owner: boolean;
 }) {
-  const { snapshot, reload } = useOverview(workspaceId, userId, null);
+  const { snapshot, reload } = useOverview(workspaceId, userId, null, false, serverOwner);
   const path = "/app/workspaces/" + workspaceId + "/team";
   const base = workspaces + "/" + workspaceId;
   const owner = serverOwner && (!snapshot || snapshot.owner);
@@ -75,7 +75,10 @@ export function Management({
   async function open(signal: AbortSignal) {
     const { data } = await (await change.read(base, { signal })).json();
     if (signal.aborted) return;
-    if (data.ownerId !== userId || data.role !== "OWNER") return change.refresh();
+    if (data.ownerId !== userId || data.role !== "OWNER") {
+      change.cancelUnsent();
+      return change.refresh();
+    }
     if (data.name !== team) change.refresh();
     show({ original: data.name, text: data.name });
   }
@@ -100,6 +103,13 @@ export function Management({
       if (data.name === parsed.data) show(undefined);
     }
   }
+  const invitations = useRef<HTMLAnchorElement>(null);
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (wasOpen.current && !confirmation && !change.notice && !change.error)
+      invitations.current?.focus();
+    wasOpen.current = !!confirmation;
+  }, [confirmation, change.notice, change.error]);
   const link = buttonVariants({ variant: "outline" });
   return (
     <Panel title={team} icon="team">
@@ -145,7 +155,7 @@ export function Management({
           >
             {actions}
             {canTransfer === false ? (
-              <a className="underline" href={path + "/invitations"}>
+              <a ref={invitations} className="underline" href={path + "/invitations"}>
                 Open invitations
               </a>
             ) : null}

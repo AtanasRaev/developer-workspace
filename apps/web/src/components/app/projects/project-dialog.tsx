@@ -1,10 +1,11 @@
+import type { ProjectItem } from "@devws/contracts";
+import { directoryReader } from "../directory-read";
 import { ProjectName } from "@devws/contracts/project-values";
 import { useContext, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { ChangeDialog } from "./change-dialog";
-import { Input } from "@/components/ui/input";
+import { ProjectFields, useProjectFields } from "./project-fields";
 import { AccessDenied } from "../workspace-access";
-import { MarkPicker } from "./mark-picker";
 import { change } from "./change";
 import type { Action } from "./directory";
 
@@ -30,6 +31,8 @@ export function ProjectDialog({
   close: (mode: Exit) => void;
 }) {
   const { kind, project } = action;
+  const [current, setCurrent] = useState<ProjectItem>();
+  const fields = useProjectFields(current ?? project);
   const form = kind === "create" || kind === "edit";
   const title =
     kind === "create"
@@ -70,13 +73,41 @@ export function ProjectDialog({
     setIssue(undefined);
     setSubmission("pending");
     const key = attempt?.key ?? crypto.randomUUID();
+    async function readCurrent() {
+      try {
+        const response = await directoryReader(
+          AbortSignal.timeout(10000),
+          deny,
+        )(api + "/" + project!.id);
+        const { data } = await response.json();
+        if (!("clientId" in data)) {
+          deny?.("Checking access…");
+          return;
+        }
+        setCurrent(data);
+        return data as ProjectItem;
+      } catch {
+        return;
+      }
+    }
+    if (kind === "edit" && !fields.dirty) {
+      const saved = await readCurrent();
+      if (saved && saved.revision === (current ?? project).revision) return close("reload");
+      setSubmission("sent");
+      setIssue({
+        message: saved
+          ? "The project changed elsewhere. Check the current values."
+          : "Could not check the project. Reload the projects.",
+      });
+      return;
+    }
     const result = await change(
       api,
       !project
         ? { name: name.data, creationKey: key }
         : {
-            revision: project.revision,
-            ...(form ? { name: name.data, ...mark } : { archive: kind === "archive" }),
+            revision: (current ?? project).revision,
+            ...(form ? fields.patch : { archive: kind === "archive" }),
           },
       project?.id,
     );
@@ -86,6 +117,7 @@ export function ProjectDialog({
     }
     if (result.kind !== "confirmed") {
       if (!project && (result.kind === "unknown" || result.saved)) saveKey({ key, data });
+      if (kind === "edit" && result.kind === "refused" && result.conflict) await readCurrent();
       setIssue({ message: result.message });
       setSubmission("sent");
       return;
@@ -120,7 +152,7 @@ export function ProjectDialog({
     >
       {project ? (
         <div className="text-muted-foreground">
-          {form && (
+          {form && !current && (
             <p>
               <bdi>{project.name}</bdi>
             </p>
@@ -135,20 +167,18 @@ export function ProjectDialog({
         </p>
       )}
       {form ? (
-        <fieldset disabled={pending || !!attempt} className="grid min-w-0 gap-4">
-          <label className="grid gap-2 font-medium">
-            Project name
-            <Input
-              id="create-project-name"
-              name="name"
-              autoComplete="off"
-              defaultValue={project?.name}
-              required
-              maxLength={200}
-            />
-          </label>
-          <MarkPicker project={project} />
-        </fieldset>
+        <ProjectFields
+          fields={fields}
+          compare={(key, text) =>
+            current &&
+            key in fields.patch && (
+              <p>
+                Saved {key}: <bdi>{text}</bdi>
+              </p>
+            )
+          }
+          disabled={pending || !!attempt}
+        />
       ) : (
         <p>
           {kind === "archive"

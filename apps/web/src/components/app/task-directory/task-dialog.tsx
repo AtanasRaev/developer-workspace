@@ -5,7 +5,7 @@ import { ChangeDialog } from "../projects/change-dialog";
 import { directoryReader } from "../directory-read";
 import { AccessDenied } from "../workspace-access";
 import { INVALID_MESSAGES, readTaskFields, TaskInputs } from "../tasks/task-fields";
-import type { Option, Task } from "./query";
+import type { Option, Task, ProjectOption } from "./query";
 import { distinctNames } from "./choices";
 import type { Creation, Write } from "./change";
 
@@ -15,7 +15,7 @@ type Props = {
   workspaces: Option[];
   personal: string;
   initialWorkspace: string;
-  initialProject?: string;
+  filter?: ProjectOption | null;
   close: (uncertain: boolean) => void;
   save: (
     write: Write,
@@ -66,14 +66,35 @@ export function TaskDialog({
   workspaces,
   personal,
   initialWorkspace,
-  initialProject,
+  filter,
   close,
   save,
 }: Props) {
   const modal = useRef<HTMLDialogElement>(null);
   const deny = useContext(AccessDenied);
   const [locked, setLocked] = useState<Creation>();
-  const [workspace, setWorkspace] = useState(initialWorkspace);
+  const [destination, setDestination] = useState<{
+    workspace: string;
+    project?: string;
+    reason?: string;
+  }>(() => {
+    if (task || filter === undefined) return { workspace: initialWorkspace };
+    if (filter?.archived)
+      return {
+        workspace: "",
+        reason: filter.name.replace(/ \(archived\)$/, "") + " is archived. Choose another project.",
+      };
+    if (!filter?.workspaceId || !workspaces.some((w) => w.id === filter.workspaceId))
+      return {
+        workspace: "",
+        reason:
+          "You cannot create tasks in " +
+          (filter?.name ?? "this project") +
+          ". Choose another project.",
+      };
+    return { workspace: filter.workspaceId, project: filter.id };
+  });
+  const { workspace, reason, project } = destination;
   const [options, setOptions] = useState<Option[] | null>();
   const [retry, setRetry] = useState(0);
   const [pending, setPending] = useState(false);
@@ -87,11 +108,26 @@ export function TaskDialog({
   const disabled = pending || !!locked;
   const assign = !!task;
   useLayoutEffect(() => {
+    if (!workspace) return;
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]);
     loadOptions(workspace, assign, signal, deny)
       .then((items) => {
-        if (!signal.aborted) setOptions(items);
+        if (signal.aborted) return;
+        if (
+          !assign &&
+          filter &&
+          !reason &&
+          workspace === filter.workspaceId &&
+          !items.some((item) => item.id === filter.id)
+        ) {
+          setDestination({
+            workspace: "",
+            reason: "You cannot create tasks in " + filter.name + ". Choose another project.",
+          });
+          return;
+        }
+        setOptions(items);
       })
       .catch(() => {
         if (controller.signal.aborted) return;
@@ -99,14 +135,15 @@ export function TaskDialog({
         setIssue({ message: assign ? "Team members unavailable." : "Projects unavailable." });
       });
     return () => controller.abort();
-  }, [workspace, assign, retry, deny]);
+  }, [workspace, assign, retry, deny, reason, filter]);
   useLayoutEffect(() => {
     alert.current?.focus();
   }, [issue]);
 
+  const cannotSubmit = !locked && (!options?.length || (!!reason && !project));
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending || (!locked && !options?.length)) return;
+    if (pending || cannotSubmit) return;
     const form = event.currentTarget;
     const selected = locked ? locked.projectId : (new FormData(form).get("choice") as string);
     let write: Write;
@@ -155,7 +192,7 @@ export function TaskDialog({
       label={task ? "Save assignment" : locked ? "Try again" : "Create task"}
       pending={pending}
       noValidate
-      disabled={!locked && !options?.length}
+      disabled={cannotSubmit}
     >
       {warning && (
         <p
@@ -167,6 +204,7 @@ export function TaskDialog({
           The first task may already exist. Check the list before you create another.
         </p>
       )}
+      {reason && !project && <p role="status">{reason}</p>}
       {task && <p className="font-medium">{task.title}</p>}
       <fieldset disabled={disabled} className="grid min-w-0 gap-3">
         {!task && (
@@ -178,9 +216,10 @@ export function TaskDialog({
               onChange={(event) => {
                 setIssue(undefined);
                 setOptions(undefined);
-                setWorkspace(event.target.value);
+                setDestination({ workspace: event.target.value, reason });
               }}
             >
+              {!workspace && <option value="">Choose a workspace</option>}
               {workspaces.map((item) => (
                 <option key={item.id} value={item.id}>
                   {item.name}
@@ -196,10 +235,14 @@ export function TaskDialog({
             name="choice"
             className={selectClass}
             disabled={!options?.length}
-            defaultValue={task ? undefined : initialProject}
+            defaultValue={project}
+            onChange={(event) => setDestination({ ...destination, project: event.target.value })}
           >
-            {!options?.length && (
-              <option>
+            {((!!reason && !!options?.length) || !workspace) && (
+              <option value="">Choose a project</option>
+            )}
+            {workspace && !options?.length && (
+              <option value="">
                 {options === undefined
                   ? "Loading…"
                   : options === null
@@ -229,7 +272,7 @@ export function TaskDialog({
             Try again
           </Button>
         )}
-        {!task && (
+        {!task && workspace && (
           <p className="rounded-lg bg-muted p-3 text-muted-foreground">
             {workspace === personal ? (
               "Private. Only you can see this task."

@@ -1,3 +1,4 @@
+import { projectSettings } from "./support/new-project";
 import { randomUUID } from "node:crypto";
 import type { BrowserContext } from "@playwright/test";
 import { readFile } from "node:fs/promises";
@@ -63,7 +64,8 @@ test("the owner prepares billing from saved time and reconciles the report", asy
     const collision = await createProject();
     const workDate = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
     await seedInvoiceProject(project.projectId, workDate);
-    await page.goto(project.path);
+    await page.goto(project.path + "/settings");
+    await projectSettings(page);
     const clientPicker = page.getByLabel("Client", { exact: true });
     await clientPicker.selectOption(project.clientId);
     const [clientSave] = await Promise.all([
@@ -75,6 +77,7 @@ test("the owner prepares billing from saved time and reconciles the report", asy
     ]);
     expect(clientSave.status()).toBe(200);
     await page.reload();
+    await projectSettings(page);
     await expect(clientPicker).toHaveValue(project.clientId);
     await page.getByLabel("Budget amount").fill("1.00");
     await page.getByLabel("Budget currency").selectOption("EUR");

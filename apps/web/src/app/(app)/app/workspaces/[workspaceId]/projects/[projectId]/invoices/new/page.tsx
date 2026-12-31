@@ -90,10 +90,10 @@ export default async function InvoicePickerPage({
       {!client && (
         <p>
           An invoice needs a client.{" "}
-          <a className="underline" href={project}>
+          <a className="underline" href={project + "/settings#client"}>
             {archived
               ? "Restore the project and assign a client first"
-              : "Assign a client on the project page"}
+              : "Assign a client in project Settings"}
           </a>
           .
         </p>

@@ -40,7 +40,7 @@ export async function listReceivedReports(
       const items = rows.slice(0, DEFAULT_PAGE_LIMIT);
       const last = items.at(-1);
       const nextCursor = last && rows.length > DEFAULT_PAGE_LIMIT ? encodeCursor(last.id) : null;
-      return { project, items, nextCursor };
+      return { project, workspace, items, nextCursor };
     },
     { isolationLevel: "RepeatableRead" },
   );

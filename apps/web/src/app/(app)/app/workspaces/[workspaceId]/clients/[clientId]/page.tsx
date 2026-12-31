@@ -72,7 +72,7 @@ export default async function ClientPage({
           ))
         ) : (
           <a className="underline" href={path + "/projects"}>
-            Assign a client on the project page
+            Open a project and assign a client in Settings
           </a>
         )}
       </section>

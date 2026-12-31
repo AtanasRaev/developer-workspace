@@ -59,9 +59,18 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
         part(
           Promise.all(
             sources.map(({ id }) =>
-              projectChoices(principal, id, tab === "archived" ? "include" : "exclude"),
+              projectChoices(principal, id, tab === "archived" ? "include" : "exclude").then(
+                (items) => items.map((item) => ({ ...item, workspaceId: id })),
+              ),
             ),
-          ).then((lists) => distinctNames(lists.flat())),
+          ).then((lists) => {
+            const projects = lists.flat();
+            return distinctNames(projects).map((choice, i) => ({
+              ...choice,
+              workspaceId: projects[i]!.workspaceId,
+              archived: projects[i]!.archived,
+            }));
+          }),
         ),
         tab === "team" && team && workspace?.type === "TEAM"
           ? part(

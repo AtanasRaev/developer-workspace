@@ -56,7 +56,7 @@ async function fill(page: Page) {
 }
 async function cancelLeave(page: Page, link: string) {
   const prompt = page.waitForEvent("dialog", { timeout: 5000 });
-  const click = page.getByRole("link", { name: link, exact: true }).click();
+  const click = page.getByRole("main").getByRole("link", { name: link, exact: true }).click();
   const dialog = await prompt;
   await dialog.dismiss();
   expect(dialog.type()).toBe("beforeunload");
@@ -204,7 +204,7 @@ test("The project form repeats a lost creation exactly once and keeps a stale dr
   await fill(page);
   await press(page, "Select task");
   await press(page, title);
-  await cancelLeave(page, "Back to project");
+  await cancelLeave(page, "Overview");
   const writes: string[] = [];
   await page.route(api, async (route) => {
     writes.push(route.request().postData()!);
@@ -319,7 +319,7 @@ test("Time errors keep the draft, including a task or project archived during th
   page,
 }) => {
   const id = await personal(page, E2E_USERS.manualErrors);
-  const { projectId } = await seedWorkHistory(id, "personal");
+  const { projectId } = await seedWorkHistory(id, "manual");
   const path = time(id) + "/new?projectId=" + projectId;
   await page.goto(path);
   const draft = "A".repeat(200);
@@ -339,7 +339,7 @@ test("Time errors keep the draft, including a task or project archived during th
     (
       await page.request.patch(timer, {
         headers,
-        data: { action: "start", revision: 0, requestKey: randomUUID(), projectId },
+        data: { action: "start", revision: 2, requestKey: randomUUID(), projectId },
       })
     ).ok(),
   ).toBe(true);
@@ -352,7 +352,7 @@ test("Time errors keep the draft, including a task or project archived during th
     (
       await page.request.patch(timer, {
         headers,
-        data: { action: "stop", revision: 1, requestKey: randomUUID(), billable: false },
+        data: { action: "stop", revision: 3, requestKey: randomUUID(), billable: false },
       })
     ).ok(),
   ).toBe(true);

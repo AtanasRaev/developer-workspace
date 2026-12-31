@@ -1,3 +1,4 @@
+import { editProject, changeProjectState } from "./support/new-project";
 import { goBackAndSignOut } from "./support/go-back-and-sign-out";
 import { interceptEnrollment, enrollDevice, sendObservation } from "./support/enrollment";
 import { herdrTargetSearchMaxLength } from "@devws/contracts/herdr-target-values";
@@ -563,8 +564,9 @@ test("refreshes target options after a save, removal, or rejected write", async 
   await target.selectOption(other.id);
   const otherTab = await page.context().newPage();
   await otherTab.goto(`${projects.replace("/api/v1/", "/app/")}/${other.id}`);
+  await editProject(otherTab);
   await otherTab.getByLabel("Project name").fill("Gamma");
-  await otherTab.getByRole("button", { name: "Save name" }).click();
+  await otherTab.getByRole("button", { name: "Save changes" }).click();
   await expect(otherTab.getByRole("heading", { level: 1 })).toHaveText("Gamma");
   await expect(target).toHaveValue(other.id);
   await expect(save).toBeEnabled();
@@ -577,7 +579,7 @@ test("refreshes target options after a save, removal, or rejected write", async 
   await expect(save).toBeDisabled();
 
   await target.selectOption(other.id);
-  await otherTab.getByRole("button", { name: "Archive project" }).click();
+  await changeProjectState(otherTab);
   await expect(otherTab.getByText("Archived", { exact: true })).toBeVisible();
   const rejected = page.waitForResponse(
     (response) =>

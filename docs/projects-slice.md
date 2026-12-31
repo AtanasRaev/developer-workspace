@@ -4,7 +4,7 @@
 
 The owner approved this first slice of v0.1. Open Projects from the existing Personal workspace. Create, view, rename, and archive projects. A project name is required. Different projects can have the same name.
 
-A project can have no rate or an explicit zero rate. Set the first rate from the project page. Suggest the owner's preference currency if this slice supports it. A change to the amount or currency adds a history entry when the server saves it. Keep the amount, currency, and effective time of earlier entries. Renaming and archiving a project keep its full rate history. Archived projects appear in a separate read-only list and keep their details and history.
+A project can have no rate or an explicit zero rate. Set the first rate in project **Settings**. Suggest the owner's preference currency if this slice supports it. A change to the amount or currency adds a history entry when the server saves it. Keep the amount, currency, and effective time of earlier entries. Renaming and archiving a project keep its full rate history. Archived projects appear in a separate read-only list and keep their details and history.
 
 Tasks, time tracking, dashboard and calendar views, earnings, and manual PR and repository links remain in the v0.1 roadmap. Restore, delete, backdate, and currency conversion are outside this slice. The full v0.1 milestone stays open.
 

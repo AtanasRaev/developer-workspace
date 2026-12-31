@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import type { TeamTimerSnapshot, TimerSnapshot } from "@devws/contracts";
 import { hasElapsed, useTimer } from "./use-timer";
 import { useElapsed } from "./use-elapsed";
@@ -29,6 +30,7 @@ export function ProjectTimer({
   team?: boolean;
   canBill?: boolean;
 }) {
+  const router = useRouter();
   const { snapshot, pending, issue, retry, execute, change, disabled, billable, setBillable } =
     useTimer({ workspaceId, initial, canBill, team });
   const active = snapshot.state !== "idle";
@@ -57,6 +59,16 @@ export function ProjectTimer({
       <h2 id="project-timer" tabIndex={-1} className="font-semibold">
         Project timer
       </h2>
+      {team && (
+        <Button
+          variant="outline"
+          className="w-fit"
+          disabled={pending}
+          onClick={() => router.refresh()}
+        >
+          Refresh timer
+        </Button>
+      )}
       <noscript>
         <p className="text-sm">{SAVE_NO_SCRIPT}</p>
       </noscript>

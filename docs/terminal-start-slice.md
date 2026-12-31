@@ -4,7 +4,7 @@
 
 Map one canonical Git worktree root to an explicit server origin, Personal workspace ID, and project ID. The CLI starts the same project timer as the web app. It does not choose a project or create one. Use the web app to pause, resume, or stop.
 
-Issue a **Timer start** token on the project page or in **Account settings** under **Integrations**. This token can read timer state and start a timer only for its project. Expire it after 30 days. Display the secret once and store only its digest. Require the current Personal workspace owner on each request. Preserve the cookie Origin checks. Reject mixed credentials. Use HTTPS with no redirects, with guarded loopback access for tests.
+Issue a **Timer start** token in project **Settings** or in **Account settings** under **Integrations**. This token can read timer state and start a timer only for its project. Expire it after 30 days. Display the secret once and store only its digest. Require the current Personal workspace owner on each request. Preserve the cookie Origin checks. Reject mixed credentials. Use HTTPS with no redirects, with guarded loopback access for tests.
 
 ## Start snapshot contract (Implemented, v0.2 first slice)
 
@@ -30,7 +30,7 @@ Test ownership, project scope, expiration, revocation, credential separation, re
 
 ## Use and recovery (Implemented, v0.2 first slice)
 
-1. Open an active project in the browser.
+1. Open an active Personal project in the browser. Select **Settings**.
 2. Select **Create terminal token**.
 3. In a terminal inside the Git worktree, run the setup command. Use the workspace and project IDs from the project page URL.
 4. Paste the token into the hidden prompt. Keep the token visible in the browser until both commands finish.
@@ -44,7 +44,7 @@ workspace start
 For a local checkout, run `node` with the absolute path to `apps/cli/src/workspace.ts`
 in place of `workspace`. Run the command from the worktree that you want to map or start.
 
-A token is valid only for the selected project. Revoke a lost token from its project page. Revocation prevents new requests. A request that already passed authentication can finish. You can list and revoke tokens on archived projects.
+A token is valid only for the selected project. Revoke a lost token in project **Settings**. Revocation prevents new requests. A request that already passed authentication can finish. You can list and revoke tokens on archived projects.
 
 The CLI stores the mapping and an unresolved start request in the per-user configuration directory. It does not store the token. The next invocation can retry the same request after you enter a valid token for the same project. If the branch changes before the retry, the original branch stays in the request.
 
@@ -64,6 +64,6 @@ The [second slice](cli-timer-lifecycle-slice.md) adds terminal pause, resume, an
 
 Use `https://<vercel-app-hostname>` as the server origin. The owner approved [Vercel Standard Protection](https://vercel.com/docs/deployment-protection#standard-protection) for this development app. Vercel Authentication protects Preview deployments and generated deployment URLs. The app checks scoped bearer tokens on the stable URL. The CLI uses no Vercel credentials.
 
-For the hosted check, open **Terminal tokens** on the active project you intend to map. Select **Create terminal token** to issue a **Read and start** token. Run `workspace setup` with the stable origin and the workspace and project IDs from that page. Then run `workspace status` in the same worktree. Enter the token only at the hidden prompt in your own terminal. Verify the target before each entry. These commands do not change a timer. The local Linux acceptance already covered timer mutations.
+For the hosted check, open **Settings** in the active project you intend to map. Go to **Terminal tokens**. Select **Create terminal token** to issue a **Read and start** token. Run `workspace setup` with the stable origin and the workspace and project IDs from that page. Then run `workspace status` in the same worktree. Enter the token only at the hidden prompt in your own terminal. Verify the target before each entry. These commands do not change a timer. The local Linux acceptance already covered timer mutations.
 
 The owner verified that hosted setup saved the expected project mapping and that status reported no unfinished timer. An unauthenticated workspace API request returned HTTP 401. The generated deployment URL showed Vercel Authentication. A separate Preview deployment check remains unverified.
