@@ -74,6 +74,7 @@ export default async function TimeEntriesPage({ params, searchParams }: TimeEntr
       )}
       {timer ? (
         <ProjectTimer
+          userId={access.userId}
           workspaceId={workspaceId}
           projectId={project.id}
           archived={project.archivedAt !== null}

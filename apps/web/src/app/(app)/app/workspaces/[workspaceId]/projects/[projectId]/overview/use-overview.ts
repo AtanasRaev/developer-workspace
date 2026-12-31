@@ -13,6 +13,7 @@ export function useOverview(scope: Scope) {
   const deny = useContext(AccessDenied);
   const check = useProjectGuard(access);
   const [results, set] = useState<Results>({});
+  const [repository, setRepository] = useState<Blocks["github"]["state"]>();
   const active = useRef<Selection>({});
   const githubStarted = useRef(false);
   const mounted = useRef(false);
@@ -71,7 +72,7 @@ export function useOverview(scope: Scope) {
     try {
       const zone = await accessCheck;
       signal.throwIfAborted();
-      const value = await readers(scope, signal, deny, month(zone))[key]();
+      const value = await readers(scope, signal, deny, month(zone), setRepository)[key]();
       signal.throwIfAborted();
       if (key === "project" && "archivedAt" in value && !!value.archivedAt !== archived) {
         location.reload();
@@ -130,6 +131,7 @@ export function useOverview(scope: Scope) {
   }
   return {
     results,
+    repository,
     retry,
     refreshTimer,
     checkAccess: async (signal: AbortSignal) => {

@@ -29,6 +29,8 @@ The route files contain no business logic. They call functions in `apps/web/src/
 - Server components read the session with `requireAuth(headers, { refresh: false })` (through `apps/web/src/lib/page-session.ts`). The option `refresh: false` reads the session without a refresh, because a server component cannot send a new cookie. The `/api/v1` handler uses the default `refresh: true`. Herdr GET routes use `readOnlySession: true` to skip the refresh and Personal setup repair.
 - In the browser, the signed-in pages send one `GET /api/v1/me` request after they load (`SessionKeepAlive`). This request refreshes the session and sends the new cookie.
 - Server components run outside the `/api/v1` handler. Their log lines have no `requestId`.
+- For all methods on authenticated routes, `apiHandler` accepts the optional `x-expected-user-id` header. The value must match the authenticated user ID exactly. A mismatch, including an empty value, returns `401 UNAUTHENTICATED` before parameter or body validation. This applies to sessions and bearer tokens. A route that checks a role first keeps its usual response if the role is missing. Without the header, the usual checks apply.
+- The web app sends the user ID from the rendered page for timer changes on **Overview**, **All entries** and **Time**. It also sends this ID for **New task** on **Overview** and **Tasks**. Retries use the original ID.
 - Refer to [docs/frontend.md](frontend.md).
 
 ## Routes (Implemented, v0.0.4)

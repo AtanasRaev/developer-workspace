@@ -1065,6 +1065,7 @@ test("duplicate project choices and a lost creation reply keep the original dest
       ),
     ).toBe(true);
   }
+  const expectedUser = (await (await page.request.get("/api/v1/me")).json()).data.user.id;
   const requests: { url: string; body: string; key: string }[] = [];
   let reads = 0;
   page.on("request", (r) => {
@@ -1072,6 +1073,7 @@ test("duplicate project choices and a lost creation reply keep the original dest
   });
   await page.route("**/projects/*/tasks", async (route) => {
     const r = route.request();
+    expect(r.headers()["x-expected-user-id"]).toBe(expectedUser);
     requests.push({ url: r.url(), body: r.postData()!, key: r.postDataJSON().creationKey });
     if (requests.length === 1 || requests.length === 3) {
       expect((await route.fetch()).status()).toBe(201);

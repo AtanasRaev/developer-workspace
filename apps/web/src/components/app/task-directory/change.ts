@@ -35,6 +35,7 @@ export type Edit =
   | { kind: "take" | "release" | "assign"; task: Task; userId: string | null };
 export type Creation = {
   kind: "create";
+  expectedUserId: string;
   workspaceId: string;
   projectId: string;
   body: CreateTaskInput & TaskFields;
@@ -201,5 +202,6 @@ export function writeTask(write: Write) {
         message: saved ? "Assigned to " + saved.name + "." : "Task is unassigned.",
       };
     },
+    write.kind === "create" ? write.expectedUserId : undefined,
   );
 }

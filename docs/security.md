@@ -86,6 +86,8 @@ Next.js answers some requests before the route handler runs:
 
 After an HTTPS upgrade from the previous cookie name, users must sign in again.
 
+A session can change in another tab before the server receives a write. The browser sends the rendered account ID in `x-expected-user-id` for timer changes on Overview, All entries and Time and for task creation on Overview and Tasks. A retry keeps the same ID. The optional header cannot authenticate a user or select an account. After authentication and any route role check, `apiHandler` compares the header with the session or bearer user ID. A mismatch gives `401 UNAUTHENTICATED` before the write. The handler does not log or return the header value.
+
 The refresh occurs only on requests that can send the new cookie (from v0.0.5):
 
 - `GET /api/v1/workspaces/{id}/herdr-history` requires the Personal owner's web session. It excludes machine credentials. The server disables request logging and caching. It can save up to two finished days per device from existing receipts. It reads at most 20 devices in the owner's workspace.

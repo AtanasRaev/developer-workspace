@@ -57,6 +57,7 @@ export function NewTask({
       )}
       {destination && (
         <TaskDialog
+          expectedUserId={scope.access.userId}
           filter={destination}
           personal={team ? "" : workspaceId}
           initialWorkspace={workspaceId}

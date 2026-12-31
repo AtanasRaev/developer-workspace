@@ -30,7 +30,7 @@ export function Overview({
     team,
     project,
   } = scope;
-  const { results, retry, checkAccess, refreshTimer } = useOverview(scope);
+  const { results, repository, retry, checkAccess, refreshTimer } = useOverview(scope);
   const base = "/app/workspaces/" + workspaceId;
   const filter = "?projectId=" + project.id;
   const archived = !!project.archivedAt;
@@ -56,7 +56,7 @@ export function Overview({
     if (!part) return <p className="px-5 py-4 text-muted-foreground">Loading…</p>;
   }
   return (
-    <CurrentProject value={{ ...current, repository: github?.state }}>
+    <CurrentProject value={{ ...current, repository }}>
       {children}
       <div className="grid min-w-0 grid-cols-1 gap-4 text-sm wrap-anywhere">
         {results.project?.error && status("project")}
@@ -69,13 +69,18 @@ export function Overview({
             {status("timer")}
             {timer && (
               <ProjectTimer
+                userId={scope.access.userId}
                 archived={false}
                 team={team}
                 canBill={owner}
                 workspaceId={workspaceId}
                 projectId={project.id}
                 initial={timer}
-                overview={{ checkAccess, refresh: refreshTimer }}
+                overview={{
+                  checkAccess,
+                  refresh: refreshTimer,
+                  refreshWorking: () => retry("working"),
+                }}
               />
             )}
           </>

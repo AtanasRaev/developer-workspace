@@ -105,10 +105,12 @@ test("retries a lost start and recovers a stale view of another project", async 
     await expect(timerSection(stale).getByRole("button", { name: "Start timer" })).toBeVisible();
     await page.goto(timePath);
     const timer = timerSection(page);
+    const expectedUser = (await (await page.request.get("/api/v1/me")).json()).data.user.id;
     let firstRequest: unknown;
     await page.route(
       apiPath,
       async (route) => {
+        expect(route.request().headers()["x-expected-user-id"]).toBe(expectedUser);
         firstRequest = route.request().postDataJSON();
         expect((await route.fetch()).status()).toBe(200);
         await route.abort();
@@ -129,6 +131,7 @@ test("retries a lost start and recovers a stale view of another project", async 
     await timer.getByRole("button", { name: "Retry timer change" }).press("Enter");
     const response = await replay;
     expect(response.status()).toBe(200);
+    expect(response.request().headers()["x-expected-user-id"]).toBe(expectedUser);
     expect(response.request().postDataJSON()).toEqual(firstRequest);
     await expect(timer.getByRole("status")).toHaveText("Timer running.");
 

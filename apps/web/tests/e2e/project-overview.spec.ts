@@ -1,10 +1,22 @@
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
-import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
+import {
+  expect,
+  expectNoHorizontalScroll,
+  expectPageCsp,
+  signIn,
+  signUp,
+  test,
+} from "./support/fixtures";
 import { paths, personal, team } from "./support/project-pages";
 import { seed } from "./support/finance";
-import { deleteE2eUsers, withTestDatabase, setE2eTimeZone } from "./support/test-db";
+import {
+  seedGitHubRepository,
+  deleteE2eUsers,
+  withTestDatabase,
+  setE2eTimeZone,
+} from "./support/test-db";
 import { scanAccessibility } from "./support/scan-accessibility";
 
 const owner = E2E_USERS.teamPageOwner,
@@ -538,10 +550,12 @@ test("Task edits survive a rename, canceled navigation, refusal and lost reply",
   await button(page, "Create task").click();
   await expect(dialog.getByRole("alert")).toContainText("permission");
   await expect(title).toHaveValue("Check the tide");
+  const expectedUser = (await (await page.request.get("/api/v1/me")).json()).data.user.id;
   let first: unknown;
   await page.route(
     api,
     async (route) => {
+      expect(route.request().headers()["x-expected-user-id"]).toBe(expectedUser);
       first = route.request().postDataJSON();
       expect((await route.fetch()).ok()).toBe(true);
       await route.abort();
@@ -552,6 +566,7 @@ test("Task edits survive a rename, canceled navigation, refusal and lost reply",
   await expect(dialog.getByRole("alert")).toContainText("could not confirm");
   const sent = page.waitForRequest(api);
   await button(page, "Try again").click();
+  expect((await sent).headers()["x-expected-user-id"]).toBe(expectedUser);
   expect((await sent).postDataJSON()).toEqual(first);
   await expect(dialog.getByRole("alert")).toContainText(
     "The first request may already have created the task.",
@@ -577,6 +592,7 @@ test("Each timer action recovers a refused request and replays its own key after
   await page.goto(p.path);
   await ready(page);
   const api = p.api + "/timer";
+  const expectedUser = (await (await page.request.get("/api/v1/me")).json()).data.user.id;
   let pageReads = 0;
   page.on("request", (request) => {
     if (new URL(request.url()).pathname === p.path) pageReads++;
@@ -585,7 +601,9 @@ test("Each timer action recovers a refused request and replays its own key after
   let fault: "refuse" | "lose" | undefined;
   let data: unknown;
   await page.route(api, async (route) => {
-    if (route.request().method() !== "PATCH" || !fault) return route.continue();
+    if (route.request().method() !== "PATCH") return route.continue();
+    expect(route.request().headers()["x-expected-user-id"]).toBe(expectedUser);
+    if (!fault) return route.continue();
     const planned = fault;
     fault = undefined;
     if (planned === "refuse")
@@ -681,6 +699,7 @@ test("GitHub shows lost access and missing permissions without making up a count
   );
   await button(page, "Refresh").press("Enter");
   await expect(main(page)).toContainText("The GitHub App needs Issues");
+  await expect(main(page)).toContainText("GitHub · Connected");
   await expect(main(page).locator("dl").first()).toContainText("Unknown");
   await button(page, "Try again").press("Enter");
   await expect(main(page)).toContainText("GitHub · Connected");
@@ -720,3 +739,215 @@ test("Leaving Overview cancels a pending GitHub list", async ({ page }) => {
     release();
   }
 });
+
+for (const action of ["Start timer", "Create task"])
+  test(action + " rejects an account switch after the access check", async ({ page, browser }) => {
+    await signUp(page, owner);
+    const t = await team(browser);
+    await t.guest.close();
+    const second = await page.context().newPage();
+    await second.goto("/app");
+    await page.goto(t.path);
+    await ready(page);
+    const draft = "Private survey draft";
+    const task = action === "Create task";
+    if (task) {
+      await button(page, "New task").click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByLabel("Title").fill(draft);
+      await dialog.getByRole("combobox", { name: "Type" }).selectOption("FEATURE");
+    }
+    const ownerId = (await (await page.request.get("/api/v1/me")).json()).data.user.id;
+    let hold!: () => void, release!: () => void;
+    const held = new Promise<void>((resolve) => (hold = resolve));
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    await page.route(
+      "/api/v1/me",
+      async (route) => {
+        const response = await route.fetch();
+        expect((await response.json()).data.user.id).toBe(ownerId);
+        hold();
+        await gate;
+        await route.fulfill({ response });
+      },
+      { times: 1 },
+    );
+    const workspace = page.waitForResponse(t.api);
+    const write = page.waitForResponse(
+      (response) =>
+        response.url().endsWith(task ? t.project + "/tasks" : t.api + "/timer") &&
+        response.request().method() === (task ? "POST" : "PATCH"),
+    );
+    try {
+      await button(page, action).click();
+      await Promise.all([held, workspace]);
+      await button(second, "Sign out").click();
+      await expect(second).toHaveURL("/sign-in");
+      await signIn(second, member.email);
+      await expect(second).toHaveURL("/app");
+    } finally {
+      release();
+    }
+    const response = await write;
+    expect(response.status()).toBe(401);
+    expect(response.request().headers()["x-expected-user-id"]).toBe(ownerId);
+    await expect(main(page)).toContainText("Your time this month");
+    await ready(page);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(main(page)).not.toContainText("Estimated earnings");
+    expect(await page.content()).not.toContain(draft);
+    expect((await (await second.request.get("/api/v1/me")).json()).data.user.id).toBe(
+      t.target.userId,
+    );
+    expect((await (await second.request.get(t.api + "/timer")).json()).data).toMatchObject({
+      state: "idle",
+      revision: 0,
+    });
+    const tasks = await second.request.post("/api/v1/tasks/search", {
+      headers,
+      data: { workspaceId: t.workspaceId, projectId: t.id },
+    });
+    expect(tasks.status()).toBe(200);
+    expect(await tasks.text()).not.toContain(draft);
+    await second.close();
+  });
+
+test("A failed refresh keeps a confirmed disconnect in the project header", async ({ page }) => {
+  const p = await personal(page);
+  await seedGitHubRepository(p.id, true, "teamPageOwner");
+  await repository(page);
+  await page.goto(p.path);
+  await ready(page);
+  await expect(main(page)).toContainText("GitHub · Connected");
+  const path = "**/github-repository";
+  await page.route(
+    path,
+    (route) =>
+      route.fulfill({ json: { data: { status: "disconnected", revision: 2, name: null } } }),
+    { times: 1 },
+  );
+  await button(page, "Refresh").click();
+  await expect(main(page)).toContainText("GitHub · Not connected");
+  await expect(main(page).locator("dl").first()).toContainText("Not connected");
+  await page.route(
+    path,
+    (route) => route.fulfill({ status: 503, json: { error: { code: "UNAVAILABLE" } } }),
+    { times: 1 },
+  );
+  await button(page, "Refresh").click();
+  await expect(button(page, "Try again")).toBeVisible();
+  await expect(main(page)).toContainText("GitHub · Not connected");
+  await expect(main(page).locator("dl").first()).toContainText("Unknown");
+});
+
+test("Team timer changes update Working now for the Owner and Member", async ({
+  page,
+  browser,
+}) => {
+  await signUp(page, owner);
+  const t = await team(browser);
+  try {
+    await withTestDatabase((db) =>
+      db.query(
+        'UPDATE "WorkspaceMember" SET "shareWorkStatus"=true, "shareWorkProject"=true WHERE "workspaceId"=$1',
+        [t.workspaceId],
+      ),
+    );
+    for (const [tab, user] of [
+      [page, owner],
+      [t.guest, member],
+    ] as const) {
+      await tab.goto(t.path);
+      await ready(tab);
+      const reads: string[] = [];
+      tab.on("request", (r) => {
+        const path = new URL(r.url()).pathname;
+        if (
+          path.startsWith("/api/v1/") &&
+          path !== "/api/v1/me" &&
+          path !== t.api &&
+          !(path === t.api + "/timer" && r.method() === "PATCH")
+        )
+          reads.push(path);
+      });
+      const row = main(tab).getByRole("listitem").filter({ hasText: user.name });
+      const shared = t.api + "/work-status/shared";
+      for (const [action, state] of [
+        ["Start", "Working"],
+        ["Pause", "Paused"],
+        ["Resume", "Working"],
+        ["Stop", null],
+      ] as const) {
+        reads.length = 0;
+        await button(tab, action + " timer").click();
+        if (state) {
+          await expect(row).toHaveText(user.name + " · " + state);
+          expect(reads).toEqual([shared]);
+        } else {
+          await expect(main(tab)).not.toContainText("Working now");
+          expect(reads.filter((path) => path === shared)).toHaveLength(1);
+        }
+      }
+    }
+  } finally {
+    await t.guest.close();
+  }
+});
+
+for (const persistent of [false, true])
+  test(
+    "Tasks and Time retry inconsistent pairs once and " +
+      (persistent ? "fail closed" : "show the new results"),
+    async ({ page }) => {
+      const p = await personal(page);
+      const title = "Update the survey";
+      const created = await page.request.post(p.project + "/tasks", {
+        headers,
+        data: { title, type: "FEATURE", creationKey: randomUUID() },
+      });
+      expect(created.status()).toBe(201);
+      const task = (await created.json()).data;
+      const searches: string[] = [];
+      const time: string[] = [];
+      await page.route("**/tasks/search", async (route) => {
+        const status = route.request().postDataJSON().status[0];
+        searches.push(status);
+        if (status === "TODO" && (searches.length === 2 || persistent)) {
+          const first = searches.length === 2;
+          const change = await page.request.patch(p.project + "/tasks/" + task.id, {
+            headers,
+            data: { revision: task.revision + (first ? 0 : 1), status: first ? "DONE" : "TODO" },
+          });
+          expect(change.status()).toBe(200);
+        }
+        await route.continue();
+      });
+      await page.route("**/work-history/search", (route) => {
+        time.push("history");
+        return route.continue();
+      });
+      await page.route("**/daily-work?*", async (route) => {
+        time.push("daily");
+        const response = await route.fetch();
+        const json = await response.json();
+        if (time.length === 2 || persistent)
+          Object.assign(json.data.totals[0], { seconds: 60, billableSeconds: 60 });
+        await route.fulfill({ json });
+      });
+      await page.goto(p.path);
+      const metrics = main(page).locator("dl").first();
+      if (persistent) {
+        await expect(button(page, "Try again")).toHaveCount(2);
+        await expect(metrics.getByText("Unknown", { exact: true })).toHaveCount(3);
+        await expect(main(page).getByRole("link", { name: title })).toHaveCount(0);
+      } else {
+        await ready(page);
+        await expect(metrics).toContainText("1 of 1");
+        await expect(main(page)).toContainText("No open tasks.");
+        await expect(main(page)).toContainText("No saved work");
+        await expect(metrics).not.toContainText("Unknown");
+      }
+      expect(searches).toEqual(["IN_PROGRESS", "TODO", "IN_PROGRESS", "TODO"]);
+      expect(time).toEqual(["history", "daily", "history", "daily"]);
+    },
+  );

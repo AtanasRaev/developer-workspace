@@ -8,6 +8,7 @@ import { WORK_DESCRIPTION_LIMIT } from "@devws/contracts/work-description-values
 import { projectColors, projectIcons } from "@devws/contracts/project-mark";
 import { useRouter } from "next/navigation";
 import { useContext, useEffect, useEffectEvent, useRef, useState } from "react";
+import { jsonHeaders } from "@/lib/api/expected-user";
 import { isId } from "../directory-read";
 import { AccessDenied } from "../workspace-access";
 import { workspaceDenied } from "../projects/workspace-denied";
@@ -153,12 +154,17 @@ type TimePage = {
   updated: (before: TimerSnapshot, after: TimerSnapshot, change?: Change) => void;
 };
 type Options = {
+  userId: string;
   workspaceId: string;
   initial: TimerSnapshot;
   canBill: boolean;
   team: boolean;
   time?: TimePage;
-  overview?: { checkAccess: TimePage["checkAccess"]; refresh: () => void };
+  overview?: {
+    checkAccess: TimePage["checkAccess"];
+    refresh: () => void;
+    refreshWorking: () => void;
+  };
 };
 
 export function sameDetails(a: TimerSnapshot, b: TimerSnapshot) {
@@ -166,7 +172,7 @@ export function sameDetails(a: TimerSnapshot, b: TimerSnapshot) {
 }
 
 const unknown = "The server did not confirm the change. Retry to check the result.";
-export function useTimer({ workspaceId, initial, canBill, team, time, overview }: Options) {
+export function useTimer({ userId, workspaceId, initial, canBill, team, time, overview }: Options) {
   const router = useRouter();
   const deny = useContext(AccessDenied);
   const busy = useRef(false);
@@ -175,6 +181,7 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
   const [local, setLocal] = useState<TimerSnapshot | TeamState>();
   const [pending, setPending] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState<{
+    userId: string;
     input: Change;
     before: TimerSnapshot | TeamState;
   }>();
@@ -229,7 +236,7 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
       if (!overview || location.pathname === `/app/workspaces/${workspaceId}/projects`)
         router.refresh();
       else overview.refresh();
-    }
+    } else if (team) overview?.refreshWorking();
   }
 
   async function execute(input?: Change, automatic = false) {
@@ -298,7 +305,7 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
         method: details ? "PUT" : "PATCH",
         credentials: "same-origin",
         signal,
-        headers: { "content-type": "application/json" },
+        headers: jsonHeaders(unconfirmed?.userId ?? userId),
         body: JSON.stringify(body),
       });
       if (response.ok) {
@@ -342,7 +349,7 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
     } catch {
       if (controller.signal.aborted || deferred) return;
       if (input && sent) {
-        setUnconfirmed(unconfirmed ?? { input, before: snapshot });
+        setUnconfirmed(unconfirmed ?? { userId, input, before: snapshot });
         setIssue({ kind: "unknown", message: unknown });
       } else {
         if (time) setNeedsReload(true);

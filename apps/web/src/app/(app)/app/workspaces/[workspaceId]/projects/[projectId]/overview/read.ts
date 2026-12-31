@@ -16,7 +16,7 @@ import { directoryReader } from "@/components/app/directory-read";
 import { checkList, query, type List } from "@/components/app/github/model";
 import { request } from "@/components/app/github/request";
 import { liveRows } from "@/components/app/herdr-live-rows";
-import { total } from "@/components/app/task-directory/query";
+import { statuses, total } from "@/components/app/task-directory/query";
 import { hasElapsed, readSnapshot } from "@/components/app/time-entries/use-timer";
 import { matchesRole, preset } from "@/components/app/work-history/query";
 import { readHistory } from "@/components/app/work-history/read-history";
@@ -37,11 +37,19 @@ export function month(zone: string | null) {
   return { ...preset("month", date.toPlainDate().toString()), zone: date.timeZoneId };
 }
 
+// Only a disagreement between successful reads warrants a second pair.
+async function consistent<T>(read: (retrying: boolean) => Promise<T | null>) {
+  const result = (await read(false)) ?? (await read(true));
+  if (result === null) throw new Error();
+  return result;
+}
+
 export function readers(
   { project, access: { workspaceId, owner } }: Scope,
   signal: AbortSignal,
   deny: Deny,
   period: ReturnType<typeof month>,
+  onRepository: (state: GitHubRepositoryState) => void,
 ) {
   const read = directoryReader(signal, deny);
   const projectId = project.id;
@@ -64,6 +72,67 @@ export function readers(
     const { data } = await response.json();
     if (data == null) throw new Error();
     return data;
+  }
+  async function tasks(retrying: boolean) {
+    const search = (status: string) =>
+      data<TaskSearch>("/api/v1/tasks/search", {
+        workspaceId,
+        projectId,
+        status: [status],
+        sort: "updated",
+        limit: 5,
+        archived: project.archivedAt ? "only" : "exclude",
+      });
+    const progress = await search("IN_PROGRESS");
+    const counts = progress.countsByStatus;
+    if (!counts) throw new Error();
+    const items = progress.items.slice();
+    if (retrying || (items.length < 5 && counts.TODO)) {
+      const todos = await search("TODO");
+      if (statuses.some((status) => counts[status] !== todos.countsByStatus?.[status])) return null;
+      items.push(...todos.items.filter((t) => !progress.items.some((p) => p.id === t.id)));
+    }
+    return { items: items.slice(0, 5), done: counts.DONE, all: total(counts) };
+  }
+  async function time() {
+    const { data: history } = await readHistory(
+      (input) => data<WorkHistory>(api + "/work-history/search", input),
+      { from, to, projectId },
+      "",
+      zone,
+    );
+    if (!matchesRole(history, owner)) {
+      if (!signal.aborted) deny?.("Checking access…");
+      throw new Error();
+    }
+    if (!history.totals || history.timeZone !== zone) throw new Error();
+    const seconds = history.totals.inRangeSeconds;
+    const result = {
+      seconds,
+      items: history.items.slice(0, 2),
+      fallback: history.timeZoneFallback,
+      zone,
+      from,
+    };
+    if (!owner) return result;
+    const daily = await data<DailyWork>(api + "/daily-work" + range);
+    if (daily.timeZone !== zone) return null;
+    if (!daily.totals.length) throw new Error();
+    // Only the daily totals split mixed sessions at each saved billing decision.
+    function sum(key: "billableSeconds" | "nonBillableSeconds" | "undecidedSeconds") {
+      return daily.totals.reduce((total, day) => {
+        const value = day[key];
+        if (value === undefined) throw new Error();
+        return total + value;
+      }, 0);
+    }
+    const parts = [
+      sum("billableSeconds"),
+      sum("nonBillableSeconds"),
+      sum("undecidedSeconds"),
+    ] as const;
+    if (parts[0] + parts[1] + parts[2] !== seconds) return null;
+    return { ...result, parts };
   }
   return {
     async project() {
@@ -91,65 +160,8 @@ export function readers(
       if (!hasElapsed(snapshot)) throw new Error();
       return snapshot;
     },
-    async tasks() {
-      const search = (status: string) =>
-        data<TaskSearch>("/api/v1/tasks/search", {
-          workspaceId,
-          projectId,
-          status: [status],
-          sort: "updated",
-          limit: 5,
-          archived: project.archivedAt ? "only" : "exclude",
-        });
-      const progress = await search("IN_PROGRESS");
-      const counts = progress.countsByStatus;
-      if (!counts) throw new Error();
-      const items = progress.items.slice();
-      if (items.length < 5 && counts.TODO) {
-        const todos = await search("TODO");
-        items.push(...todos.items.filter((t) => !progress.items.some((p) => p.id === t.id)));
-      }
-      return { items: items.slice(0, 5), done: counts.DONE, all: total(counts) };
-    },
-    async time() {
-      const { data: history } = await readHistory(
-        (input) => data<WorkHistory>(api + "/work-history/search", input),
-        { from, to, projectId },
-        "",
-        zone,
-      );
-      if (!matchesRole(history, owner)) {
-        if (!signal.aborted) deny?.("Checking access…");
-        throw new Error();
-      }
-      if (!history.totals || history.timeZone !== zone) throw new Error();
-      const seconds = history.totals.inRangeSeconds;
-      const result = {
-        seconds,
-        items: history.items.slice(0, 2),
-        fallback: history.timeZoneFallback,
-        zone,
-        from,
-      };
-      if (!owner) return result;
-      const daily = await data<DailyWork>(api + "/daily-work" + range);
-      if (daily.timeZone !== zone || !daily.totals.length) throw new Error();
-      // Only the daily totals split mixed sessions at each saved billing decision.
-      function sum(key: "billableSeconds" | "nonBillableSeconds" | "undecidedSeconds") {
-        return daily.totals.reduce((total, day) => {
-          const value = day[key];
-          if (value === undefined) throw new Error();
-          return total + value;
-        }, 0);
-      }
-      const parts = [
-        sum("billableSeconds"),
-        sum("nonBillableSeconds"),
-        sum("undecidedSeconds"),
-      ] as const;
-      if (parts[0] + parts[1] + parts[2] !== seconds) throw new Error();
-      return { ...result, parts };
-    },
+    tasks: () => consistent(tasks),
+    time: () => consistent(time),
     async finances() {
       const [history, rates, budgets] = await Promise.all([
         data<FinanceHistory>(api + "/finance-history" + range + "&interval=month"),
@@ -182,6 +194,8 @@ export function readers(
     async github() {
       const repo = path + "/github-repository";
       const { data: state } = await request<GitHubRepositoryState>(repo, { signal });
+      signal.throwIfAborted();
+      onRepository(state);
       if (state.status !== "verified")
         return {
           state,

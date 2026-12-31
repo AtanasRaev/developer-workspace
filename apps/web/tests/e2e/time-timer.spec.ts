@@ -36,6 +36,7 @@ async function inspect(page: Page, label: string) {
 }
 
 async function loseReply(page: Page, id: string, name: string) {
+  const expectedUser = (await (await page.request.get("/api/v1/me")).json()).data.user.id;
   const details = name === "Save details";
   const path = timer(id) + (details ? "/details" : "");
   const writes: string[] = [];
@@ -43,6 +44,7 @@ async function loseReply(page: Page, id: string, name: string) {
   await page.route(path, async (route) => {
     methods.push(route.request().method());
     if (route.request().method() === "GET") return route.continue();
+    expect(route.request().headers()["x-expected-user-id"]).toBe(expectedUser);
     writes.push(route.request().postData()!);
     if (writes.length > 1) return route.continue();
     expect((await route.fetch()).ok()).toBe(true);
