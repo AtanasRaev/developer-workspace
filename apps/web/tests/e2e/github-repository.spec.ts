@@ -1,3 +1,10 @@
+import {
+  projectSettings,
+  projectTab,
+  changeProjectState,
+  newProjectTask,
+  openCreatedTask,
+} from "./support/new-project";
 import { newProject, openCreatedProject } from "./support/new-project";
 import { prFields, issueFields, linkedWork } from "./support/github-items";
 import { E2E_USERS } from "./support/env";
@@ -30,6 +37,7 @@ test("disconnects a saved connection on an archived project with GitHub unconfig
   const pilot = page.getByRole("region", { name: "GitHub App repository" });
   await expect(pilot).toHaveCount(0);
 
+  await projectSettings(page);
   const manualLinks = page.getByRole("region", { name: "Repository links" });
   await manualLinks.getByLabel("GitHub URL").fill("https://github.com/Synthetic/Manual");
   await manualLinks.getByRole("button", { name: "Add link", exact: true }).press("Enter");
@@ -46,7 +54,7 @@ test("disconnects a saved connection on an archived project with GitHub unconfig
   await expect(pilot.getByRole("button", { name: "Check access" })).toHaveCount(0);
 
   await page.goto(projectPath);
-  await page.getByRole("button", { name: "Archive project" }).press("Enter");
+  await changeProjectState(page);
   await expect(page.getByText("Archived", { exact: true })).toBeVisible();
   await expectNoHorizontalScroll(page);
   await page.getByRole("link", { name: "GitHub", exact: true }).press("Enter");
@@ -57,6 +65,7 @@ test("disconnects a saved connection on an archived project with GitHub unconfig
   await expect(pilot).toContainText("Not connected");
   await page.goto(projectPath);
   await expect(page.getByRole("main")).not.toContainText("Synthetic/Repo");
+  await projectSettings(page);
   await expect(manualLinks.getByRole("link")).toHaveAttribute(
     "href",
     "https://github.com/synthetic/manual",
@@ -247,10 +256,12 @@ test("links a PR from a populated second page with the keyboard at 320 px", asyn
   await expect(page.getByRole("heading", { name: "Synthetic picker project" })).toBeVisible();
   const projectPath = new URL(page.url()).pathname;
   await seedGitHubRepository(projectPath.split("/").at(-1)!, true);
-  await page.getByRole("link", { name: "Tasks", exact: true }).press("Enter");
-  await page.getByLabel("Title").fill("Synthetic picker task");
-  await page.getByLabel("Type", { exact: true }).selectOption("FEATURE");
+  await projectTab(page, "Tasks").press("Enter");
+  const taskDialog = await newProjectTask(page);
+  await taskDialog.getByLabel("Title").fill("Synthetic picker task");
+  await taskDialog.getByLabel("Type", { exact: true }).selectOption("FEATURE");
   await page.getByRole("button", { name: "Create task" }).press("Enter");
+  await openCreatedTask(page);
   await expect(page.getByRole("heading", { name: "Synthetic picker task" })).toBeVisible();
   const taskPath = new URL(page.url()).pathname;
   const pages: string[] = [];
@@ -362,7 +373,7 @@ test("links a PR from a populated second page with the keyboard at 320 px", asyn
   await page.keyboard.press("Escape");
   await expect(links.getByRole("link")).toHaveCount(0);
   await page.goto(projectPath);
-  await page.getByRole("button", { name: "Archive project" }).press("Enter");
+  await changeProjectState(page);
   await expect(page.getByText("Archived", { exact: true })).toBeVisible();
   await page.goto(taskPath);
   await expect(page.getByText("Links in an archived project are read-only.")).toBeVisible();
@@ -441,7 +452,7 @@ test("links and removes a completed timer session PR with the keyboard at 320 px
     else await route.fulfill({ status: 201, json: { data: { id, revision: 1 } } });
   });
 
-  await page.getByRole("link", { name: "Time", exact: true }).press("Enter");
+  await page.getByRole("link", { name: "All entries", exact: true }).press("Enter");
   const sessions = page.getByRole("region", { name: "Completed timer sessions" });
   await expect(sessions.getByText("No completed timer sessions on this page.")).toBeVisible();
   await page.getByRole("button", { name: "Start timer" }).press("Enter");

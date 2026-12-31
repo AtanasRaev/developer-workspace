@@ -40,7 +40,7 @@ function ProjectRows({
             <>
               {duration(project.unratedBillableSeconds)}
               {project.unratedBillableSeconds > 0 && (
-                <a className="block underline" href={href + "#current-hourly-rate"}>
+                <a className="block underline" href={href + "/settings#current-hourly-rate"}>
                   Project rates
                 </a>
               )}

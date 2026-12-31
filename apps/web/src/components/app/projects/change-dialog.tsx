@@ -34,6 +34,21 @@ export function ChangeDialog({
       ref={modal}
       aria-labelledby="change-title"
       onKeyDownCapture={(e) => {
+        if (e.key === "Tab") {
+          const controls = Array.from(
+            e.currentTarget.querySelectorAll<HTMLElement>(
+              "a[href],button,input,select,textarea,[tabindex],summary",
+            ),
+          ).filter(
+            (node) =>
+              node.tabIndex >= 0 && !node.matches(":disabled") && node.getClientRects().length,
+          );
+          const edge = e.shiftKey ? controls[0] : controls.at(-1);
+          if (!controls.length || document.activeElement === edge) {
+            e.preventDefault();
+            (e.shiftKey ? controls.at(-1) : controls[0])?.focus();
+          }
+        }
         if (e.key !== "Escape") return;
         // Handle Escape before a date field can send multiple cancel events.
         e.preventDefault();

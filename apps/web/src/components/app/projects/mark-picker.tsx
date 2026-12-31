@@ -19,7 +19,7 @@ const options = {
 };
 const automatic = { value: null, name: "Default", preview: "Default" };
 
-export function MarkPicker({ project }: { project?: Project }) {
+export function MarkPicker({ project }: { project?: Pick<Project, "color" | "icon"> }) {
   return (["icon", "color"] as const).map((field) => (
     <fieldset key={field}>
       <legend className="mb-2 font-medium">{field === "icon" ? "Icon" : "Color"}</legend>

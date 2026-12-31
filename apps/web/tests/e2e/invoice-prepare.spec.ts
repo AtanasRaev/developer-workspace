@@ -396,11 +396,11 @@ test("project mark, rates, archive and empty reasons in both themes and widths",
   await page.reload();
   await expect(
     page.getByRole("link", { name: "Restore the project and assign a client first" }),
-  ).toHaveAttribute("href", archivePath);
+  ).toHaveAttribute("href", archivePath + "/settings#client");
   await page.goto(path);
   await expect(
-    page.getByRole("link", { name: "Assign a client on the project page" }),
-  ).toHaveAttribute("href", projectPath);
+    page.getByRole("link", { name: "Assign a client in project Settings" }),
+  ).toHaveAttribute("href", projectPath + "/settings#client");
   await expect(create(page)).toHaveCount(0);
   await capture("no-client");
   const [id] = await entries(project, 1);

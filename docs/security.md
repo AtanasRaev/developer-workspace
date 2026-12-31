@@ -320,6 +320,12 @@ Only the current Owner can read or edit invoice line text. The Owner can read al
 
 Daily work uses the work history access checks. Only the current Owner with the Owner role can read all work, including work of former members. For other Team members, the query checks the entry recorder and the start receipt of each linked session. It excludes billing fields from the query and the response. No response contains amounts or recorder IDs.
 
+## Project pages (Implemented)
+
+The server checks project membership before it opens a project or redirects a project task list. Only the current Owner can open project **Settings** or **All entries**. The server checks ownership before it loads client choices, rates, repository links or CLI token records for Settings. The Team project header and project response omit the client and budget for other members.
+
+Settings checks the account, access and archive state again before a write. The API checks authorization on each request. Project changes include the saved revision. A returned token is available only in the current document. The page clears it when the document leaves the screen.
+
 ## Project search access (Implemented, P2)
 
 `POST /api/v1/workspaces/{id}/projects/search` requires a browser session and the exact Origin. The server rejects tokens and skips session refresh. It accepts filters only in a strict JSON body. Responses use `Cache-Control: no-store`. Logs and errors omit the search text.

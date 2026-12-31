@@ -1,3 +1,10 @@
+import {
+  projectSettings,
+  projectTab,
+  changeProjectState,
+  newProjectTask,
+  openCreatedTask,
+} from "./support/new-project";
 import { controlDeadline } from "./support/deadline";
 import { scanAccessibility } from "./support/scan-accessibility";
 import { archiveSurvey, seedTaskPages, deleteE2eUsers } from "./support/test-db";
@@ -28,17 +35,18 @@ async function createProject(page: Page, user: { name: string; email: string }) 
 }
 
 async function openTasks(page: Page) {
-  await page.getByRole("link", { name: "Tasks", exact: true }).press("Enter");
+  await projectTab(page, "Tasks").press("Enter");
   await expect(page.getByRole("heading", { level: 1, name: "Tasks" })).toBeVisible();
 }
 
 async function fillNewTask(page: Page, title: string) {
-  await page.getByLabel("Title").fill(title);
-  await page.getByLabel("Type", { exact: true }).selectOption("FEATURE");
+  await page.getByRole("dialog").getByLabel("Title").fill(title);
+  await page.getByRole("dialog").getByLabel("Type", { exact: true }).selectOption("FEATURE");
 }
 
 test("creates, edits, completes, reopens, and reads archived tasks at 320 px", async ({ page }) => {
   const projectPath = await createProject(page, E2E_USERS.tasks);
+  await projectSettings(page);
   const history = page.getByRole("list", { name: "Rate history" });
   for (const amount of ["15", "20"]) {
     await page.getByLabel("Hourly rate", { exact: true }).fill(amount);
@@ -47,10 +55,11 @@ test("creates, edits, completes, reopens, and reads archived tasks at 320 px", a
   }
 
   await openTasks(page);
+  const dialog = await newProjectTask(page);
   await expectNoHorizontalScroll(page);
-  await expect(page.getByLabel("Priority")).toHaveValue("NORMAL");
-  await expect(page.getByLabel("Status", { exact: true })).toHaveValue("TODO");
-  await expect(page.getByLabel("Type", { exact: true })).toHaveValue("");
+  await expect(dialog.getByLabel("Priority")).toHaveValue("NORMAL");
+  await expect(dialog.getByLabel("Status", { exact: true })).toHaveValue("TODO");
+  await expect(dialog.getByLabel("Type", { exact: true })).toHaveValue("");
 
   const title = "W".repeat(200);
   const beginning = 'First line\n<strong data-test-task="marker">Still plain text</strong>\n';
@@ -68,6 +77,7 @@ test("creates, edits, completes, reopens, and reads archived tasks at 320 px", a
 
   await descriptionField.fill(description);
   await create.press("Enter");
+  await openCreatedTask(page);
   await expect(page.getByRole("heading", { level: 1, name: title, exact: true })).toBeVisible();
   const taskPath = new URL(page.url()).pathname;
   await expectPageCsp(page, await page.reload());
@@ -121,9 +131,10 @@ test("creates, edits, completes, reopens, and reads archived tasks at 320 px", a
   await expect(page).toHaveURL("/app/tasks?tab=personal");
   await expect(taskLink).toHaveCount(0);
   await page.goto(projectPath + "/tasks");
-  await expect(
-    page.getByRole("listitem").filter({ has: taskLink }).getByText("Archived", { exact: true }),
-  ).toBeVisible();
+  await expect(page).toHaveURL("/app/tasks?tab=personal&project=" + projectId);
+  await expect(taskLink).toHaveCount(0);
+  await page.goto("/app/tasks?tab=archived&project=" + projectId);
+  await expect(taskRow).toBeVisible();
   await taskLink.press("Enter");
   await page.getByRole("button", { name: "Restore task" }).press("Enter");
   await expect(status).toHaveValue("IN_PROGRESS");
@@ -131,12 +142,13 @@ test("creates, edits, completes, reopens, and reads archived tasks at 320 px", a
   await page.getByRole("link", { name: "Back to tasks" }).press("Enter");
   await expect(taskRow).toContainText("In progress");
   await page.goto(projectPath + "/tasks");
-  await expect(page.getByRole("listitem").filter({ has: taskLink })).not.toContainText("Archived");
-  await page.getByRole("link", { name: "Back to project" }).press("Enter");
-  await expect(page).toHaveURL(projectPath);
+  await expect(taskRow).toBeVisible();
+  await expect(taskRow).not.toContainText("Archived");
+  await page.goto(projectPath);
+  await projectSettings(page);
   await expect(history.getByText("20.0000 EUR", { exact: true })).toBeVisible();
   await expect(history.getByText("15.0000 EUR", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Archive project" }).press("Enter");
+  await changeProjectState(page);
   await expect(page.getByText("Archived", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Save rate" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Archive project" })).toHaveCount(0);
@@ -144,7 +156,8 @@ test("creates, edits, completes, reopens, and reads archived tasks at 320 px", a
   await expect(history.getByText("15.0000 EUR", { exact: true })).toBeVisible();
 
   await openTasks(page);
-  await expect(page.getByText("This project is archived. Tasks are read-only.")).toBeVisible();
+  await expect(page).toHaveURL("/app/tasks?tab=archived&project=" + projectId);
+  await expect(taskRow.locator("summary")).toHaveCount(0);
   await expect(create).toHaveCount(0);
   await taskLink.press("Enter");
   await expect(page).toHaveURL(taskPath);
@@ -181,8 +194,10 @@ async function openConflictTask(page: Page) {
   await deleteE2eUsers([E2E_USERS.taskConflict.email]);
   await createProject(page, E2E_USERS.taskConflict);
   await openTasks(page);
+  await newProjectTask(page);
   await fillNewTask(page, "Original task");
   await page.getByRole("button", { name: "Create task" }).press("Enter");
+  await openCreatedTask(page);
   await expect(page.getByRole("heading", { level: 1, name: "Original task" })).toBeVisible();
 
   return new URL(page.url()).pathname.replace(/^\/app/, "/api/v1");
@@ -356,9 +371,10 @@ test("reloads the winning task edit after a stale save", async ({ page }) => {
 test("keeps the original create key and creates one task when the response is lost", async ({
   page,
 }) => {
-  await createProject(page, E2E_USERS.taskRetry);
+  const projectPath = await createProject(page, E2E_USERS.taskRetry);
   await openTasks(page);
-  const endpoint = new URL(page.url()).pathname.replace(/^\/app/, "/api/v1");
+  await newProjectTask(page);
+  const endpoint = projectPath.replace(/^\/app/, "/api/v1") + "/tasks";
   let firstKey: string | undefined;
   await page.route(
     endpoint,
@@ -373,19 +389,21 @@ test("keeps the original create key and creates one task when the response is lo
   await fillNewTask(page, title);
   const create = page.getByRole("button", { name: "Create task" });
   await create.press("Enter");
-  await expect(page.getByRole("main").getByRole("alert")).toContainText("Retry");
+  await expect(page.getByRole("main").getByRole("alert")).toContainText(
+    "Try again to send the same request.",
+  );
   expect(firstKey).toEqual(expect.any(String));
 
   const retryResult = page.waitForResponse(
     (response) =>
       response.request().method() === "POST" && new URL(response.url()).pathname === endpoint,
   );
-  await create.press("Enter");
+  await page.getByRole("button", { name: "Try again" }).press("Enter");
   const response = await retryResult;
   expect(response.request().postDataJSON().creationKey).toBe(firstKey);
   expect(response.status()).toBe(409);
 
-  await page.getByRole("button", { name: "Reload tasks" }).press("Enter");
+  await page.getByRole("button", { name: "Cancel" }).press("Enter");
   await expect(page.getByRole("link", { name: title, exact: true })).toHaveCount(1);
 });
 

@@ -1,3 +1,4 @@
+import { projectTab, changeProjectState } from "./support/new-project";
 import { newProject, openCreatedProject } from "./support/new-project";
 import { defaultProjectMark } from "@devws/contracts/project-mark";
 import type { Page } from "@playwright/test";
@@ -44,9 +45,9 @@ test("keeps running after navigation, browser closure, and sign-out", async ({ p
   await page.goto(timePath);
   const timer = timerSection(page);
   const start = timer.getByRole("button", { name: "Start timer" });
-  const back = page.getByRole("link", { name: "Back to project" });
-  await back.focus();
-  await expect(back).toBeFocused();
+  const back = projectTab(page, "Overview");
+  await projectTab(page, "Settings").focus();
+  await expect(projectTab(page, "Settings")).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(start).toBeFocused();
   await start.press("Enter");
@@ -140,14 +141,14 @@ test("retries a lost start and recovers a stale view of another project", async 
     );
     await expect(otherTimer.getByRole("button", { name: "Start timer" })).toHaveCount(0);
 
-    await page.getByRole("link", { name: "Back to project" }).press("Enter");
-    await page.getByRole("button", { name: "Archive project" }).press("Enter");
+    await projectTab(page, "Overview").press("Enter");
+    await changeProjectState(page);
     await expect(page.getByRole("main").getByRole("alert")).toContainText(
       "Stop this project's timer",
     );
     await otherTimer.getByRole("button", { name: "Stop timer" }).press("Enter");
     await expect(otherTimer.getByRole("button", { name: "Start timer" })).toBeEnabled();
-    await page.getByRole("button", { name: "Archive project" }).press("Enter");
+    await page.getByRole("dialog").getByRole("button", { name: "Archive project" }).press("Enter");
     await expect(page.getByText("Archived", { exact: true })).toBeVisible();
     await expectNoHorizontalScroll(stale);
   } finally {
@@ -237,9 +238,7 @@ test("keeps the dashboard timer inline and refreshes the mounted Team timer proj
     data: { revision: 0, name: "After", color, icon },
   });
   expect(edit.status()).toBe(200);
-  await page.getByLabel("Project name").fill("Stale edit");
-  await page.getByRole("button", { name: "Save name" }).click();
-  await page.getByRole("button", { name: "Reload project" }).click();
+  await page.getByRole("button", { name: "Refresh timer" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("After");
   await expect(billable).toBeChecked();
   const refreshed = timer.getByText("After", { exact: true });

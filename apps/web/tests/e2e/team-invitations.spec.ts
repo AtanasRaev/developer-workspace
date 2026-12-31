@@ -1,3 +1,4 @@
+import { projectSettings, projectTab, changeProjectState } from "./support/new-project";
 import { newProject, openCreatedProject } from "./support/new-project";
 import { randomUUID } from "node:crypto";
 import { E2E_USERS } from "./support/env";
@@ -47,8 +48,9 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await page.getByRole("button", { name: "Create project" }).press("Enter");
     await openCreatedProject(page);
     await expect(page.getByRole("heading", { name: "Shared project" })).toBeVisible();
-    await expect(page.getByLabel("Hourly rate", { exact: true })).toBeVisible();
     const detailPath = new URL(page.url()).pathname;
+    await projectSettings(page);
+    await expect(page.getByLabel("Hourly rate", { exact: true })).toBeVisible();
     const projectApi = detailPath.replace(/^\/app\//, "/api/v1/");
     const summaryApi = `${projectApi.split("/projects/")[0]}/time-summary`;
     const clientApi = `${projectApi.split("/projects/")[0]}/clients`;
@@ -130,7 +132,7 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await expect(guest.getByRole("heading", { name: "Shared project" })).toBeVisible();
     await expect(guest.getByLabel("Client", { exact: true })).toHaveCount(0);
     await expect(guest.getByText(clientName)).toHaveCount(0);
-    const ownerDetail = await page.request.get(detailPath);
+    const ownerDetail = await page.request.get(detailPath + "/settings");
     expect(ownerDetail.status()).toBe(200);
     const ownerBody = await ownerDetail.text();
     expect(ownerBody).toContain(clientName);
@@ -154,7 +156,12 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     }
     expect((await guest.request.get(clientApi)).status()).toBe(403);
     await expect(guest.getByRole("heading", { name: "Rate history" })).toHaveCount(0);
-    await expect(guest.getByRole("link", { name: "Time", exact: true })).toHaveCount(0);
+    await expect(projectTab(guest, "Time")).toHaveAttribute(
+      "href",
+      detailPath.replace("/projects/", "/time?projectId="),
+    );
+    await expect(projectTab(guest, "Settings")).toHaveCount(0);
+    await expect(guest.getByRole("link", { name: "All entries" })).toHaveCount(0);
     await expect(guest.getByRole("button", { name: "Archive project" })).toHaveCount(0);
     const workStatusPath = `${detailPath.split("/projects/")[0]}/work-status`;
     await guest.goto(workStatusPath);
@@ -203,8 +210,12 @@ test("an owner invites, revokes and removes, and only the verified recipient can
         expect((await response.json()).error.code).toBe("NOT_FOUND");
       }
     }
-    await guest.getByRole("link", { name: "Tasks", exact: true }).press("Enter");
-    const tasksPath = `${detailPath}/tasks`;
+    await projectTab(guest, "Tasks").press("Enter");
+    const tasksPath =
+      "/app/tasks?tab=team&team=" +
+      detailPath.split("/")[3] +
+      "&project=" +
+      detailPath.split("/").at(-1);
     await expect(guest).toHaveURL(tasksPath);
     await expect(guest.getByRole("heading", { name: "New task" })).toHaveCount(0);
 
@@ -264,12 +275,12 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await expect(guest.getByLabel("Change status")).toHaveValue("DONE");
 
     await page.goto(detailPath);
-    await page.getByRole("button", { name: "Archive project" }).press("Enter");
+    await changeProjectState(page);
     await expect(page.getByRole("button", { name: "Restore project" })).toBeVisible();
     await guest.goto(detailPath);
     await expect(guest.getByText("Archived", { exact: true })).toBeVisible();
     await expect(guest.getByRole("button", { name: "Restore project" })).toHaveCount(0);
-    await page.getByRole("button", { name: "Restore project" }).press("Enter");
+    await changeProjectState(page, true);
     await expect(page.getByRole("button", { name: "Archive project" })).toBeVisible();
 
     await guest.goto(listPath);
@@ -327,10 +338,19 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await expect(picker).toHaveValue("");
     await expect(picker.locator(`option[value="${assignedGuest}"]`)).toHaveCount(0);
 
-    for (const path of [listPath, detailPath, tasksPath, taskPath]) {
+    for (const path of [
+      listPath,
+      detailPath,
+      detailPath + "/tasks",
+      detailPath + "/settings",
+      taskPath,
+    ]) {
       await guest.goto(path);
       await expect(guest.getByRole("heading", { name: "Page not found" })).toBeVisible();
     }
+    await guest.goto(tasksPath);
+    await expect(guest.getByRole("heading", { name: "Tasks", exact: true })).toBeVisible();
+    await expect(guest.getByRole("main")).not.toContainText("Shared task");
     await guest.goto("/app");
     await expect(guest.getByRole("list", { name: "Workspaces" })).toBeVisible();
     await expect(team).toHaveCount(0);

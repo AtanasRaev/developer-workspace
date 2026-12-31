@@ -44,6 +44,7 @@ const sessionPath = /^(\/app\/workspaces\/[^/]+)\/projects\/[^/]+\/sessions\/[^/
 
 function pageTitle(path: string) {
   if (workspaceInvoices.test(path)) return "Finances";
+  if (/\/projects\/[^/]+\/settings$/.test(path)) return "Project settings";
   if (path.endsWith("/time/new")) return "Add time";
   if (path.includes("/herdr-monitoring/agents/")) return "Agent details";
   if (sessionPath.test(path)) return "Work session";

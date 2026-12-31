@@ -8,7 +8,7 @@ Saved credentials require the system `/usr/bin/secret-tool` command, a Linux Sec
 
 You can also create a token in **Account settings**. Open **Integrations**. Select **Create token**. Select the mapped Personal project and the permission. Select **Create token** again. Copy the token before you close the dialog. Continue at step 3.
 
-1. In the browser, open **Terminal tokens** for the mapped project.
+1. In the browser, open **Settings** for the mapped project. Go to **Terminal tokens**.
 2. Select **Create terminal token**, **Create timer control token**, or **Create task read token**.
 3. In your own terminal, run the matching command from the mapped worktree.
 

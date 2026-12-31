@@ -4,6 +4,12 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Projects
+
+- The project header links to project work, GitHub and received reports. Tasks and Time open with the project selected. Owners can still open **All entries** to see individual intervals across all dates.
+- Owners can manage the project, client, rates, budget and archive state in **Settings**. Personal project settings include repository links and CLI tokens. Each change has its own result.
+- Team pages check ownership during changes. Canceling a membership check keeps the next confirmation separate. Keyboard focus stays in the dialog while the page checks access.
+
 ### Team
 
 - **Teams** lists your Teams and incoming invitations. You can create a Team or accept an invitation to open **Members**. Sharing starts off.

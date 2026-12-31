@@ -225,12 +225,6 @@ export function Connection({
       action.current?.abort();
       action.current = null;
     }
-    function restore(event: PageTransitionEvent) {
-      if (event.persisted) {
-        cancel();
-        refresh();
-      }
-    }
     function leave(event: MouseEvent) {
       if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)
         return;
@@ -251,7 +245,7 @@ export function Connection({
     window.addEventListener("pagehide", dismiss);
     document.addEventListener("click", leave, true);
     window.addEventListener("pagehide", cancel);
-    window.addEventListener("pageshow", restore);
+    // The project header reloads a restored document. A second read here would race it.
     return () => {
       cancel();
       if (refreshNeeded.current) router.refresh();
@@ -259,7 +253,6 @@ export function Connection({
       window.removeEventListener("pagehide", dismiss);
       document.removeEventListener("click", leave, true);
       window.removeEventListener("pagehide", cancel);
-      window.removeEventListener("pageshow", restore);
     };
   }, [path, router]);
   useEffect(() => {

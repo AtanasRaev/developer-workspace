@@ -1392,6 +1392,10 @@ test("Escape stops the Leave Team check and a different role prevents confirmati
     await reading;
     const dialog = guest.getByRole("dialog");
     await expect(dialog).toContainText("Checking current members");
+    for (const key of ["Tab", "Shift+Tab"]) {
+      await guest.keyboard.press(key);
+      await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    }
     await expect(confirm).toBeDisabled();
     const aborted = guest.waitForEvent("requestfailed", (r) => r.url().endsWith(api));
     await guest.keyboard.press("Escape");
@@ -1443,6 +1447,10 @@ test("A slow roster belongs to one open confirmation and cannot follow the next 
     await reading;
     await expect(dialog).toHaveCount(1);
     await expect(dialog).toContainText("Checking current members");
+    for (const key of ["Tab", "Shift+Tab"]) {
+      await page.keyboard.press(key);
+      await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    }
     await expect(button(page, "Confirm removal")).toBeDisabled();
     await expect(button(page, "Cancel")).toBeFocused();
     await expect(button(page, "Close")).toHaveCount(0);
@@ -1635,3 +1643,92 @@ for (const action of ["rename", "remove", "transfer"]) {
     });
   }
 }
+
+for (const section of ["Members", "Management"]) {
+  test(
+    section + " reconciles the first overview with ownership at page load",
+    async ({ page, browser }) => {
+      const { guest, team, management, api, target } = await setup(page, browser);
+      const held = gate();
+      try {
+        await guest.route("**" + api + "/team-overview?*", async (route) => {
+          await held.wait;
+          await route.continue();
+        });
+        const first = guest.waitForRequest("**" + api + "/team-overview?*");
+        await guest.goto(section === "Members" ? team : management);
+        await first;
+        expect((await page.request.patch(api + "/members", { headers, data: target })).ok()).toBe(
+          true,
+        );
+        held.release();
+        if (section === "Members") {
+          await guest.getByRole("row").filter({ hasText: owner.name }).getByRole("button").click();
+          await expect(button(guest, "Remove member")).toBeVisible();
+        } else await expect(button(guest, "Rename Team")).toBeVisible();
+      } finally {
+        held.release();
+        await guest.close();
+      }
+    },
+  );
+}
+
+test("Rename reports loss of ownership during the workspace read", async ({ page, browser }) => {
+  const { guest, management, api, target } = await setup(page, browser);
+  const held = gate();
+  try {
+    await page.goto(management);
+    await page.route("**" + api, async (route) => {
+      await held.wait;
+      await route.continue();
+    });
+    const read = page.waitForRequest("**" + api);
+    await button(page, "Rename Team").click();
+    await read;
+    expect((await page.request.patch(api + "/members", { headers, data: target })).ok()).toBe(true);
+    held.release();
+    await expect(page.getByText(roleChange)).toBeFocused();
+    await expect(button(page, "Leave Team")).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  } finally {
+    held.release();
+    await guest.close();
+  }
+});
+
+test("Escape returns to Open invitations after the last Member leaves", async ({
+  page,
+  browser,
+}) => {
+  const { guest, management, api, target } = await setup(page, browser);
+  const held = gate();
+  try {
+    await page.goto(management);
+    await page.route("**" + api + "/members?*", async (route) => {
+      await held.wait;
+      await route.continue();
+    });
+    const read = page.waitForRequest("**" + api + "/members?*");
+    await button(page, "Transfer ownership").click();
+    await read;
+    expect(
+      (
+        await guest.request.delete(api + "/members/self", {
+          headers,
+          data: { membershipVersion: target.membershipVersion },
+        })
+      ).ok(),
+    ).toBe(true);
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    const link = page.getByText("Open invitations", { exact: true });
+    await expect(link).toBeVisible();
+    held.release();
+    await expect(page.getByRole("dialog")).toContainText("The membership changed");
+    await page.keyboard.press("Escape");
+    await expect(link).toBeFocused();
+  } finally {
+    held.release();
+    await guest.close();
+  }
+});

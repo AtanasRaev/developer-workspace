@@ -20,6 +20,7 @@ import {
   Suspense,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -57,6 +58,10 @@ export function ManualLinksSection({
   taskArchived,
   pagePath,
   apiPath,
+  beforeChange,
+  afterChange,
+  onDraft,
+  onQuestion,
 }: {
   kind: keyof typeof COPY;
   links: ManualLinkItem[];
@@ -64,6 +69,10 @@ export function ManualLinksSection({
   taskArchived?: boolean;
   pagePath: string;
   apiPath: string;
+  beforeChange?: () => Promise<boolean>;
+  afterChange?: () => void;
+  onDraft?: (dirty: boolean) => void;
+  onQuestion?: (open: boolean) => void;
 }) {
   const sectionId = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -74,7 +83,12 @@ export function ManualLinksSection({
   const [invalidField, setInvalidField] = useState<"url" | "label">();
   const [retryAdd, setRetryAdd] = useState(false);
   const [change, setChange] = useState<Change>();
+  const result = useRef<HTMLParagraphElement>(null);
   const [notice, setNotice] = useState("");
+  const repository = kind === "repository";
+  useEffect(() => {
+    if (notice && repository) result.current?.focus();
+  }, [notice, repository]);
   const { issue, setIssue, pending, blocked, refresh, submit } = useResourceMutation(
     ManualLinkId,
     ManualLinkRevision,
@@ -101,8 +115,14 @@ export function ManualLinksSection({
   const copy = COPY[kind];
   const edit = selection?.mode === "edit" ? selection.link : undefined;
   const remove = selection?.mode === "remove" ? selection.link : undefined;
+  const feedback = useMemo(() => {
+    if (!issue || !repository) return issue;
+    const subject = selection?.link.url ?? "Repository link";
+    return { ...issue, message: subject + ". " + issue.message };
+  }, [issue, repository, selection]);
+  const [checking, setChecking] = useState(false);
   const cannotSubmit =
-    !!change || pending || blocked || (selection !== null && issue?.kind === "unknown");
+    checking || !!change || pending || blocked || (selection !== null && issue?.kind === "unknown");
   const cannotSelect = cannotSubmit || selection !== null || retryAdd;
   const alertId = `${sectionId}-alert`;
   const hintId = `${sectionId}-hint`;
@@ -112,7 +132,21 @@ export function ManualLinksSection({
     if (remove) cancelRef.current?.focus();
   }, [edit, remove]);
 
+  const [dirty, setDirty] = useState(false);
+  function mark(value: boolean) {
+    setDirty(value);
+    onDraft?.(value);
+  }
+  function discard() {
+    if (!dirty || window.confirm("Discard your changes to the repository link?")) {
+      mark(false);
+      return true;
+    }
+    return false;
+  }
   function clearFields() {
+    mark(false);
+    onQuestion?.(false);
     attempt.current = null;
     setRetryAdd(false);
     setInvalidField(undefined);
@@ -120,6 +154,7 @@ export function ManualLinksSection({
   }
 
   function reload() {
+    if (!discard()) return;
     clearFields();
     setSelection(null);
     setNotice("");
@@ -131,11 +166,13 @@ export function ManualLinksSection({
     clearFields();
     setSelection(null);
     setNotice(message);
-    headingRef.current?.focus();
+    if (!repository) headingRef.current?.focus();
     refresh();
   }
 
   function cancel() {
+    if (!discard()) return;
+    onQuestion?.(false);
     setIssue(null);
     setInvalidField(undefined);
     setSelection(null);
@@ -143,9 +180,11 @@ export function ManualLinksSection({
   }
 
   function select(mode: Selection["mode"], link: ManualLinkItem) {
+    if (!discard()) return;
     setIssue(null);
     setInvalidField(undefined);
     setNotice("");
+    onQuestion?.(mode === "remove");
     setSelection({ mode, link });
   }
 
@@ -171,7 +210,7 @@ export function ManualLinksSection({
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (cannotSubmit) return;
+    if (cannotSubmit || writing.current) return;
     setNotice("");
     setInvalidField(undefined);
 
@@ -191,8 +230,18 @@ export function ManualLinksSection({
     const controller = new AbortController();
     writing.current = controller;
     try {
-      await saveLink(event.currentTarget, controller.signal);
+      const form = event.currentTarget;
+      if (beforeChange) {
+        setChecking(true);
+        if (!(await beforeChange())) return;
+      }
+      try {
+        if (!controller.signal.aborted) await saveLink(form, controller.signal);
+      } finally {
+        afterChange?.();
+      }
     } finally {
+      setChecking(false);
       writing.current = null;
     }
   }
@@ -204,7 +253,7 @@ export function ManualLinksSection({
         `${apiPath}/${remove.id}`,
         { revision: remove.revision },
         "The link or project changed. Reload links.",
-        () => complete("Link removed."),
+        () => complete(beforeChange ? "Link removed. " + remove.url : "Link removed."),
         describeIssue,
         signal,
       );
@@ -243,7 +292,7 @@ export function ManualLinksSection({
       `${apiPath}/${edit.id}`,
       { url: url.data, label: label.data, revision: edit.revision },
       "The link or project changed. Reload links.",
-      () => complete("Link saved."),
+      () => complete(beforeChange ? "Link saved. " + url.data : "Link saved."),
       describeIssue,
       signal,
     );
@@ -251,6 +300,7 @@ export function ManualLinksSection({
   }
 
   function showSelectedIssue(outcome: NonNullable<typeof issue>["kind"] | undefined) {
+    if (beforeChange && outcome) router.refresh();
     if (outcome === "unknown") {
       setIssue({
         kind: "unknown",
@@ -268,10 +318,11 @@ export function ManualLinksSection({
       apiPath,
       payload,
       "The request or project changed. Reload links to check the result.",
-      () => complete("Link added."),
+      () => complete(beforeChange ? "Link added. " + payload.url : "Link added."),
       describeIssue,
       signal,
     );
+    if (beforeChange && outcome) router.refresh();
     if (outcome === "unknown") setRetryAdd(true);
     if (outcome === "invalid" || outcome === "rejected") {
       if (retryAdd) {
@@ -312,7 +363,7 @@ export function ManualLinksSection({
                       variant="outline"
                       aria-describedby={linkId}
                       disabled={cannotSelect}
-                      onClick={() => select("edit", link)}
+                      onClick={(e) => e.detail < 2 && select("edit", link)}
                     >
                       Edit link
                     </Button>
@@ -320,7 +371,7 @@ export function ManualLinksSection({
                       variant="outline"
                       aria-describedby={linkId}
                       disabled={cannotSelect}
-                      onClick={() => select("remove", link)}
+                      onClick={(e) => e.detail < 2 && select("remove", link)}
                     >
                       Remove link
                     </Button>
@@ -333,7 +384,12 @@ export function ManualLinksSection({
       ) : (
         <p className="text-sm text-muted-foreground">{copy.empty}</p>
       )}
-      <p role="status" className={notice ? "text-sm" : "sr-only"}>
+      <p
+        ref={result}
+        tabIndex={-1}
+        role="status"
+        className={notice ? "text-sm wrap-anywhere" : "sr-only"}
+      >
         {notice}
       </p>
       {archived ? (
@@ -348,14 +404,14 @@ export function ManualLinksSection({
             <p className="text-sm">{SAVE_NO_SCRIPT}</p>
           </noscript>
           <MutationFeedback
-            issue={issue}
+            issue={feedback}
             reloadLabel="Reload links"
             onReload={reload}
             pending={pending}
             alertId={alertId}
             reloadOnUnknown
           />
-          {selection || retryAdd || links.length < MANUAL_LINK_LIMIT ? (
+          {selection || retryAdd || (repository && dirty) || links.length < MANUAL_LINK_LIMIT ? (
             <form
               key={selection ? `${selection.mode}/${selection.link.id}` : "add"}
               ref={formRef}
@@ -363,6 +419,7 @@ export function ManualLinksSection({
               action={pagePath}
               noValidate
               aria-busy={pending}
+              onChange={onDraft ? () => mark(true) : undefined}
               onSubmit={save}
               className="grid min-w-0 gap-3 rounded-lg border border-border p-4"
             >
@@ -402,7 +459,13 @@ export function ManualLinksSection({
                 </fieldset>
               )}
               <div className="flex flex-wrap gap-2">
-                <Button type="submit" disabled={cannotSubmit}>
+                <Button
+                  type="submit"
+                  onClick={(e) => {
+                    if (e.detail > 1) e.preventDefault();
+                  }}
+                  disabled={cannotSubmit}
+                >
                   {pending
                     ? "Saving…"
                     : remove

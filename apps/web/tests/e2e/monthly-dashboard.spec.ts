@@ -57,7 +57,7 @@ test("refreshes the monthly dashboard after edits and timer actions, including B
   await page.getByRole("button", { name: "Create project" }).press("Enter");
   await openCreatedProject(page);
   await expect(page.getByRole("heading", { name: projectName, exact: true })).toBeVisible();
-  await page.getByRole("link", { name: "Time", exact: true }).press("Enter");
+  await page.getByRole("link", { name: "All entries", exact: true }).press("Enter");
 
   const create = page.getByRole("region", { name: "New time entry" });
   await create.getByLabel("Start", { exact: true }).fill(`${date} 00:00:00`);

@@ -127,12 +127,18 @@ function workspacePagePath(
   );
 }
 
-async function expectVisible(request: APIRequestContext, path: string) {
+async function expectVisible(request: APIRequestContext, path: string, team?: string) {
   const response = await request.get(path, options);
   let target: string | undefined;
   if (/\/(presence|work-status)$/.test(path)) target = path.replace(/[^/]+$/, "team/sharing");
   else if (/\/projects\/[^/]+\/invoices$/.test(path))
     target = path.replace("/projects/", "/invoices?projectId=").replace(/\/invoices$/, "");
+  else if (/\/projects\/[^/]+\/tasks$/.test(path))
+    target =
+      "/app/tasks?tab=" +
+      (team ? "team&team=" + team : "personal") +
+      "&project=" +
+      path.split("/").at(-2);
   else if (path === "/app/invitations") target = "/app/teams/invitations";
   else if (path.endsWith("/members")) target = path.replace(/members$/, "team");
   if (target) {
@@ -140,7 +146,9 @@ async function expectVisible(request: APIRequestContext, path: string) {
       expect(response.headers().location).toBe(target);
     } else {
       expect(response.status()).toBe(200);
-      expect(await response.text()).toContain("NEXT_REDIRECT;replace;" + target + ";307;");
+      expect(await response.text()).toContain(
+        "NEXT_REDIRECT;replace;" + target.replaceAll("&", "&amp;") + ";307;",
+      );
     }
     const list = await request.get(target, options);
     expect(list.status()).toBe(200);
@@ -278,7 +286,7 @@ test("app and admin pages enforce the session boundary", async ({ browser, page 
         if (rule === "personalOwner") {
           await expectHidden(page.request, teamPath, false, [teamClientName]);
         } else {
-          await expectVisible(page.request, teamPath);
+          await expectVisible(page.request, teamPath, teamId);
         }
         if (rule === "teamMember" || rule === "teamOwner") {
           await expectHidden(page.request, workspacePagePath(route, personalFixture), false, [
@@ -362,7 +370,7 @@ test("app and admin pages enforce the session boundary", async ({ browser, page 
       for (const [route, rule] of workspaceRoutes) {
         const path = workspacePagePath(route, teamFixture);
         if (rule === "member" || rule === "teamMember") {
-          await expectVisible(outsider.request, path);
+          await expectVisible(outsider.request, path, teamId);
         } else {
           await expectHidden(outsider.request, path, false, [teamClientName]);
         }

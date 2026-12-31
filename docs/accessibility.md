@@ -76,6 +76,12 @@ Press Enter on a session title or its stop time to open the page. The ordered li
 
 **Edit details** moves focus to the description. Use Shift+Tab to reach the task controls. **Cancel** returns focus to **Edit details**. A new save message receives focus once. A conflict keeps your entries in the form. Compare them with the saved values before you use **Reload session**.
 
+## Project pages (Implemented)
+
+Use Tab to move through **Project sections**. Press Enter to open a page. The current section has `aria-current="page"`. The links wrap on small screens.
+
+In project **Settings**, open **Edit project**. Tab and Shift+Tab stay in the dialog while the app checks access. Press Escape to cancel. If you changed the fields, confirm before you discard the changes. A save moves focus to the result for that section. A new CLI token receives focus so you can copy it once. The browser asks before you leave with unsaved changes.
+
 ## Tasks across projects (Implemented)
 
 The task tabs, views and sort options are links. They work without JavaScript. Press Enter on the sort control to show the options. Use Tab to move to an option. Press Enter to select it.

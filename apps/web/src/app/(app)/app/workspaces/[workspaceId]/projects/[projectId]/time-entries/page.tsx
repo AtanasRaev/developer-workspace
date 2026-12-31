@@ -1,5 +1,5 @@
+import { ProjectHead } from "../project-head";
 import { WorkPageAccess } from "@/components/app/work-history/work-page-access";
-import { ProjectMark } from "@/components/ui/project-mark";
 import { CompletedTimerSessionQuery, ListTimeEntriesQuery } from "@devws/contracts";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
@@ -56,14 +56,9 @@ export default async function TimeEntriesPage({ params, searchParams }: TimeEntr
   return (
     <main id="main-content" tabIndex={-1} className="grid min-w-0 gap-6 wrap-anywhere">
       {(project.archivedAt || !supported) && <WorkPageAccess access={access} />}
-      <a href={projectPath} className="w-fit text-sm underline underline-offset-4">
-        Back to project
-      </a>
+      <ProjectHead {...{ principal, project, workspace }} current="Time" />
       <header className="grid gap-1">
-        <h1 className="text-2xl font-semibold tracking-tight">Time</h1>
-        <p className="text-sm wrap-anywhere text-muted-foreground">
-          <ProjectMark {...project} />
-        </p>
+        <h2 className="text-lg font-semibold">Time</h2>
         <TimeEntryZone timeZone={timeZone} supported={supported} />
       </header>
       {!items.length && !query.data.cursor && (

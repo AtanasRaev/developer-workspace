@@ -1,3 +1,4 @@
+import { projectSettings, editProject, changeProjectState } from "./support/new-project";
 import { newProject, openCreatedProject } from "./support/new-project";
 import { defaultProjectMark } from "@devws/contracts/project-mark";
 import type { Locator, Page } from "@playwright/test";
@@ -31,6 +32,7 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
   await expectNoHorizontalScroll(page);
 
   await createProject(page, "W".repeat(90));
+  await projectSettings(page);
   await expectNoHorizontalScroll(page);
   await expect(page.getByLabel("Currency", { exact: true })).toHaveValue("EUR");
   await expect(page.getByText("No hourly rate set.", { exact: true })).toBeVisible();
@@ -78,8 +80,9 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
   await expect(clearBudget).toBeEnabled();
 
   const renamed = "Personal website";
+  await editProject(page);
   await page.getByLabel("Project name").fill(renamed);
-  await page.getByRole("button", { name: "Save name" }).press("Enter");
+  await page.getByRole("button", { name: "Save changes" }).press("Enter");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(renamed);
   await expect(budgetAmount).toHaveValue("3600");
   await expect(budgetCurrency).toHaveValue("JPY");
@@ -91,6 +94,7 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
   await page.locator("summary").filter({ hasText: "New client" }).press("Enter");
   await page.getByLabel("New client name").fill("First client");
   await page.getByRole("button", { name: "Create client" }).press("Enter");
+  await expect(page.getByRole("status").filter({ hasText: "Client created." })).toBeFocused();
   await page.getByRole("link", { name: "First client" }).press("Enter");
   const clientName = page.getByLabel("Client name", { exact: true });
   await expect(clientName).toHaveValue("First client");
@@ -147,6 +151,7 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
 
   await page.getByRole("link", { name: "Back to projects" }).press("Enter");
   await page.getByRole("link", { name: renamed }).press("Enter");
+  await projectSettings(page);
   const client = page.getByLabel("Client", { exact: true });
   const saveClient = page.getByRole("button", { name: "Save client", exact: true });
   const renamedOption = client.getByRole("option", { name: /^Renamed client \([\w-]{22}\)$/ });
@@ -155,13 +160,16 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
   await expect(saveClient).toBeEnabled();
   await page.reload();
   await expect(client.locator("option:checked")).toHaveText(/^Renamed client \([\w-]{22}\)$/);
-  const projectApi = new URL(page.url()).pathname.replace(/^\/app\//, "/api/v1/");
+  const projectApi = new URL(page.url()).pathname
+    .replace("/settings", "")
+    .replace(/^\/app\//, "/api/v1/");
   for (const [label, id] of [...choices, ["No client", null]] as const) {
     await expect(client.getByRole("option", { name: label, exact: true })).toHaveCount(1);
     await client.selectOption({ label });
     await saveClient.press("Enter");
     await expect(saveClient).toBeEnabled();
     await page.reload();
+    await projectSettings(page);
     await expect(client).toHaveValue(id ?? "");
     await expect(client.locator("option:checked")).toHaveText(label);
     const response = await page.request.get(projectApi);
@@ -217,14 +225,14 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
   const secret = tokens.getByRole("textbox", { name: "New terminal token" });
   await tokens.getByRole("button", { name: "Create terminal token", exact: true }).press("Enter");
   await expect(secret).toBeVisible();
-  await page.getByRole("button", { name: "Archive project" }).press("Enter");
+  await changeProjectState(page);
   await expect(page.getByRole("button", { name: "Save rate" })).toHaveCount(0);
   await expect(secret).toHaveCount(0);
   await expect(saveBudget).toHaveCount(0);
   await expect(
     page.getByRole("region", { name: "Project budget" }).getByText("3600 JPY"),
   ).toBeVisible();
-  await expect(page.getByRole("button", { name: "Save name" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Edit project" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Rate history" })).toBeVisible();
   await expect(history.getByText("0.0000 USD", { exact: true })).toBeVisible();
   await expect(history.getByText("0.0000 EUR", { exact: true })).toBeVisible();
@@ -240,12 +248,13 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
   await page.getByRole("link", { name: /^Archived \d+$/ }).press("Enter");
   await expect(projectLink).toBeVisible();
   await projectLink.press("Enter");
+  await projectSettings(page);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(renamed);
   await expect(history.getByText("0.0000 USD", { exact: true })).toBeVisible();
   await expect(history.getByText("0.0000 EUR", { exact: true })).toBeVisible();
 
-  await page.getByRole("button", { name: "Restore project" }).press("Enter");
-  await expect(page.getByRole("button", { name: "Save name" })).toBeVisible();
+  await changeProjectState(page, true);
+  await expect(page.getByRole("button", { name: "Edit project" })).toBeVisible();
   await expect(tokens.getByText("Revoked", { exact: true })).toBeVisible();
   await expect(secret).toHaveCount(0);
   await expect(budgetAmount).toHaveValue("3600");
@@ -256,16 +265,20 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
   await expect(projectLink).toBeVisible();
 });
 
-test("asks for reload after a stale edit and keeps the other edit", async ({ page }) => {
+test("shows both the draft and the winning values after a stale edit", async ({ page }) => {
   const path = await openProjects(page, E2E_USERS.projectConflict);
   await createProject(page, "Original project");
+  await projectSettings(page);
 
-  const projectApi = new URL(page.url()).pathname.replace(/^\/app/, "/api/v1");
+  const projectApi = new URL(page.url()).pathname
+    .replace("/settings", "")
+    .replace(/^\/app/, "/api/v1");
   const tokens = page.getByRole("region", { name: "Terminal tokens" });
   const secret = tokens.getByRole("textbox", { name: "New terminal token" });
   await tokens.getByRole("button", { name: "Create terminal token", exact: true }).press("Enter");
   await expect(secret).toBeVisible();
 
+  await editProject(page);
   const mark = defaultProjectMark(projectApi.split("/").at(-1)!);
   const color = mark.color === "blue" ? "orange" : "blue";
   const icon = mark.icon === "logo" ? "layers" : "logo";
@@ -284,13 +297,17 @@ test("asks for reload after a stale edit and keeps the other edit", async ({ pag
   }
   await expect(secret).toBeVisible();
   await page.getByLabel("Project name").fill("Stale edit");
-  await page.getByRole("button", { name: "Save name" }).press("Enter");
-  const reload = page.getByRole("button", { name: "Reload project" });
-  await expect(reload).toBeVisible();
-  await reload.press("Enter");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Other tab edit");
+  await page.getByRole("button", { name: "Save changes" }).press("Enter");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("alert")).toBeFocused();
+  await expect(dialog).toContainText("Other tab edit");
+  await expect(page.getByLabel("Project name")).toHaveValue("Stale edit");
+  page.once("dialog", (prompt) => prompt.accept());
+  await page.keyboard.press("Escape");
+  await editProject(page);
   await expect(page.getByLabel("Project name")).toHaveValue("Other tab edit");
-
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Other tab edit");
   await expect(tokens.getByText("Revoked", { exact: true })).toBeVisible();
   await expect(secret).toHaveCount(0);
   await expect(tokens.getByText(/Copy it into the terminal prompt/)).toHaveCount(0);
@@ -303,7 +320,7 @@ test("asks for reload after a stale edit and keeps the other edit", async ({ pag
   }
   await expectMark(page.getByRole("heading", { level: 1 }));
   await page.getByRole("link", { name: "GitHub", exact: true }).press("Enter");
-  await expectMark(page.getByRole("link", { name: "Back to project Other tab edit" }));
+  await expectMark(page.getByRole("heading", { level: 1 }));
   await page.goto(path);
   await expectMark(page.getByRole("link", { name: "Other tab edit" }));
 });
@@ -353,7 +370,7 @@ test("shows received reports and links to the task from a processed report", asy
   await openProjects(page, E2E_USERS.receivedReports);
   await createProject(page, "Project reports");
   const projectPath = new URL(page.url()).pathname;
-  const reports = page.getByRole("link", { name: "Received reports" });
+  const reports = page.getByRole("link", { name: "Reports", exact: true });
   await reports.press("Enter");
   await expect(page.getByText("No reports on this page.")).toBeVisible();
 

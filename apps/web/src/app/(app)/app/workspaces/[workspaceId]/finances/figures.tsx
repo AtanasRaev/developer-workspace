@@ -136,7 +136,7 @@ export function ProjectWork({
               <span>{duration(p.unratedBillableSeconds)}</span>
               <a
                 className="underline"
-                href={path + "/projects/" + p.projectId + "#current-hourly-rate"}
+                href={path + "/projects/" + p.projectId + "/settings#current-hourly-rate"}
               >
                 Project rates
               </a>

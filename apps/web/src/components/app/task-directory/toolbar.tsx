@@ -170,10 +170,11 @@ export function Toolbar({ scope, controls: c, text, count, create, select, searc
             key={key}
             type="button"
             disabled={!ready}
-            aria-label={"Remove " + filters[key] + " filter"}
+
             className="flex max-w-full items-center gap-1 rounded-full bg-accent px-3 py-1.5 wrap-anywhere text-accent-foreground"
             onClick={() => select({ ...c, [key]: undefined })}
           >
+            <span className="sr-only">Remove {filters[key]} filter</span>
             {allowed[key]?.find((item) => item.id === c[key])?.name}
             <Icon name="close" className="size-3.5" />
           </button>

@@ -1,3 +1,4 @@
+import { newProjectTask, openCreatedTask } from "./support/new-project";
 import { interceptEnrollment } from "./support/enrollment";
 import { openCreatedProject } from "./support/new-project";
 import { E2E_USERS } from "./support/env";
@@ -72,10 +73,12 @@ test("a new verified user completes the core checklist and can hide and show it"
   await overview.press("Enter");
   await expect(done).toHaveCount(2);
   await checklist.getByRole("link", { name: "Enter a task title" }).press("Enter");
-  await expect(page.getByText("No tasks.", { exact: false })).toBeVisible();
-  await page.getByLabel("Title").fill("First change");
-  await page.getByLabel("Type", { exact: true }).selectOption("FEATURE");
+  await expect(page.getByText("No matching tasks.", { exact: false })).toBeVisible();
+  const taskDialog = await newProjectTask(page);
+  await taskDialog.getByLabel("Title").fill("First change");
+  await taskDialog.getByLabel("Type", { exact: true }).selectOption("FEATURE");
   await page.getByRole("button", { name: "Create task" }).press("Enter");
+  await openCreatedTask(page);
   await expect(page.getByRole("heading", { level: 1, name: "First change" })).toBeVisible();
 
   await overview.press("Enter");

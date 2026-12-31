@@ -1,3 +1,4 @@
+import { projectTab } from "./support/new-project";
 import {
   addGitHubMember,
   removeGitHubProject,
@@ -980,7 +981,7 @@ test("Branch attachments on task and session survive disconnect and allow offlin
   const summary = page.getByRole("main").locator("header").first();
   await expect(summary).toContainText("Synthetic/Repo");
   const documentId = await page.evaluate(() => performance.timeOrigin);
-  await summary.getByRole("link", { name: "GitHub" }).click();
+  await projectTab(page, "GitHub").click();
   await page.getByRole("button", { name: "Disconnect", exact: true }).click();
   await page.getByRole("button", { name: "Confirm disconnect" }).click();
   await expect(page.getByText("Not connected", { exact: true })).toBeVisible();
@@ -1153,7 +1154,7 @@ test("Ignores authorization after leaving the page or restoring it from cache", 
     await start.click();
     await started;
     if (leave) {
-      await page.getByRole("link", { name: "Back to project Atlas" }).click();
+      await projectTab(page, "Overview").click();
       await expect(page).toHaveURL(project);
     } else {
       await page.evaluate(() => {
@@ -1423,7 +1424,7 @@ test("Back restores the project summary after connect, choice and check in the s
     const summary = page.getByRole("main").locator("header").first();
     await expect(summary).toContainText("Not connected");
     const start = await page.evaluate(() => performance.timeOrigin);
-    await summary.getByRole("link", { name: "GitHub" }).click();
+    await projectTab(page, "GitHub").click();
     if (action === "connect") await page.getByRole("button", { name: "Review repository" }).click();
     await page
       .getByRole("button", {
@@ -2017,7 +2018,8 @@ for (const target of ["task", "Time", "manual PR", "repository", "GitHub", "disc
       const taskPath = project + "/tasks/" + taskId;
       const pulls = api + "/tasks/" + taskId + "/pull-request-links";
       if (target !== "repository" && target !== "manual PR") await seedGitHubRepository(id, true);
-      let from = project + "/tasks",
+      const documentNavigation = ["Time", "task", "manual PR", "repository"].includes(target);
+      let from = "/app/tasks?tab=personal&project=" + id,
         to = taskPath;
       let endpoint = "**/github-attachments/*";
       let reads = 0;
@@ -2041,8 +2043,8 @@ for (const target of ["task", "Time", "manual PR", "repository", "GitHub", "disc
       } else if (target === "task") {
         await seedBranchAttachment(id, { taskId }, branch, sha);
       } else if (target === "repository") {
-        from = projects;
-        to = project;
+        from = project;
+        to = project + "/settings";
         endpoint =
           api + "/repository-links/" + (await create(page, api + "/repository-links", { url }));
       } else if (target === "disconnect") {
@@ -2131,10 +2133,14 @@ for (const target of ["task", "Time", "manual PR", "repository", "GitHub", "disc
       }
       await committed.wait;
       if (target !== "repository" && target !== "disconnect") await saving(page);
+      // Task details refresh the current document on a persisted pageshow.
+      const reloadDocument =
+        documentNavigation &&
+        (timing !== "restore" || target === "Time" || target === "repository");
       let pages = 0;
       page.on("request", (request) => {
         if (
-          (target === "Time"
+          (reloadDocument
             ? request.isNavigationRequest() && request.frame() === page.mainFrame()
             : request.headers().rsc && !request.headers()["next-router-prefetch"]) &&
           new URL(request.url()).pathname === (target === "disconnect" ? from : to)
@@ -2217,7 +2223,7 @@ for (const target of ["task", "Time", "manual PR", "repository", "GitHub", "disc
             })
           ).status(),
         ).toBe(200);
-      if (target === "Time")
+      if (documentNavigation)
         expect(await page.evaluate(() => performance.timeOrigin)).not.toBe(origin);
       else expect(await page.evaluate(() => performance.timeOrigin)).toBe(origin);
       await expect(dialog).toHaveCount(0);
@@ -2253,10 +2259,11 @@ test("Forward during a repository save and Back before the reply show the saved 
   page,
 }) => {
   const { project, api } = await personalPage(page);
-  await page.goto(project);
+  const tasks = "/app/tasks?tab=personal&project=" + project.split("/").at(-1);
+  await page.goto(project + "/settings");
   const main = page.getByRole("main");
   await main.getByRole("link", { name: "Tasks", exact: true }).click();
-  await expect(page).toHaveURL(project + "/tasks");
+  await expect(page).toHaveURL(tasks);
   await page.goBack();
   const links = main.getByRole("region", { name: "Repository links" });
   const committed = hold(),
@@ -2277,15 +2284,16 @@ test("Forward during a repository save and Back before the reply show the saved 
   await links.getByLabel("GitHub URL").fill(url);
   await links.getByRole("button", { name: "Add link" }).click();
   await committed.wait;
+  page.once("dialog", (prompt) => prompt.accept());
   await page.goForward();
-  await expect(page).toHaveURL(project + "/tasks");
-  await expect(main.getByLabel("Title")).toBeVisible();
+  await expect(page).toHaveURL(tasks);
+  await expect(main.getByRole("button", { name: "New task" })).toBeEnabled();
   await page.goBack();
   await expect(links.getByRole("link")).toHaveText([url]);
   release.release();
   await done.wait;
   await expect(links.getByRole("status")).toBeEmpty();
-  await expect(page).toHaveURL(project);
+  await expect(page).toHaveURL(project + "/settings");
 });
 
 test("A repeated task removal reports a missing link after the first reply is lost", async ({

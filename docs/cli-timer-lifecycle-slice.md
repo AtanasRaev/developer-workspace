@@ -4,7 +4,7 @@
 
 Use the existing project mapping and the hidden token prompt for `workspace status`, `workspace pause`, `workspace resume`, and `workspace stop`. Status shows idle, running, or paused for the mapped project. If another project has an unfinished timer, show only that fact. Pause requires a running timer. Resume requires a paused timer. Stop accepts both states and saves non-billable time. The CLI shows this choice before it sends the request.
 
-Existing terminal tokens keep read and start permissions. To pause, resume, or stop in the terminal, select **Create timer control token** on the project page. Both token types have the same expiration and revocation rules. The web app keeps its existing timer controls and billing choice.
+Existing terminal tokens keep read and start permissions. To pause, resume, or stop in the terminal, select **Create timer control token** in project **Settings**. Both token types have the same expiration and revocation rules. The web app keeps its existing timer controls and billing choice.
 
 ## API and retries (Implemented, v0.2 second slice)
 

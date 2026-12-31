@@ -1,3 +1,4 @@
+import { projectSettings } from "./support/new-project";
 import { newProject, openCreatedProject } from "./support/new-project";
 import { randomUUID } from "node:crypto";
 import { ageGitHubE2eTimer } from "./support/test-db";
@@ -24,6 +25,7 @@ test("issues a control token by keyboard, uses it to pause a timer, and issues a
   const timerEndpoint = projectUrl.pathname
     .replace(/^\/app/, "/api/v1")
     .replace(/\/projects\/[^/]+$/, "/timer");
+  await projectSettings(page);
   const section = page.getByRole("region", { name: "Terminal tokens" });
   const create = section.getByRole("button", { name: "Create timer control token" });
   const secretField = section.getByRole("textbox", { name: "New terminal token" });
@@ -76,7 +78,7 @@ test("issues a control token by keyboard, uses it to pause a timer, and issues a
       "Branch feature/<tag>/❤\\u{FE0F}",
     );
 
-    await expectPageCsp(page, await page.goto(projectUrl.pathname));
+    await expectPageCsp(page, await page.goto(projectUrl.pathname + "/settings"));
     await expect(secretField).toHaveCount(0);
     await expect(revoke).toHaveCount(1);
     await revoke.press("Enter");

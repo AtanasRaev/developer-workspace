@@ -1,7 +1,6 @@
+import { ProjectHead } from "../project-head";
 import { GITHUB_TEAM_SHARING } from "@devws/contracts";
-import Link from "next/link";
 import { Connection } from "@/components/app/github/connection";
-import { ProjectMark } from "@/components/ui/project-mark";
 import { requirePageSession } from "@/lib/page-session";
 import { getProjectDetail } from "@/modules/projects";
 import { loadProjectPage } from "../../page-data";
@@ -22,22 +21,12 @@ export default async function GitHubPage({
   const path = `/workspaces/${workspaceId}/projects/${projectId}`;
   return (
     <main id="main-content" tabIndex={-1} className="grid min-w-0 gap-5">
-      <header className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-2xl font-semibold tracking-tight">GitHub</h1>
-        <Link
-          href={"/app" + path}
-          prefetch={false}
-          className="min-w-0 text-sm wrap-anywhere hover:underline"
-          aria-label={"Back to project " + project.name}
-        >
-          <ProjectMark
-            id={project.id}
-            name={project.name}
-            color={project.color}
-            icon={project.icon}
-          />
-        </Link>
-      </header>
+      <ProjectHead {...{ principal, project, workspace }} current="GitHub" />
+      {workspace.isOwner && workspace.type === "PERSONAL" && (
+        <a className="w-fit text-sm underline" href={"/app" + path + "/settings#repository-links"}>
+          Repository links
+        </a>
+      )}
       <Connection
         key={path}
         api={"/api/v1" + path}

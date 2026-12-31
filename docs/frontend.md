@@ -25,7 +25,7 @@ In **Account settings**, open **Preferences**. Select **System** (default), **Li
 
 ## Project GitHub page (Implemented, U2)
 
-Open a project. Select **GitHub** in the project header. The project shows the saved repository name and connection state. Manual repository links stay on the project page.
+Open a project. Select **GitHub** in the project header. The project shows the saved repository name and connection state. For manual links, open **Settings**. Go to **Repository links**.
 
 The route is `/app/workspaces/{workspaceId}/projects/{projectId}/github`. The server checks access to the project. The browser reads the connection and loads only the selected list. The URL keeps the view, page number, pull request state and commit branch. Invalid values use the defaults. **Previous** and **Next** read a new page. On page 1, select **Reload** to read the list again. On a later page, select **Back to first page** to return to page 1. After an error, select **Retry** to read the same page. Changes on GitHub can move items between pages. Search, sort and the work filter apply to the current page only.
 
@@ -127,11 +127,17 @@ When online presence or last active is on, a visible Team page with focus can se
 - The two totals come from separate requests. If a project moves between the requests, the totals can disagree until the next read.
 - The browser has 30 seconds to get the search results. If the search times out, select **Try again**. Each report has a separate 30-second limit. The rows and the other reports stay visible if one report fails.
 - The server prepares the first page. For later pages the browser requests shared status for a Team. For Owners it also requests figures for the projects on the page and the workspace budget report. If a report or change shows that you lost access, the app clears the workspace and checks access again.
-- The project page shows the current hourly rate and its history. Each history entry shows the amount, currency, and effective time in UTC. The latest entry is first.
+- Select a project to open **Overview**. The project header shows the mark, name, status, workspace and saved GitHub repository status. Only the Owner sees the client. A Team project has a timer on **Overview**.
+- **GitHub**, **Reports**, **Settings** and **All entries** keep the project header. **Reports** lists received reports and links to tasks. Only the Owner can open **Settings** and **All entries**.
+- **Tasks** opens the project in **Personal**, **Team** or **Archived**. **Time** opens **Sessions** for the project. For the Owner, **Finances** opens the financial overview for this project. In a Personal workspace, **AI agents** opens the project history.
+- In project **Settings**, select **Edit project** to change the name, icon or color. Save the client, rate and budget separately. A save keeps changes in the other fields. If the server does not confirm a change, check the saved values before you try again. A revision conflict keeps your input and shows the current values.
+- **Settings** shows the current hourly rate and its history. Each history entry shows the amount, currency, and effective time in UTC. The latest entry is first.
 - The Owner can change a project name, set a rate, or archive a project. A change to the amount or currency adds a history entry. The rate history stays available after archive.
 - To restore a Personal or Team project, open **Archived** as the Owner. Select **Restore project** in the actions menu. This revokes active CLI tokens for the project. Issue new terminal tokens if necessary.
-- If an edit conflicts with another change, select **Reload project** and check the values before you edit again. If a create request conflicts after a retry, select **Reload projects** to see the result.
+- If an edit in the project list conflicts with another change, select **Reload projects** and check the values before you edit again. If a create request conflicts after a retry, select **Reload projects** to see the result.
 - The browser sends project writes as JSON to `/api/v1`. When scripts are off, the forms submit to the page with POST. The page does not write project or rate data.
+
+The server renders the project header and rate history. The JavaScript budget for **Settings** includes the project dialog, access checks, repository links and terminal tokens. The task list redirect needs no task editor. Overview loads the timer without the Settings forms. The build also changes the shared JavaScript files for Team and finance pages. The budget includes those files and keeps the same margin.
 
 ## Tasks across projects (Implemented)
 
@@ -180,10 +186,10 @@ The page shows the task, its project and who can see it. Creation and update tim
 
 ## Tasks in Projects (Implemented, v0.1 second slice)
 
-- From the project page, open **Tasks**. The list shows the newest tasks first. Open a task to read its full description and change its fields.
-- To create a task, enter a title and select **Feature** or **Bug**. The default priority is **Normal**. The default status is **To do**. Use **Save task** to mark a task **Done** or to reopen it.
+- Open **Tasks** in the project header. The old project task list address opens the same filtered list. The most recently updated tasks come first. Open a task to read its full description and change its fields.
+- To create a task, select **New task**. Check the project. Enter a title and select **Feature** or **Bug**. The default priority is **Normal**. The default status is **To do**. Use **Save task** to mark a task **Done** or to reopen it.
 - A description can contain up to 4,000 Unicode code points and keeps its line breaks. The form and the REST API use the same text validation.
-- If the server does not confirm creation, retry from the open form. If creation conflicts, select **Reload tasks** and check the list. If an edit conflicts, select **Reload task** and check its saved values.
+- If the server does not confirm creation, select **Try again** in the dialog. Check the list before you start another task. If an edit conflicts, select **Reload task** and check its saved values.
 - Tasks in archived projects are read-only.
 
 ## Manual time entries (Implemented, v0.1 third slice)
@@ -196,7 +202,7 @@ Only the Personal or Team Owner can add or correct time. A manual entry has one 
 4. Enter **Start** and **End** in the account time zone. You can enter different dates. If a local time does not exist, enter a different time. If it occurs twice, select the UTC offset. An unsupported time zone prevents changes.
 5. Select **Billable** if applicable. Select **Create time entry**. After confirmation, the form keeps the project. The link shows the duration from the server and opens the entry. The first change to the next entry removes the message and link.
 
-You can also open **Time** from a project. This form opens the new entry after you save it. The list shows the latest start first. Select an entry to correct it. An archived project permits reads only. For an interval of a completed session, use **Open work session** for the task and description. The entry shows its invoice link if applicable.
+As Owner, use **All entries** to see individual intervals and completed sessions across all dates. The project time entry address opens this list. This form opens the new entry after you save it. The list shows the latest start first. Select an entry to correct it. An archived project permits reads only. For an interval of a completed session, use **Open work session** for the task and description. The entry shows its invoice link if applicable.
 
 The entry, timer and session forms check the description before they send a request. Use one line without tabs or other control characters. The forms count Unicode characters after they remove spaces at both ends. If the description exceeds 200 characters, the message shows the limit and the current count. The field keeps all your text. Shorten it and try again.
 
@@ -204,22 +210,22 @@ If the server does not confirm creation, retry from the open form. The request k
 
 ## Project timers (Implemented, v0.1 fourth slice)
 
-- Open **Time** from a project. Select **Start timer** to start work on that project. Use **Pause timer** and **Resume timer** to record separate intervals. The timer shows its project and elapsed work.
-- Select **Stop timer** to finish. The Time list shows each completed interval. Open an interval to correct it.
-- If another project's timer is unfinished, open its Time page from the timer panel or stop it from the current panel. A paused timer also blocks a new timer.
-- Closing the browser or signing out keeps a running timer active. Open **Time** again to read the saved state. If the server does not confirm a change, select **Retry timer change** or **Reload timer**.
+- Open **All entries** in a Personal project. Select **Start timer** to start work on that project. Use **Pause timer** and **Resume timer** to record separate intervals. The timer shows its project and elapsed work.
+- Select **Stop timer** to finish. **All entries** shows each completed interval. Open an interval to correct it.
+- If another project's timer is unfinished, open its entry list from the timer panel or stop it from the current panel. A paused timer also blocks a new timer.
+- Closing the browser or signing out keeps a running timer active. Open **All entries** again to read the saved state. If the server does not confirm a change, select **Retry timer change** or **Reload timer**.
 
 ## Team project timers (Implemented, v0.4)
 
 Open an active Team project. Select **Start timer**. Use **Pause timer** and **Resume timer** to record separate intervals. Select **Stop timer** to save the intervals. Team members can use their timers at the same time.
 
-Each Team member can control their own timer. Only the Team Owner can open the project **Time** page to read Team entries and completed sessions. A Member's timer saves non-billable time. The Team Owner can correct the billing choice from the time entry.
+Each Team member can control their own timer. Only the Team Owner can open **All entries** to read Team entries and completed sessions. A Member's timer saves non-billable time. The Team Owner can correct the billing choice from the time entry.
 
 Stop all unfinished timers in a project before you archive it. An archived project is read-only. When a member leaves or the Owner removes them, the app closes their timer and saves the worked intervals as non-billable time.
 
 ## Timer on Time overview (Implemented)
 
-**Sessions** and **Week** show your timer for this workspace. The project page uses the same timer. The clock uses the time from the server. It excludes pauses.
+**Sessions** and **Week** show your timer for this workspace. The Team project overview and the Personal project entry list use the same timer. The clock uses the time from the server. It excludes pauses.
 
 - Select an active project. To add a task, select **Select task**. The search sends the project and text in the body of the request. You can keep or remove a task that was archived after you selected it.
 - Enter the description on one line without tabs or other control characters. The form checks the limit of 200 characters before you start the timer or save an edit. The Team Owner can read the description after you stop the timer.
@@ -245,13 +251,13 @@ Open **Time overview** in the workspace menu. **Sessions** shows saved work in t
 
 ## Completed timer session (Implemented)
 
-On **Time overview**, select a session title in **Sessions**. You can also select **Stopped** on the project **Time** page. Both links load a new document. The header shows **Work session**. The menu marks **Time overview**. **Back to Time** keeps the period and filters from **Sessions**. It excludes search text.
+On **Time overview**, select a session title in **Sessions**. You can also select **Stopped** in **All entries**. Both links load a new document. The header shows **Work session**. The menu marks **Time overview**. **Back to Time** keeps the period and filters from **Sessions**. It excludes search text.
 
 - The Owner can read all sessions in the workspace. Other Team members can read their own sessions. The page shows no recorder name.
 - The start, end, work and pauses cover the full session. The page lists intervals and pauses in time order. Each time includes the UTC offset for your account time zone. Older sessions without intervals show the stop time and **No recorded intervals**.
 - Only the Owner sees billing, amounts by currency, missing rates and invoice links for each interval. **Changed** means the entry revision differs from the invoice line. Select **Correct** to open the entry in an active project.
 - Each link from the session page that opens in the same tab loads a new document. When you return to the session with **Back** or **Forward**, the server checks access again. If the browser restores a saved page, the page hides its contents and reloads.
-- The GitHub section reads the saved pull request for this session directly. It uses the same permissions as the project **Time** page.
+- The GitHub section reads the saved pull request for this session directly. It uses the same permissions as the session page.
 - Only the person who recorded the session can select **Edit details**. Select or remove a task, or change the description. Use one line of up to 200 characters. The Team Owner can read the description. Select **Save details** to send only the changes and the revision. Archived projects are read-only.
 - Pressing Enter in **Search timer tasks** does not save the form. To select a task, move the focus to its button. Press Enter.
 - If you change the task or description, the browser asks before you leave the page. This applies to both ways of opening a session. If you cancel **Back**, the form keeps your changes. The warning also applies after a conflict. It stops when you undo your changes, save, cancel or lose access. **Reload session** discards your entries without a second question.
@@ -301,7 +307,7 @@ If the server confirms that you lost access, the page clears the names and amoun
 - Open **New client**. Enter a display name in **New client name**. Select **Create client**.
 - Select a client name to see the amounts by currency, current projects and up to five recent invoices. To rename the client, change **Client name**. Select **Save client name**. Assigned projects use the new name. Old invoices keep the saved name.
 - If the workspace has more than 500 clients, the directory shows names with full references and no totals. After you add client 501, select **First client page** to open the paged directory. You can still create and rename clients.
-- To assign a client, open an active project. Select a name in **Client**. Select **Save client**. To clear the assignment, select **No client** and save.
+- To assign a client, open **Settings** in an active project. Select a name in **Client**. Select **Save client**. To clear the assignment, select **No client** and save.
 - Only the workspace owner can open the client directory or see the assignment controls. Team members can continue to open the project.
 
 ## Project budgets (Implemented)
@@ -311,9 +317,9 @@ If the server confirms that you lost access, the page clears the names and amoun
 - To remove a budget, select **Remove budget**. Check the project name. Confirm the removal. The project keeps its work and invoices.
 - The next budget request clears the previous confirmation. If the server does not confirm the change, the row shows **Not confirmed** when you close the dialog. The budget and figures in the table show **Unknown**. If the project changed or was archived, the row shows **Changed elsewhere**.
 - Select **Reload budgets** to check the saved result before you edit that project again. Search keeps the warning. You can still edit other active projects.
-- If more than 500 projects have budgets, use the project page for each budget.
+- If more than 500 projects have budgets, open **Settings** in each project.
 
-- Open an active project in a Personal or Team workspace that you own. Enter a positive **Budget amount**. Select a **Budget currency**. Select **Save budget**.
+- Open an active project in a Personal or Team workspace that you own. Select **Settings**. Enter a positive **Budget amount**. Select a **Budget currency**. Select **Save budget**.
 - Use up to two decimal places. For JPY and KRW, use a whole amount. When you change the currency, enter the amount in that currency.
 - To remove a saved budget, select **Clear budget**. New and existing projects start with no budget.
 - Only the current workspace owner can see the budget and its controls. An archived project shows the saved budget to the owner in a read-only view. Refer to the [project budget API](api.md#project-budgets-implemented-v06-third-slice).
@@ -322,7 +328,7 @@ If the server confirms that you lost access, the page clears the names and amoun
 
 - **This month** shows recorded time, billable time, billable time without a rate, and estimated earnings for the current month in the owner's time zone. If the time zone is unavailable, the dashboard shows a message and uses UTC.
 - The totals include saved time from archived projects. For work across a month boundary, each month includes only its part of the saved time and its earnings. The dashboard shows an estimate for each currency with a saved rate.
-- The timer state is shown separately from the totals. Select the timer's project name to open its **Time** page.
+- The timer state is shown separately from the totals. Select the timer's project name to open **All entries**.
 - The dashboard loads current data when you open it or return to it. Select **Refresh** to update the snapshot in an open tab.
 
 ## AI agents and Herdr devices
@@ -431,7 +437,7 @@ Open **Account settings** from the sidebar. Each tab has a link. The server send
 - **Billing** (`?tab=billing`) shows your plan and billing controls. Platform administrators also see the administration link. Checkout return links with `?billing=` open this tab.
 - **Data and privacy** (`?tab=data`) has your personal export and **My feedback**. Owners and Admins can download a workspace ZIP file directly. Each export has a limit of 4 MB or 20,000 records. The page shows up to 20 workspaces. Links with `?cursor=` still open the specified page. Each Team has links to **Team members** and **Team sharing**. Sharing is off until you enable it for that Team.
 
-The **Integrations** tab shows up to 100 of your CLI tokens. Active tokens come first. The list includes archived projects. To see the tokens for one project, open **Terminal tokens** on its project page.
+The **Integrations** tab shows up to 100 of your CLI tokens. Active tokens come first. The list includes archived projects. To see the tokens for one project, open **Settings** in the project. Go to **Terminal tokens**.
 
 1. Select **Create token**.
 2. Select a Personal project that is not archived.
@@ -480,7 +486,7 @@ When the workspace switch is open, a press outside its list closes only the swit
 
 A tap can activate only the control that you touched first. When you select a workspace link with a pointer, the list stays above the page until navigation. A double tap follows the link once. A press on **Loading…** does nothing. If you use the keyboard to load more Teams, focus moves to the first new Team or to **All Teams shown**. If you use the keyboard to retry the first page and there are no Teams, focus moves to **Personal**. You can cancel this focus change with a key, a pointer, the scroll wheel or a change of focus.
 
-The server checks membership before it builds the workspace links. A Team Member sees **Projects**, **Time overview** and **Team**. The project page still has the timer, tasks, and received reports. The owner also has links to **Finances** and workspace settings. A Team administrator has a link to workspace settings. Each page and API operation checks access separately.
+The server checks membership before it builds the workspace links. A Team Member sees **Projects**, **Time overview** and **Team**. The project page shows the timer and links to tasks, personal time records and received reports. The owner also has links to **Finances** and workspace settings. A Team administrator has a link to workspace settings. Each page and API operation checks access separately.
 
 The header shows the page title, workspace name, **Beta**, and **Send feedback**. The bottom of the sidebar has **Account settings**, **Help / Get started**, your profile, and **Sign out**.
 
@@ -515,7 +521,7 @@ After a frame read error, the **Try again** link keeps focus when JavaScript sta
 
 ## Team projects (Implemented, v0.4)
 
-Open **Projects** on the Team card. Select a project to see its name and Team. The Team Owner can select **New project** on **Active**. After creation, the Owner selects **Open project** above the list. The Team Owner can rename, archive, or restore a project on its detail page. The Owner can also open **Time summary** on the Team card and manage project rates and time entries. Members who lose access to the Team also lose access to its project pages.
+Open **Projects** on the Team card. Select a project to see its name and Team. The Team Owner can select **New project** on **Active**. After creation, the Owner selects **Open project** above the list. The Team Owner can rename, archive, or restore a project in project **Settings**. The Owner can also open **Time summary** on the Team card and manage project rates and time entries. Members who lose access to the Team also lose access to its project pages.
 
 ## Team task reads (Implemented, v0.4)
 
@@ -536,7 +542,7 @@ Open **Projects** in a Personal or Team workspace. **Active** and **Archived** s
 ## Invoice preparation (Implemented, v0.6 fourth slice)
 
 1. As the workspace owner, open **Invoices** on a project. This opens **Finances** with the project filter. Old project invoice links open the first page of the same list.
-2. Select **Prepare invoice**. If the project has no client, assign a client on the project page first. Restore an archived project before you assign a client.
+2. Select **Prepare invoice**. If the project has no client, assign a client in project **Settings** first. Restore an archived project before you assign a client.
 3. Select up to 100 entries in one currency on the same page. **Select all** applies to that currency on this page. Pages follow the order in which you recorded the work, newest first. Each page shows the latest start time first. Work times use your account time zone. Project and client names use the same labels as the invoice list. Only entries with the same text and work times show the last eight characters of the entry ID.
 4. Check the line text, rates, duration and total. Each row shows the amount for that entry alone. The total uses the rates and seconds for all selected entries. Rounding can change individual line amounts on the draft.
 5. If necessary, enter a due date. A draft can have a past due date. You cannot finalize it until you change or remove that date.

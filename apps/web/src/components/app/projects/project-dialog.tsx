@@ -135,20 +135,7 @@ export function ProjectDialog({
         </p>
       )}
       {form ? (
-        <fieldset disabled={pending || !!attempt} className="grid min-w-0 gap-4">
-          <label className="grid gap-2 font-medium">
-            Project name
-            <Input
-              id="create-project-name"
-              name="name"
-              autoComplete="off"
-              defaultValue={project?.name}
-              required
-              maxLength={200}
-            />
-          </label>
-          <MarkPicker project={project} />
-        </fieldset>
+        <ProjectFields project={project} disabled={pending || !!attempt} />
       ) : (
         <p>
           {kind === "archive"
@@ -167,5 +154,32 @@ export function ProjectDialog({
         </div>
       )}
     </ChangeDialog>
+  );
+}
+
+export function ProjectFields({
+  project,
+  disabled,
+  onChange,
+}: {
+  project?: Pick<import("@devws/contracts").ProjectItem, "name" | "color" | "icon">;
+  disabled: boolean;
+  onChange?: () => void;
+}) {
+  return (
+    <fieldset disabled={disabled} onChange={onChange} className="grid min-w-0 gap-4">
+      <label className="grid gap-2 font-medium">
+        Project name
+        <Input
+          id="create-project-name"
+          name="name"
+          autoComplete="off"
+          defaultValue={project?.name}
+          required
+          maxLength={200}
+        />
+      </label>
+      <MarkPicker project={project} />
+    </fieldset>
   );
 }

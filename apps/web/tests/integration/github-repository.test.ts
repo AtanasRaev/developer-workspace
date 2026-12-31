@@ -239,7 +239,7 @@ it("counts a GitHub App connection only while its binding matches, and counts ma
   });
   expect(await step()).toMatchObject({
     done: true,
-    href: `/app/workspaces/${target.id}/projects/${manualProject.id}#repository-links`,
+    href: `/app/workspaces/${target.id}/projects/${manualProject.id}/settings#repository-links`,
   });
   await db.projectRepositoryLink.update({
     where: { id: link.id },

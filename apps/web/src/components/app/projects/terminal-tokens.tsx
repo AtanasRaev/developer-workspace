@@ -16,15 +16,24 @@ export function TerminalTokens({
   apiPath,
   archived,
   tokens,
+  beforeChange,
+  afterChange,
 }: {
   apiPath: string;
   archived: boolean;
   tokens: TerminalTokenSummary[];
+  beforeChange: () => Promise<boolean>;
+  afterChange: () => void;
 }) {
   const router = useRouter();
   const [secret, setSecret] = useState<{ token: string; id: string } | null>(null);
   const [pending, setPending] = useState(false);
+  const [revoked, setRevoked] = useState<string>();
   const [error, setError] = useState("");
+  const status = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (revoked) status.current?.focus();
+  }, [revoked]);
   const alert = useRef<HTMLParagraphElement>(null);
   const secretInput = useRef<HTMLInputElement>(null);
   const operation = useRef<AbortController | null>(null);
@@ -56,17 +65,30 @@ export function TerminalTokens({
     const controller = new AbortController();
     operation.current = controller;
     setError("");
+    setRevoked(undefined);
     setPending(true);
     if (!revoke) setSecret(null);
+    if (!(await beforeChange())) {
+      operation.current = null;
+      setPending(false);
+      return;
+    }
     const result = await changeToken(apiPath, input, controller.signal);
+    afterChange();
     operation.current = null;
     setPending(false);
     if (controller.signal.aborted) return;
     if (result.kind === "issued") setSecret(result);
-    else if (result.kind === "revoked" && revoke)
+    else if (result.kind === "revoked" && revoke) {
+      setRevoked(input.id);
       setSecret((shown) => (shown?.id === input.id ? null : shown));
-    else
-      setError("The server did not confirm the change. Check the token list before you try again.");
+    } else
+      setError(
+        (revoke ? "Token " + input.id.slice(0, 8) + ". " : "Terminal token. ") +
+          (result.kind === "refused"
+            ? "The server refused the change."
+            : "The server did not confirm the change. Check the token list before you try again."),
+      );
     router.refresh();
   }
 
@@ -88,14 +110,18 @@ export function TerminalTokens({
       </noscript>
       {!archived && (
         <div className="flex flex-wrap gap-2">
-          <Button type="button" disabled={pending} onClick={() => void change({ control: false })}>
+          <Button
+            type="button"
+            disabled={pending}
+            onClick={(e) => e.detail < 2 && void change({ control: false })}
+          >
             Create terminal token
           </Button>
           <Button
             type="button"
             variant="outline"
             disabled={pending}
-            onClick={() => void change({ control: true })}
+            onClick={(e) => e.detail < 2 && void change({ control: true })}
           >
             Create timer control token
           </Button>
@@ -103,11 +129,16 @@ export function TerminalTokens({
             type="button"
             variant="outline"
             disabled={pending}
-            onClick={() => void change({ purpose: "TASK_READ" })}
+            onClick={(e) => e.detail < 2 && void change({ purpose: "TASK_READ" })}
           >
             Create task read token
           </Button>
         </div>
+      )}
+      {revoked && (
+        <p role="status" tabIndex={-1} ref={status}>
+          Token {revoked.slice(0, 8)} revoked.
+        </p>
       )}
       {error && (
         <p ref={alert} role="alert" tabIndex={-1} className="text-sm">
@@ -176,7 +207,7 @@ export function TerminalTokens({
                   type="button"
                   variant="outline"
                   disabled={pending}
-                  onClick={() => void change({ id: token.id })}
+                  onClick={(e) => e.detail < 2 && void change({ id: token.id })}
                 >
                   Revoke terminal token
                 </Button>

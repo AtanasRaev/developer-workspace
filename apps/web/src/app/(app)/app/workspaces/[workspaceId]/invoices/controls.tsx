@@ -156,7 +156,7 @@ export function Prepare({
             <div key={p.projectId} className="grid gap-2 border-t py-3 sm:grid-cols-3">
               <a
                 className="w-fit font-medium underline"
-                href={project + (p.client ? "/invoices/new" : "")}
+                href={project + (p.client ? "/invoices/new" : "/settings#client")}
               >
                 <ProjectMark
                   id={p.projectId}

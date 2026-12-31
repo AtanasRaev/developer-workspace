@@ -1,3 +1,10 @@
+import {
+  projectSettings,
+  projectTab,
+  changeProjectState,
+  newProjectTask,
+  openCreatedTask,
+} from "./support/new-project";
 import { newProject, openCreatedProject } from "./support/new-project";
 import type { Locator, Page } from "@playwright/test";
 import { E2E_USERS } from "./support/env";
@@ -16,14 +23,18 @@ async function createProject(page: Page, user: { name: string; email: string }) 
   await expect(
     page.getByRole("heading", { level: 1, name: "Synthetic links project" }),
   ).toBeVisible();
-  return new URL(page.url()).pathname;
+  const path = new URL(page.url()).pathname;
+  await projectSettings(page);
+  return path;
 }
 
 async function createTask(page: Page) {
-  await page.getByRole("link", { name: "Tasks", exact: true }).press("Enter");
-  await page.getByLabel("Title").fill("Synthetic review task");
-  await page.getByLabel("Type", { exact: true }).selectOption("FEATURE");
+  await projectTab(page, "Tasks").press("Enter");
+  const taskDialog = await newProjectTask(page);
+  await taskDialog.getByLabel("Title").fill("Synthetic review task");
+  await taskDialog.getByLabel("Type", { exact: true }).selectOption("FEATURE");
   await page.getByRole("button", { name: "Create task" }).press("Enter");
+  await openCreatedTask(page);
   await expect(
     page.getByRole("heading", { level: 1, name: "Synthetic review task" }),
   ).toBeVisible();
@@ -120,7 +131,7 @@ test("edits project and task links by keyboard at 320 px and keeps archived link
   await expect(savedLink(pullRequests, review)).toBeVisible();
 
   await page.goto(projectPath);
-  await page.getByRole("button", { name: "Archive project" }).press("Enter");
+  await changeProjectState(page);
   await expect(page.getByText("Archived", { exact: true })).toBeVisible();
   await expect(savedLink(repositories, replacement)).toBeVisible();
   await expect(repositories.getByRole("button")).toHaveCount(0);

@@ -164,7 +164,7 @@ export function Budgets({
         </a>
         <p className="font-normal">{row.client}</p>
         <a
-          href={href + "#current-hourly-rate"}
+          href={href + "/settings#current-hourly-rate"}
           aria-label={"Project rates for " + row.label}
           className="w-fit font-normal underline"
         >
