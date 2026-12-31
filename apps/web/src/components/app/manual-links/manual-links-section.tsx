@@ -15,6 +15,7 @@ import { useRouter } from "next/navigation";
 import {
   useLayoutEffect,
   useEffectEvent,
+  type ReactNode,
   type FormEvent,
   lazy,
   Suspense,
@@ -29,6 +30,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MutationFeedback, SAVE_NO_SCRIPT, useResourceMutation } from "../resource-mutation";
 
+import { ChangeDialog as RemoveDialog } from "../projects/change-dialog";
 import type { Change } from "../github/change-dialog";
 
 const ChangeDialog = lazy(() => import("../github/change-dialog"));
@@ -61,7 +63,8 @@ export function ManualLinksSection({
   beforeChange,
   afterChange,
   onDraft,
-  onQuestion,
+  busy = false,
+  removal,
 }: {
   kind: keyof typeof COPY;
   links: ManualLinkItem[];
@@ -72,8 +75,16 @@ export function ManualLinksSection({
   beforeChange?: () => Promise<boolean>;
   afterChange?: () => void;
   onDraft?: (dirty: boolean) => void;
-  onQuestion?: (open: boolean) => void;
+  busy?: boolean;
+  removal?: {
+    link?: ManualLinkItem;
+    disabled: boolean;
+    feedback: ReactNode;
+    ask: (link: ManualLinkItem) => void;
+    dismiss: () => void;
+  };
 }) {
+  const modal = useRef<HTMLDialogElement>(null);
   const sectionId = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
@@ -114,15 +125,20 @@ export function ManualLinksSection({
   }, [router]);
   const copy = COPY[kind];
   const edit = selection?.mode === "edit" ? selection.link : undefined;
-  const remove = selection?.mode === "remove" ? selection.link : undefined;
+  const remove = removal?.link ?? (selection?.mode === "remove" ? selection.link : undefined);
   const feedback = useMemo(() => {
     if (!issue || !repository) return issue;
-    const subject = selection?.link.url ?? "Repository link";
+    const subject = remove?.url ?? selection?.link.url ?? "Repository link";
     return { ...issue, message: subject + ". " + issue.message };
-  }, [issue, repository, selection]);
+  }, [issue, repository, selection, remove]);
   const [checking, setChecking] = useState(false);
-  const cannotSubmit =
-    checking || !!change || pending || blocked || (selection !== null && issue?.kind === "unknown");
+  const locked =
+    checking ||
+    !!change ||
+    pending ||
+    blocked ||
+    ((selection !== null || !!remove) && issue?.kind === "unknown");
+  const cannotSubmit = locked || busy;
   const cannotSelect = cannotSubmit || selection !== null || retryAdd;
   const alertId = `${sectionId}-alert`;
   const hintId = `${sectionId}-hint`;
@@ -146,7 +162,7 @@ export function ManualLinksSection({
   }
   function clearFields() {
     mark(false);
-    onQuestion?.(false);
+    if (removal?.link) removal.dismiss();
     attempt.current = null;
     setRetryAdd(false);
     setInvalidField(undefined);
@@ -172,11 +188,12 @@ export function ManualLinksSection({
 
   function cancel() {
     if (!discard()) return;
-    onQuestion?.(false);
+    if (removal?.link) removal.dismiss();
     setIssue(null);
     setInvalidField(undefined);
     setSelection(null);
-    headingRef.current?.focus();
+    if (removal?.link) requestAnimationFrame(() => headingRef.current?.focus());
+    else headingRef.current?.focus();
   }
 
   function select(mode: Selection["mode"], link: ManualLinkItem) {
@@ -184,7 +201,7 @@ export function ManualLinksSection({
     setIssue(null);
     setInvalidField(undefined);
     setNotice("");
-    onQuestion?.(mode === "remove");
+    if (mode === "remove" && removal) return removal.ask(link);
     setSelection({ mode, link });
   }
 
@@ -210,7 +227,7 @@ export function ManualLinksSection({
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (cannotSubmit || writing.current) return;
+    if ((removal?.link ? locked || removal.disabled : cannotSubmit) || writing.current) return;
     setNotice("");
     setInvalidField(undefined);
 
@@ -337,6 +354,16 @@ export function ManualLinksSection({
     }
   }
 
+  const message = (
+    <MutationFeedback
+      issue={feedback}
+      reloadLabel="Reload links"
+      onReload={reload}
+      pending={pending || checking || (removal?.link ? removal.disabled : busy)}
+      alertId={alertId}
+      reloadOnUnknown
+    />
+  );
   return (
     <section aria-labelledby={`${sectionId}-heading`} className="grid min-w-0 gap-3">
       <h2 id={`${sectionId}-heading`} ref={headingRef} tabIndex={-1} className="font-semibold">
@@ -387,7 +414,7 @@ export function ManualLinksSection({
       <p
         ref={result}
         tabIndex={-1}
-        role="status"
+        role={removal?.link ? undefined : "status"}
         className={notice ? "text-sm wrap-anywhere" : "sr-only"}
       >
         {notice}
@@ -403,15 +430,27 @@ export function ManualLinksSection({
           <noscript>
             <p className="text-sm">{SAVE_NO_SCRIPT}</p>
           </noscript>
-          <MutationFeedback
-            issue={feedback}
-            reloadLabel="Reload links"
-            onReload={reload}
-            pending={pending}
-            alertId={alertId}
-            reloadOnUnknown
-          />
-          {selection || retryAdd || (repository && dirty) || links.length < MANUAL_LINK_LIMIT ? (
+          {removal?.link ? (
+            <RemoveDialog
+              modal={modal}
+              title="Remove repository link?"
+              label="Confirm remove"
+              dismiss={cancel}
+              submit={save}
+              pending={pending || checking}
+              disabled={locked || removal.disabled}
+            >
+              <p>Remove this link? {removal.link.url}</p>
+              {removal.feedback}
+              {message}
+            </RemoveDialog>
+          ) : (
+            message
+          )}
+          {removal?.link ? null : selection ||
+            retryAdd ||
+            (repository && dirty) ||
+            links.length < MANUAL_LINK_LIMIT ? (
             <form
               key={selection ? `${selection.mode}/${selection.link.id}` : "add"}
               ref={formRef}
@@ -426,7 +465,7 @@ export function ManualLinksSection({
               {remove ? (
                 <p className="text-sm wrap-anywhere">Remove this link? {remove.url}</p>
               ) : (
-                <fieldset disabled={cannotSubmit || retryAdd} className="grid min-w-0 gap-3">
+                <fieldset disabled={locked || retryAdd} className="grid min-w-0 gap-3">
                   <div className="grid min-w-0 gap-2">
                     <Label htmlFor={`${sectionId}-url`}>GitHub URL</Label>
                     <Input

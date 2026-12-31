@@ -16,12 +16,14 @@ export function TerminalTokens({
   apiPath,
   archived,
   tokens,
+  busy,
   beforeChange,
   afterChange,
 }: {
   apiPath: string;
   archived: boolean;
   tokens: TerminalTokenSummary[];
+  busy: boolean;
   beforeChange: () => Promise<boolean>;
   afterChange: () => void;
 }) {
@@ -112,7 +114,7 @@ export function TerminalTokens({
         <div className="flex flex-wrap gap-2">
           <Button
             type="button"
-            disabled={pending}
+            disabled={busy || pending}
             onClick={(e) => e.detail < 2 && void change({ control: false })}
           >
             Create terminal token
@@ -120,7 +122,7 @@ export function TerminalTokens({
           <Button
             type="button"
             variant="outline"
-            disabled={pending}
+            disabled={busy || pending}
             onClick={(e) => e.detail < 2 && void change({ control: true })}
           >
             Create timer control token
@@ -128,7 +130,7 @@ export function TerminalTokens({
           <Button
             type="button"
             variant="outline"
-            disabled={pending}
+            disabled={busy || pending}
             onClick={(e) => e.detail < 2 && void change({ purpose: "TASK_READ" })}
           >
             Create task read token
@@ -206,7 +208,7 @@ export function TerminalTokens({
                 <Button
                   type="button"
                   variant="outline"
-                  disabled={pending}
+                  disabled={busy || pending}
                   onClick={(e) => e.detail < 2 && void change({ id: token.id })}
                 >
                   Revoke terminal token

@@ -324,7 +324,9 @@ Daily work uses the work history access checks. Only the current Owner with the 
 
 The server checks project membership before it opens a project or redirects a project task list. Only the current Owner can open project **Settings** or **All entries**. The server checks ownership before it loads client choices, rates, repository links or CLI token records for Settings. The Team project header and project response omit the client and budget for other members.
 
-Settings checks the account, access and archive state again before a write. The API checks authorization on each request. Project changes include the saved revision. A returned token is available only in the current document. The page clears it when the document leaves the screen.
+Overview, GitHub and Reports check the account and workspace role when the tab regains focus or becomes visible. They repeat this check each minute while visible. A change of account, role or membership clears the page before it reloads.
+
+Settings checks the account, access and archive state on return and before a write. While visible, it checks each minute. With unsaved input or an open dialog, it checks every five seconds. If the Owner loses access during a save, Settings clears the private data and shows the access message. The API checks authorization on each request. Project changes include the saved revision. A returned token is available only in the current document. The page clears it when you leave. If you save a copy of the page while the token is visible, the copy can contain the token.
 
 ## Project search access (Implemented, P2)
 

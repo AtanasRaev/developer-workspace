@@ -80,7 +80,7 @@ Press Enter on a session title or its stop time to open the page. The ordered li
 
 Use Tab to move through **Project sections**. Press Enter to open a page. The current section has `aria-current="page"`. The links wrap on small screens.
 
-In project **Settings**, open **Edit project**. Tab and Shift+Tab stay in the dialog while the app checks access. Press Escape to cancel. If you changed the fields, confirm before you discard the changes. A save moves focus to the result for that section. A new CLI token receives focus so you can copy it once. The browser asks before you leave with unsaved changes.
+In project **Settings**, open **Edit project**. Tab and Shift+Tab stay in the dialog while the app checks access. Press Escape to cancel. If you changed the fields, confirm before you discard the changes. The **Remove repository link?** dialog also keeps focus inside it. A save moves focus to the result for that section. If you lose access during a save, focus moves to the access message. A new CLI token receives focus so you can copy it once. The browser asks before you leave with unsaved changes.
 
 ## Tasks across projects (Implemented)
 
@@ -94,7 +94,7 @@ Press Enter on **Actions for** the task. Use Tab to select an action. Press Ente
 
 During a save, a link that must load a page in the same tab shows **Waiting…**. You can select a different link. A different link in the same tab, **Back** or **Forward** cancels the waiting link. A refusal or an unknown result also cancels it.
 
-On first use of **New task** or **Assign task**, a status message outside the menu shows **Loading…**. If the download fails, focus moves to an alert with **Try again**. The dialog keeps focus during a save. A validation error gets focus next to the field. After creation, focus moves to the message with the **Open task** link.
+On first use, **New task** shows **Loading…** and keeps focus until the dialog opens. Escape and **Cancel** return focus to **New task**. On first use of **Assign task**, a status message outside the menu shows **Loading…**. If the download fails, focus moves to an alert with **Try again**. The dialog keeps focus during a save. A validation error gets focus next to the field. After creation, focus moves to the message with the **Open task** link.
 
 If the app cannot confirm creation, the fields stay disabled. A conflict after **Try again** keeps the fields disabled. Select **Try again** to send the same request. Select **Start a new task** to edit the entries. Focus moves to a warning about a possible duplicate. Press Escape or select **Cancel** to discard the entries and the key. If the result is unknown, the page tells you to check the list. The workspace, project and member controls give different labels to choices with the same name.
 

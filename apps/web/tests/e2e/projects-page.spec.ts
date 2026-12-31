@@ -424,6 +424,8 @@ test("Owner creates with a mark, edits, handles a conflict, archives and restore
   expect(changed.ok()).toBe(true);
   await button(page, "Save changes").click();
   await expect(dialog).toContainText("changed elsewhere");
+  await expect(dialog).toContainText("Saved name: Studio design");
+  await expect(name).toHaveValue("Outdated");
   await button(page, "Reload projects").click();
   await act(page, "Studio design", "Edit");
   await name.fill("Archive demo");
@@ -692,7 +694,11 @@ test("creation stays on the list and the next edit dismisses the status", async 
   await act(page, "Other", "Edit");
   await page.getByLabel("Project name").fill("Renamed");
   await expect(status).toHaveCount(0);
+  const patch = page.waitForRequest(
+    (r) => r.method() === "PATCH" && r.url().includes("/projects/"),
+  );
   await button(page, "Save changes").click();
+  expect((await patch).postDataJSON()).toEqual({ revision: expect.any(Number), name: "Renamed" });
   await expect(link(page, "Renamed")).toBeVisible();
   await expect(link(page, "Saved")).toBeVisible();
 });

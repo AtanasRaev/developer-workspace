@@ -77,6 +77,7 @@ test("creates, edits, completes, reopens, and reads archived tasks at 320 px", a
 
   await descriptionField.fill(description);
   await create.press("Enter");
+  await expect(page.getByRole("status").filter({ hasText: "Task created." })).toBeFocused();
   await openCreatedTask(page);
   await expect(page.getByRole("heading", { level: 1, name: title, exact: true })).toBeVisible();
   const taskPath = new URL(page.url()).pathname;
@@ -158,7 +159,16 @@ test("creates, edits, completes, reopens, and reads archived tasks at 320 px", a
   await openTasks(page);
   await expect(page).toHaveURL("/app/tasks?tab=archived&project=" + projectId);
   await expect(taskRow.locator("summary")).toHaveCount(0);
-  await expect(create).toHaveCount(0);
+  const opener = page.getByRole("button", { name: "New task", exact: true });
+  await expect(opener).toBeEnabled();
+  await opener.press("Enter");
+  await expect(dialog).toContainText("Synthetic project is archived. Choose another project.");
+  await expect(dialog.getByLabel("Workspace")).toHaveValue("");
+  await expect(dialog.getByRole("combobox", { name: "Project", exact: true })).toHaveValue("");
+  await fillNewTask(page, "Cannot create here");
+  await expect(create).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(opener).toBeFocused();
   await taskLink.press("Enter");
   await expect(page).toHaveURL(taskPath);
   await expect(page.getByRole("button", { name: "Save task" })).toHaveCount(0);
@@ -197,6 +207,7 @@ async function openConflictTask(page: Page) {
   await newProjectTask(page);
   await fillNewTask(page, "Original task");
   await page.getByRole("button", { name: "Create task" }).press("Enter");
+  await expect(page.getByRole("status").filter({ hasText: "Task created." })).toBeFocused();
   await openCreatedTask(page);
   await expect(page.getByRole("heading", { level: 1, name: "Original task" })).toBeVisible();
 

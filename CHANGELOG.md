@@ -7,7 +7,9 @@ All notable changes to this project are in this file. The format is based on [Ke
 ### Projects
 
 - The project header links to project work, GitHub and received reports. Tasks and Time open with the project selected. Owners can still open **All entries** to see individual intervals across all dates.
-- Owners can manage the project, client, rates, budget and archive state in **Settings**. Personal project settings include repository links and CLI tokens. Each change has its own result.
+- Owners can manage the project, client, rates, budget and archive state in **Settings**. Personal project settings include repository links and CLI tokens. Each change has its own result. Settings permits one change at a time. Bookmarks to rates and project settings sections still work for the Owner.
+- Overview, GitHub and Reports check your account and role on return and each minute while visible. **Edit project** saves only the fields you change.
+- If you cannot create tasks in the selected project, **New task** asks you to select a workspace and a project. Escape and **Cancel** return focus to **New task**.
 - Team pages check ownership during changes. Canceling a membership check keeps the next confirmation separate. Keyboard focus stays in the dialog while the page checks access.
 
 ### Team

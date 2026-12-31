@@ -13,7 +13,11 @@ const headers = { origin: BASE_URL };
 const zone = "Pacific/Kiritimati";
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const line = (page: Page) => page.getByLabel("Line 1 text", { exact: true });
-const press = (page: Page, name: string) => button(page, name).press("Enter");
+async function press(page: Page, name: string) {
+  const target = button(page, name);
+  await expect(target).toBeEnabled();
+  await target.press("Enter");
+}
 const markup = "<b>Layout</b> · مراجعة";
 async function setup(page: Page, user: { email: string; name: string }, team = false) {
   await signUp(page, user);

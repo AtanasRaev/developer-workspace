@@ -680,6 +680,22 @@ async function measure(query: string) {
   return result;
 }
 
+async function seedReceipts(time: Date, count: number) {
+  const base = await start(time);
+  for (let n = 2; n < count; n += 250) {
+    const last = Math.min(n + 249, count - 1);
+    expect(
+      await db.$executeRaw`
+      INSERT INTO "HerdrSubmission" ("workspaceId","deviceId","submissionId","streamId",
+        sequence,kind,"sentAt",digest,observations,"gapBeforeBaseline")
+      SELECT ${workspaceId}::uuid,${deviceId}::uuid,gen_random_uuid(),${base.streamId}::uuid,
+        n,'heartbeat',set_config('herdr_test.received_at',
+          (${time}::timestamptz+n*interval '1 second')::text,true)::timestamptz,
+        ${Buffer.alloc(32)},'[]',false FROM generate_series(${n}::int,${last}::int) n`,
+    ).toBe(last - n + 1);
+  }
+}
+
 it(
   "reads 5760 receipts today without scanning an oversized earlier day",
   { timeout: 60000 },
@@ -695,19 +711,7 @@ it(
       [old, 20001],
       [recent, 5760],
     ] as const) {
-      const base = await start(time);
-      for (let n = 2; n < count; n += 250) {
-        const last = Math.min(n + 249, count - 1);
-        expect(
-          await db.$executeRaw`
-      INSERT INTO "HerdrSubmission" ("workspaceId","deviceId","submissionId","streamId",
-        sequence,kind,"sentAt",digest,observations,"gapBeforeBaseline")
-      SELECT ${workspaceId}::uuid,${deviceId}::uuid,gen_random_uuid(),${base.streamId}::uuid,
-        n,'heartbeat',set_config('herdr_test.received_at',
-          (${time}::timestamptz+n*interval '1 second')::text,true)::timestamptz,
-        ${Buffer.alloc(32)},'[]',false FROM generate_series(${n}::int,${last}::int) n`,
-        ).toBe(last - n + 1);
-      }
+      await seedReceipts(time, count);
       if (time === old) {
         await db.$transaction(async (tx) => {
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('herdr-history:' || (${deviceId}::uuid)::text, 0))`;
@@ -767,6 +771,9 @@ it("reads 30 saved dates across two devices with 12 sessions per device per date
       ),
     });
   }
+  // Populate the planner statistics without adding receipts to the saved month.
+  await seedReceipts(new Date(first.subtract({ days: 2 }).toString()), 5760);
+  await db.$executeRaw`ANALYZE "HerdrSubmission"`;
   const result = await measure("?period=month&date=" + first.toString());
   expect(result.days).toHaveLength(30);
   expect(result.days.every((d) => d.sessions === 24 && d.workingMs === 24000)).toBe(true);

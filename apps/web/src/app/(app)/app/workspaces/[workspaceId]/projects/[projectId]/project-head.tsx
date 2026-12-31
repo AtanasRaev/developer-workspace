@@ -1,5 +1,5 @@
-import { Icon, type IconName } from "@/components/ui/icon";
-import { ProjectMark } from "@/components/ui/project-mark";
+import { ProjectGuard, Icon, ProjectMark } from "./project-guard";
+import type { IconName } from "@/components/ui/icon";
 import { status } from "@/components/app/github/status";
 import { address } from "@/components/app/task-directory/query";
 import { listClients } from "@/modules/clients";
@@ -68,18 +68,33 @@ export async function ProjectHead({
   return (
     <WorkspaceTabs
       userId={principal.userId}
-      // All entries already checks access and reloads restored documents in useWorkPage.
-      guardedByWorkPage={current === "Time"}
+      guardedByWorkPage
       label="Project sections"
       current={active}
       tabs={tabs}
       clientLinks={current === "Overview" ? [path + "/github"] : current === "GitHub" ? [path] : []}
       heading={
         <header className="mb-2 grid min-w-0 gap-2 text-sm wrap-anywhere">
+          {current !== "Settings" && current !== "Time" && (
+            <ProjectGuard
+              access={{
+                workspaceId,
+                userId: principal.userId,
+                role: workspace.role,
+                owner: isOwner,
+              }}
+              settings={current === "Overview" && isOwner ? path + "/settings" : undefined}
+            />
+          )}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 flex-wrap items-center gap-3">
               <h1 className="min-w-0 text-2xl font-semibold tracking-tight [&_svg]:size-7">
-                <ProjectMark {...project} />
+                <ProjectMark
+                  id={project.id}
+                  name={project.name}
+                  color={project.color}
+                  icon={project.icon}
+                />
               </h1>
               <span
                 className={

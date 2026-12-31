@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import { ProjectHead } from "./project-head";
 import type { Metadata } from "next";
 import { ProjectTimer } from "@/components/app/time-entries/project-timer";
@@ -7,14 +8,21 @@ import { loadProjectPage } from "../page-data";
 export const metadata: Metadata = { title: "Project · DevAxis" };
 import { getProjectDetail } from "@/modules/projects";
 interface ProjectPageProps {
+  searchParams: Promise<{ cursor?: string | string[] }>;
   params: Promise<{ workspaceId: string; projectId: string }>;
 }
-export default async function ProjectPage({ params }: ProjectPageProps) {
+export default async function ProjectPage({ params, searchParams }: ProjectPageProps) {
   const principal = await requirePageSession();
   const { workspaceId, projectId } = await params;
   const { project, workspace } = await loadProjectPage(() =>
     getProjectDetail(principal, workspaceId, projectId),
   );
+  const { cursor } = await searchParams;
+  if (workspace.isOwner && typeof cursor === "string") {
+    redirect(
+      `/app/workspaces/${workspaceId}/projects/${projectId}/settings?cursor=${encodeURIComponent(cursor)}`,
+    );
+  }
   const personal = workspace.type === "PERSONAL";
   const timer =
     !personal && project.archivedAt === null

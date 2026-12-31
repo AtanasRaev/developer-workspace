@@ -681,7 +681,8 @@ test("Every Settings control checks the project revision before sending a change
       await expect(alert(page)).toBeFocused();
       await expect(alert(page)).toContainText("The project changed.");
       await expect(main(page).getByRole("heading", { level: 1 })).toHaveText(name);
-      await expect(button(page, "Save rate")).toBeEnabled();
+      if (label === "Confirm remove") await expect(button(page, "Save rate")).toBeDisabled();
+      else await expect(button(page, "Save rate")).toBeEnabled();
       expect(writes).toEqual([]);
     }
     await page.getByLabel("Client", { exact: true }).selectOption(clientId);
@@ -698,6 +699,7 @@ test("Every Settings control checks the project revision before sending a change
     await button(page, "Remove link").click();
     await conflict("Confirm remove");
     await button(page, "Cancel").click();
+    await expect(button(page, "Save rate")).toBeEnabled();
     await button(page, "Edit link").click();
     await conflict("Save link");
     await button(page, "Cancel").click();
@@ -709,5 +711,486 @@ test("Every Settings control checks the project revision before sending a change
     await expect(page.getByLabel("Client", { exact: true })).toHaveValue(clientId);
   } finally {
     await second.close();
+  }
+});
+
+async function resume(page: Page, visibility = false) {
+  await page.evaluate((visible) => {
+    if (visible) document.dispatchEvent(new Event("visibilitychange"));
+    else window.dispatchEvent(new Event("focus"));
+  }, visibility);
+}
+
+test("Project pages recheck the account and role on return and every visible minute during a Team timer", async ({
+  page,
+  browser,
+}) => {
+  await personal(page);
+  const t = await team(browser);
+  const github = await page.context().newPage();
+  const reports = await page.context().newPage();
+  const tabs = [page, github, reports];
+  try {
+    const clientId = await client(page, t.api);
+    expect(
+      (await page.request.patch(t.project, { headers, data: { revision: 0, clientId } })).ok(),
+    ).toBe(true);
+    await reports.clock.install();
+    for (const [index, tab] of tabs.entries()) {
+      await tab.goto(t.path + ["", "/github", "/reports"][index]);
+      await expect(tab.locator("aside .sidebar-profile button")).toBeEnabled();
+      await expect(main(tab)).toContainText("Harbour survey office");
+      await expect(projectTab(tab, "Settings")).toBeVisible();
+    }
+    await button(page, "Start timer").click();
+    const billable = page.getByRole("checkbox", { name: "Billable" });
+    await billable.check();
+    await expect(button(page, "Pause timer")).toBeEnabled();
+    await billable.focus();
+    const scroll = await page.evaluate(() => scrollY);
+    const check = Promise.all([
+      page.waitForResponse("**/api/v1/me"),
+      page.waitForResponse("**" + t.api),
+    ]);
+    await resume(page);
+    await check;
+    await expect(billable).toBeFocused();
+    await expect(billable).toBeChecked();
+    expect(await page.evaluate(() => scrollY)).toBe(scroll);
+    const userId = (await (await page.request.get("/api/v1/me")).json()).data.user.id;
+    expect((await github.request.patch(t.api + "/members", { headers, data: t.target })).ok()).toBe(
+      true,
+    );
+    await resume(page);
+    await resume(github, true);
+    for (const tab of tabs) {
+      // The clock is shared. Let both return checks finish before advancing it.
+      if (tab === reports) await reports.clock.fastForward(60000);
+      await expect(projectTab(tab, "Settings")).toHaveCount(0);
+      await expect(projectTab(tab, "Overview")).toBeVisible();
+      await expect(tab.locator("aside .sidebar-profile button")).toBeEnabled();
+      await expect(main(tab)).not.toContainText("Harbour survey office");
+      await expect(projectTab(tab, "Finances")).toHaveCount(0);
+      for (const name of ["Invoices", "All entries"])
+        await expect(main(tab).getByRole("link", { name, exact: true })).toHaveCount(0);
+    }
+    await expect(button(page, "Pause timer")).toBeEnabled();
+    await expect(billable).toHaveCount(0);
+    const membershipVersion = (await (await page.request.get(t.api + "/presence")).json()).data
+      .membershipVersion;
+    expect(
+      (
+        await t.guest.request.delete(t.api + "/members", {
+          headers,
+          data: { userId, membershipVersion },
+        })
+      ).ok(),
+    ).toBe(true);
+    for (const tab of tabs) {
+      await resume(tab);
+      await expect(tab.getByRole("heading", { name: "Page not found" })).toBeVisible();
+      await expect(main(tab)).not.toContainText("Atlas mobile");
+    }
+  } finally {
+    await github.close();
+    await reports.close();
+    await t.guest.close();
+  }
+});
+
+test("An ownership transfer during a budget save returns FORBIDDEN and focuses the Settings refusal", async ({
+  page,
+  browser,
+}) => {
+  await personal(page);
+  const t = await team(browser);
+  try {
+    await page.goto(t.settings);
+    await projectSettings(page);
+    await budget(page).fill("245");
+    await page.route("**" + t.project, async (route) => {
+      if (route.request().method() === "PATCH") {
+        expect(
+          (await page.request.patch(t.api + "/members", { headers, data: t.target })).ok(),
+        ).toBe(true);
+      }
+      await route.continue();
+    });
+    const answer = page.waitForResponse(
+      (r) => r.request().method() === "PATCH" && r.url().endsWith(t.project),
+    );
+    await button(page, "Save budget").click();
+    const response = await answer;
+    expect(response.status()).toBe(403);
+    expect((await response.json()).error.code).toBe("FORBIDDEN");
+    await expect(alert(page)).toHaveText("You no longer have access to project settings.");
+    await expect(alert(page)).toBeFocused();
+    await expect(main(page)).not.toContainText("Atlas mobile");
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("link", { name: "Back to overview" })).toBeFocused();
+    expect((await (await t.guest.request.get(t.project)).json()).data.budget).toBeNull();
+  } finally {
+    await t.guest.close();
+  }
+});
+
+test("An old rate cursor and project bookmarks take only the Owner to Settings", async ({
+  page,
+  browser,
+}) => {
+  const p = await personal(page);
+  for (let n = 0; n < 22; n++) {
+    const response = await page.request.post(p.project + "/rates", {
+      headers,
+      data: { revision: n, amount: String(n + 1), currency: "EUR" },
+    });
+    expect(response.ok()).toBe(true);
+  }
+  await page.goto(p.settings);
+  const url = await page.getByRole("link", { name: "Earlier rates" }).getAttribute("href");
+  const search = new URL(url!, BASE_URL).search;
+  await page.goto(p.path + search);
+  await expect(page).toHaveURL(p.settings + search);
+  const history = page.getByRole("list", { name: "Rate history" });
+  await expect(history.getByRole("listitem")).toHaveCount(2);
+  await expect(history).toContainText("1.0000 EUR");
+  const t = await team(browser);
+  try {
+    for (const id of [
+      "current-hourly-rate",
+      "client",
+      "project-budget",
+      "repository-links",
+      "terminal-tokens",
+    ]) {
+      await page.goto(p.path + "#" + id);
+      await expect(page).toHaveURL(p.settings + "#" + id);
+      await expect(page.locator("#" + id)).toBeInViewport();
+      const address = t.path + search + "#" + id;
+      await t.guest.goto(address);
+      await expect(t.guest).toHaveURL(address);
+      await expect(projectTab(t.guest, "Overview")).toHaveAttribute("aria-current", "page");
+    }
+  } finally {
+    await t.guest.close();
+  }
+});
+
+test("Only edited fields are sent after a late project read and a competing change", async ({
+  page,
+}) => {
+  const p = await personal(page);
+  const second = await page.context().newPage();
+  try {
+    await page.goto(p.settings);
+    await projectSettings(page);
+    const mark = { color: "blue", icon: "bug" };
+    expect(
+      (
+        await second.request.patch(p.project, {
+          headers,
+          data: { revision: 0, name: "Ocean", ...mark },
+        })
+      ).ok(),
+    ).toBe(true);
+    await editProject(page);
+    const dialog = page.getByRole("dialog");
+    const name = dialog.getByLabel("Project name");
+    await expect(alert(page)).toContainText("project changed");
+    await expect(name).toHaveValue("Ocean");
+    for (const label of ["Blue", "Bug"])
+      await expect(dialog.getByRole("radio", { name: label })).toBeChecked();
+    await expect(dialog).not.toContainText("Current project");
+    await expect(dialog).not.toContainText(/Saved (name|icon|color)/);
+    await name.fill("Ocean survey");
+    await expect(dialog).toContainText("Saved name: Ocean");
+    await expect(dialog).not.toContainText(/Saved (icon|color)/);
+    const writes: unknown[] = [];
+    page.on("request", (r) => {
+      if (r.method() === "PATCH" && r.url().endsWith(p.project)) writes.push(r.postDataJSON());
+    });
+    await button(page, "Save changes").click();
+    await expect(dialog).toHaveCount(0);
+    expect(writes).toEqual([{ revision: 1, name: "Ocean survey" }]);
+    expect((await (await page.request.get(p.project)).json()).data).toMatchObject(mark);
+    await editProject(page);
+    await dialog.getByRole("radio", { name: "Mint" }).check();
+    await dialog.getByRole("radio", { name: "Layers" }).check();
+    expect(
+      (
+        await second.request.patch(p.project, { headers, data: { revision: 2, name: "Atlantic" } })
+      ).ok(),
+    ).toBe(true);
+    await button(page, "Save changes").click();
+    await expect(name).toHaveValue("Atlantic");
+    await expect(dialog).toContainText("Saved color: Blue");
+    await expect(dialog).toContainText("Saved icon: Bug");
+    await expect(dialog).not.toContainText("Saved name");
+    await dialog.getByRole("radio", { name: "Bug" }).check();
+    await expect(dialog).not.toContainText("Saved icon");
+    await button(page, "Save changes").click();
+    await expect(dialog).toHaveCount(0);
+    expect(writes[1]).toEqual({ revision: 3, color: "mint" });
+    await editProject(page);
+    await name.fill("Local draft");
+    expect(
+      (
+        await second.request.patch(p.project, {
+          headers,
+          data: { revision: 4, name: "Atlantic coast", icon: "logo" },
+        })
+      ).ok(),
+    ).toBe(true);
+    await resume(page);
+    await expect(dialog.getByRole("radio", { name: "Logo" })).toBeChecked();
+    await expect(name).toHaveValue("Local draft");
+    await expect(dialog).toContainText("Saved name: Atlantic coast");
+    await expect(dialog).not.toContainText(/Saved (icon|color)/);
+    await name.fill("Atlantic coast");
+    await expect(dialog).not.toContainText("Saved name");
+    await button(page, "Cancel").click();
+    await expect(button(page, "Archive project")).toBeEnabled();
+    await button(page, "Archive project").click();
+    await expect(dialog).toBeVisible();
+    await expect(dialog).not.toContainText("Current project");
+  } finally {
+    await second.close();
+  }
+});
+
+test("Settings checks once a minute when idle and every five seconds with edits or a question", async ({
+  page,
+}) => {
+  const p = await personal(page);
+  await page.clock.install();
+  await page.goto(p.settings);
+  await projectSettings(page);
+  let reads = 0;
+  page.on("request", (r) => {
+    if (r.url().endsWith(p.project)) reads++;
+  });
+  async function check(action: () => Promise<unknown>) {
+    const read = page.waitForResponse("**" + p.project);
+    await action();
+    await (await read).finished();
+    await expect(button(page, "Save budget")).toBeEnabled();
+  }
+  await page.clock.fastForward(15000);
+  await check(() => page.clock.fastForward(46000));
+  expect(reads).toBe(1);
+  await check(() => resume(page));
+  await budget(page).fill("90");
+  await check(() => page.clock.fastForward(5100));
+  expect(reads).toBe(3);
+  await button(page, "Save budget").click();
+  await expect(main(page)).toContainText("Project budget saved.");
+  await expect(button(page, "Edit project")).toBeEnabled();
+  const saved = reads;
+  await page.clock.fastForward(15000);
+  await editProject(page);
+  expect(reads).toBe(saved + 1);
+  const read = page.waitForResponse("**" + p.project);
+  await page.clock.fastForward(5100);
+  await read;
+  await expect(button(page, "Save changes")).toBeEnabled();
+  expect(reads).toBe(saved + 2);
+});
+
+test("One Settings change locks the other actions and a removal question blocks the page", async ({
+  page,
+}) => {
+  const p = await personal(page);
+  await page.request.post(p.project + "/terminal-tokens", { headers, data: { control: false } });
+  await page.request.patch(p.project, {
+    headers,
+    data: { revision: 0, budget: { amount: "80", currency: "EUR" } },
+  });
+  await page.goto(p.settings);
+  await projectSettings(page);
+  const url = page.getByLabel("GitHub URL");
+  const rate = page.getByLabel("Hourly rate", { exact: true });
+  await url.fill("https://github.com/synthetic/atlas");
+  const locked = async () => {
+    for (const label of [
+      "Save rate",
+      "Save budget",
+      "Clear budget",
+      "Edit project",
+      "Archive project",
+      "Save client",
+      "Create terminal token",
+      "Create task read token",
+      "Create timer control token",
+      "Revoke terminal token",
+    ])
+      await expect(button(page, label)).toBeDisabled();
+  };
+  async function hold(label: string, path: string, method: string, work: () => Promise<void>) {
+    let release!: () => void;
+    const wait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route("**" + path, async (route) => {
+      if (route.request().method() === method) await wait;
+      await route.continue();
+    });
+    const read = page.waitForRequest((r) => r.method() === method && r.url().endsWith(path));
+    await button(page, label).click();
+    await read;
+    try {
+      await locked();
+      await work();
+    } finally {
+      release();
+    }
+    await expect(button(page, "Save rate")).toBeEnabled();
+    await page.unroute("**" + path);
+  }
+  await hold("Add link", p.project + "/repository-links", "POST", async () => {
+    await budget(page).fill("92");
+  });
+  await expect(budget(page)).toHaveValue("92");
+  await expect(button(page, "Remove link")).toBeEnabled();
+  await hold("Save budget", p.project, "PATCH", async () => {
+    for (const label of ["Add link", "Edit link", "Remove link"])
+      await expect(button(page, label)).toBeDisabled();
+    await rate.fill("19");
+    await url.fill("https://github.com/synthetic/draft");
+  });
+  await expect(rate).toHaveValue("19");
+  await expect(url).toHaveValue("https://github.com/synthetic/draft");
+  await hold("Create task read token", p.project + "/terminal-tokens", "POST", async () => {
+    await expect(button(page, "Add link")).toBeDisabled();
+    await budget(page).fill("93");
+  });
+  await expect(budget(page)).toHaveValue("93");
+  await expect(secret(page)).toBeVisible();
+  await url.fill("");
+  page.once("dialog", (prompt) => prompt.accept());
+  await button(page, "Remove link").click();
+  const modal = page.getByRole("dialog");
+  await expect(modal).toContainText("Remove this link?");
+  await expect(button(page, "Clear budget")).toBeDisabled();
+  await expect(button(page, "Save rate")).toBeDisabled();
+  await expect(button(page, "Cancel")).toBeFocused();
+  await button(page, "Sign out").first().focus();
+  await expect(button(page, "Cancel")).toBeFocused();
+  await projectTab(page, "Overview").focus();
+  await expect(button(page, "Cancel")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(modal).toHaveCount(0);
+  await expect(button(page, "Clear budget")).toBeEnabled();
+  await expect(rate).toHaveValue("19");
+});
+
+test("New task requires both choices for an Admin, a missing project or an archived project", async ({
+  page,
+  browser,
+}) => {
+  const p = await personal(page);
+  const t = await team(browser);
+  const { guest } = t;
+  async function check(tab: Page, reason: string, workspaceId: string, id: string) {
+    const opener = button(tab, "New task");
+    await expect(opener).toBeEnabled();
+    await opener.press("Enter");
+    const dialog = tab.getByRole("dialog");
+    await expect(dialog).toContainText(reason + " Choose another project.");
+    const workspace = dialog.getByRole("combobox", { name: "Workspace" });
+    const project = dialog.getByRole("combobox", { name: "Project", exact: true });
+    await expect(workspace).toHaveValue("");
+    await expect(project).toHaveValue("");
+    await dialog.getByLabel("Title").fill("Destination check");
+    await dialog.getByLabel("Type", { exact: true }).selectOption("FEATURE");
+    await expect(button(tab, "Create task")).toBeDisabled();
+    await workspace.selectOption(workspaceId);
+    await expect(project).toBeEnabled();
+    await expect(project).toHaveValue("");
+    await expect(button(tab, "Create task")).toBeDisabled();
+    await project.selectOption(id);
+    await expect(button(tab, "Create task")).toBeEnabled();
+    await button(tab, "Cancel").click();
+    await expect(opener).toBeFocused();
+  }
+  try {
+    await withTestDatabase((db) =>
+      db.query(
+        'UPDATE "WorkspaceMember" SET role=\'ADMIN\' WHERE "workspaceId"=$1 AND "userId"=$2',
+        [t.workspaceId, t.target.userId],
+      ),
+    );
+    const mine = (await (await guest.request.get("/api/v1/workspaces")).json()).data.find(
+      (row: { type: string }) => row.type === "PERSONAL",
+    );
+    const other = await guest.request.post("/api/v1/workspaces/" + mine.id + "/projects", {
+      headers,
+      data: { name: "Personal events", creationKey: randomUUID() },
+    });
+    await guest.goto(t.path);
+    await projectTab(guest, "Tasks").click();
+    await check(
+      guest,
+      "You cannot create tasks in Atlas mobile.",
+      mine.id,
+      (await other.json()).data.id,
+    );
+    await page.goto("/app/tasks?tab=personal&project=" + randomUUID());
+    await check(page, "You cannot create tasks in this project.", p.workspaceId, p.id);
+    const another = await page.request.post(p.api + "/projects", {
+      headers,
+      data: { name: "Island", creationKey: randomUUID() },
+    });
+    expect(
+      (await page.request.patch(p.project, { headers, data: { revision: 0, archive: true } })).ok(),
+    ).toBe(true);
+    await page.goto(p.path + "/tasks");
+    await check(page, "Coastal survey is archived.", p.workspaceId, (await another.json()).data.id);
+  } finally {
+    await guest.close();
+  }
+});
+
+test("The first New task load keeps keyboard focus and returns it after Escape and Cancel", async ({
+  page,
+  browser,
+}) => {
+  const p = await personal(page);
+  const t = await team(browser);
+  try {
+    for (const [tab, project] of [
+      [page, p],
+      [t.guest, t],
+    ] as const) {
+      await tab.goto(project.path);
+      await projectTab(tab, "Tasks").click();
+      const opener = button(tab, "New task");
+      await expect(opener).toBeEnabled();
+      let release!: () => void;
+      const wait = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await tab.route("**/_next/static/chunks/*.js*", async (route) => {
+        await wait;
+        await route.continue();
+      });
+      await opener.press("Enter");
+      try {
+        const loading = button(tab, "Loading…");
+        await expect(loading).toBeFocused();
+        await expect(loading).toHaveAttribute("aria-disabled", "true");
+        await tab.keyboard.press("Enter");
+      } finally {
+        release();
+      }
+      const dialog = tab.getByRole("dialog");
+      await expect(dialog.getByRole("combobox", { name: "Project", exact: true })).toHaveValue(
+        project.id,
+      );
+      if (tab === page) await tab.keyboard.press("Escape");
+      else await button(tab, "Cancel").press("Enter");
+      await expect(opener).toBeFocused();
+    }
+  } finally {
+    await t.guest.close();
   }
 });

@@ -12,18 +12,11 @@ import {
   SUPPORTED_PROJECT_CURRENCIES,
 } from "@devws/contracts/project-values";
 import { useRouter } from "next/navigation";
-import {
-  useContext,
-  useRef,
-  useState,
-  useEffect,
-  useEffectEvent,
-  useTransition,
-  type ReactNode,
-} from "react";
+import { useContext, useRef, useState, useEffect, useTransition, type ReactNode } from "react";
 import { Panel, Row } from "@/components/app/settings/panels";
 import { ChangeDialog } from "@/components/app/projects/change-dialog";
-import { ProjectFields } from "@/components/app/projects/project-dialog";
+import { useProjectVisibility } from "../project-guard";
+import { ProjectFields, useProjectFields } from "@/components/app/projects/project-dialog";
 import { checkProject, conflict, saveProject } from "./change";
 import { SAVE_NO_SCRIPT } from "@/components/app/resource-mutation";
 import { SavedNotice } from "@/components/app/finance-feedback";
@@ -37,11 +30,16 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
 type Money = { amount: string; currency: string };
-type Draft = { client?: string; rate?: Money; budget?: Money; edit?: boolean; links?: boolean };
+type Draft = { client?: string; rate?: Money; budget?: Money; links?: boolean };
 type Dialog = "edit" | "archive";
 type PersonalPart = "link" | "token";
 type Part = Dialog | "client" | "rate" | "budget" | PersonalPart;
-type Notice = { part: Part; text: string; error?: boolean };
+type Activity = {
+  part: Part | "monitor";
+  phase: "monitor" | "reading" | "open" | "saving";
+  link?: ManualLinkItem;
+};
+type Notice = { part: Part; text: string; error?: boolean; comparison?: "conflict" | "unknown" };
 const selectClass = "h-9 min-w-0 w-full rounded-lg border border-input bg-background px-2";
 
 function Feedback({ notice }: { notice: Notice }) {
@@ -87,18 +85,22 @@ export function ProjectSettings({
   const deny = useContext(AccessDenied);
   const [refreshing, start] = useTransition();
   const [draft, setDraft] = useState<Draft>({});
-  const [dialog, setDialog] = useState<Dialog>();
-  const [checking, setChecking] = useState(false);
-  const [reading, setReading] = useState(false);
-  const [linkQuestion, setLinkQuestion] = useState(false);
+  const fields = useProjectFields(project);
+  const [activity, setActivity] = useState<Activity>();
   const [notice, setNotice] = useState<Notice>();
-  const [saving, setSaving] = useState(false);
   const modal = useRef<HTMLDialogElement>(null);
   const operation = useRef<AbortController | null>(null);
-  const sending = useRef(false);
+  useEffect(() => () => operation.current?.abort(), []);
   const ready = useHydrated();
-  const busy = !ready || saving || refreshing || checking;
-  const dirty = !archived && Object.values(draft).some((v) => v !== undefined && v !== false);
+  const busy = !ready || refreshing || !!activity;
+  const dialog =
+    activity?.part === "edit" || activity?.part === "archive" ? activity.part : undefined;
+  const saving = activity?.phase === "saving";
+  const reading = activity?.phase === "reading";
+  const checking = activity?.phase === "monitor";
+  const working = refreshing || checking || reading || saving;
+  const dirty =
+    !archived && (fields.dirty || Object.values(draft).some(Boolean) || draft.client === "");
   useLeaveWarning(dirty, "Unsaved project settings will be lost.");
   const action = archived ? "Restore project" : "Archive project";
   const subjects = {
@@ -116,8 +118,13 @@ export function ProjectSettings({
   function refresh() {
     start(() => router.refresh());
   }
-  function error(part: Part, message: string) {
-    setNotice({ part, error: true, text: subjects[part] + ". " + message });
+  function error(part: Part, message: string, unknown = false) {
+    setNotice({
+      part,
+      error: true,
+      comparison: message === conflict ? "conflict" : unknown ? "unknown" : undefined,
+      text: subjects[part] + ". " + message,
+    });
   }
   function feedback(part: Part) {
     return notice?.part === part ? <Feedback notice={notice} /> : null;
@@ -146,7 +153,7 @@ export function ProjectSettings({
 
   async function verify(part: Part, signal: AbortSignal, background = false) {
     const result = await checkProject(api, userId, project, signal);
-    if (signal.aborted || sending.current) return false;
+    if (signal.aborted) return false;
     if (result === "expired") {
       deny?.("Your session ended. Sign in again.");
       return false;
@@ -156,9 +163,9 @@ export function ProjectSettings({
       return false;
     }
     if (result === "state") {
-      setDialog(undefined);
+      setActivity(undefined);
       setDraft({});
-      setLinkQuestion(false);
+      fields.reset();
       setNotice({
         part: "archive",
         error: true,
@@ -168,90 +175,83 @@ export function ProjectSettings({
       return false;
     }
     if (result === "ok") return true;
-    if (!background) {
+    if (!background || (result === "changed" && part === "edit")) {
       error(part, result === "changed" ? conflict : "Could not check the project. Try again.");
       if (result === "changed") refresh();
     }
     return false;
   }
-  const monitor = useEffectEvent(() => {
-    if (document.hidden || operation.current || sending.current || refreshing) return;
+  useProjectVisibility(
+    async (signal) => {
+      if (operation.current || working) return;
+      const check: Activity = { part: "monitor", ...activity, phase: "monitor" };
+      setActivity(check);
+      await verify(dialog ?? "archive", signal, true);
+      setActivity((current) => (current === check ? activity : current));
+    },
+    dirty || !!dialog || !!activity?.link,
+  );
+
+  async function begin(part: Part, phase: "reading" | "saving") {
+    if (operation.current || working) return false;
     const request = new AbortController();
     operation.current = request;
-    void verify("archive", request.signal, true).finally(() => {
-      if (operation.current === request) operation.current = null;
-    });
-  });
-  useEffect(() => {
-    const timer = window.setInterval(monitor, 5000);
-    window.addEventListener("focus", monitor);
-    document.addEventListener("visibilitychange", monitor);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener("focus", monitor);
-      document.removeEventListener("visibilitychange", monitor);
-      operation.current?.abort();
-    };
-  }, []);
-  function begin() {
-    operation.current?.abort();
-    const request = new AbortController();
-    operation.current = request;
-    return request;
-  }
-  async function open(part: Dialog) {
-    if (dialog || busy || linkQuestion) return;
-    const request = begin();
-    setDialog(part);
-    setNotice(undefined);
-    setReading(true);
-    await verify(part, request.signal);
-    if (!request.signal.aborted) {
-      operation.current = null;
-      setReading(false);
-    }
-  }
-  function dismiss() {
-    if (draft.edit && !window.confirm("Discard your changes to the project details?")) return;
-    operation.current?.abort();
-    operation.current = null;
-    setDialog(undefined);
-    update("edit");
-    setNotice(undefined);
-  }
-  async function beforePersonalChange(part: PersonalPart) {
-    if (dialog || busy || sending.current) return false;
-    const request = begin();
-    setChecking(true);
+    setActivity({ part, phase, link: activity?.link });
     setNotice(undefined);
     const allowed = await verify(part, request.signal);
-    if (!request.signal.aborted) operation.current = null;
-    if (allowed) sending.current = true;
-    else setChecking(false);
-    return allowed;
+    if (request.signal.aborted) return false;
+    if (phase === "saving" && allowed) return true;
+    operation.current = null;
+    setActivity((current) => current && (phase === "reading" ? { part, phase: "open" } : activity));
+    return false;
   }
-  function afterPersonalChange() {
-    sending.current = false;
-    setChecking(false);
+  // Keep the modal opener focusable so the browser can restore focus on Cancel.
+  function opener(part: Dialog) {
+    return (
+      <Button
+        variant="outline"
+        disabled={busy && dialog !== part}
+        aria-disabled={dialog === part}
+        className="aria-disabled:bg-muted aria-disabled:text-muted-foreground"
+        onClick={() => !busy && void begin(part, "reading")}
+      >
+        {part === "edit" ? "Edit project" : action}
+      </Button>
+    );
+  }
+  function dismiss() {
+    if (fields.dirty && !window.confirm("Discard your changes to the project details?")) return;
+    operation.current?.abort();
+    operation.current = null;
+    setActivity(undefined);
+    fields.reset();
+    setNotice(undefined);
+  }
+  function finish() {
+    operation.current = null;
+    setActivity((current) => current && activity);
   }
 
   async function save(part: Exclude<Part, PersonalPart>, body: object) {
-    if (busy || reading || sending.current) return;
-    const request = begin();
-    setSaving(true);
-    setNotice(undefined);
+    if (!(await begin(part, "saving"))) return;
     try {
-      if (!(await verify(part, request.signal))) return;
-      sending.current = true;
+      if (part === "edit" && !fields.dirty) {
+        setActivity(undefined);
+        fields.reset();
+        setNotice({ part, text: "Project details. No changes to save." });
+        return;
+      }
       const result = await saveProject(api, project, part, body);
-      if (result.kind === "expired" || result.kind === "denied") {
+      if (result.kind === "denied") return lost();
+      if (result.kind === "expired") {
         deny?.("Checking access…");
         return;
       }
       if (result.kind === "confirmed") {
         if (part === "archive") setDraft({});
+        else if (part === "edit") fields.reset();
         else update(part);
-        setDialog(undefined);
+        setActivity(undefined);
         const text =
           result.revision === project.revision
             ? subjects[part] + ". No changes to save."
@@ -263,14 +263,12 @@ export function ProjectSettings({
         setNotice({ part, text });
       } else {
         if (part === "archive" && (result.kind === "unknown" || result.message === conflict))
-          setDialog(undefined);
-        error(part, result.message);
+          setActivity(undefined);
+        error(part, result.message, result.kind === "unknown");
       }
       refresh();
     } finally {
-      sending.current = false;
-      operation.current = null;
-      setSaving(false);
+      finish();
     }
   }
 
@@ -313,7 +311,10 @@ export function ProjectSettings({
                 void save(part, rate ? value : { budget: value });
               }}
             >
-              <fieldset disabled={busy} className="grid min-w-0 gap-3 sm:grid-cols-2">
+              <fieldset
+                disabled={!ready || (activity?.part === part && saving)}
+                className="grid min-w-0 gap-3 sm:grid-cols-2"
+              >
                 <label className="grid gap-2">
                   {label}
                   <Input
@@ -390,15 +391,7 @@ export function ProjectSettings({
           hint={<bdi className="wrap-anywhere">{project.name}</bdi>}
           feedback={!dialog && feedback("edit")}
         >
-          {!archived && (
-            <Button
-              disabled={busy || linkQuestion}
-              variant="outline"
-              onClick={() => void open("edit")}
-            >
-              Edit project
-            </Button>
-          )}
+          {!archived && opener("edit")}
         </Row>
         <Row
           title={<span id="client">Assigned client</span>}
@@ -419,7 +412,7 @@ export function ProjectSettings({
               <select
                 aria-label="Client"
                 className={selectClass}
-                disabled={busy}
+                disabled={!ready || (activity?.part === "client" && saving)}
                 value={draft.client ?? project.clientId ?? ""}
                 onChange={(e) => update("client", e.target.value)}
               >
@@ -455,17 +448,27 @@ export function ProjectSettings({
             tabIndex={-1}
             className="min-w-0 rounded-xl border bg-card p-5"
           >
-            {feedback("link")}
+            {!activity?.link && feedback("link")}
             <ManualLinksSection
               kind="repository"
               links={repositoryLinks}
               archived={archived}
               pagePath={pagePath}
               apiPath={api + "/repository-links"}
-              beforeChange={() => beforePersonalChange("link")}
-              afterChange={afterPersonalChange}
+              busy={busy}
+              removal={{
+                link: activity?.link,
+                disabled: refreshing || checking,
+                feedback: feedback("link"),
+                ask: (link) => {
+                  setNotice(undefined);
+                  setActivity({ part: "link", phase: "open", link });
+                },
+                dismiss,
+              }}
+              beforeChange={() => begin("link", "saving")}
+              afterChange={finish}
               onDraft={(dirty) => update("links", dirty)}
-              onQuestion={setLinkQuestion}
             />
           </div>
           <div className="min-w-0 rounded-xl border bg-card p-5">
@@ -474,8 +477,9 @@ export function ProjectSettings({
               apiPath={api + "/terminal-tokens"}
               archived={archived}
               tokens={terminalTokens}
-              beforeChange={() => beforePersonalChange("token")}
-              afterChange={afterPersonalChange}
+              busy={busy}
+              beforeChange={() => begin("token", "saving")}
+              afterChange={finish}
             />
           </div>
         </div>
@@ -486,13 +490,7 @@ export function ProjectSettings({
           hint="An archived project is read-only."
           feedback={!dialog && feedback("archive")}
         >
-          <Button
-            variant="outline"
-            disabled={busy || linkQuestion}
-            onClick={() => void open("archive")}
-          >
-            {action}
-          </Button>
+          {opener("archive")}
         </Row>
       </Panel>
       {dialog && (
@@ -500,7 +498,7 @@ export function ProjectSettings({
           modal={modal}
           title={dialog === "edit" ? "Edit project" : action + "?"}
           pending={saving}
-          disabled={reading || refreshing}
+          disabled={activity?.phase !== "open" || refreshing}
           label={dialog === "edit" ? "Save changes" : action}
           dismiss={dismiss}
           submit={(e) => {
@@ -509,26 +507,24 @@ export function ProjectSettings({
               void save("archive", { archive: !archived });
               return;
             }
-            const form = new FormData(e.currentTarget);
-            const name = ProjectName.safeParse(form.get("name"));
-            if (!name.success) return error("edit", "Enter a valid project name.");
-            void save("edit", {
-              name: name.data,
-              color: form.get("color") || null,
-              icon: form.get("icon") || null,
-            });
+            if (!ProjectName.safeParse(fields.value.name).success)
+              return error("edit", "Enter a valid project name.");
+            void save("edit", fields.patch);
           }}
         >
-          <p>
-            Current project <bdi>{project.name}</bdi> · {project.color ?? "Default color"} ·{" "}
-            {project.icon ?? "Default icon"} · {project.id}
-          </p>
           {dialog === "edit" ? (
-            <ProjectFields
-              project={project}
-              disabled={saving}
-              onChange={() => update("edit", true)}
-            />
+            <>
+              <ProjectFields
+                fields={fields}
+                disabled={saving}
+                compare={notice?.comparison === "conflict"}
+              />
+              {notice?.comparison === "unknown" && (
+                <p>
+                  Saved name: <bdi>{project.name}</bdi>
+                </p>
+              )}
+            </>
           ) : (
             <p>
               {archived

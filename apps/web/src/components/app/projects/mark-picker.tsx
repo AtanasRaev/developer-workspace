@@ -19,10 +19,24 @@ const options = {
 };
 const automatic = { value: null, name: "Default", preview: "Default" };
 
-export function MarkPicker({ project }: { project?: Pick<Project, "color" | "icon"> }) {
+type Mark = Pick<Project, "color" | "icon">;
+export function MarkPicker({
+  project,
+  pick,
+  saved,
+}: {
+  project: Mark;
+  pick: (mark: Partial<Mark>) => void;
+  saved?: Mark;
+}) {
   return (["icon", "color"] as const).map((field) => (
     <fieldset key={field}>
       <legend className="mb-2 font-medium">{field === "icon" ? "Icon" : "Color"}</legend>
+      {saved && saved[field] !== project[field] && (
+        <p>
+          Saved {field}: {options[field].find((o) => o.value === saved[field])?.name ?? "Default"}
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
         {[automatic, ...options[field]].map(({ value, name, preview }) => (
           <label
@@ -35,7 +49,8 @@ export function MarkPicker({ project }: { project?: Pick<Project, "color" | "ico
               name={field}
               aria-label={name}
               value={value ?? ""}
-              defaultChecked={value === (project?.[field] ?? null)}
+              checked={value === project[field]}
+              onChange={() => pick({ [field]: value })}
               className="absolute inset-0 size-full cursor-pointer appearance-none rounded-lg"
             />
             {preview}

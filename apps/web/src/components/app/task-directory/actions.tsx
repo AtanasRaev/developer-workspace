@@ -241,8 +241,9 @@ export function useActions(
     create: workspace && (
       <Button
         aria-live="polite"
-        disabled={!ready || !!pending || !!opening}
-        onClick={() => open("create")}
+        disabled={!ready || !!pending}
+        aria-disabled={!!opening}
+        onClick={() => !opening && open("create")}
       >
         {opening === "create" ? "Loading…" : "New task"}
       </Button>
@@ -291,7 +292,13 @@ export function useActions(
             personal={scope.personal}
             workspaces={workspaces}
             initialWorkspace={assign?.workspace.id ?? workspace.id}
-            initialProject={controls.project}
+            filter={
+              controls.project
+                ? (scope.projects?.find((item) => item.id === controls.project) ?? null)
+                : new URLSearchParams(location.search).has("project")
+                  ? null
+                  : undefined
+            }
             save={save}
             close={(uncertain) => {
               access?.shown();
