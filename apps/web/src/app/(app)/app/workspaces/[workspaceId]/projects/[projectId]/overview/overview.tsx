@@ -134,34 +134,32 @@ export function Overview({
         </Panel>
         <div
           className={
-            "grid min-w-0 grid-cols-1 items-start gap-4 " + (owner && !team ? "lg:grid-cols-2" : "")
+            "grid min-w-0 grid-cols-1 items-start gap-4" + (owner ? " lg:grid-cols-2" : "")
           }
         >
-          {owner && !team && (
-            <Panel
-              title="AI agents"
-              icon="activity"
-              actions={link(base + "/herdr-monitoring", "Open AI agents")}
-            >
-              {agents ? <Agents data={agents} /> : status("agents")}
-            </Panel>
-          )}
-          <div
-            className={"grid min-w-0 grid-cols-1 gap-4 " + (owner && team ? "lg:grid-cols-2" : "")}
-          >
+          <div className="grid min-w-0 gap-4">
+            {owner && !team && (
+              <Panel
+                title="AI agents"
+                icon="activity"
+                actions={link(base + "/herdr-monitoring", "Open AI agents")}
+              >
+                {agents ? <Agents data={agents} /> : status("agents")}
+              </Panel>
+            )}
             <Panel title="Time" icon="time" actions={link(base + "/time" + filter, "View time")}>
               {time ? <Time time={time} /> : status("time")}
             </Panel>
-            {owner && (
-              <Panel
-                title="Finances"
-                icon="clients"
-                actions={link(base + "/finances" + filter, "View finances")}
-              >
-                {finances ? <Finances finance={finances} /> : status("finances")}
-              </Panel>
-            )}
           </div>
+          {owner && (
+            <Panel
+              title="Finances"
+              icon="clients"
+              actions={link(base + "/finances" + filter, "View finances")}
+            >
+              {finances ? <Finances finance={finances} /> : status("finances")}
+            </Panel>
+          )}
         </div>
       </div>
     </CurrentProject>

@@ -29,6 +29,27 @@ async function capture(page: Page, slug: string) {
       await page.emulateMedia({ colorScheme });
       await page.setViewportSize({ width, height: 960 });
       await expectNoHorizontalScroll(page);
+      if (slug === "personal" || slug === "team") {
+        const heading = async (name: string) => {
+          const box = await main(page).getByRole("heading", { name, exact: true }).boundingBox();
+          expect(box).not.toBeNull();
+          return box!;
+        };
+        const time = await heading("Time");
+        const finances = await heading("Finances");
+        const first = slug === "personal" ? await heading("AI agents") : time;
+        if (slug === "personal") {
+          expect(time.x).toBe(first.x);
+          expect(time.y).toBeGreaterThan(first.y);
+        }
+        if (width === 1440) {
+          expect(finances.x).toBeGreaterThan(first.x);
+          expect(finances.y).toBe(first.y);
+        } else {
+          expect(finances.x).toBe(time.x);
+          expect(finances.y).toBeGreaterThan(time.y);
+        }
+      }
       expect(await scanAccessibility(page)).toEqual([]);
       const name = [slug, colorScheme, width].join("-") + ".png";
       const path = process.env.OVERVIEW_SHOTS
@@ -113,6 +134,7 @@ test("New Personal project has empty sections and active controls", async ({ pag
   await ready(page);
   await expect(main(page)).toContainText("No open tasks");
   await expect(main(page)).toContainText("no connected GitHub repository");
+  await expect(main(page).locator("dl").first()).toContainText("Not connected");
   await expect(main(page)).toContainText("Link agent session");
   await expect(main(page)).toContainText("No saved work");
   await expect(main(page)).toContainText("No budget");
@@ -192,6 +214,11 @@ test("Owner figures agree with Tasks, Time and Finances and long lists have limi
   expect(text).not.toMatch(/Extra row|Old task|Older commit|Hidden item/);
   expect(text).toMatch(/Add chart key[\s\S]*Label piers[\s\S]*Update route guide/);
   expect(text).toMatch(/Beacon[\s\S]*Needs attention[\s\S]*Atlas[\s\S]*Cove[\s\S]*Stale/);
+  const april = main(page).getByText("2025-04-01", { exact: true }).locator("..");
+  await expect(april).toContainText("In period 1 h");
+  await expect(main(page).getByText("2025-03-15", { exact: true }).locator("..")).not.toContainText(
+    "In period",
+  );
   await capture(page, "personal");
   const tasks = await main(page)
     .getByRole("link", { name: /View all tasks/ })
@@ -201,6 +228,7 @@ test("Owner figures agree with Tasks, Time and Finances and long lists have limi
   await expect(main(page).locator("dl").first()).toContainText(amount);
   await page.goto(p.root + "/time?projectId=" + project + "&from=2025-03-01&to=2025-03-31");
   await expect(main(page).locator("dl[aria-label='Period totals']")).toContainText("7 h");
+  await expect(main(page)).toContainText("In period 1 h");
   await page.goto(tasks!);
   await expect(
     page.getByRole("navigation", { name: "Task lists" }).locator("[aria-current]"),
@@ -553,26 +581,28 @@ test("Each timer action recovers a refused request and replays its own key after
   page.on("request", (request) => {
     if (new URL(request.url()).pathname === p.path) pageReads++;
   });
+  // Reload can also start a GET. Only the next write should receive the simulated fault.
+  let fault: "refuse" | "lose" | undefined;
+  let data: unknown;
+  await page.route(api, async (route) => {
+    if (route.request().method() !== "PATCH" || !fault) return route.continue();
+    const planned = fault;
+    fault = undefined;
+    if (planned === "refuse")
+      return route.fulfill({ status: 400, json: { error: { code: "INVALID" } } });
+    data = route.request().postDataJSON();
+    expect((await route.fetch()).ok()).toBe(true);
+    await route.abort();
+  });
   for (const action of ["Start", "Pause", "Resume", "Stop"]) {
     const control = button(page, action + " timer");
     await expect(control).toBeEnabled();
-    await page.route(api, (r) => r.fulfill({ status: 400, json: { error: { code: "INVALID" } } }), {
-      times: 1,
-    });
+    fault = "refuse";
     await control.click();
     await expect(main(page)).toContainText("You cannot make this change.");
     await button(page, "Reload timer").click();
     await expect(control).toBeEnabled();
-    let data: unknown;
-    await page.route(
-      api,
-      async (route) => {
-        data = route.request().postDataJSON();
-        expect((await route.fetch()).ok()).toBe(true);
-        await route.abort();
-      },
-      { times: 1 },
-    );
+    fault = "lose";
     await control.click();
     await expect(main(page)).toContainText("did not confirm");
     const next = page.waitForRequest((r) => r.url().endsWith(api) && r.method() === "PATCH");
@@ -630,6 +660,17 @@ test("GitHub shows lost access and missing permissions without making up a count
     p.path + "/github",
   );
   await page.route(
+    "**/github-repository",
+    (route) =>
+      route.fulfill({
+        json: { data: { status: "binding_changed", name: "synthetic/harbour", revision: 1 } },
+      }),
+    { times: 1 },
+  );
+  await button(page, "Refresh").press("Enter");
+  await expect(main(page)).toContainText("The GitHub installation is unavailable.");
+  await expect(main(page).locator("dl").first()).toContainText("Unknown");
+  await page.route(
     "**/github-repository/issues?*",
     (r) =>
       r.fulfill({
@@ -644,4 +685,38 @@ test("GitHub shows lost access and missing permissions without making up a count
   await button(page, "Try again").press("Enter");
   await expect(main(page)).toContainText("GitHub · Connected");
   await expect(main(page).locator("dl").first()).toContainText("20 or more");
+});
+
+test("Leaving Overview cancels a pending GitHub list", async ({ page }) => {
+  const p = await personal(page);
+  await repository(page);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const path = "**/github-repository/issues?*";
+  await page.route(
+    path,
+    async (route) => {
+      await gate;
+      await route.fallback();
+    },
+    { times: 1 },
+  );
+  try {
+    const pending = page.waitForRequest(path);
+    await page.goto(p.path);
+    const request = await pending;
+    await expect(button(page, "Start timer")).toBeEnabled();
+    const canceled = page.waitForEvent("requestfailed", {
+      predicate: (r) => r === request,
+      timeout: 5000,
+    });
+    await page
+      .getByRole("navigation", { name: "Project sections" })
+      .getByRole("link", { name: "GitHub", exact: true })
+      .press("Enter");
+    await expect(page).toHaveURL(p.path + "/github");
+    expect((await canceled).failure()?.errorText).toContain("ABORTED");
+  } finally {
+    release();
+  }
 });

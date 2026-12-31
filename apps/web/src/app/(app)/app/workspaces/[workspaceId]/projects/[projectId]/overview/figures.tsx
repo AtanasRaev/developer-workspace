@@ -109,12 +109,14 @@ export function Figures({
         </Metric>
       )}
       <Metric icon="orbit" label="Open pull requests">
-        {pulls && (
-          <>
-            {pulls.items.length}
-            {pulls.hasNext ? " or more" : ""}
-          </>
-        )}
+        {github?.state.status === "disconnected"
+          ? "Not connected"
+          : pulls && (
+              <>
+                {pulls.items.length}
+                {pulls.hasNext ? " or more" : ""}
+              </>
+            )}
       </Metric>
       {owner && (
         <Metric
@@ -181,6 +183,7 @@ export function Time({ time }: { time: Blocks["time"] }) {
             <time dateTime={item.endedAt} className="mr-2 text-xs text-muted-foreground">
               {toLocalTime(item.endedAt, zone).value.slice(0, 10)}
             </time>
+            {item.inRangeSeconds !== item.workedSeconds && "In period "}
             {duration(item.inRangeSeconds)}
           </span>
         </div>

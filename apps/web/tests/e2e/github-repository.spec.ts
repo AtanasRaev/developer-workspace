@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import {
   projectSettings,
   projectTab,
@@ -21,6 +22,38 @@ import {
 } from "./support/test-db";
 
 test.use({ viewport: { width: 320, height: 640 } });
+
+// Let the new project's disconnected read finish before changing the saved connection.
+async function connectProject(page: Page, id: string) {
+  await expect(page.getByText("This project has no connected GitHub repository.")).toBeVisible();
+  await seedGitHubRepository(id, true);
+}
+
+async function readOverview(
+  page: Page,
+  view: "pull-requests" | "issues" | "commits" | "branches",
+  requests: string[],
+  path?: string,
+) {
+  // Use the case's own list fixture. Supply empty first pages for the other lists.
+  const others = ["commits", "pull-requests", "issues"].filter((list) => list !== view);
+  const seen: string[] = [];
+  for (const list of others) {
+    await page.route("**/github-repository/" + list + "?*", (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      seen.push(list + ":" + query.get("page"));
+      return route.fulfill({ json: { data: { items: [], hasNext: false, limitReached: false } } });
+    });
+  }
+  await expectPageCsp(page, path ? await page.goto(path) : await page.reload());
+  await expect(page.getByRole("heading", { name: "Recent commits" })).toBeVisible();
+  expect(seen.sort()).toEqual(others.map((list) => list + ":1").sort());
+  if (view !== "branches") {
+    expect(requests).toEqual(["1"]);
+    requests.length = 0;
+  }
+  for (const list of others) await page.unroute("**/github-repository/" + list + "?*");
+}
 
 test("disconnects a saved connection on an archived project with GitHub unconfigured", async ({
   page,
@@ -87,7 +120,7 @@ test("loads open pull requests on demand and clears stale rows at 320 px", async
   await expect(page.getByRole("heading", { name: "Synthetic pull request project" })).toBeVisible();
   const projectPath = new URL(page.url()).pathname;
   const projectId = projectPath.split("/").at(-1)!;
-  await seedGitHubRepository(projectId, true);
+  await connectProject(page, projectId);
 
   const requests: string[] = [];
   const hostileTitle = `<img alt="injected">${"W".repeat(160)}`;
@@ -167,8 +200,7 @@ test("loads open pull requests on demand and clears stale rows at 320 px", async
         });
     }
   });
-  await expectPageCsp(page, await page.reload());
-  expect(requests).toEqual([]);
+  await readOverview(page, "pull-requests", requests);
   await page.getByRole("link", { name: "GitHub", exact: true }).press("Enter");
   const pullRequests = page.getByRole("region", { name: "Pull requests", exact: true });
   const load = pullRequests.getByRole("button", { name: "Reload", exact: true });
@@ -255,15 +287,7 @@ test("links a PR from a populated second page with the keyboard at 320 px", asyn
   await openCreatedProject(page);
   await expect(page.getByRole("heading", { name: "Synthetic picker project" })).toBeVisible();
   const projectPath = new URL(page.url()).pathname;
-  await seedGitHubRepository(projectPath.split("/").at(-1)!, true);
-  await projectTab(page, "Tasks").press("Enter");
-  const taskDialog = await newProjectTask(page);
-  await taskDialog.getByLabel("Title").fill("Synthetic picker task");
-  await taskDialog.getByLabel("Type", { exact: true }).selectOption("FEATURE");
-  await page.getByRole("button", { name: "Create task" }).press("Enter");
-  await openCreatedTask(page);
-  await expect(page.getByRole("heading", { name: "Synthetic picker task" })).toBeVisible();
-  const taskPath = new URL(page.url()).pathname;
+  await connectProject(page, projectPath.split("/").at(-1)!);
   const pages: string[] = [];
   let savedWork: object = linkedWork;
   const item = (number: number) => ({
@@ -290,6 +314,15 @@ test("links a PR from a populated second page with the keyboard at 320 px", asyn
       },
     });
   });
+  await readOverview(page, "pull-requests", pages);
+  await projectTab(page, "Tasks").press("Enter");
+  const taskDialog = await newProjectTask(page);
+  await taskDialog.getByLabel("Title").fill("Synthetic picker task");
+  await taskDialog.getByLabel("Type", { exact: true }).selectOption("FEATURE");
+  await page.getByRole("button", { name: "Create task" }).press("Enter");
+  await openCreatedTask(page);
+  await expect(page.getByRole("heading", { name: "Synthetic picker task" })).toBeVisible();
+  const taskPath = new URL(page.url()).pathname;
   const savedUrl = "https://github.com/synthetic/repo/pull/22";
   const attempts: object[] = [];
   await page.route("**/pull-request-links/from-github", async (route) => {
@@ -372,11 +405,14 @@ test("links a PR from a populated second page with the keyboard at 320 px", asyn
   await expect(links.getByRole("link").first()).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(links.getByRole("link")).toHaveCount(0);
-  await page.goto(projectPath);
+  expect(pages).toEqual(["1", "2", "1", "2", "2"]);
+  pages.length = 0;
+  await readOverview(page, "pull-requests", pages, projectPath);
   await changeProjectState(page);
   await expect(page.getByText("Archived", { exact: true })).toBeVisible();
   await page.goto(taskPath);
   await expect(page.getByText("Links in an archived project are read-only.")).toBeVisible();
+  expect(pages).toEqual([]);
   await expect(page.getByRole("link", { name: "Link work on GitHub page" })).toHaveCount(0);
 });
 
@@ -398,7 +434,7 @@ test("links and removes a completed timer session PR with the keyboard at 320 px
   ).toBeVisible();
   const projectPath = new URL(page.url()).pathname;
   const projectId = projectPath.split("/").at(-1)!;
-  await seedGitHubRepository(projectId, true);
+  await connectProject(page, projectId);
 
   const pages: string[] = [];
   let savedWork: object = linkedWork;
@@ -452,6 +488,7 @@ test("links and removes a completed timer session PR with the keyboard at 320 px
     else await route.fulfill({ status: 201, json: { data: { id, revision: 1 } } });
   });
 
+  await readOverview(page, "pull-requests", pages);
   await page.getByRole("link", { name: "All entries", exact: true }).press("Enter");
   const sessions = page.getByRole("region", { name: "Completed timer sessions" });
   await expect(sessions.getByText("No completed timer sessions on this page.")).toBeVisible();
@@ -543,7 +580,7 @@ test("loads branches only on request, with keyboard paging at 320 px", async ({ 
   await openCreatedProject(page);
   await expect(page.getByRole("heading", { name: "Synthetic branch project" })).toBeVisible();
   const projectId = new URL(page.url()).pathname.split("/").at(-1)!;
-  await seedGitHubRepository(projectId, true);
+  await connectProject(page, projectId);
 
   const hostileName = `feature/<img/onerror=alert(1)>-${"W".repeat(300)}`;
   const requests: string[] = [];
@@ -578,7 +615,7 @@ test("loads branches only on request, with keyboard paging at 320 px", async ({ 
       },
     });
   });
-  await expectPageCsp(page, await page.reload());
+  await readOverview(page, "branches", requests);
   expect(requests).toEqual([]);
   await expectPageCsp(
     page,
@@ -658,7 +695,7 @@ test("loads issues on demand and keeps a filtered page navigable at 320 px", asy
   await openCreatedProject(page);
   await expect(page.getByRole("heading", { name: "Synthetic issue project" })).toBeVisible();
   const projectId = new URL(page.url()).pathname.split("/").at(-1)!;
-  await seedGitHubRepository(projectId, true);
+  await connectProject(page, projectId);
 
   const hostileTitle = `<img alt="injected">${"W".repeat(180)}`;
   const firstItem = {
@@ -708,8 +745,7 @@ test("loads issues on demand and keeps a filtered page navigable at 320 px", asy
     });
   });
 
-  await expectPageCsp(page, await page.reload());
-  expect(requests).toEqual([]);
+  await readOverview(page, "issues", requests);
   await expectPageCsp(page, await page.goto(new URL(page.url()).pathname + "/github?view=issues"));
   const issues = page.getByRole("region", { name: "Issues", exact: true });
   const load = issues.getByRole("button", { name: "Reload", exact: true });
@@ -781,7 +817,7 @@ test("loads default branch commits on demand, with keyboard paging at 320 px", a
   await openCreatedProject(page);
   await expect(page.getByRole("heading", { name: "Synthetic commit project" })).toBeVisible();
   const projectId = new URL(page.url()).pathname.split("/").at(-1)!;
-  await seedGitHubRepository(projectId, true);
+  await connectProject(page, projectId);
 
   const hostileSubject = `<img alt="injected">${"W".repeat(180)}`;
   const committedAt = "2026-09-11T12:34:56.000Z";
@@ -833,8 +869,7 @@ test("loads default branch commits on demand, with keyboard paging at 320 px", a
     });
   });
 
-  await expectPageCsp(page, await page.reload());
-  expect(requests).toEqual([]);
+  await readOverview(page, "commits", requests);
   await expectPageCsp(page, await page.goto(new URL(page.url()).pathname + "/github?view=commits"));
   const commits = page.getByRole("region", { name: "Commits", exact: true });
   const load = commits.getByRole("button", { name: "Reload", exact: true });

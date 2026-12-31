@@ -6,7 +6,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Projects
 
-- Project **Overview** shows tasks, GitHub activity, time and a timer for active projects. Owners see finances. Personal Owners see linked AI agents. Team members can see who shares work status for this project. Each section can recover from a failed read. GitHub activity updates only on page load or request.
+- Project **Overview** shows tasks, GitHub activity, time and a timer for active projects. Owners see finances. Personal Owners see linked AI agents. Team members can see who shares work status for this project. Each section can recover from a failed read. Overview reads GitHub activity once when you open an active project with a verified connection. Select **Refresh** to update it. **In period** identifies the part of a work entry that falls in this month.
 - **Settings** keeps the confirmed archive or restore message when a return to the tab finds the same saved state before the page reloads.
 
 - The project header links to project work, GitHub and received reports. Tasks and Time open with the project selected. Owners can still open **All entries** to see individual intervals across all dates.
