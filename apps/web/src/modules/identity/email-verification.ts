@@ -95,17 +95,26 @@ export async function confirmEmailVerification(principal: Principal, code: strin
     const user = await lockAccount(db, userId);
     if (!user?.emailVerified) throw new ApiError("UNAUTHENTICATED");
     const verifiedAt = await databaseTime(db);
+    const proof = {
+      userId,
+      email: user.email,
+      addressVersion: user.addressVersion,
+      digest: digest(code),
+    };
     const update = await db.accountEmailVerification.updateMany({
       where: {
-        userId,
-        email: user.email,
-        addressVersion: user.addressVersion,
-        digest: digest(code),
+        ...proof,
         expiresAt: { gt: verifiedAt },
         verifiedAt: null,
       },
       data: { verifiedAt },
     });
-    if (!update.count) throw new ApiError("CONFLICT");
+    if (update.count) return;
+    // The expiry limits the first confirmation. A repeat leaves the proof unchanged.
+    const verified = await db.accountEmailVerification.findFirst({
+      where: { ...proof, verifiedAt: { not: null } },
+      select: { verifiedAt: true },
+    });
+    if (!verified) throw new ApiError("CONFLICT");
   });
 }

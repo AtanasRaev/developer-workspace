@@ -9,10 +9,10 @@ export default async function SharingPage({
 }: {
   params: Promise<{ workspaceId: string }>;
 }) {
-  const { workspaceId, userId, workspace } = await teamAccess(params);
+  const { owner, workspaceId, userId, workspace } = await teamAccess(params);
   return (
     <main id="main-content" tabIndex={-1} className="grid min-w-0 gap-6">
-      <TeamHeader workspaceId={workspaceId} userId={userId} sharing />
+      <TeamHeader owner={owner} workspaceId={workspaceId} userId={userId} current="team/sharing" />
       <Sharing workspaceId={workspaceId} userId={userId} name={workspace.name} />
     </main>
   );

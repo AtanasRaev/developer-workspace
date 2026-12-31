@@ -12,7 +12,7 @@ export function WorkspaceTabs({
   heading: string;
   label: string;
   tabs: Record<string, string>;
-  workspaceId: string;
+  workspaceId?: string;
   userId: string;
   current: string;
 }) {
@@ -24,7 +24,7 @@ export function WorkspaceTabs({
         {Object.entries(tabs).map(([key, title]) => (
           <a
             key={key}
-            href={`/app/workspaces/${workspaceId}/${key}`}
+            href={workspaceId ? `/app/workspaces/${workspaceId}/${key}` : `/app/${key}`}
             aria-current={current === key ? "page" : undefined}
           >
             {title}

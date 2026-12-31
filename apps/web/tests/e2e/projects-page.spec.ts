@@ -28,8 +28,11 @@ const grid = (page: Page) => main(page).getByRole("list", { name: "Projects" });
 async function projects(page: Page, user: { name: string; email: string }, team = false) {
   await signUp(page, user);
   if (team) {
+    await page.goto("/app/teams");
     await page.getByLabel("Team workspace name").fill("Atlas Studio");
     await button(page, "Create team workspace").click();
+    await expect(page).toHaveURL(/\/team$/);
+    await page.goto("/app");
   }
   const workspace = page
     .getByRole("list", { name: "Workspaces" })

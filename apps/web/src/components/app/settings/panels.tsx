@@ -15,7 +15,7 @@ export function Panel({
 }) {
   return (
     <Card ref={ref} tabIndex={ref ? -1 : undefined} className="min-w-0 gap-0 divide-y py-0 text-sm">
-      <h2 className="flex items-center gap-2 px-5 py-4 text-base font-semibold">
+      <h2 className="flex min-w-0 items-center gap-2 px-5 py-4 text-base font-semibold wrap-anywhere">
         <Icon name={icon} className="text-accent-foreground" />
         {title}
       </h2>

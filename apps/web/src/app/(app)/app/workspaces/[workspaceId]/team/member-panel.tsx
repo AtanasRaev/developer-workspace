@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useContext } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useContext } from "react";
 import type { TaskSearch, TeamOverviewItem } from "@devws/contracts";
 import { directoryReader } from "@/components/app/directory-read";
 import { AccessDenied } from "@/components/app/workspace-access";
@@ -11,6 +11,7 @@ import { ProjectMark } from "@/components/ui/project-mark";
 import { Details, Person } from "./overview";
 
 export function MemberPanel({
+  actions,
   workspaceId,
   member,
   label,
@@ -18,6 +19,7 @@ export function MemberPanel({
   failed,
   close,
 }: {
+  actions?: ReactNode;
   workspaceId: string;
   member: TeamOverviewItem;
   label?: string;
@@ -29,7 +31,7 @@ export function MemberPanel({
   const deny = useContext(AccessDenied);
   const [tasks, setTasks] = useState<TaskSearch["items"] | null>();
   const assignee = member.userId;
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
     return () => dialog.close();
@@ -81,6 +83,7 @@ export function MemberPanel({
       <div className="text-base font-semibold">
         <Person member={member} label={label} />
       </div>
+      {actions && <div className="mt-4">{actions}</div>}
       <h3 className="mt-6 font-semibold">Shared status</h3>
       {failed && <p role="alert">Live status is unavailable.</p>}
       <Details member={member} projectName={projectName} />

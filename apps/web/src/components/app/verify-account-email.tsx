@@ -1,6 +1,7 @@
 "use client";
 
 import { type FormEvent, useLayoutEffect, useRef, useState } from "react";
+import { useLeaveWarning } from "./work-history/use-leave-warning";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -27,9 +28,13 @@ export function VerifyAccountEmail({
   email: string;
   reloadLabel?: string;
 }) {
-  const { issue, setIssue, pending, refresh, submit } = useApiMutation(readStatus);
+  const { issue, setIssue, pending, refresh, submit } = useApiMutation(readStatus, {
+    unknownMessage: "Verification was not confirmed. Select Verify email again with the same code.",
+  });
   const [message, setMessage] = useState("");
 
+  const [typed, setTyped] = useState(false);
+  useLeaveWarning(typed, "Your verification code will be lost.");
   const code = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
     if (message && !pending && document.activeElement === document.body) code.current?.focus();
@@ -70,6 +75,7 @@ export function VerifyAccountEmail({
       "",
       () => {
         form.reset();
+        setTyped(false);
         refresh();
       },
       () => "This code is invalid or expired. Check the code or request a new one.",
@@ -91,6 +97,7 @@ export function VerifyAccountEmail({
         <Label htmlFor="email-verification-code">Verification code</Label>
         <Input
           ref={code}
+          onChange={(event) => setTyped(!!event.target.value)}
           id="email-verification-code"
           name="code"
           autoComplete="one-time-code"
@@ -108,7 +115,6 @@ export function VerifyAccountEmail({
         pending={pending}
         reloadLabel={reloadLabel}
         onReload={() => refresh()}
-        reloadOnUnknown
       />
     </section>
   );

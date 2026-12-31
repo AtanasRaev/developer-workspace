@@ -563,11 +563,18 @@ export function withFailedShellRead(table: "Project" | "Workspace", check: () =>
   });
 }
 
-export function withDelayedProjects(check: () => Promise<void>) {
+export function withDelayedPage(
+  check: () => Promise<void>,
+  table: "Project" | "UserPreferences" = "Project",
+) {
   return withTestDatabase(async (client) => {
     await client.query("BEGIN");
     try {
-      await client.query('LOCK TABLE "Project" IN ACCESS EXCLUSIVE MODE');
+      await client.query(
+        table === "Project"
+          ? 'LOCK TABLE "Project" IN ACCESS EXCLUSIVE MODE'
+          : 'LOCK TABLE "UserPreferences" IN ACCESS EXCLUSIVE MODE',
+      );
       await check();
     } finally {
       await client.query("ROLLBACK");

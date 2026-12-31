@@ -130,8 +130,8 @@ export async function AppFrame({
           }
         >
           <a href="/app">Personal</a>
-          <a href="/app/invitations">Team invitations</a>
-          <a href="/app?help=team-workspaces">Create Team</a>
+          <a href="/app/teams/invitations">Team invitations</a>
+          <a href="/app/teams?help=team-workspaces">Create Team</a>
           <hr />
         </WorkspaceSwitch>
         <nav aria-label="Workspace navigation" className="grid gap-1">
@@ -143,6 +143,12 @@ export async function AppFrame({
             <Icon name="tasks" />
             <span className="sidebar-label">Tasks</span>
           </NavigationLink>
+          {!team && (
+            <NavigationLink href="/app/teams">
+              <Icon name="team" />
+              <span className="sidebar-label">Teams</span>
+            </NavigationLink>
+          )}
           {workspace &&
             destinations.map(([path, label, icon]) => (
               <NavigationLink key={path} href={"/app/workspaces/" + workspace.id + "/" + path}>

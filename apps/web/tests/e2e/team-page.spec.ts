@@ -856,7 +856,7 @@ test("Member details refresh assignments after removal and rejoining in another 
     ).toBe(true);
     const tab = await page.context().newPage();
     await tab.goto("/app");
-    await tab.getByRole("link", { name: "Team invitations" }).click();
+    await tab.goto("/app/teams/invitations");
     await tab.getByRole("button", { name: "Send verification code" }).click();
     await expect(tab.getByText("Code sent.")).toBeVisible();
     await tab.getByLabel("Verification code").fill(await capturedMail("invitation", member.email));
@@ -871,7 +871,7 @@ test("Member details refresh assignments after removal and rejoining in another 
     ).toBe(true);
     await tab.reload();
     await tab.getByRole("button", { name: "Accept invitation" }).click();
-    await expect(tab).toHaveURL("/app");
+    await expect(tab).toHaveURL(/\/team$/);
     const search = "**/api/v1/tasks/search";
     let pending: Route | undefined;
     await page.route(

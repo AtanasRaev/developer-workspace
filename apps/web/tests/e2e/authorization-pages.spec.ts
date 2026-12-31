@@ -129,11 +129,13 @@ function workspacePagePath(
 
 async function expectVisible(request: APIRequestContext, path: string) {
   const response = await request.get(path, options);
-  const sharing = /\/(presence|work-status)$/.test(path);
-  if (sharing || /\/projects\/[^/]+\/invoices$/.test(path)) {
-    const target = sharing
-      ? path.replace(/[^/]+$/, "team/sharing")
-      : path.replace("/projects/", "/invoices?projectId=").replace(/\/invoices$/, "");
+  let target: string | undefined;
+  if (/\/(presence|work-status)$/.test(path)) target = path.replace(/[^/]+$/, "team/sharing");
+  else if (/\/projects\/[^/]+\/invoices$/.test(path))
+    target = path.replace("/projects/", "/invoices?projectId=").replace(/\/invoices$/, "");
+  else if (path === "/app/invitations") target = "/app/teams/invitations";
+  else if (path.endsWith("/members")) target = path.replace(/members$/, "team");
+  if (target) {
     if (response.status() === 307) {
       expect(response.headers().location).toBe(target);
     } else {
@@ -232,7 +234,7 @@ test("app and admin pages enforce the session boundary", async ({ browser, page 
 
     await test.step("Hidden-page check rejects the successful Team owner page", async () => {
       await expect(
-        expectHidden(page.request, `/app/workspaces/${teamId}/members`, false),
+        expectHidden(page.request, `/app/workspaces/${teamId}/team/invitations`, false),
       ).rejects.toThrow(notFoundMarker);
     });
 

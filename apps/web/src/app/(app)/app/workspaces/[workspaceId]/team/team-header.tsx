@@ -2,18 +2,25 @@ import { WorkspaceTabs } from "../workspace-tabs";
 export function TeamHeader({
   workspaceId,
   userId,
-  sharing = false,
+  owner,
+  current = "team",
 }: {
   workspaceId: string;
   userId: string;
-  sharing?: boolean;
+  owner: boolean;
+  current?: string;
 }) {
   return (
     <WorkspaceTabs
       heading="Team"
       label="Team views"
-      tabs={{ team: "Members", "team/sharing": "Sharing" }}
-      current={sharing ? "team/sharing" : "team"}
+      tabs={{
+        team: "Members",
+        ...(owner ? { "team/invitations": "Invitations" } : {}),
+        "team/sharing": "Sharing",
+        "team/management": "Management",
+      }}
+      current={current}
       workspaceId={workspaceId}
       userId={userId}
     />

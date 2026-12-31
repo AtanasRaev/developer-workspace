@@ -283,7 +283,7 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
     const routes: [string, string | RegExp, (string | RegExp)?][] = [
       ["/app", /Accessibility Tester/],
       ["/app/settings", "Account settings"],
-      ["/app/invitations", "Team invitations", populated ? "Accessibility team" : undefined],
+      ["/app/teams/invitations", "Teams", populated ? "Accessibility team" : undefined],
       [`${workspace}/settings`, "Workspace settings"],
       [`${workspace}/finances?month=2024-12`, "Finances"],
       [`${workspace}/clients`, "Finances"],
@@ -421,7 +421,7 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
       sendObservation(device.credential, data);
     await sendHerdr(baseline);
 
-    await page.goto("/app/invitations");
+    await page.goto("/app/teams/invitations");
     await page.getByRole("button", { name: "Send verification code" }).press("Enter");
     await page
       .getByLabel("Verification code")
@@ -430,18 +430,13 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
     await expect(
       page.getByText("No pending invitations for your verified email address."),
     ).toBeVisible();
-    await scanEmptyState(
-      "/app/invitations",
-      "Team invitations",
-      "Verified empty inbox",
-      async () => {
-        await expect(
-          page.getByText("No pending invitations for your verified email address.", {
-            exact: true,
-          }),
-        ).toBeVisible();
-      },
-    );
+    await scanEmptyState("/app/teams/invitations", "Teams", "Verified empty inbox", async () => {
+      await expect(
+        page.getByText("No pending invitations for your verified email address.", {
+          exact: true,
+        }),
+      ).toBeVisible();
+    });
     const owner = await browser.newContext({ baseURL: BASE_URL });
     try {
       const ownerPage = await owner.newPage();

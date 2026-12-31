@@ -14,7 +14,7 @@ import { scanAccessibility } from "./support/scan-accessibility";
 import {
   setE2ePlatformRole,
   removePersonalWorkspace,
-  withDelayedProjects,
+  withDelayedPage,
   seedInvoiceProject,
   seedWorkspacePageTeams,
   withFailedShellRead,
@@ -33,6 +33,7 @@ test("keyboard navigation, long names and a second page of Teams", async ({ page
   await expect(navigation(page).getByRole("link")).toHaveText([
     "Overview",
     "Tasks",
+    "Teams",
     "Projects",
     "Time overview",
     "Finances",
@@ -40,6 +41,7 @@ test("keyboard navigation, long names and a second page of Teams", async ({ page
     "Workspace settings",
   ]);
   const collapse = page.getByRole("button", { name: "Collapse sidebar" });
+  await expect(collapse).toBeEnabled();
   await collapse.press("Enter");
   const expand = page.getByRole("button", { name: "Expand sidebar" });
   await expect(expand).toBeFocused();
@@ -87,11 +89,11 @@ test("keyboard navigation, long names and a second page of Teams", async ({ page
   await expect(choices.getByRole("link", { name: /Team · Owner/ })).toHaveCount(20);
   await expect(choices.getByRole("link", { name: "Team invitations" })).toHaveAttribute(
     "href",
-    "/app/invitations",
+    "/app/teams/invitations",
   );
   await expect(choices.getByRole("link", { name: "Create Team" })).toHaveAttribute(
     "href",
-    "/app?help=team-workspaces",
+    "/app/teams?help=team-workspaces",
   );
   await choices.getByRole("button", { name: "More Teams" }).press("Enter");
   const last = choices.getByRole("link", { name: prefix + " 21 Team · Owner" });
@@ -282,9 +284,11 @@ test("the frame follows current membership and preserves the page policy", async
       await zoom.close();
     }
     await page.setViewportSize({ width: 1280, height: 900 });
-    await page.goto("/app");
+    await page.goto(teamPath + "/team/management");
     await page.getByRole("button", { name: "Leave Team" }).press("Enter");
+    await expect(page.getByRole("button", { name: "Confirm leave" })).toBeEnabled();
     await page.getByRole("button", { name: "Confirm leave" }).press("Enter");
+    await expect(page).toHaveURL("/app/teams");
     await expect(page.getByRole("main")).not.toContainText("Atlas Studio");
     await expectUnavailable(teamId);
     const session = page.waitForResponse("/api/v1/me");
@@ -488,7 +492,8 @@ for (const hasTouch of [false, true]) {
           const destinations = await links.evaluateAll((items) =>
             items.map((item) => item.getAttribute("href")!),
           );
-          expect(destinations).toHaveLength(8);
+          expect(destinations).toHaveLength(count ? 8 : 9);
+          expect(destinations.includes("/app/teams")).toBe(count === 0);
           for (const href of destinations) {
             if (page.url() !== start) {
               await page.goto(start);
@@ -546,7 +551,7 @@ test("Create Team finds the streamed form and an expired switch goes to sign-in"
       const choices = page.locator("details[open]");
       await expect(choices.getByRole("link", { name: /Team · Owner/ })).toHaveCount(20);
       await choices.getByRole("link", { name: "Create Team" }).click();
-      await expect(page).toHaveURL("/app?help=team-workspaces");
+      await expect(page).toHaveURL("/app/teams?help=team-workspaces");
       await expect(choices).toHaveCount(0);
       await expect(page.locator("#team-workspaces")).toBeFocused();
       await expect(page.getByLabel("Team workspace name")).toBeInViewport();
@@ -1052,8 +1057,8 @@ test.describe("navigation during hydration", () => {
     const session = await page.context().newCDPSession(page);
     for (const touch of [false, true]) {
       for (const [name, path] of [
-        ["Team invitations", "/app/invitations"],
-        ["Create Team", "/app?help=team-workspaces"],
+        ["Team invitations", "/app/teams/invitations"],
+        ["Create Team", "/app/teams?help=team-workspaces"],
       ] as const) {
         const release = await holdScripts(page);
         const choices = page.locator("details[open]");
@@ -1245,7 +1250,9 @@ test("streamed headings wait for visibility and respect later input", async ({ p
           name: id === "team-workspaces" ? "Create Team" : "Help / Get started",
         });
         await link.click();
-        await expect(page).toHaveURL("/app?help=" + id);
+        await expect(page).toHaveURL(
+          (id === "team-workspaces" ? "/app/teams" : "/app") + "?help=" + id,
+        );
         await expect(target).toBeAttached();
         await expect(target).toBeHidden();
         await expect(page.getByRole("button", { name: "Send feedback" })).toBeVisible();
@@ -1282,11 +1289,14 @@ test("a later action cancels focus on arrival from Projects", async ({ page }) =
     if (width === 390) await open.click();
     await workspaceSwitch(page).click();
     await page.getByRole("link", { name: "Create Team" }).click();
-    await expect(page).toHaveURL("/app?help=team-workspaces");
+    await expect(page).toHaveURL("/app/teams?help=team-workspaces");
     const target = page.locator("#team-workspaces");
     await expect(target).toBeAttached();
     await expect(target).toBeHidden();
-    await expect(page.getByRole("button", { name: "Hide checklist" })).toBeEnabled();
+    // The test hides the card until after the next keyboard action.
+    await expect(
+      page.locator('main button[type="submit"]').filter({ hasText: "Create team workspace" }),
+    ).toBeEnabled();
     if (width === 390) await open.press("Enter");
     await workspaceSwitch(page).press("Enter");
     await expect(page.locator("details[open]")).toBeVisible();
@@ -1452,18 +1462,24 @@ test("the switch keeps focus through document completion", async ({ page }) => {
       const link = page.locator("aside").getByRole("link", {
         name: id === "team-workspaces" ? "Create Team" : "Help / Get started",
       });
-      await withDelayedProjects(async () => {
-        await link.click({ noWaitAfter: true });
-        await page.waitForURL("/app?help=" + id, { waitUntil: "commit" });
-        await expect(page.getByText("Loading…", { exact: true })).toBeVisible();
-        if (width === 390) {
-          await open.press("Enter");
-          await page.keyboard.press("Tab");
-          await page.keyboard.press("Tab");
-        } else await workspaceSwitch(page).focus();
-        await expect(workspaceSwitch(page)).toBeFocused();
-        expect(await page.evaluate(() => document.readyState)).toBe("loading");
-      });
+      await withDelayedPage(
+        async () => {
+          await link.click({ noWaitAfter: true });
+          await page.waitForURL(
+            (id === "team-workspaces" ? "/app/teams" : "/app") + "?help=" + id,
+            { waitUntil: "commit" },
+          );
+          await expect(page.getByText("Loading…", { exact: true })).toBeVisible();
+          if (width === 390) {
+            await open.press("Enter");
+            await page.keyboard.press("Tab");
+            await page.keyboard.press("Tab");
+          } else await workspaceSwitch(page).focus();
+          await expect(workspaceSwitch(page)).toBeFocused();
+          expect(await page.evaluate(() => document.readyState)).toBe("loading");
+        },
+        id === "team-workspaces" ? "UserPreferences" : "Project",
+      );
       await page.waitForLoadState("load");
       await expect(page.locator("#" + id)).toBeVisible();
       await expect(workspaceSwitch(page)).toBeFocused();

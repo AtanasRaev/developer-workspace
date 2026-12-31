@@ -1,3 +1,4 @@
+import { currentTeamReceipts } from "@/modules/workspaces/invitations";
 import { createHash, randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as verifyEmail } from "@/app/api/v1/account/email-verification/route";
@@ -308,7 +309,7 @@ describe("Team invitations", () => {
 });
 
 describe("Account email verification", () => {
-  it("uses only the current address, requires an origin-bound session and consumes a code once", async () => {
+  it("uses only the current address, requires an origin-bound session and accepts repeats of a verified code", async () => {
     const { guest, other, send } = await setup();
     expect((await emailRequest({ action: "request" })).status).toBe(401);
     expect(
@@ -348,8 +349,24 @@ describe("Account email verification", () => {
       confirmCode(guest.cookie, code),
       confirmCode(guest.cookie, code),
     ]);
-    expect(confirmations.map(({ status }) => status).sort()).toEqual([200, 409]);
-    expect((await confirmCode(guest.cookie, code)).status).toBe(409);
+    for (const response of [...confirmations, await confirmCode(guest.cookie, code)]) {
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ data: { status: "verified" } });
+    }
+    const wrong = (code[0] === "0" ? "1" : "0") + code.slice(1);
+    expect((await confirmCode(guest.cookie, wrong)).status).toBe(409);
+    await db.$executeRaw`
+      UPDATE "AccountEmailVerification" SET "issuedAt" = "issuedAt" - interval '16 minutes',
+        "expiresAt" = "expiresAt" - interval '16 minutes',
+        "verifiedAt" = "verifiedAt" - interval '16 minutes' WHERE "userId" = ${guest.userId}::uuid
+    `;
+    const where = { userId: guest.userId };
+    const proof = await db.accountEmailVerification.findUniqueOrThrow({ where });
+    expect(proof.verifiedAt).not.toBeNull();
+    const repeat = await confirmCode(guest.cookie, code);
+    expect(repeat.status).toBe(200);
+    expect(await repeat.json()).toEqual({ data: { status: "verified" } });
+    expect(await db.accountEmailVerification.findUniqueOrThrow({ where })).toEqual(proof);
     expect((await send()).status).toBe(201);
   });
 
@@ -385,7 +402,22 @@ describe("Account email verification", () => {
     expect((await confirmCode(changedUser.cookie, currentCode)).status).toBe(401);
     const restoredUser = await createSignedInUser(db, guest.email);
     expect(restoredUser.userId).toBe(guest.userId);
+    expect((await confirmCode(restoredUser.cookie, changedCode)).status).toBe(409);
     expect((await confirmCode(restoredUser.cookie, currentCode)).status).toBe(409);
     expect((await send()).status).toBe(409);
   });
+});
+
+it("resolves only the current account’s accepted invitation while membership lasts", async () => {
+  const { guest, team, other, issueOne, verify } = await setup();
+  await verify();
+  const id = await issueOne();
+  const receipts = (userId: string) =>
+    currentTeamReceipts({ userId, authMethod: "session", sessionId: randomUUID() });
+  expect(await receipts(guest.userId)).toEqual([]);
+  expect((await acceptRequest(id, guest.cookie)).ok).toBe(true);
+  expect(await receipts(guest.userId)).toEqual([{ id, workspaceId: team }]);
+  expect(await receipts(other.userId)).toEqual([]);
+  await db.workspaceMember.deleteMany({ where: { userId: guest.userId, workspaceId: team } });
+  expect(await receipts(guest.userId)).toEqual([]);
 });

@@ -6,12 +6,24 @@ import { herdrBaseline, herdrObservation, herdrSignal } from "../fixtures/herdr-
 import { E2E_USERS, BASE_URL } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
 import { scanAccessibility } from "./support/scan-accessibility";
-import { seedAlertEvents, setE2eTimeZone } from "./support/test-db";
+import { deleteE2eUsers, seedAlertEvents, setE2eTimeZone } from "./support/test-db";
 
 const headers = { origin: BASE_URL };
 const eventRows = (page: Page) => page.locator("tbody tr");
 const tab = (page: Page) => page.getByRole("link", { name: /^Alerts/ });
 const mark = (page: Page) => page.getByRole("button", { name: "Mark all as read" });
+
+// The frame can finish its session check before Alerts starts its summary timer.
+// Only the active page can display the custom date fields.
+async function waitForAlerts(page: Page) {
+  const range = page.getByLabel("History range");
+  const original = await range.inputValue();
+  const from = page.getByLabel("From", { exact: true });
+  await range.selectOption("custom");
+  await expect(from).toBeVisible();
+  await range.selectOption(original);
+  await expect(from).toHaveCount(0);
+}
 
 async function setup(page: Page, user: { email: string; name: string }) {
   await signUp(page, user);
@@ -304,6 +316,7 @@ test("checks only visible summaries, keeps focus and list, and clears private hi
   const latest = page.getByRole("button", { name: "Show latest" });
   const stale = page.getByText(/Data are old/);
   const field = page.getByLabel("History range");
+  await waitForAlerts(page);
   await field.selectOption("today");
   await field.focus();
   page.on("request", (r) => {
@@ -371,6 +384,7 @@ test("Refresh reads the live badge, automatic observations do not, and an expire
   page,
 }) => {
   await page.clock.install();
+  await deleteE2eUsers([E2E_USERS.alertExpired.email]);
   const { path, live, device } = await setup(page, E2E_USERS.alertExpired);
   const base = herdrBaseline([randomUUID()]);
   for (const data of [base, herdrSignal(base, 1)]) await sendObservation(device.credential, data);
@@ -407,8 +421,8 @@ test("Refresh reads the live badge, automatic observations do not, and an expire
   await mark(page).click();
   await reload;
   await expect(eventRows(page).getByText("Unread")).toHaveCount(2);
-  // The server rows can appear before the new page starts its summary timer.
   expect((await session).ok()).toBe(true);
+  await waitForAlerts(page);
   expect((await page.request.post("/api/auth/sign-out", { headers, data: {} })).ok()).toBe(true);
   await page.clock.fastForward(60001);
   await expect(page).toHaveURL(/sign-in/);
@@ -474,6 +488,7 @@ test("distinguishes settings at page load from the latest unread count", async (
   await seedAlertEvents(device.id, new Date(), 1, randomUUID(), "finished");
   await page.goto(path);
   await expect(tab(page)).toHaveAccessibleName("Alerts");
+  await waitForAlerts(page);
   const change = await page.request.patch("/api/v1/account/herdr-alerts", {
     headers,
     data: { finished: true },

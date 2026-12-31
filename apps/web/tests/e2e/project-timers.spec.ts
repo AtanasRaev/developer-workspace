@@ -209,8 +209,11 @@ test("keeps the dashboard timer inline and refreshes the mounted Team timer proj
     )
     .toBe(true);
 
+  await page.goto("/app/teams");
   await page.getByLabel("Team workspace name").fill("Timer team");
   await page.getByRole("button", { name: "Create team workspace" }).click();
+  await expect(page).toHaveURL(/\/team$/);
+  await page.goto("/app");
   await page
     .getByRole("listitem")
     .filter({ hasText: "Timer team" })

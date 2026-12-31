@@ -20,9 +20,9 @@ A wrong password and an unknown email get the same response: `401 INVALID_EMAIL_
 
 ### Verify an account email (Implemented, v0.4)
 
-The Team invitations page requests a 128-bit random code for the signed-in account's current address. The code goes in the email body and the confirmation request body. It does not go in URLs, log messages or API responses. The database keeps one SHA-256 digest and the address version for each account. The code expires after 15 minutes. A request can replace it after one minute. A delivery failure also keeps the cooldown.
+**Account** and **Incoming invitations** can request a 128-bit random code for the signed-in account's current address. The code goes in the email body and the confirmation request body. It does not go in URLs, log messages or API responses. The database keeps one SHA-256 digest and the address version for each account. An unused code expires after 15 minutes. A request can replace it after one minute. A delivery failure also keeps the cooldown.
 
-Confirmation locks the account before it checks the exact address and consumes the code. An address change clears the verification flag and the challenge, even if the account later returns to its former address. Invitations require both the verification flag and the completed proof for the current address.
+The server locks the account before it checks the code. The first successful confirmation saves the verification time. A repeat returns `verified` only if the saved proof is complete and matches the account, address, address version and code digest. The repeat leaves the proof unchanged, even after the time limit. An address change clears the verification flag and the challenge, even if the account later returns to its former address. Invitations require both the verification flag and the completed proof for the current address.
 
 ### Registration email and password recovery (Implemented, v0.8)
 
@@ -240,6 +240,14 @@ Only the current Personal or Team Owner can read the development cost report. Th
 ### Tracked time per project (Implemented, P3)
 
 Only the current Personal or Team Owner can read `GET /api/v1/workspaces/{id}/project-figures`. The server requires a live web session. It does not refresh the session. A read-only transaction checks ownership and reads the time zone, projects and saved entries from one snapshot. The response excludes worker identities, timers and prices. It uses `Cache-Control: no-store`.
+
+### Team management and invitations (Implemented)
+
+The server checks current Team membership for **Management**. Only the Owner can open **Invitations** or use the old members address. A transfer, removal or departure requires the membership version from the confirmation. The Team overview does not contain membership versions. Before submission, a change to the displayed roster triggers a version check for an open transfer or removal dialog. The server rejects a different version even if the overview did not change. The last successful rename sets the Team name.
+
+If **Members** or **Management** detects a change to the user's role before the app sends a request to change the Team, the app cancels the action. This includes the account check before submission. After the app sends the request, a roster or role change cannot replace the submitted version or determine the result.
+
+**My teams** lists memberships for the signed-in account. **Incoming invitations** requires proof of the current email address to list invitations. The app gives the same answer for an unknown account, an unverified account, a current member or a pending invitation. After acceptance, the server matches the invitation to the account and a current membership before the browser opens **Members**. The invitation ID stays out of the address.
 
 ### Team member overview (Implemented, T1)
 
