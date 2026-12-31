@@ -20,7 +20,7 @@ In **Account settings**, open **Preferences**. Select **System** (default), **Li
 | Unknown      | `src/app/not-found.tsx`                 | All             | "Page not found" (`404`) and a link to `/`                                                 |
 
 - The layout for `/app` (`src/app/(app)/app/layout.tsx`) checks the session on the server. Without a valid session, it redirects to `/sign-in`. The admin layout checks platform access.
-- The overview, tasks, workspace, settings, invitations and admin layouts show the application frame. The app pages show a loading message. The server sends the admin content in the first response so that you can read it without JavaScript. Each segment has a page error and a page for missing records. The frame stays available in each state. A frame error shows **Try again**, **Overview** and **Sign out**. Error pages do not show internal error details.
+- The overview, tasks, workspace, settings, Teams and admin layouts show the application frame. The app pages show a loading message. The server sends the admin content in the first response so that you can read it without JavaScript. Each segment has a page error and a page for missing records. The frame stays available in each state. A frame error shows **Try again**, **Overview** and **Sign out**. Error pages do not show internal error details.
 - The first page of the overview lists the 20 newest workspaces. Select **Next workspace page** to see more workspaces. On a later page, select **First workspace page** to return to the start. Your Personal workspace appears first on each page.
 
 ## Project GitHub page (Implemented, U2)
@@ -58,21 +58,20 @@ If you leave the page during a change, the server can still complete the request
 
 Task details and the Time page show [saved attachments](github-attachments.md#slice-3--web-controls-implemented-u2). Use **Link work on GitHub page** to add a link. If the page cannot verify that you can add the same link again, it asks you to confirm removal. The Time page cannot verify that a saved pull request is still open.
 
-## Team workspace creation (Implemented, v0.4)
+## My teams and Team management (Implemented)
 
-- On `/app`, enter a name in **Team workspace name**. Select **Create team workspace**. The new Team card shows your role as Owner.
-- If the app does not confirm the change, select **Retry creation**. If it says the request was already saved, select **Reload workspaces**.
-- The Team card shows the name, role, and **Projects** link. Use the Personal card for Personal projects, time, and earnings.
+Open **Teams** on the overview or in the Personal sidebar. **My teams** at `/app/teams` lists all your Teams and your role in each one. Select **Switch to team** to open **Members**.
 
-## Team member roster (Implemented, v0.4)
+To create a Team, enter a name in **Team workspace name**. Select **Create team workspace**. You become the Owner. Sharing starts off. Your Personal workspace stays separate. If the reply is lost, the app checks your Teams for the creation key. **Retry creation** uses the same key. The app opens the new Team when it identifies the saved record.
 
-From a Team you own on `/app`, select **Manage members and invitations**. The roster shows member names and roles in pages of 20. Select **Next page** to see more members. Select **First page** to return to the start.
+Open **Management** in a Team to check your role. The Owner can open **Members** and **Invitations** from this page. The old `/app/workspaces/{workspaceId}/members` address opens **Members** for the Owner only.
 
-To remove a Member, select **Remove member** on their row. Select **Confirm removal**. The account loses access to this Team. The account and its Personal workspace remain available.
+- To rename a Team, select **Rename Team**. The dialog reads the current name. If a later check finds a different name, the dialog shows it and keeps your input. The last save sets the name. If the reply is lost, check the name that the app reads from the server.
+- To transfer ownership, select **Transfer ownership**. Select a Member. You can also start the transfer in **Member details**. Check the name and the changes to financial access and GitHub connections. Select **Confirm transfer**. You become a Member. You keep access to your own sessions.
+- To remove a Member, open **Member details**. Select **Remove member**. Check the name and select **Confirm removal**.
+- To leave as a Member, select **Leave Team** in **Management**. Select **Confirm leave**. An Owner must transfer ownership first.
 
-To transfer ownership, select **Transfer ownership** on a Member's row. Select **Confirm transfer**. The app returns you to the overview with the Member role.
-
-To leave a Team, select **Leave Team** on its overview card. Select **Confirm leave**. An Owner must transfer ownership before they can leave.
+Removal and departure end access immediately. The app closes any unfinished timer and saves the time as non-billable. Recorded sessions stay with the Team. Rejoining does not restore the timer, open task assignments or sharing settings.
 
 ## Team members and sharing (Implemented)
 
@@ -97,10 +96,11 @@ When online presence or last active is on, a visible Team page with focus can se
 
 ## Team invitations (Implemented, v0.4)
 
-- On **Team members**, enter the verified email of an existing account and select **Invite member**. Tell the invitee to open **Team invitations** from the overview. The app does not send an invitation email or make a shareable invitation link.
-- The owner can revoke a pending invitation from **Team members**. The invitee can select **Accept invitation** from their own inbox within 7 days.
-- Acceptance adds the Member role to that Team. A Team role gives no access to another person's Personal workspace.
-- To verify your current email, open **Team invitations** and select **Send verification code**. Enter the code from your mailbox and select **Verify email**. The code expires after 15 minutes. A new code replaces the previous code.
+- As the Owner, open **Invitations** in a Team. Select **Invite member**. Enter the verified email address of an existing account. The app sends no invitation email. If the reply is lost, check the list of pending invitations. The app does not send the request again.
+- To revoke an invitation, select **Revoke invitation**. Check the address and select **Confirm revocation**. Each list shows expiry in your saved time zone.
+- Open **Team invitations** from the workspace menu or **Incoming invitations** in **Teams**. The old `/app/invitations` address opens `/app/teams/invitations`.
+- If necessary, select **Send verification code**. Enter the code from your mailbox. Select **Verify email**. The code expires after 15 minutes. A new code replaces the previous code.
+- Select **Accept invitation** within 7 days to open **Members**. You join as a Member with sharing off. A Team role gives no access to another person's Personal workspace.
 - For local tests, use [local mail capture](self-hosting.md#capture-mail-without-network-access-implemented-v08).
 - To use Resend in the `devws-development` Vercel project, verify the sender domain in Resend. Set `EMAIL_VERIFICATION_TRANSPORT=resend` and `EMAIL_VERIFICATION_FROM=verification@auth.example.com` on the Production target. Replace the example with one email address on the verified domain. Set `RESEND_API_KEY` as a Secret with a domain-restricted Sending access key (`re_…`). [Resend verified domains](https://resend.com/docs/dashboard/domains/introduction) · [Resend API keys](https://resend.com/changelog/new-api-key-permissions)
 - Incomplete Resend settings give a `503` before the app creates a code. The app does not log the key, the code, or the recipient address. Resend receives the code and recipient address to deliver the message.
@@ -465,7 +465,7 @@ Select **DevAxis** or **Overview** to open the overview. On a narrow screen, sel
 
 Long navigation labels wrap in the narrow menu. With JavaScript off, the wide sidebar shows the labels even if you saved the collapsed view. You can follow navigation links before JavaScript starts. On a narrow screen, select the area outside the menu to close it. If the browser does not support popovers, the navigation stays on the page. **Sign out** and **Collapse sidebar** stay disabled until JavaScript is ready. **Send feedback** appears when the form is ready.
 
-Open the workspace switch below the logo. **Personal** opens the overview. Each Team link shows your role and opens the Team project list. Select **More Teams** to load the next page. After the last page, **All Teams shown** replaces the button. **Team invitations** opens the inbox. **Create Team** moves focus to **Team workspaces** above the form on the overview.
+Open the workspace switch below the logo. **Personal** opens the overview. Each Team link shows your role and opens the Team project list. Select **More Teams** to load the next page. After the last page, **All Teams shown** replaces the button. **Team invitations** opens the inbox. **Create Team** moves focus to the form heading on **My teams**.
 
 When the workspace switch is open, a press outside its list closes only the switch. This applies to touch, mouse and pen input. On a narrow screen, the navigation menu stays open. Press again to use a link or control behind the switch.
 

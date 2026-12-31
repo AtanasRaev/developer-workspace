@@ -276,6 +276,7 @@ test("keyboard changes the theme immediately and reload uses the saved HTML them
   await expect(page.locator("body")).toHaveCSS("background-color", "rgb(14, 14, 20)");
   expect(documents).toEqual([]);
   expect(await (await page.reload())!.text()).toMatch(/<html [^>]*data-theme="dark"/);
+  await expect(button(page, "Light")).toBeEnabled();
   await button(page, "Light").press("Enter");
   await expect(html).toHaveAttribute("data-theme", "light");
   await button(page, "System").press("Enter");
@@ -1060,6 +1061,7 @@ test("CLI tokens distinguish duplicate project names and save to the second proj
   const second = await createPersonalProject(page);
   const ids = [first, second].map((path) => path.split("/").at(-1)!).sort();
   await page.goto(integrations);
+  await expect(button(page, "Create token")).toBeEnabled();
   await button(page, "Create token").press("Enter");
   const dialog = page.getByRole("dialog");
   const project = dialog.getByLabel("Project");

@@ -20,7 +20,7 @@ A wrong password and an unknown email get the same response: `401 INVALID_EMAIL_
 
 ### Verify an account email (Implemented, v0.4)
 
-The Team invitations page requests a 128-bit random code for the signed-in account's current address. The code goes in the email body and the confirmation request body. It does not go in URLs, log messages or API responses. The database keeps one SHA-256 digest and the address version for each account. The code expires after 15 minutes. A request can replace it after one minute. A delivery failure also keeps the cooldown.
+The Incoming invitations page requests a 128-bit random code for the signed-in account's current address. The code goes in the email body and the confirmation request body. It does not go in URLs, log messages or API responses. The database keeps one SHA-256 digest and the address version for each account. The code expires after 15 minutes. A request can replace it after one minute. A delivery failure also keeps the cooldown.
 
 Confirmation locks the account before it checks the exact address and consumes the code. An address change clears the verification flag and the challenge, even if the account later returns to its former address. Invitations require both the verification flag and the completed proof for the current address.
 
@@ -240,6 +240,12 @@ Only the current Personal or Team Owner can read the development cost report. Th
 ### Tracked time per project (Implemented, P3)
 
 Only the current Personal or Team Owner can read `GET /api/v1/workspaces/{id}/project-figures`. The server requires a live web session. It does not refresh the session. A read-only transaction checks ownership and reads the time zone, projects and saved entries from one snapshot. The response excludes worker identities, timers and prices. It uses `Cache-Control: no-store`.
+
+### Team management and invitations (Implemented)
+
+The server checks current Team membership for **Management**. Only the Owner can open **Invitations** or use the old members address. A transfer, removal or departure requires the membership version from the confirmation. The server rejects a different version. The last successful rename sets the Team name.
+
+**My teams** lists memberships for the signed-in account. **Incoming invitations** requires proof of the current email address to list invitations. The app gives the same answer for an unknown account, an unverified account, a current member or a pending invitation. After acceptance, the server matches the invitation to the account and a current membership before the browser opens **Members**. The invitation ID stays out of the address.
 
 ### Team member overview (Implemented, T1)
 

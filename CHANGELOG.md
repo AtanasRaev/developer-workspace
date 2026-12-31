@@ -6,6 +6,9 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Team
 
+- **Teams** lists your Teams and incoming invitations. You can create a Team or accept an invitation to open **Members**. Sharing starts off.
+- Owners can rename a Team, transfer ownership, remove Members and manage invitations. Members can leave from **Management**. The app checks the current state after a lost reply.
+
 - Current Team members can search the member list, check shared status and open assigned tasks. The work status and project filters pause while live values are unavailable. Open member details refresh the assignments when you return to the tab.
 - **Tasks** uses Team roles to distinguish members with the same name. Links to your own assignments select **Me**. If the assignee in a link is unavailable, **Tasks** tells you that it did not apply the filter.
 - **Sharing** has separate settings for online presence, work status, active project and last active. Members can check their own entry. Each request to stop sharing last active requires confirmation for the current membership and setting. Activity on a Team page can update last active even when online presence is off. A role update sends no activity signal.

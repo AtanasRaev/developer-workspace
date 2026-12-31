@@ -10,12 +10,13 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/surfaces";
 import { Filters, Figures } from "../finance-list";
 import { Person, columns, fields, useOverview } from "./overview";
+import { Arrival } from "@/components/app/teams/change";
 import { MemberPanel } from "./member-panel";
 
 export function Members({ workspaceId, userId }: { workspaceId: string; userId: string }) {
   const params = useSearchParams();
   const cursor = params.get("cursor");
-  const { snapshot, failed } = useOverview(workspaceId, userId, cursor);
+  const { snapshot, failed, reload } = useOverview(workspaceId, userId, cursor);
   const [search, setSearch] = useState("");
   const [selected, select] = useState<string>();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -80,12 +81,13 @@ export function Members({ workspaceId, userId }: { workspaceId: string; userId: 
   const next = snapshot?.pagination.nextCursor;
   return (
     <section className="grid min-w-0 gap-4 text-sm">
+      <Arrival userId={userId} workspaceId={workspaceId} />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-semibold" tabIndex={-1} ref={heading}>
           Members
         </h2>
         {snapshot?.owner && (
-          <a href={base + "/members"} className="underline">
+          <a href={path + "/management"} className="underline">
             Manage members and invitations
           </a>
         )}
@@ -186,6 +188,9 @@ export function Members({ workspaceId, userId }: { workspaceId: string; userId: 
       {member && (
         <MemberPanel
           key={member.userId}
+          userId={userId}
+          owner={!!snapshot?.owner}
+          reload={reload}
           workspaceId={workspaceId}
           member={member}
           label={labels.get(member.userId)}

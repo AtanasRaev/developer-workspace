@@ -14,8 +14,12 @@ test("shares foreground Team activity and clears the indicator without reloading
     .getAttribute("href");
   if (!personalProjects) throw new Error("Missing Personal projects link.");
 
+  await page.goto("/app/teams");
   await page.getByLabel("Team workspace name").fill("Presence practice");
+  await expect(page.getByRole("button", { name: "Create team workspace" })).toBeEnabled();
   await page.getByRole("button", { name: "Create team workspace" }).press("Enter");
+  await expect(page).toHaveURL(/\/team$/);
+  await page.goto("/app");
   await page
     .getByRole("listitem")
     .filter({ hasText: "Presence practice" })

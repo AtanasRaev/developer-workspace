@@ -564,6 +564,7 @@ for (const name of ["Back to tasks", "Tasks"]) {
 
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(destination);
+    await expect(page.getByRole("button", { name: "New task" })).toBeEnabled();
     await page.getByRole("button", { name: "New task" }).press("Enter");
     const title = page.getByRole("dialog").getByLabel("Title");
     await title.fill("New task draft");

@@ -442,6 +442,7 @@ test("Only the recorder edits Team work. Billing stays with the Owner", async ({
     await expectPageCsp(page, response);
     expect(await response!.text()).not.toMatch(privateData);
     await expect(link(page, "Correct")).toHaveCount(0);
+    await expect(button(page, "Edit details")).toBeEnabled();
     await button(page, "Edit details").press("Enter");
     await expect(description(page)).toHaveAccessibleDescription(/The Team Owner can read this\./);
     await description(page).fill("Check search filters");

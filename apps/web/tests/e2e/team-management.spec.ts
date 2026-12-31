@@ -1,0 +1,777 @@
+import { randomUUID } from "node:crypto";
+import type { Browser, Page } from "@playwright/test";
+import { BASE_URL, E2E_USERS } from "./support/env";
+import { expect, expectNoHorizontalScroll, capturedMail, signUp, test } from "./support/fixtures";
+import { deleteE2eUsers, seedTaskPages, withTestDatabase } from "./support/test-db";
+import { scanAccessibility } from "./support/scan-accessibility";
+
+const owner = E2E_USERS.teamPageOwner,
+  member = E2E_USERS.teamPageMember,
+  other = E2E_USERS.teamPageOther;
+const inbox = "/app/teams/invitations";
+const headers = { origin: BASE_URL };
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+const submit = (page: Page, name: string) =>
+  page.getByRole("dialog").last().getByRole("button", { name, exact: true });
+const alert = (page: Page) => page.getByRole("main").getByRole("alert");
+const details = (page: Page) =>
+  page.getByRole("row").filter({ hasText: member.name }).getByRole("button");
+const query = (text: string, args: string[] = []) => withTestDatabase((db) => db.query(text, args));
+async function verified(actor: Page, email: string) {
+  await actor.goto(inbox);
+  await button(actor, "Send verification code").click();
+  await expect(actor.getByText("Code sent.")).toBeVisible();
+  await actor.getByLabel("Verification code").fill(await capturedMail("invitation", email));
+  await button(actor, "Verify email").click();
+  await expect(
+    actor.getByText("No pending invitations for your verified email address."),
+  ).toBeVisible();
+}
+const cleanup = () => deleteE2eUsers([owner.email, member.email, other.email]);
+test.beforeEach(cleanup);
+
+async function setup(page: Page, browser: Browser) {
+  const guest = await browser.newPage({ baseURL: BASE_URL });
+  await signUp(page, owner);
+  await signUp(guest, member);
+  const { workspaceId: id } = await seedTaskPages("teamPageMember");
+  const base = "/app/workspaces/" + id,
+    team = base + "/team",
+    api = "/api/v1/workspaces/" + id;
+  const membershipVersion = (await (await guest.request.get(api + "/presence")).json()).data
+    .membershipVersion;
+  const userId = (await (await guest.request.get("/api/v1/me")).json()).data.user.id as string;
+  const target = { membershipVersion, userId };
+  const drop = async () =>
+    expect((await page.request.delete(api + "/members", { headers, data: target })).ok()).toBe(
+      true,
+    );
+  return {
+    guest,
+    id,
+    base,
+    team,
+    api,
+    target,
+    drop,
+    management: team + "/management",
+    invitations: team + "/invitations",
+  };
+}
+async function offer(page: Page, api: string, email: string = other.email) {
+  const response = await page.request.post(api + "/invitations", { headers, data: { email } });
+  expect(response.status()).toBe(201);
+  return (await response.json()).data.id as string;
+}
+async function missing(page: Page, path: string) {
+  await page.goto(path);
+  await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+  await expect(page.getByRole("main")).not.toContainText("Atlas Studio");
+}
+
+test("Team access and redirects follow current membership on every address", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(150000);
+  const { guest, id, base, team, management, invitations, drop } = await setup(page, browser);
+  const outsider = await browser.newPage({ baseURL: BASE_URL });
+  try {
+    await signUp(outsider, other);
+    for (const actor of [page, guest, outsider]) {
+      await actor.goto("/app/invitations");
+      await expect(actor).toHaveURL(inbox);
+      await expect(actor.getByRole("heading", { name: "Verify your email" })).toBeVisible();
+      await actor.getByRole("link", { name: "My teams" }).click();
+      await expect(actor).toHaveURL("/app/teams");
+      await expect(actor.getByRole("main")).toContainText(
+        actor === outsider ? "No teams yet" : "Atlas Studio",
+      );
+    }
+    await page.goto(base + "/members");
+    await expect(page).toHaveURL(team);
+    await page.getByRole("link", { name: "Management", exact: true }).click();
+    await expect(button(page, "Rename Team")).toBeVisible();
+    await expect(button(page, "Leave Team")).toHaveCount(0);
+    await page.getByRole("link", { name: "Invitations", exact: true }).click();
+    await expect(page).toHaveURL(invitations);
+    await expect(page.getByText("No pending invitations.")).toBeVisible();
+    for (const role of ["ADMIN", "MEMBER"]) {
+      await query(
+        'UPDATE "WorkspaceMember" SET role=$2 WHERE "workspaceId"=$1 AND role<>\'OWNER\'',
+        [id, role],
+      );
+      await guest.goto(management);
+      await expect(guest.getByRole("main")).toContainText(role === "ADMIN" ? "Admin" : "Member");
+      await expect(button(guest, "Leave Team")).toHaveCount(role === "MEMBER" ? 1 : 0);
+      await expect(button(guest, "Rename Team")).toHaveCount(0);
+      await expect(guest.getByRole("link", { name: "Invitations", exact: true })).toHaveCount(0);
+      await missing(guest, invitations);
+      await missing(guest, base + "/members");
+    }
+    await drop();
+    const personal = (await (await page.request.get("/api/v1/workspaces")).json()).data.find(
+      (row: { type: string }) => row.type === "PERSONAL",
+    );
+    for (const suffix of ["/members", "/team/management", "/team/invitations"]) {
+      for (const actor of [outsider, guest]) await missing(actor, base + suffix);
+      for (const value of [personal.id, randomUUID(), "invalid"])
+        await missing(page, "/app/workspaces/" + value + suffix);
+    }
+    await page.goto(management);
+    await expect(page.getByRole("link", { name: "Open invitations" })).toBeVisible();
+    await expect(button(page, "Transfer ownership")).toHaveCount(0);
+  } finally {
+    await guest.close();
+    await outsider.close();
+  }
+});
+
+test("Management, transfer, Invitations, My teams and Incoming invitations support keyboard and both themes", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(180000);
+  const { guest, api, management, invitations } = await setup(page, browser);
+  const recipient = await browser.newPage({ baseURL: BASE_URL });
+  try {
+    await signUp(recipient, other);
+    await verified(recipient, other.email);
+    await query(
+      'UPDATE "UserPreferences" SET timezone=$1 WHERE "userId" IN (SELECT id FROM "User" WHERE email IN ($2,$3))',
+      ["Asia/Tokyo", owner.email, other.email],
+    );
+    await offer(page, api);
+    const errors: string[] = [];
+    for (const actor of [page, recipient])
+      actor.on("console", (msg) => {
+        if (/Content Security Policy/i.test(msg.text())) errors.push(msg.text());
+      });
+    for (const colorScheme of ["dark", "light"] as const)
+      for (const width of [1440, 360]) {
+        for (const actor of [page, recipient]) {
+          await actor.emulateMedia({ colorScheme });
+          await actor.setViewportSize({ width, height: width === 360 ? 900 : 960 });
+        }
+        async function check(actor: Page, view: string) {
+          await expectNoHorizontalScroll(actor);
+          expect(await scanAccessibility(actor)).toEqual([]);
+          await actor.screenshot({
+            path: test.info().outputPath([view, colorScheme, width].join("-") + ".png"),
+            fullPage: view !== "transfer",
+            animations: "disabled",
+          });
+        }
+        await page.goto(management);
+        const transfer = button(page, "Transfer ownership");
+        await expect(transfer).toBeVisible();
+        await check(page, "management");
+        await transfer.focus();
+        await page.keyboard.press("Enter");
+        await expect(button(page, "Confirm transfer")).toBeDisabled();
+        await page.getByRole("combobox").selectOption({ label: member.name });
+        const modal = page.getByRole("dialog");
+        await expect(modal).toContainText(
+          "Transfer ownership of Atlas Studio to " +
+            member.name +
+            "? This takes effect immediately.",
+        );
+        await expect(modal.getByRole("listitem")).toHaveCount(4);
+        await expect(modal).toContainText("DevAxis checks access again instead.");
+        await expect(modal).toContainText("You keep access to your own sessions.");
+        await check(page, "transfer");
+        await page.keyboard.press("Escape");
+        await expect(transfer).toBeFocused();
+        await page.goto(invitations);
+        await expect(page.locator("time")).toContainText("Asia/Tokyo");
+        await check(page, "invitations");
+        await page.goto("/app/teams");
+        await expect(page.getByRole("list", { name: "My teams" })).toContainText("Atlas Studio");
+        await check(page, "my-teams");
+        await recipient.goto(inbox);
+        await expect(recipient.locator("time")).toContainText("Asia/Tokyo");
+        await check(recipient, "incoming");
+      }
+    expect(errors).toEqual([]);
+  } finally {
+    await guest.close();
+    await recipient.close();
+  }
+});
+
+test("Invite gives the same answer for all four unavailable addresses", async ({
+  page,
+  browser,
+}) => {
+  const { guest, api, invitations } = await setup(page, browser);
+  const account = await browser.newPage({ baseURL: BASE_URL });
+  try {
+    await signUp(account, other);
+    await verified(guest, member.email);
+    await page.goto(invitations);
+    const answers: string[] = [];
+    for (const email of ["missing@example.test", other.email, member.email, other.email]) {
+      if (answers.length === 3) {
+        await verified(account, other.email);
+        await offer(page, api);
+        await page.reload();
+        await expect(page.getByRole("list", { name: "Pending invitations" })).toContainText(email);
+      }
+      if (answers.length === 0 || answers.length === 3) await button(page, "Invite member").click();
+      await expect(page.getByRole("dialog")).toContainText("No email will be sent.");
+      await page.getByLabel("Invitee email").fill(email);
+      const response = page.waitForResponse(
+        (r) => r.request().method() === "POST" && r.url().endsWith("/invitations"),
+      );
+      await submit(page, "Invite member").click();
+      expect((await response).status()).toBe(409);
+      await expect(alert(page)).toContainText("Check that this address belongs");
+      answers.push(await alert(page).innerText());
+      if (answers.length === 3) await page.getByLabel("Invitee email").clear();
+    }
+    expect(new Set(answers).size).toBe(1);
+  } finally {
+    await guest.close();
+    await account.close();
+  }
+});
+
+for (const action of [
+  "rename",
+  "transfer",
+  "leave",
+  "remove",
+  "invite",
+  "revoke",
+  "accept",
+  "create",
+] as const) {
+  test(
+    action + " handles refusal, duplicate presses and lost replies before and after commit",
+    async ({ page, browser }) => {
+      test.setTimeout(90000);
+      const { guest, team, management, invitations, api, drop, target } = await setup(
+        page,
+        browser,
+      );
+      try {
+        const actor = ["leave", "accept"].includes(action) ? guest : page;
+        const path = {
+          rename: api,
+          transfer: api + "/members",
+          leave: api + "/members/self",
+          remove: api + "/members",
+          invite: api + "/invitations",
+          revoke: api + "/invitations",
+          accept: "/api/v1/team-invitations",
+          create: "/api/v1/workspaces",
+        }[action];
+        const method = {
+          rename: "PATCH",
+          transfer: "PATCH",
+          leave: "DELETE",
+          remove: "DELETE",
+          invite: "POST",
+          revoke: "DELETE",
+          accept: "POST",
+          create: "POST",
+        }[action];
+        if (["invite", "revoke", "accept"].includes(action)) {
+          await drop();
+          await verified(guest, member.email);
+          if (action !== "invite") await offer(page, api, member.email);
+        }
+        const address = {
+          rename: management,
+          transfer: management,
+          leave: management,
+          remove: team,
+          invite: invitations,
+          revoke: invitations,
+          accept: inbox,
+          create: "/app/teams",
+        }[action];
+        await actor.goto(address);
+        if (action === "remove") await details(page).click();
+        const name = "Cedar Grove";
+        if (action === "create") await actor.getByLabel("Team workspace name").fill(name);
+        const writes: Record<string, string>[] = [];
+        let status = 403;
+        await actor.route("**" + path, async (route) => {
+          if (route.request().method() !== method) return route.continue();
+          writes.push(route.request().postDataJSON());
+          if (status === 200) {
+            const saved = await route.fetch();
+            expect(saved.ok()).toBe(true);
+          }
+          if (status === 0 || status === 200) return route.abort();
+          await route.fulfill({
+            status,
+            json: { error: { code: status === 403 ? "FORBIDDEN" : "CONFLICT" } },
+          });
+        });
+        for (const failure of [403, 409, 429, 503, 0, 200]) {
+          status = failure;
+          const before = writes.length;
+          const dialog = actor.locator("dialog[open]").last();
+          if (action === "invite") {
+            if (!(await dialog.isVisible())) await button(actor, "Invite member").click();
+            await actor.getByLabel("Invitee email").fill(member.email);
+          } else if (action === "rename") {
+            if (!(await dialog.isVisible())) await button(actor, "Rename Team").click();
+            await actor.getByLabel("Team name", { exact: true }).fill(name);
+          } else if (action === "revoke") {
+            if (!(await dialog.isVisible())) await button(actor, "Revoke invitation").click();
+          } else if (action === "transfer") {
+            await button(actor, "Transfer ownership").click();
+            await actor.getByRole("combobox").selectOption(target.userId);
+          } else if (action === "leave" || action === "remove") {
+            await button(actor, action === "leave" ? "Leave Team" : "Remove member").click();
+            await expect(dialog).toContainText(member.name);
+            await expect(dialog).toContainText("Atlas Studio");
+            await expect(dialog).toContainText("non-billable");
+            await expect(dialog).toContainText("Recorded sessions stay with the Team.");
+          }
+          const label = {
+            rename: "Save name",
+            transfer: "Confirm transfer",
+            leave: "Confirm leave",
+            remove: "Confirm removal",
+            invite: "Invite member",
+            revoke: "Confirm revocation",
+            accept: "Accept invitation",
+            create: before < 2 ? "Create team workspace" : "Retry creation",
+          }[action];
+          const control =
+            action === "accept" || action === "create"
+              ? button(actor, label)
+              : submit(actor, label);
+          await control.dblclick();
+          await expect.poll(() => writes.length).toBe(before + 1);
+          if (status !== 200) {
+            await expect(alert(actor)).toContainText(
+              status === 403
+                ? "You cannot"
+                : status === 429
+                  ? "Request limit"
+                  : status === 409
+                    ? /changed|conflicts|Check that|no longer available/
+                    : "did not confirm",
+            );
+            await expect(actor).toHaveURL(address);
+            if (status === 0 || status === 503) {
+              if (action === "invite") await expect(button(actor, "Invite member")).toBeEnabled();
+              if (action === "rename")
+                await expect(alert(actor)).toContainText("Current Team name: Atlas Studio");
+            }
+          }
+        }
+        if (action === "create" || action === "accept") {
+          await expect(actor).toHaveURL(action === "accept" ? team : /\/team$/);
+          await expect(actor.getByRole("main")).toContainText(
+            action === "create" ? "Team workspace created." : "Sharing starts off.",
+          );
+          if (action === "create")
+            expect(new Set(writes.slice(1).map((w) => w.creationKey)).size).toBe(1);
+        } else if (action === "rename") {
+          await expect(page.locator("main h2")).toHaveText(name);
+          await expect(page.getByRole("banner")).toContainText(name);
+        } else if (action === "transfer") {
+          await expect(button(page, "Leave Team")).toBeVisible();
+          await expect(button(page, "Transfer ownership")).toHaveCount(0);
+        } else if (action === "leave") {
+          await expect(guest).toHaveURL("/app/teams");
+          await expect(guest.getByRole("main")).not.toContainText("Atlas Studio");
+        } else if (action === "remove") {
+          await expect(details(page)).toHaveCount(0);
+          await expect(page.locator("tbody tr")).toHaveCount(1);
+        } else if (action === "invite")
+          await expect(page.getByRole("list", { name: "Pending invitations" })).toContainText(
+            member.email,
+          );
+        else await expect(page.getByText("No pending invitations.")).toBeVisible();
+        expect(writes).toHaveLength(6);
+      } finally {
+        await guest.close();
+      }
+    },
+  );
+}
+
+test("Two Owner tabs keep typed names and show the last server name in the sidebar", async ({
+  page,
+  browser,
+}) => {
+  const { guest, management, api } = await setup(page, browser);
+  const second = await page.context().newPage();
+  try {
+    await page.goto(management);
+    await second.goto(management);
+    expect((await second.request.patch(api, { headers, data: { name: "Pine Grove" } })).ok()).toBe(
+      true,
+    );
+    await button(page, "Rename Team").click();
+    const field = page.getByLabel("Team name", { exact: true });
+    await expect(field).toHaveValue("Pine Grove");
+    await field.fill("  Green Park  ");
+    await button(second, "Rename Team").click();
+    await second.getByLabel("Team name", { exact: true }).fill("Lake Road");
+    await button(second, "Save name").click();
+    await expect(second.getByRole("banner")).toContainText("Lake Road");
+    await expect(page.getByRole("dialog")).toContainText("The Team name changed to Lake Road", {
+      timeout: 12000,
+    });
+    await expect(field).toHaveValue("  Green Park  ");
+    page.once("dialog", (prompt) => prompt.dismiss());
+    await page.keyboard.press("Escape");
+    await expect(field).toHaveValue("  Green Park  ");
+    await button(page, "Save name").click();
+    await expect(field).toHaveCount(0);
+    await expect(page.locator("main h2")).toHaveText("Green Park");
+    await expect(page.getByRole("banner")).toContainText("Green Park");
+    await second.reload();
+    await expect(second.locator("main h2")).toHaveText("Green Park");
+  } finally {
+    await second.close();
+    await guest.close();
+  }
+});
+
+test("Typed text survives navigation cancellation and disappears after sign-out and account change", async ({
+  page,
+  browser,
+}) => {
+  const { guest, invitations } = await setup(page, browser);
+  const second = await page.context().newPage();
+  try {
+    await second.goto("/app");
+    await page.goto("/app");
+    await page.goto("/app/teams");
+    const field = page.getByLabel("Team workspace name");
+    await field.fill("Aspen Park");
+    await button(page, "Sign out").click();
+    await expect(page.getByText("Your Team name will be lost.")).toBeVisible();
+    await button(page, "Stay").click();
+    for (const action of [
+      () => page.getByRole("link", { name: "Incoming invitations" }).click(),
+      () => page.evaluate(() => history.back()),
+      () => page.evaluate(() => location.reload()),
+    ]) {
+      const dialog = page.waitForEvent("dialog", { timeout: 5000 });
+      const running = action().catch(() => undefined);
+      const warning = await dialog;
+      expect(warning.type()).toBe("beforeunload");
+      await warning.dismiss();
+      await running;
+      await expect(field).toHaveValue("Aspen Park");
+    }
+    await field.clear();
+    await page.goto(invitations);
+    await button(page, "Invite member").click();
+    await page.getByLabel("Invitee email").fill(other.email);
+    page.once("dialog", (prompt) => prompt.dismiss());
+    await button(page, "Cancel").click();
+    await expect(page.getByLabel("Invitee email")).toHaveValue(other.email);
+    await button(second, "Sign out").click();
+    await expect(second).toHaveURL("/sign-in");
+    await expect(page).toHaveURL("/sign-in", { timeout: 12000 });
+    for (const signedIn of [false, true]) {
+      if (signedIn) await signUp(second, other);
+      for (const go of [() => page.goBack(), () => page.goForward(), () => page.reload()]) {
+        await go();
+        await expect(page.getByRole("dialog")).toHaveCount(0);
+        expect(await page.content()).not.toContain("Atlas Studio");
+      }
+    }
+  } finally {
+    await guest.close();
+    await second.close();
+  }
+});
+
+test("Removal, leave and transfer cannot apply to a replacement membership", async ({
+  page,
+  browser,
+}) => {
+  const { guest, management, team, id, api, target } = await setup(page, browser);
+  try {
+    for (const action of ["remove", "leave", "transfer"]) {
+      const actor = action === "leave" ? guest : page;
+      await actor.goto(action === "remove" ? team : management);
+      if (action === "remove") await details(page).click();
+      await button(
+        actor,
+        action === "remove"
+          ? "Remove member"
+          : action === "leave"
+            ? "Leave Team"
+            : "Transfer ownership",
+      ).click();
+      if (action === "transfer") await actor.getByRole("combobox").selectOption(target.userId);
+      const confirm = button(actor, "Confirm " + (action === "remove" ? "removal" : action));
+      await expect(confirm).toBeEnabled();
+      const old = (await (await guest.request.get(api + "/presence")).json()).data
+        .membershipVersion;
+      await query(
+        'UPDATE "WorkspaceMember" SET "membershipVersion"=gen_random_uuid() WHERE "workspaceId"=$1 AND "userId"=$2',
+        [id, target.userId],
+      );
+      const response = actor.waitForResponse(
+        (r) =>
+          r.url().includes(api + "/members") && ["DELETE", "PATCH"].includes(r.request().method()),
+      );
+      await confirm.click();
+      const result = await response;
+      expect(result.request().postDataJSON().membershipVersion).toBe(old);
+      expect(result.status()).toBe(409);
+      await expect(alert(actor)).toContainText("The membership changed");
+      expect((await guest.request.get(api + "/presence")).ok()).toBe(true);
+    }
+  } finally {
+    await guest.close();
+  }
+});
+
+test("When another tab transfers ownership, private dialogs close and history rechecks access", async ({
+  page,
+  browser,
+}) => {
+  const { guest, management, invitations, team, target, api } = await setup(page, browser);
+  const second = await page.context().newPage();
+  try {
+    await page.goto(invitations);
+    await page.goto(management);
+    await button(page, "Transfer ownership").click();
+    await page.getByRole("combobox").selectOption(target.userId);
+    await second.goto(invitations);
+    await button(second, "Invite member").click();
+    await second.getByLabel("Invitee email").fill(other.email);
+    expect((await second.request.patch(api + "/members", { headers, data: target })).ok()).toBe(
+      true,
+    );
+    await expect(button(page, "Leave Team")).toBeVisible({ timeout: 12000 });
+    await expect(second.getByRole("heading", { name: "Page not found" })).toBeVisible({
+      timeout: 12000,
+    });
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.goBack();
+    await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+    await page.goForward();
+    await expect(button(page, "Leave Team")).toBeVisible();
+    await page.reload();
+    await button(page, "Leave Team").click();
+    await expect(button(page, "Confirm leave")).toBeVisible();
+    await second.goto(team);
+    await second.goto(management);
+    await button(second, "Leave Team").click();
+    await button(second, "Confirm leave").click();
+    await expect(second).toHaveURL("/app/teams");
+    await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible({
+      timeout: 12000,
+    });
+    for (const go of [() => second.goBack(), () => second.goForward(), () => second.reload()]) {
+      await go();
+      await expect(second.getByRole("main")).toBeVisible();
+      expect(await second.content()).not.toContain("Atlas Studio");
+    }
+  } finally {
+    await second.close();
+    await guest.close();
+  }
+});
+
+test("Only Members across all roster pages can receive ownership and equal names identify different records", async ({
+  page,
+  browser,
+}) => {
+  const { guest, id, management, invitations, target } = await setup(page, browser);
+  const suffix = randomUUID() + ".example.test";
+  try {
+    await query(
+      `WITH people AS (
+ INSERT INTO "User" (id,name,email,"updatedAt")
+ SELECT gen_random_uuid(),CASE WHEN i=1 THEN $2 WHEN i=2 THEN 'Alex' ELSE repeat('R',100) END,
+ i::text||'@'||$3,now() FROM generate_series(1,99)i RETURNING id,name)
+ INSERT INTO "WorkspaceMember" ("workspaceId","userId",role,"updatedAt")
+ SELECT $1,id,(CASE WHEN name='Alex' THEN 'ADMIN' ELSE 'MEMBER' END)::"WorkspaceRole",now() FROM people`,
+      [id, member.name, suffix],
+    );
+    await query(`UPDATE "Workspace" SET name=repeat('M',200) WHERE id=$1`, [id]);
+    await page.setViewportSize({ width: 360, height: 720 });
+    await page.goto(management);
+    await button(page, "Transfer ownership").click();
+    const select = page.getByRole("combobox");
+    await expect(select.locator("option")).toHaveCount(100);
+    await expect(select).not.toContainText("Alex");
+    const matches = select.locator("option").filter({ hasText: member.name });
+    await expect(matches).toHaveCount(2);
+    expect(new Set(await matches.allTextContents()).size).toBe(2);
+    await select.selectOption(target.userId);
+    await expect(page.getByRole("dialog").locator("p").first()).toContainText(
+      target.userId.slice(-8),
+    );
+    await expectNoHorizontalScroll(page);
+    await page.keyboard.press("Escape");
+    await query(
+      `INSERT INTO "TeamInvitation" (id,"workspaceId","inviteeId","issuedById",email,"createdAt","expiresAt")
+ SELECT gen_random_uuid(),w.id,u.id,w."ownerId",repeat('a',64)||'@'||repeat('x',62)||'.'||repeat('y',62)||'.'||repeat('z',60)||'.eu',now(),now()+interval '7 days'
+ FROM "User" u,"Workspace" w WHERE w.id=$1 AND u.email LIKE '%@'||$2 LIMIT 50`,
+      [id, suffix],
+    );
+    await page.goto(invitations);
+    await expect(
+      page.getByRole("list", { name: "Pending invitations" }).getByRole("listitem"),
+    ).toHaveCount(50);
+    await expectNoHorizontalScroll(page);
+  } finally {
+    await guest.close();
+    await query("DELETE FROM \"User\" WHERE email LIKE '%@'||$1", [suffix]);
+  }
+});
+
+test("An expired, revoked or accepted invitation cannot create another membership", async ({
+  page,
+  browser,
+}) => {
+  const { guest, drop, api, invitations } = await setup(page, browser);
+  try {
+    await drop();
+    await verified(guest, member.email);
+    for (const state of ["expired", "revoked", "accepted"]) {
+      const invitationId = await offer(page, api, member.email);
+      await guest.goto(inbox);
+      await expect(button(guest, "Accept invitation")).toBeVisible();
+      await page.goto(invitations);
+      await button(page, "Revoke invitation").click();
+      await expect(page.getByRole("dialog")).toContainText(member.email);
+      if (state === "expired")
+        await query(
+          `UPDATE "TeamInvitation" SET "createdAt"=now()-interval '8 days',"expiresAt"=now()-interval '1 day' WHERE id=$1`,
+          [invitationId],
+        );
+      else if (state === "revoked")
+        expect(
+          (
+            await page.request.delete(api + "/invitations", { headers, data: { invitationId } })
+          ).ok(),
+        ).toBe(true);
+      else
+        expect(
+          (
+            await guest.request.post("/api/v1/team-invitations", {
+              headers,
+              data: { invitationId },
+            })
+          ).ok(),
+        ).toBe(true);
+      await button(page, "Confirm revocation").click();
+      await expect(alert(page)).toContainText("no longer available");
+      await expect(page.getByText("No pending invitations.")).toBeVisible();
+      await button(guest, "Accept invitation").click();
+      await expect(alert(guest)).toContainText("no longer available");
+      await expect(button(guest, "Accept invitation")).toHaveCount(0);
+      expect((await guest.request.get(api)).ok()).toBe(state === "accepted");
+    }
+  } finally {
+    await guest.close();
+  }
+});
+
+for (const mode of ["leaves", "is removed"]) {
+  test(
+    "A Member who " + mode + " disappears from open transfer and removal dialogs",
+    async ({ page, browser }) => {
+      const { guest, management, team, drop, target, api } = await setup(page, browser);
+      const second = await page.context().newPage();
+      try {
+        await second.goto(team);
+        await details(second).click();
+        await button(second, "Remove member").click();
+        await expect(button(second, "Confirm removal")).toBeVisible();
+        await page.goto(management);
+        await button(page, "Transfer ownership").click();
+        await page.getByRole("combobox").selectOption(target.userId);
+        await guest.goto(management);
+        await button(guest, "Leave Team").click();
+        await expect(button(guest, "Confirm leave")).toBeVisible();
+        if (mode === "leaves")
+          expect(
+            (
+              await guest.request.delete(api + "/members/self", {
+                headers,
+                data: { membershipVersion: target.membershipVersion },
+              })
+            ).ok(),
+          ).toBe(true);
+        else await drop();
+        await expect(page.getByRole("link", { name: "Open invitations" })).toBeVisible({
+          timeout: 12000,
+        });
+        await expect(button(page, "Confirm transfer")).toHaveCount(0);
+        await expect(second.getByRole("dialog")).toHaveCount(0, { timeout: 12000 });
+        await expect(guest.getByRole("heading", { name: "Page not found" })).toBeVisible({
+          timeout: 12000,
+        });
+        expect(await guest.content()).not.toContain("Atlas Studio");
+      } finally {
+        await guest.close();
+        await second.close();
+      }
+    },
+  );
+}
+
+test("A changed Team name requires a new acceptance choice, even with two equal names", async ({
+  page,
+  browser,
+}) => {
+  const { guest, api, team, invitations, drop } = await setup(page, browser);
+  const second = await page.context().newPage();
+  try {
+    await drop();
+    await verified(guest, member.email);
+    const first = await offer(page, api, member.email);
+    const created = await page.request.post("/api/v1/workspaces", {
+      headers,
+      data: { name: "Atlas Studio", creationKey: randomUUID() },
+    });
+    expect(created.status()).toBe(201);
+    const another = "/api/v1/workspaces/" + (await created.json()).data.id;
+    const otherId = await offer(page, another, member.email);
+    await guest.goto(inbox);
+    const list = guest.getByRole("list", { name: "Pending team invitations" });
+    await expect(list.getByRole("listitem")).toHaveCount(2);
+    const firstRow = list.getByRole("listitem").filter({ hasText: first.slice(-8) });
+    await expect(firstRow).toContainText("Atlas Studio");
+    await expect(list).toContainText(otherId.slice(-8));
+    await page.goto(invitations);
+    await button(page, "Revoke invitation").click();
+    await second.goto("/app/settings");
+    expect(
+      (
+        await second.request.patch("/api/v1/me/preferences", {
+          headers,
+          data: { timezone: "Asia/Kathmandu" },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect((await second.request.patch(api, { headers, data: { name: "Blue Bay" } })).ok()).toBe(
+      true,
+    );
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(page.locator("time")).toContainText("Asia/Kathmandu");
+    await expect(page.getByRole("dialog")).toContainText("Blue Bay");
+    await button(page, "Cancel").click();
+    await firstRow.getByRole("button").click();
+    await expect(alert(guest)).toContainText("The Team name changed");
+    await expect(list.getByRole("listitem")).toHaveCount(2);
+    await list.getByRole("listitem").filter({ hasText: "Blue Bay" }).getByRole("button").dblclick();
+    await expect(guest).toHaveURL(team);
+    await guest.goto(inbox);
+    await expect(list.getByRole("listitem")).toHaveCount(1);
+    await expect(list).toContainText("Atlas Studio");
+  } finally {
+    await second.close();
+    await guest.close();
+  }
+});

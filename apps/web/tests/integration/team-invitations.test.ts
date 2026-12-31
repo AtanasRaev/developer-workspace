@@ -1,3 +1,4 @@
+import { currentTeamReceipts } from "@/modules/workspaces/invitations";
 import { createHash, randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as verifyEmail } from "@/app/api/v1/account/email-verification/route";
@@ -388,4 +389,18 @@ describe("Account email verification", () => {
     expect((await confirmCode(restoredUser.cookie, currentCode)).status).toBe(409);
     expect((await send()).status).toBe(409);
   });
+});
+
+it("resolves only the current account’s accepted invitation while membership lasts", async () => {
+  const { guest, team, other, issueOne, verify } = await setup();
+  await verify();
+  const id = await issueOne();
+  const receipts = (userId: string) =>
+    currentTeamReceipts({ userId, authMethod: "session", sessionId: randomUUID() });
+  expect(await receipts(guest.userId)).toEqual([]);
+  expect((await acceptRequest(id, guest.cookie)).ok).toBe(true);
+  expect(await receipts(guest.userId)).toEqual([{ id, workspaceId: team }]);
+  expect(await receipts(other.userId)).toEqual([]);
+  await db.workspaceMember.deleteMany({ where: { userId: guest.userId, workspaceId: team } });
+  expect(await receipts(guest.userId)).toEqual([]);
 });

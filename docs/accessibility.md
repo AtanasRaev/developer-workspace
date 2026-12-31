@@ -12,6 +12,10 @@ By default, the pages use the browser color scheme. The tests scan both schemes 
 
 On **Members**, press Enter on a member name to open **Member details**. Press Escape to return to the name. If the member leaves the list, focus moves to the **Members** heading. A status update keeps the panel open. A dash gives no reason for an empty field.
 
+Use the **Teams** link in the Personal sidebar to open **My teams**. The workspace menu can move focus to **Create Team**. Tab moves between the name field and the submit button. The app warns you before you leave with unsaved text.
+
+Use the keyboard to select a Member in **Transfer ownership**. The confirmation stays disabled until you select a Member. Similar names have an ID suffix. Escape closes the dialog and returns focus to the button. In **Rename Team** and **Invite member**, confirm before you discard text. The invitation lists show the time zone with the expiry time.
+
 On **Sharing**, use Space to change a switch. Focus moves to the result. To turn off last active, confirm the deletion or press Escape to cancel. If a settings check cancels the request, focus returns to **Share last-active range**. If the switch is unavailable, focus moves to the **My sharing preferences** panel. Browser checks cover both themes at 360 and 1440 pixels.
 
 ## Finances (Implemented)

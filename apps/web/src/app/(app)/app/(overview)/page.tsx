@@ -1,7 +1,5 @@
 import type { WorkspaceListItem } from "@devws/contracts";
 import type { Metadata } from "next";
-import { CreateTeamWorkspaceForm } from "@/components/app/create-team-workspace-form";
-import { TeamMembershipAction } from "@/components/app/team-membership-action";
 import { OnboardingChecklist } from "@/components/app/onboarding-checklist";
 import { MonthlyDashboard } from "@/components/app/monthly-dashboard";
 import { readWorkspacePageCursor, WorkspacePageLinks } from "@/components/app/workspace-page-links";
@@ -40,10 +38,7 @@ export default async function OverviewPage({
     !preference.hidden || help === "get-started"
       ? await withPageErrors(() => readOnboardingSteps(principal, dashboard.workspaceId))
       : undefined;
-  const workspaceCards: Pick<
-    WorkspaceListItem,
-    "id" | "name" | "role" | "type" | "membershipVersion"
-  >[] = [
+  const workspaceCards: Pick<WorkspaceListItem, "id" | "name" | "role" | "type">[] = [
     { id: dashboard.workspaceId, name: dashboard.workspaceName, role: "OWNER", type: "PERSONAL" },
     ...workspaces.items.filter(({ id }) => id !== dashboard.workspaceId),
   ];
@@ -56,8 +51,8 @@ export default async function OverviewPage({
         <p className="text-sm text-muted-foreground">Your workspaces</p>
       </div>
       {steps && <OnboardingChecklist steps={steps} restore={preference.hidden} />}
-      <a href="/app/invitations" className="w-fit text-sm underline underline-offset-4">
-        Team invitations
+      <a href="/app/teams" className="w-fit text-sm underline underline-offset-4">
+        Teams
       </a>
       <ul className="grid grid-cols-[minmax(0,1fr)] gap-3" aria-label="Workspaces">
         {workspaceCards.map((workspace) => (
@@ -154,22 +149,6 @@ export default async function OverviewPage({
                         Development cost report
                       </a>
                     ) : null}
-                    {workspace.role === "OWNER" ? (
-                      <a
-                        href={`/app/workspaces/${workspace.id}/members`}
-                        className={buttonVariants({ variant: "outline" })}
-                      >
-                        Manage members and invitations
-                      </a>
-                    ) : workspace.membershipVersion !== undefined ? (
-                      <TeamMembershipAction
-                        key={workspace.membershipVersion ?? "legacy"}
-                        action="leave"
-                        workspaceId={workspace.id}
-                        userId={principal.userId}
-                        membershipVersion={workspace.membershipVersion}
-                      />
-                    ) : null}
                   </nav>
                 ) : null}
               </CardContent>
@@ -187,7 +166,6 @@ export default async function OverviewPage({
             No Team workspaces. Create one to work with other developers.
           </p>
         )}
-        <CreateTeamWorkspaceForm />
       </section>
     </main>
   );

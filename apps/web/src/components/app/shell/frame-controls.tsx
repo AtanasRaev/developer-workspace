@@ -22,7 +22,8 @@ const titles: Record<string, string> = {
   alerts: "AI agents",
   names: "AI agents",
   history: "AI agents",
-  members: "Team members",
+  management: "Team",
+  invitations: "Team",
   team: "Team",
   sharing: "Team",
   projects: "Projects",
@@ -53,7 +54,7 @@ function pageTitle(path: string) {
   if (path === "/app") return "Overview";
   if (path === "/app/settings") return "Account settings";
   if (path === "/app/settings/feedback") return "My feedback";
-  if (path === "/app/invitations") return "Team invitations";
+  if (path === "/app/teams" || path === "/app/teams/invitations") return "Teams";
   const parts = path.split("/");
   const detail: Record<string, string> = {
     clients: "Finances",

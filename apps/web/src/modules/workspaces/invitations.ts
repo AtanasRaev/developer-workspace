@@ -174,3 +174,16 @@ export async function acceptTeamInvitation(principal: Principal, id: string) {
     return { id };
   });
 }
+
+// Resolve an acceptance for the inbox page without putting invitation IDs in URLs.
+// A receipt is useful only while the account still belongs to that Team.
+export async function currentTeamReceipts(principal: Principal) {
+  requireSession(principal);
+  return getDb().$queryRaw<{ id: string; workspaceId: string }[]>`
+ SELECT DISTINCT ON (i."workspaceId") i.id, i."workspaceId"
+ FROM "TeamInvitation" i
+ JOIN "WorkspaceMember" m ON m."workspaceId"=i."workspaceId" AND m."userId"=i."inviteeId"
+ WHERE i."inviteeId"=${principal.userId}::uuid AND i."acceptedAt" IS NOT NULL
+ ORDER BY i."workspaceId", i."acceptedAt" DESC
+ `;
+}

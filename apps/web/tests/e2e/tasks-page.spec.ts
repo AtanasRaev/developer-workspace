@@ -273,12 +273,14 @@ test("My tasks, Personal, Team and archive respect membership, filters, history 
     await page.reload();
     await expect(rows(page)).toHaveCount(1);
     await expect(select(page, "Priority")).toHaveValue("high");
+    await expect(main(page).getByRole("button", { name: "Remove Priority filter" })).toBeEnabled();
     await main(page).getByRole("button", { name: "Remove Priority filter" }).press("Enter");
     await expect(select(page, "Priority")).toHaveValue("");
     await page.goBack();
     await expect(select(page, "Priority")).toHaveValue("high");
     await page.goForward();
     await expect(select(page, "Priority")).toHaveValue("");
+    await expect(main(page).getByRole("button", { name: "Clear filters" })).toBeEnabled();
     await main(page).getByRole("button", { name: "Clear filters" }).press("Enter");
     await expect(rows(page)).toHaveCount(3);
     for (const [order, title] of [
@@ -748,6 +750,7 @@ test("New task keeps Personal text, focuses each error and links to a filtered r
   const project = await seedTaskPages("taskCreate");
   await page.goto("/app/tasks?tab=personal&type=bug");
   await page.route("**/projects/search", (route) => route.abort(), { times: 1 });
+  await expect(button(page, "New task")).toBeEnabled();
   await button(page, "New task").press("Enter");
   await expect(page.getByRole("dialog").getByRole("alert")).toBeFocused();
   await expect(button(page, "Create task")).toBeDisabled();
@@ -950,6 +953,7 @@ test("Team Owner and Member move, create and assign tasks with current permissio
     for (const user of [owner, page]) {
       const name = user === page ? "Member research" : "Owner research";
       if (user === page) await user.goto("/app/tasks");
+      await expect(button(user, "New task")).toBeEnabled();
       await button(user, "New task").press("Enter");
       const dialog = user.getByRole("dialog");
       if (user === page) await dialog.getByLabel("Workspace").selectOption(team.workspaceId);
