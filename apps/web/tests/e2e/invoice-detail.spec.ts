@@ -976,8 +976,10 @@ test("undo removes only the multiline paste and preserves a separate draft edit"
     .grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE_URL });
   const first = line(page);
   const second = page.getByLabel("Line 2 text");
+  await expect(first).toBeEditable();
   await first.selectText();
   await page.keyboard.type("Revised fee 52");
+  await expect(first).toHaveValue("Revised fee 52");
   async function paste(value: string) {
     await page.evaluate((text) => navigator.clipboard.writeText(text), value);
     await second.selectText();
