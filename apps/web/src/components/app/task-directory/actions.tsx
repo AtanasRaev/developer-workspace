@@ -41,7 +41,7 @@ export function useActions(
   const loadError = useRef<HTMLParagraphElement>(null);
 
   async function open(target: Target) {
-    shown?.();
+    access?.opened(userId);
     setFailed(undefined);
     if (!TaskDialog) {
       setOpening(target);
