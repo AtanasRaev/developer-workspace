@@ -128,6 +128,8 @@ test("Members, details and Sharing support keyboard input, both themes and narro
         );
         await checkView(page, "panel", width, colorScheme);
         await page.keyboard.press("Escape");
+        // The browser restores focus before the panel's close handler runs.
+        await expect(page.getByText("Member details", { exact: true })).toHaveCount(0);
         await expect(mine).toBeFocused();
         await page.getByRole("link", { name: "Sharing", exact: true }).press("Enter");
         await expect(preview(page)).toContainText("Atlas mobile");
