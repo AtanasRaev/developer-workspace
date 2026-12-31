@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PrismaPg } from "@prisma/adapter-pg";
+import { GET as listUsers } from "@/app/api/v1/admin/users/route";
 import { GET as getMe } from "@/app/api/v1/me/route";
 import { GET as getWorkspace } from "@/app/api/v1/workspaces/[id]/route";
 import { GET as listWorkspaces } from "@/app/api/v1/workspaces/route";
@@ -217,6 +218,59 @@ describe("readiness against a real database and a refused connection", () => {
 });
 
 describe("x-expected-user-id", () => {
+  it("only renews the session and repairs preferences for the expected account", async () => {
+    const where = { userId: user.userId };
+    await db.session.updateMany({
+      where,
+      data: { expiresAt: new Date(Date.now() + 5 * 86400000) },
+    });
+    await db.userPreferences.deleteMany({ where });
+    const session = () =>
+      db.session.findFirstOrThrow({
+        where,
+        select: { id: true, expiresAt: true, updatedAt: true },
+      });
+    const before = await session();
+    const handle = vi.fn(async () => ({ data: true }));
+    const write = apiHandler({ route: "/api/v1/test", auth: true, handle });
+    const headers = { "x-expected-user-id": uuidv7(), origin: BASE_URL };
+    for (const method of ["GET", "POST"] as const) {
+      const response = await apiRequest(
+        method === "GET" ? getMe : write,
+        method === "GET" ? "/me" : "/test",
+        { method, cookie: user.cookie, headers },
+      );
+      expect(response.status).toBe(401);
+      expect(response.headers.has("set-cookie")).toBe(false);
+      expect(await session()).toEqual(before);
+      expect(await db.userPreferences.count({ where })).toBe(0);
+    }
+    expect(handle).not.toHaveBeenCalled();
+    const accepted = await apiRequest(getMe, "/me", {
+      cookie: user.cookie,
+      headers: { "x-expected-user-id": user.userId },
+    });
+    expect(accepted.status).toBe(200);
+    expect(accepted.headers.has("set-cookie")).toBe(true);
+    expect((await session()).expiresAt.getTime()).toBeGreaterThan(before.expiresAt.getTime());
+    expect(await db.userPreferences.count({ where })).toBe(1);
+  });
+
+  it("checks the hidden role before the account without repairing preferences", async () => {
+    const where = { userId: user.userId };
+    await db.userPreferences.deleteMany({ where });
+    const read = () =>
+      apiRequest(listUsers, "/admin/users", {
+        cookie: user.cookie,
+        headers: { "x-expected-user-id": uuidv7() },
+      });
+    expect((await read()).status).toBe(404);
+    expect(await db.userPreferences.count({ where })).toBe(0);
+    await db.user.update({ where: { id: user.userId }, data: { platformRole: "ADMIN" } });
+    expect((await read()).status).toBe(401);
+    expect(await db.userPreferences.count({ where })).toBe(0);
+  });
+
   it("only lets the authenticated user write and rejects a mismatch before validation", async () => {
     const handle = vi.fn(async () => ({ data: true }));
     const write = apiHandler({
