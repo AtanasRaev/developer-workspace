@@ -5,6 +5,7 @@ import { DataPrivacy } from "@/components/app/settings/data-privacy";
 import { listPersonalTerminalTokens } from "@/modules/terminal-tokens/settings";
 import { Account } from "@/components/app/settings/account";
 import { Preferences } from "@/components/app/settings/preferences";
+import { SignedIn } from "@/components/app/session-keep-alive";
 import { Security } from "@/components/app/settings/security";
 import { Tabs } from "@/components/ui/surfaces";
 import { alertPreferences } from "@/modules/herdr/alerts";
@@ -45,18 +46,20 @@ export default async function AccountSettingsPage({
         : (tabs.find(([key]) => key === query.tab)?.[0] ?? "account");
   return (
     <main id="main-content" tabIndex={-1} className="grid min-w-0 gap-6">
-      <h1 className="text-2xl font-semibold tracking-tight">Account settings</h1>
-      <Tabs label="Settings">
-        {tabs.map(([key, label]) => (
-          <a
-            key={key}
-            href={key === "account" ? "/app/settings" : `/app/settings?tab=${key}`}
-            aria-current={tab === key ? "page" : undefined}
-          >
-            {label}
-          </a>
-        ))}
-      </Tabs>
+      <SignedIn>
+        <h1 className="text-2xl font-semibold tracking-tight">Account settings</h1>
+        <Tabs label="Settings">
+          {tabs.map(([key, label]) => (
+            <a
+              key={key}
+              href={key === "account" ? "/app/settings" : `/app/settings?tab=${key}`}
+              aria-current={tab === key ? "page" : undefined}
+            >
+              {label}
+            </a>
+          ))}
+        </Tabs>
+      </SignedIn>
       <Settings tab={tab} query={query} />
     </main>
   );

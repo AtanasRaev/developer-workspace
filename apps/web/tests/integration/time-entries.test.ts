@@ -438,7 +438,9 @@ describe("manual time entries", () => {
       data: [{ ...entry, invoice: null }],
       pagination: { nextCursor: null },
     });
-    await expectError(await create(owner, project.id, separate), 409, "CONFLICT");
+    expect(await expectError(await create(owner, project.id, separate), 409, "CONFLICT")).toEqual([
+      { path: [], code: "project_archived" },
+    ]);
     await expectError(await update(owner, project.id, entry.id, 0, separate), 409, "CONFLICT");
     await expectOverlap(await create(owner, active.id, overlapping));
     await expectEntry(await create(owner, active.id, adjacent), 201);

@@ -69,11 +69,13 @@ function pageTitle(path: string) {
 
 export function HeaderTitle() {
   return (
-    <span
-      aria-hidden="true"
-      className="min-w-0 text-lg font-semibold tracking-tight wrap-anywhere sm:text-title"
-    >
-      {pageTitle(usePathname())}
+    <span className="min-w-0 text-lg font-semibold tracking-tight wrap-anywhere sm:text-title">
+      <span aria-hidden="true" className="in-[body:has(#page-not-found)]:hidden">
+        {pageTitle(usePathname())}
+      </span>
+      <span aria-hidden="true" className="hidden in-[body:has(#page-not-found)]:inline">
+        Page not found
+      </span>
     </span>
   );
 }

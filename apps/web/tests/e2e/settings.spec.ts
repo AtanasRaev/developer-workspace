@@ -17,6 +17,7 @@ import {
 } from "./support/fixtures";
 import { scanAccessibility } from "./support/scan-accessibility";
 import {
+  deleteE2eUsers,
   prepareSettingsMember,
   setSettingsTokenLimit,
   seedWorkspacePageTeams,
@@ -549,6 +550,7 @@ for (const timing of ["before", "after"] as const) {
       }
       const notice = page.getByRole("main").getByRole("alert");
       await expect(notice).toHaveText(sessionText + " Sign in");
+      await expect(page.locator("#server-menu, #open-menu")).toHaveCount(0);
       await expect(result(page)).toHaveText(confirmedText);
       await notice.getByRole("link", { name: "Sign in" }).click();
       await expect(page).toHaveURL("/sign-in");
@@ -595,9 +597,32 @@ test("a late session response from the frame preserves a confirmed password chan
   }
 });
 
-test("a feedback refusal after a password change keeps the confirmation and the draft", async ({
+test("An expired frame check removes unsent feedback and focuses the Security notice", async ({
   page,
 }) => {
+  const user = E2E_USERS.settingsNarrow;
+  await deleteE2eUsers([user.email]);
+  try {
+    await signUp(page, user);
+    const expire = await changeBeforeExpiry(page);
+    await page.getByRole("button", { name: "Send feedback" }).click();
+    await page.getByLabel("Message", { exact: true }).fill("Private feedback");
+    await page.context().clearCookies();
+    expire();
+    await expectSignIn(page);
+    await expect(result(page)).toHaveText(confirmedText);
+    await expect(page.locator("#server-menu, #open-menu, header a, dialog, textarea")).toHaveCount(
+      0,
+    );
+    await expect(page.getByRole("button", { name: "Send feedback" })).toHaveCount(0);
+    expect(await page.content()).not.toContain("Private feedback");
+  } finally {
+    await deleteE2eUsers([user.email]);
+  }
+});
+
+async function reopenRefusedFeedback(page: Page) {
+  await deleteE2eUsers([E2E_USERS.settingsFeedback.email]);
   await signUp(page, E2E_USERS.settingsFeedback);
   await openSecurity(page);
   await button(page, change).click();
@@ -612,6 +637,7 @@ test("a feedback refusal after a password change keeps the confirmation and the 
   await dialog.getByRole("button", { name: "Send", exact: true }).click();
   expect((await denial).status()).toBe(401);
   await expect(dialog.getByRole("alert")).toContainText("Your session ended.");
+  await expect(page.locator("#server-menu, #open-menu, header a")).toHaveCount(0);
   await expect(dialog.getByLabel("Message")).toHaveValue("Test feedback from Settings");
   await page.keyboard.press("Escape");
   const notice = page.getByRole("main").getByRole("alert");
@@ -630,6 +656,29 @@ test("a feedback refusal after a password change keeps the confirmation and the 
   await signIn(same, E2E_USERS.settingsFeedback.email, nextPassword);
   await expect(same).toHaveURL("/app");
   await same.close();
+  return { dialog, open, field, notice };
+}
+
+test("A successful feedback retry keeps focus on the confirmation until Close", async ({
+  page,
+}) => {
+  const { dialog, open, field, notice } = await reopenRefusedFeedback(page);
+  await expect(field).toHaveValue("Test feedback from Settings");
+  const sent = page.waitForResponse("/api/v1/feedback");
+  await dialog.getByRole("button", { name: "Send", exact: true }).click();
+  expect((await sent).status()).toBe(201);
+  await expect(dialog.getByText("Feedback sent.", { exact: true })).toBeFocused();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(page.locator("dialog[aria-labelledby=feedback-dialog-heading]")).toHaveCount(0);
+  await expect(open).toHaveCount(0);
+  await expect(notice).toBeFocused();
+  await expect(result(page)).toHaveText(confirmedText);
+});
+
+test("a feedback refusal after a password change keeps the confirmation and the draft", async ({
+  page,
+}) => {
+  const { dialog, open, field } = await reopenRefusedFeedback(page);
   const gate = await holdRequest(page, me, (route) => route.continue());
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await gate.started;
@@ -846,6 +895,47 @@ test("a new submission replaces only its old result and a late 401 redirects aft
   await expect(page).toHaveURL("/sign-in");
 });
 
+for (const width of [360, 1280]) {
+  for (const feedback of [false, true]) {
+    test(`Sign-out clears the Security frame at ${width} px with feedback open = ${feedback}`, async ({
+      page,
+      context,
+    }) => {
+      const user = E2E_USERS.settingsNarrow;
+      await deleteE2eUsers([user.email]);
+      try {
+        await signUp(page, user);
+        const tab = await context.newPage();
+        await tab.setViewportSize({ width, height: 740 });
+        await openSecurity(tab);
+        const checked = tab.waitForResponse(me);
+        await submitChange(tab);
+        expect((await checked).status()).toBe(200);
+        await expect(result(tab)).toHaveText(confirmedText);
+        if (feedback) {
+          await tab.getByRole("button", { name: "Send feedback" }).click();
+          await tab.getByLabel("Message", { exact: true }).fill("Unsent survey notes");
+        }
+        await page.getByRole("button", { name: "Sign out", exact: true }).click();
+        await expect(page).toHaveURL("/sign-in");
+        await expectSignIn(tab);
+        await expect(result(tab)).toHaveText(confirmedText);
+        await expect(
+          tab.locator("#server-menu, #open-menu, header a, header [title], nav, dialog, textarea"),
+        ).toHaveCount(0);
+        await expect(tab.getByText("DevAxis", { exact: true })).toBeVisible();
+        await expect(tab.locator('a:not([href="#main-content"])')).toHaveCount(1);
+        await expect(tab.getByRole("button", { name: "Send feedback" })).toHaveCount(0);
+        expect(await tab.content()).not.toContain(user.name);
+        expect(await tab.content()).not.toContain(user.email);
+        expect(await tab.content()).not.toContain("Unsent survey notes");
+      } finally {
+        await deleteE2eUsers([user.email]);
+      }
+    });
+  }
+}
+
 test("an expired workspace request closes narrow navigation before focusing the confirmation", async ({
   page,
 }) => {
@@ -857,21 +947,43 @@ test("an expired workspace request closes narrow navigation before focusing the 
   expect((await checked).status()).toBe(200);
   await expectClosed(page);
   await page.context().clearCookies();
-  // The notice must also regain focus if the user opens the switch again.
-  for (let visit = 0; visit < 2; visit++) {
-    await page.getByRole("button", { name: "Open menu" }).click();
-    const workspaces = page.waitForResponse(/\/api\/v1\/workspaces\?/);
-    await page.locator("summary[aria-label^='Switch workspace']").click();
-    expect((await workspaces).status()).toBe(401);
-    await expect(
-      page.locator("details.workspace-menu[open], #server-menu:popover-open"),
-    ).toHaveCount(0);
-    await expect(page.getByText(/Could not load Teams/)).toHaveCount(0);
-    await expectSignIn(page);
-    await expect(result(page)).toHaveText(confirmedText);
-    await page.keyboard.press("Tab");
-    await expect(page.getByRole("link", { name: "Sign in", exact: true })).toBeFocused();
-  }
+  await page.getByRole("button", { name: "Open menu" }).click();
+  const workspaces = page.waitForResponse(/\/api\/v1\/workspaces\?/);
+  await page.locator("summary[aria-label^='Switch workspace']").click();
+  expect((await workspaces).status()).toBe(401);
+  await expect(page.locator("details.workspace-menu, #server-menu, #open-menu")).toHaveCount(0);
+  await expect(page.getByText(/Could not load Teams/)).toHaveCount(0);
+  await expectSignIn(page);
+  await expect(result(page)).toHaveText(confirmedText);
+  await page.keyboard.press("Tab");
+  const link = page.getByRole("link", { name: "Sign in", exact: true });
+  await expect(link).toBeFocused();
+  let requests = 0;
+  page.on("request", (r) => {
+    if (r.url().endsWith(me)) requests++;
+  });
+  const handled = page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        window.addEventListener(
+          "devaxis:session-expired",
+          () => requestAnimationFrame(() => resolve()),
+          { once: true },
+        );
+      }),
+  );
+  const denied = page.waitForResponse(me);
+  await page.evaluate(() => {
+    const channel = new BroadcastChannel("devaxis-session");
+    channel.postMessage(null);
+    channel.close();
+  });
+  expect((await denied).status()).toBe(401);
+  await handled;
+  await expect(link).toBeFocused();
+  await expect(page.getByRole("main").getByRole("alert")).toHaveText(sessionText + " Sign in");
+  await expect(page).toHaveURL(security);
+  expect(requests).toBe(1);
 });
 
 test("an unknown result permits a retry until the password route reports an ended session", async ({

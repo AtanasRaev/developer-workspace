@@ -12,6 +12,7 @@ import { useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 import { isId } from "../directory-read";
 import { AccessDenied } from "../workspace-access";
 import { workspaceDenied } from "../projects/workspace-denied";
+import { ProjectArchive } from "./project-entry";
 import { readIssueCode } from "../resource-mutation";
 
 const conflictMessages = new Map([
@@ -174,6 +175,7 @@ export function sameDetails(a: TimerSnapshot, b: TimerSnapshot) {
 const unknown = "The server did not confirm the change. Retry to check the result.";
 export function useTimer({ workspaceId, initial, canBill, team, time, overview }: Options) {
   const router = useRouter();
+  const entry = useContext(ProjectArchive);
   const deny = useContext(AccessDenied);
   const busy = useRef(false);
   const restorePending = useRef(false);
@@ -185,6 +187,7 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
     before: TimerSnapshot | TeamState;
   }>();
   const retry = unconfirmed?.input;
+  const [stoppedProjectId, setStoppedProjectId] = useState<string>();
   const [needsReload, setNeedsReload] = useState(false);
   const [issue, setIssue] = useState<TimerIssue | null>(null);
   const [billableRevision, setBillableRevision] = useState<number>();
@@ -222,6 +225,7 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
     input?: Change,
     before: TimerSnapshot | TeamState = snapshot,
   ) {
+    if (input?.action === "start") entry?.clear();
     setLocal(updated);
     setNeedsReload(false);
     const sameTimer =
@@ -234,6 +238,17 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
       setBillableRevision(sameTimer && billable ? updated.revision : undefined);
     if (time && hasElapsed(before) && hasElapsed(updated)) time.updated(before, updated, input);
     else if (!input || input.action === "stop") {
+      if (entry?.keepPage()) {
+        if (
+          input?.action === "stop" &&
+          hasElapsed(before) &&
+          hasElapsed(updated) &&
+          before.projectId
+        ) {
+          setStoppedProjectId(before.projectId);
+        }
+        return;
+      }
       // Stop can finish after Back has already opened the project directory.
       if (!overview || location.pathname === `/app/workspaces/${workspaceId}/projects`)
         router.refresh();
@@ -255,6 +270,7 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
     busy.current = !automatic;
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]);
     if (!automatic) {
+      setStoppedProjectId(undefined);
       setPending(true);
       setIssue(null);
     }
@@ -334,19 +350,22 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
               : "You cannot make this change. Reload the timer.");
       setUnconfirmed(undefined);
       setNeedsReload(true);
-      // A refusal of a retry cannot tell us whether the original write succeeded.
-      setIssue({
-        kind: "conflict",
-        message:
-          retry && time
-            ? "The first result is unknown. Check the current timer. " + message
-            : message,
-      });
+      const archived = code === "timer_project_archived";
+      if (archived && entry) entry.refuse();
+      else {
+        // A refusal of a retry cannot tell us whether the original write succeeded.
+        setIssue({
+          kind: "conflict",
+          message:
+            retry && time
+              ? "The first result is unknown. Check the current timer. " + message
+              : message,
+        });
+      }
       if (response.status === 409 || time) {
         try {
           publish(await read(signal));
-          if (time && (code === "timer_project_archived" || response.status === 404))
-            (time.managed ?? router.refresh)();
+          if (time && (archived || response.status === 404)) (time.managed ?? router.refresh)();
         } catch {
           // Keep the reason and require a successful read before another change.
         }
@@ -415,6 +434,8 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
   }
   return {
     snapshot,
+    stoppedProjectId,
+    reloadAfterArchive: !!entry?.status && entry.status !== "restored" && !issue && !retry,
     pending,
     issue,
     retry,

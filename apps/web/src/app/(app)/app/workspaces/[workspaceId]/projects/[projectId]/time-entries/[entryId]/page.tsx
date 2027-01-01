@@ -1,4 +1,4 @@
-import { WorkPageAccess } from "@/components/app/work-history/work-page-access";
+import { CheckOnHistory, WorkPageAccess } from "@/components/app/work-history/work-page-access";
 import { ProjectMark } from "@/components/ui/project-mark";
 import { TimeSummaryQuery } from "@devws/contracts";
 import type { Metadata } from "next";
@@ -56,6 +56,7 @@ export default async function TimeEntryPage({ params, searchParams }: TimeEntryP
 
   return (
     <main id="main-content" tabIndex={-1} className="grid min-w-0 gap-6 wrap-anywhere">
+      <CheckOnHistory access={access} projectId={projectId} archived={!!project.archivedAt} />
       {(project.archivedAt || !supported) && <WorkPageAccess access={access} />}
       <nav aria-label="Time navigation" className="flex flex-wrap gap-3 text-sm">
         <a href={listPath} className="underline underline-offset-4">

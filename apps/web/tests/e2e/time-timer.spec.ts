@@ -525,7 +525,7 @@ test("project and task changes, tab restore, Week, and expired access", async ({
   await expect(bar(tab)).toHaveCount(0);
 });
 
-test("focus checks the account once and removes the draft after sign-in in another window", async ({
+test("focus checks the account once and sign-out in another window removes the draft", async ({
   page,
 }) => {
   const { id, projectId } = await personal(page, E2E_USERS.timeFocus);
@@ -562,10 +562,10 @@ test("focus checks the account once and removes the draft after sign-in in anoth
   const other = await popup;
   await other.getByRole("button", { name: "Sign out" }).click();
   await expect(other).toHaveURL("/sign-in");
-  const reloaded = page.waitForEvent("framenavigated");
+  await expect(page).toHaveURL("/sign-in");
+  await expect(bar(page)).toHaveCount(0);
   await signUp(other, E2E_USERS.timeOther);
   await expect(bar(page)).toHaveCount(0);
-  await reloaded;
   await expect(description(page)).toHaveCount(0);
   await expect(page.locator("body")).not.toContainText("Private notes");
   expect(dialogs).toEqual([]);

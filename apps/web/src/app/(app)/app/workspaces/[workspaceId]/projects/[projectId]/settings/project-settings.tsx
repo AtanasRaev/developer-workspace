@@ -12,7 +12,7 @@ import {
 import { useContext, useRef, useState, useEffect, type ReactNode } from "react";
 import { Panel, Row } from "@/components/app/settings/panels";
 import { ChangeDialog } from "@/components/app/projects/change-dialog";
-import { useProjectVisibility } from "../project-guard";
+import { hasSettingsBookmark, useProjectVisibility } from "../project-guard";
 import {
   ProjectFields,
   useDraft,
@@ -144,6 +144,14 @@ export function ProjectSettings({
   const [pending, setPending] = useState<Part | "reading">();
   const saving = !!pending && pending !== "reading";
   const ready = useHydrated();
+  useEffect(() => {
+    // The browser can look for the mark before the section arrives.
+    if (!ready || !hasSettingsBookmark() || window.scrollY) return;
+    const navigation = performance.getEntriesByType("navigation")[0] as
+      PerformanceNavigationTiming | undefined;
+    if (navigation?.type === "back_forward" || navigation?.type === "reload") return;
+    document.getElementById(location.hash.slice(1))?.scrollIntoView();
+  }, [ready]);
   const busy = !ready || !!pending || !!question;
   const modal = useRef<HTMLDialogElement>(null);
   const [notice, setNotice] = useState(() => statusNotice(archived, userId));
