@@ -21,7 +21,6 @@ In **Account settings**, open **Preferences**. Select **System** (default), **Li
 
 - The layout for `/app` (`src/app/(app)/app/layout.tsx`) checks the session on the server. Without a valid session, it redirects to `/sign-in`. The admin layout checks platform access.
 - The overview, tasks, workspace, settings, Teams and admin layouts show the application frame. The app pages show a loading message. The server sends the admin content in the first response so that you can read it without JavaScript. Each segment has a page error and a page for missing records. The frame stays available in each state. A frame error shows **Try again**, **Overview** and **Sign out**. Error pages do not show internal error details.
-- The first page of the overview lists the 20 newest workspaces. Select **Next workspace page** to see more workspaces. On a later page, select **First workspace page** to return to the start. Your Personal workspace appears first on each page.
 
 ### Account checks and browser history (Implemented)
 
@@ -70,7 +69,7 @@ Task details and the Time page show [saved attachments](github-attachments.md#sl
 
 ## My teams and Team management (Implemented)
 
-Open **My teams** on **Overview** or **Teams** in the Personal sidebar. **My teams** at `/app/teams` lists all your Teams and your role in each one. Select **Switch to team** to open **Members**.
+Open **Teams** in the Personal sidebar. **My teams** at `/app/teams` lists all your Teams and your role in each one. Select **Switch to team** to open **Members**.
 
 To create a Team, enter a name in **Team workspace name**. Select **Create team workspace**. You become the Owner. Sharing starts off. Your Personal workspace stays separate. If the reply is lost, the app checks your Teams for the creation key. **Retry creation** uses the same key. To end the attempt, select **Cancel** and confirm. The app deletes the key. You can then create another Team with the same name.
 
@@ -354,11 +353,16 @@ If the server confirms that you lost access, the page clears the names and amoun
 
 ## Personal workspace Overview
 
-Open `/app` to see your Personal workspace. The date uses your saved time zone. If the server cannot use that zone, it uses UTC and shows a notice. Old workspace cursors have no effect. Use the workspace switch or **My teams** to open a Team.
+Open `/app` to see your Personal workspace. The date uses your saved time zone. If the server cannot use that zone, it uses UTC and shows a notice. Old workspace cursors have no effect. Use the workspace switch or **Teams** in the sidebar to open a Team.
 
 - Use **Log time** to open the time entry form. Use **New project** to open the Projects dialog. If you close the dialog after an unconfirmed save, follow **Projects** in the message. Check the first project before you try again. The default list shows the most recently updated active project first, even if it has no saved work.
-- **Help / Get started** shows the checklist again. When an incomplete project step has an active project or an incomplete timer step has a stopped timer, Overview requests the steps once for that change. A hidden checklist stays hidden.
+- **Help / Get started** shows the checklist again. The checklist uses the project that the page creates or reads. It marks the timer step **Done** when the page confirms a web start and stop with saved work. If it cannot confirm both actions and the saved time, reload the page to check the step. A hidden checklist stays hidden.
 - The timer is the same timer as in **Time overview**. The rate is the latest saved project rate. The estimate uses the rates saved with the work. A rate change applies to future work.
+- Select an **Activity day** from January 1, 1970 through today. Select an **Activity month** from January 1970 through the current month. For earlier work, use **Time overview**. An incomplete date or a date outside these limits stays in the field during an update. It starts no read. Press Escape or leave the field to restore the selected date. The arrows and date picker select a date immediately.
+- In **Daily activity**, **You** shows saved work in your time zone. Each block gives the time for one interval. A gap in a session shows a pause. Overlapping work uses separate rows. A line marks the current time today. The list starts with the earliest work. Each session link gives the total for that day. Open a link to see the session or entry.
+- On a day when the clock changes, the times include the UTC offset. The page checks each session against work history. This includes the first start and last end. If the details disagree, the page reads the day again once. If they still disagree, the row shows the saved total and reports that the intervals are unavailable. Select **Try again** to repeat the read. The page checks for a clock difference only when all rows have consistent intervals. If the intervals give a different total or the day is too short, the page explains the clock difference. It hides the chart and keeps the totals from the server.
+- The **AI agents** timeline uses the same time scale. The page shows the first six work links and the first five agents. Select **Show all** to see more. Select **Show fewer** to close the extra rows. Agent time does not increase your work or earnings. A gap means **No observations**. If the history has totals only, the page explains why. Agent history covers up to 13 months.
+- In **Work activity**, select a month and group the daily bars by project or billing decision. The scale adjusts to the longest workday. A mark below the bars identifies today. Projects of the same color use different patterns in the charts and legends. Open **Daily values** to read the times. **Time by project** uses the same report. Both charts include archived work. They show up to five projects with the most time in the selected month from the individual results. **Other projects** includes all remaining time. The charts give small segments enough space to stay visible. The table and totals use the reported seconds. The ring legend shows **<0.1%** or **>99.9%** if rounding would indicate zero or all of the work.
 - **Worked today**, **This week** and **This month** include saved work on archived projects. The week starts on Monday. Daily work and financial history use the first midnight when local midnight occurs twice.
 - The billable share uses all saved seconds this month. Work without a billing decision has a separate label. **Estimated earnings this month** and **Received this month** show each currency separately. Open **Finances** to find work without a rate. Select **Project rates** there.
 - **Projects** shows up to five active projects. The last day with saved work in the 62-day report comes first. For the same day, more time this month comes first. The next sort key is the name. If a project is unavailable, the next active project with saved work takes its place. Recently updated projects fill the remaining places. Each row keeps the time from the report. If the report groups other projects together, **Unknown** appears for projects outside the individual results. Select a row to open the project.
@@ -366,7 +370,7 @@ Open `/app` to see your Personal workspace. The date uses your saved time zone. 
 
 Use the sidebar to open **Projects**, **Time overview** or **Workspace settings**. For the development cost report, open **Finances** and select **Reports**. For device settings, open **AI agents** and select **Devices**.
 
-The page reads each section when you open it, when you return and every minute while it is visible. Placeholders show where the figures will appear. **Unknown** means that a value is unavailable. Use **Try again** in the affected section. A date or time zone change clears both time and earnings before the new reads. A timer change starts a new read of the timer, time and earnings. A stop in another tab can take until the next read to appear. A notice about an external change replaces the previous timer message.
+The page reads current data when you open it, when you return and every minute while it is visible. Each read of a day includes the details of each session with pauses. You can move an interval without a change to the session start, end, interval count or total. Work history has no revision for these corrections. Earlier days and months stay selected. The page reads them when you select them, retry or change the time zone. A session correction can also cause one more read of the selected day. Placeholders show where the figures will appear. **Unknown** means that a value is unavailable. Use **Try again** in the affected section. A date or time zone change clears both time and earnings before the new reads. A timer change starts a new read of the timer, time and earnings. A stop in another tab can take until the next read to appear. A notice about an external change replaces the previous timer message.
 
 ## AI agents and Herdr devices
 

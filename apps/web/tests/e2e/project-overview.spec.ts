@@ -419,7 +419,7 @@ test("A return cancels a held answer, reads access first and follows the reader'
   await page.clock.install({ time: new Date("2026-03-31T09:59:30Z") });
   await page.goto(p.path);
   await ready(page);
-  await expect(main(page)).toContainText("2026-03 · Pacific/Kiritimati");
+  await expect(main(page)).toContainText("March 2026 · Pacific/Kiritimati");
   let release!: () => void;
   const gate = new Promise<void>((r) => (release = r));
   const url = "**/work-history/search";
@@ -440,17 +440,17 @@ test("A return cancels a held answer, reads access first and follows the reader'
     const me = page.waitForRequest("**/api/v1/me");
     await resume(page);
     await me;
-    await expect(main(page)).toContainText("2026-04 · Pacific/Kiritimati");
+    await expect(main(page)).toContainText("April 2026 · Pacific/Kiritimati");
   } finally {
     release();
   }
-  await expect(main(page)).not.toContainText("2026-03 · Pacific/Kiritimati");
+  await expect(main(page)).not.toContainText("March 2026 · Pacific/Kiritimati");
   await setE2eTimeZone(owner.email, "Invalid/Zone");
   await resume(page);
   await expect(main(page).getByText("Your time zone is unavailable. Dates use UTC.")).toHaveCount(
     1,
   );
-  await expect(main(page)).toContainText("2026-03 · UTC");
+  await expect(main(page)).toContainText("March 2026 · UTC");
 });
 for (const [part, path, loaded] of [
   ["timer", "**/timer", "Start timer"],
@@ -1043,4 +1043,47 @@ test("Project timer keeps focus when Time stops the timer in another tab", async
     await time.close();
     await t.guest.close();
   }
+});
+
+test("a confirmed stop hides old time and earnings until each new report arrives", async ({
+  page,
+}) => {
+  const p = await personal(page);
+  await page.goto(p.path);
+  await ready(page);
+  const figures = main(page).locator("dl").first();
+  await expect(figures).toContainText("No amounts reported");
+  await button(page, "Start timer").click();
+  await expect(main(page)).toContainText(/Elapsed work [1-9]/);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  for (const path of ["**/work-history/search", "**/finance-history?*"])
+    await page.route(path, async (route) => {
+      await gate;
+      await route.continue();
+    });
+  try {
+    await button(page, "Stop timer").click();
+    await expect(button(page, "Start timer")).toBeEnabled();
+    for (const name of [
+      "Tracked this month",
+      "Billable this month",
+      "Estimated earnings this month",
+    ]) {
+      await expect(
+        figures.getByText(name, { exact: true }).locator("xpath=following-sibling::dd[1]"),
+      ).toHaveText("");
+    }
+    await expect(main(page)).not.toContainText("No saved work this month.");
+  } finally {
+    release();
+  }
+  await expect(figures).toContainText("No amounts reported");
+  await expect(
+    figures
+      .getByText("Tracked this month", { exact: true })
+      .locator("xpath=following-sibling::dd[1]"),
+  ).toHaveText(/^[1-9]/);
 });

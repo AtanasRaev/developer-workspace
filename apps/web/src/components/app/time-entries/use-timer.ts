@@ -217,7 +217,11 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
     return readSnapshot(await response.json(), team && !time, !!time);
   }
 
-  function publish(updated: TimerSnapshot | TeamState, input?: Change) {
+  function publish(
+    updated: TimerSnapshot | TeamState,
+    input?: Change,
+    before: TimerSnapshot | TeamState = snapshot,
+  ) {
     setLocal(updated);
     setNeedsReload(false);
     const sameTimer =
@@ -228,7 +232,6 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
           updated.revision === input.revision + 1));
     if (!time || input || snapshot.revision !== updated.revision)
       setBillableRevision(sameTimer && billable ? updated.revision : undefined);
-    const before = input && unconfirmed ? unconfirmed.before : snapshot;
     if (time && hasElapsed(before) && hasElapsed(updated)) time.updated(before, updated, input);
     else if (!input || input.action === "stop") {
       // Stop can finish after Back has already opened the project directory.
@@ -256,6 +259,7 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
       setIssue(null);
     }
     let sent = false;
+    let before = unconfirmed?.before ?? snapshot;
     try {
       await (time ?? overview)?.checkAccess(signal);
       if (!input) {
@@ -270,7 +274,7 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
         return;
       }
       // A replacement of the details does not increment the timer revision.
-      const before = unconfirmed?.before ?? snapshot;
+
       if (time && (input.action === "details" || input.action === "stop") && hasElapsed(before)) {
         const current = await read(signal);
         if (!hasElapsed(current)) throw new Error("Missing timer sample.");
@@ -294,6 +298,8 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
           });
           return;
         }
+        // Keep the server sample taken before Stop. A replay can arrive much later.
+        if (input.action === "stop" && !moved) before = current;
       }
       const details = input.action === "details";
       const body = details
@@ -310,7 +316,7 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
       if (response.ok) {
         const updated = readSnapshot(await response.json(), team && !time, !!time);
         setUnconfirmed(undefined);
-        publish(updated, input);
+        publish(updated, input, before);
         return;
       }
       if (await accessLost(response)) return;
@@ -348,7 +354,7 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
     } catch {
       if (controller.signal.aborted || deferred) return;
       if (input && sent) {
-        setUnconfirmed(unconfirmed ?? { input, before: snapshot });
+        setUnconfirmed(unconfirmed ?? { input, before });
         setIssue({ kind: "unknown", message: unknown });
       } else {
         if (time) setNeedsReload(true);

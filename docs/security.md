@@ -340,7 +340,7 @@ Daily work uses the work history access checks. Only the current Owner with the 
 
 ## Personal workspace Overview
 
-The server selects the signed-in user's Personal workspace. The page uses the shared `AccountMarker` check on return. Its `apiFetch` requests wait for a pending `returnCheck`. The workspace routes check access to the requested data. The page does not read Team reports or send requests to GitHub. The project search can return a saved repository name. On a document restore, the browser reloads the page.
+The server selects the signed-in user's Personal workspace. The page uses the shared `AccountMarker` check on return. Its `apiFetch` requests wait for a pending `returnCheck`. The workspace routes check access to the requested data. The page does not read Team reports or send requests to GitHub. The project search can return a saved repository name. Overview reads work history, session intervals and agent history through the same account check. The selected dates and report contents stay out of the page address. Each chart uses SVG without inline styles. On a document restore, the browser reloads the page.
 
 On Personal Overview and project Overview, a session message can arrive while another window has focus. Both pages use the result of the shared account check. A `401` response immediately clears the private content and shows the sign-out message before the reload. The pages make no second account request for the message.
 

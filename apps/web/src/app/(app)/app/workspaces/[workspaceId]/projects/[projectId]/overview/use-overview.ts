@@ -112,6 +112,7 @@ export function useOverview(scope: Scope) {
     const selection: Key[] = ["timer", "project", "time"];
     if (team) selection.push("working");
     if (access.owner) selection.push("finances");
+    set((previous) => ({ ...previous, time: undefined, finances: undefined }));
     retry(...selection);
   }
   return {

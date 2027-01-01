@@ -53,7 +53,7 @@ test("refreshes the Overview after edits and timer actions, including Back at 32
   await nav.getByRole("link", { name: "Finances", exact: true }).press("Enter");
   const report = page.getByRole("link", { name: "Reports", exact: true });
   await expect(report).toHaveAttribute("href", /development-cost-report$/);
-  await report.focus();
+  await page.getByRole("link", { name: "Budgets", exact: true }).press("Tab");
   await expect(report).toBeFocused();
   await page.goBack();
   await expect(month.getByRole("button", { name: "New project" })).toBeEnabled();
