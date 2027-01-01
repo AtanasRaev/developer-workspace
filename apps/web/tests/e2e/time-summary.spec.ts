@@ -131,6 +131,7 @@ test("navigates the owner-local calendar and reads corrected and archived time",
       await page.goto(target, { waitUntil: "commit" });
       await expect(exportSection).toBeVisible();
       await expect(timer).toBeDisabled();
+      await expect(downloadButton).toBeDisabled();
       if (action === "focus") await back.focus();
       if (action === "edit") {
         await date.fill("2025-02-14");

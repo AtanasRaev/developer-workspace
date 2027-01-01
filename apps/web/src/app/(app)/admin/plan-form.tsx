@@ -1,5 +1,6 @@
 "use client";
 
+import { useHydrated } from "@/components/app/use-hydrated";
 import { apiFetch } from "@/lib/api/client";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState } from "react";
@@ -13,6 +14,7 @@ type PlanFormProps =
   | { userId: string; grantId: string; maxReasonLength?: undefined };
 
 export function PlanForm({ userId, grantId, maxReasonLength }: PlanFormProps) {
+  const ready = useHydrated();
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
@@ -93,7 +95,7 @@ export function PlanForm({ userId, grantId, maxReasonLength }: PlanFormProps) {
           <Input id="grant-reason" name="reason" maxLength={maxReasonLength} required />
         </>
       )}
-      <Button type="submit" variant={grantId ? "outline" : "default"} disabled={pending}>
+      <Button type="submit" variant={grantId ? "outline" : "default"} disabled={!ready || pending}>
         {grantId ? (pending ? "Revoking…" : "Revoke grant") : pending ? "Granting…" : "Grant plan"}
       </Button>
       {message && (

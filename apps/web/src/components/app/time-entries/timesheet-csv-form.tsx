@@ -1,5 +1,6 @@
 "use client";
 
+import { useHydrated } from "@/components/app/use-hydrated";
 import { apiFetch } from "@/lib/api/client";
 import { type FormEvent, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -8,6 +9,7 @@ import { Input } from "@/components/ui/input";
 const DOWNLOAD_ERROR = "The download failed. Try again.";
 
 export function TimesheetCsvForm({ action }: { action: string }) {
+  const ready = useHydrated();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
 
@@ -85,7 +87,7 @@ export function TimesheetCsvForm({ action }: { action: string }) {
           </label>
           <Input id="timesheet-end" name="end" type="date" max="9999-12-31" required />
         </div>
-        <Button type="submit" variant="outline" disabled={pending}>
+        <Button type="submit" variant="outline" disabled={!ready || pending}>
           {pending ? "Preparing CSV…" : "Download CSV"}
         </Button>
       </div>

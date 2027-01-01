@@ -127,22 +127,45 @@ test("forms keep early input and ask before leaving only while a draft differs",
     await input.clear();
     await leaveClean(page);
   }
+  async function enterEarly(input: Locator, text: string, label: string) {
+    await expect(button(label)).toBeDisabled();
+    await input.fill(text);
+    await input.press("Enter");
+    await expect(input).toHaveValue(text);
+  }
   const code = field("Verification code");
-  await beforeReady(page, "/app/settings", () => code.fill("000000"));
+  await beforeReady(page, "/app/settings", async () => {
+    await expect(button("Send verification code")).toBeDisabled();
+    await enterEarly(code, "000000", "Verify email");
+  });
   await expect(field("Display name")).toBeEnabled();
+  await expect(button("Verify email")).toBeEnabled();
+  await expect(code).toHaveValue("000000");
   await keepDraft(page, code);
   await code.clear();
   await leaveClean(page);
 
   const rename = field("Client name");
-  await beforeReady(page, path + "/clients/" + client, () => rename.fill("Spring"));
+  await beforeReady(page, path + "/clients/" + client, () =>
+    enterEarly(rename, "Spring", "Save client name"),
+  );
+  await expect(rename).toHaveValue("Spring");
   await keepDraft(page, rename);
   await button("Save client name").click();
   await expect(page.getByRole("heading", { name: "Spring" })).toBeFocused();
   await leaveClean(page);
   await expect(rename).toHaveValue("Spring");
   const search = field("Search clients");
-  await beforeReady(page, path + "/clients", () => search.fill("Spring"));
+  const newName = field("New client name");
+  await beforeReady(page, path + "/clients", async () => {
+    await page.locator("summary").filter({ hasText: "New client" }).click();
+    await enterEarly(newName, "Summer", "Create client");
+    await search.fill("Spring");
+  });
+  await expect(button("Create client")).toBeEnabled();
+  await expect(newName).toHaveValue("Summer");
+  await keepDraft(page, newName);
+  await newName.clear();
   await expect(page.getByRole("table").getByRole("link")).toHaveText(["Spring", "Spring"]);
   await expect(search).toHaveValue("Spring");
   await beforeReady(page, "/app", async () => {
@@ -184,8 +207,11 @@ test("forms keep early input and ask before leaving only while a draft differs",
   await page.context().clearCookies();
   await beforeReady(page, "/sign-in", async () => {
     await field("Email").fill(user.email);
-    await field("Password").fill(E2E_PASSWORD);
+    await enterEarly(field("Password"), E2E_PASSWORD, "Sign in");
   });
-  await button("Sign in").click();
+  await expect(button("Sign in")).toBeEnabled();
+  await expect(field("Email")).toHaveValue(user.email);
+  await expect(field("Password")).toHaveValue(E2E_PASSWORD);
+  await field("Password").press("Enter");
   await expect(page).toHaveURL("/app");
 });

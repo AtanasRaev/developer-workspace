@@ -1,3 +1,4 @@
+import { beforeReady } from "./support/before-ready";
 import type { APIRequestContext, APIResponse } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
@@ -148,9 +149,14 @@ test("a platform admin can grant and revoke Pro and the recipient can see the pl
     await admin.getByRole("link", { name: E2E_USERS.planRecipient.email }).click();
     await expect(admin.getByRole("heading", { name: "Plan Recipient" })).toBeVisible();
     await expect(admin).toHaveTitle("User details · DevAxis");
+    await beforeReady(admin, admin.url(), async () => {
+      await expect(admin.getByRole("button", { name: "Grant plan" })).toBeDisabled();
+      await admin.getByLabel("Reason").fill("Beta access");
+      await admin.getByLabel("Reason").press("Enter");
+    });
     const until = new Date(Date.now() + 86_400_000).toISOString().slice(0, 16);
     await admin.getByLabel("End date and time (UTC, optional)").fill(until);
-    await admin.getByLabel("Reason").fill("Beta access");
+    await expect(admin.getByLabel("Reason")).toHaveValue("Beta access");
     expect(await scanAccessibility(admin)).toEqual([]);
     await expectNoHorizontalScroll(admin);
     await admin.getByRole("button", { name: "Grant plan" }).click();

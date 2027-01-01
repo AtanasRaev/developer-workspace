@@ -510,7 +510,7 @@ test("distinguishes settings at page load from the latest unread count", async (
   await expect(notice).toBeVisible();
 });
 
-test("applies a kind or Custom range before scripts load", async ({ page }) => {
+test("waits for activation and handles direct native filter requests", async ({ page }) => {
   const { path, device } = await setup(page, E2E_USERS.alertNative);
   await seedAlertEvents(device.id, new Date());
   await seedAlertEvents(
@@ -525,11 +525,15 @@ test("applies a kind or Custom range before scripts load", async ({ page }) => {
   const from = page.getByLabel("From", { exact: true });
   const to = page.getByLabel("To", { exact: true });
   const apply = page.getByRole("button", { name: "Apply filters" });
+  async function submitNatively() {
+    await expect(apply).toBeDisabled();
+    await apply.evaluate((button: HTMLButtonElement) => button.form!.submit());
+  }
   // Keep the document scripts that display the streamed HTML, but block hydration.
   await page.route("**/*.js*", (route) => route.abort());
   await page.goto(path);
   await kind.selectOption("finished");
-  await apply.press("Enter");
+  await submitNatively();
   const query = path + "?state=&kind=finished&deviceId=&profileId=&period=";
   await expect(page).toHaveURL(query + "last30");
   await expect(eventRows(page)).toHaveCount(1);
@@ -537,7 +541,7 @@ test("applies a kind or Custom range before scripts load", async ({ page }) => {
   await period.selectOption("custom");
   await expect(from).toHaveCount(0);
   await expect(to).toHaveCount(0);
-  await apply.press("Enter");
+  await submitNatively();
   await expect(page).toHaveURL(query + "custom");
   await expect(period).toHaveValue("last30");
   await expect(kind).toHaveValue("finished");
@@ -554,7 +558,7 @@ test("applies a kind or Custom range before scripts load", async ({ page }) => {
   await page.goto(path + "?period=custom&from=2025-01-01&to=2025-01-01");
   await expect(eventRows(page)).toHaveCount(0);
   await period.selectOption("today");
-  await apply.press("Enter");
+  await submitNatively();
   await expect(period).toHaveValue("today");
   await expect(from).toHaveCount(0);
   await expect(to).toHaveCount(0);
@@ -573,6 +577,7 @@ test("applies a kind or Custom range before scripts load", async ({ page }) => {
   await page.goto(path, { waitUntil: "commit" });
   try {
     await period.selectOption("custom");
+    await expect(apply).toBeDisabled();
     await expect(from).toHaveCount(0);
     await expect(to).toHaveCount(0);
   } finally {
@@ -581,6 +586,7 @@ test("applies a kind or Custom range before scripts load", async ({ page }) => {
   await expect(from).toHaveAttribute("required", "");
   await expect(to).toHaveAttribute("required", "");
   await expect(period).toHaveValue("custom");
+  await expect(apply).toBeEnabled();
   await from.fill("2025-01-03");
   await to.fill("2025-01-07");
   await apply.press("Enter");

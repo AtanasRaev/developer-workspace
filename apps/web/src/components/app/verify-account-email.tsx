@@ -1,5 +1,6 @@
 "use client";
 
+import { useHydrated } from "@/components/app/use-hydrated";
 import { type FormEvent, useLayoutEffect, useRef, useState } from "react";
 import { useLeaveWarning } from "./work-history/use-leave-warning";
 import { Button } from "@/components/ui/button";
@@ -28,6 +29,7 @@ export function VerifyAccountEmail({
   email: string;
   reloadLabel?: string;
 }) {
+  const ready = useHydrated();
   const { issue, setIssue, pending, refresh, submit } = useApiMutation(readStatus, {
     unknownMessage: "Verification was not confirmed. Select Verify email again with the same code.",
   });
@@ -92,7 +94,7 @@ export function VerifyAccountEmail({
       <noscript>
         <p>{SAVE_NO_SCRIPT}</p>
       </noscript>
-      <Button type="button" className="w-fit" onClick={sendCode} disabled={pending}>
+      <Button type="button" className="w-fit" onClick={sendCode} disabled={!ready || pending}>
         Send verification code
       </Button>
       <p role="status">{message}</p>
@@ -109,7 +111,7 @@ export function VerifyAccountEmail({
           maxLength={34}
           disabled={pending}
         />
-        <Button type="submit" className="w-fit" disabled={pending}>
+        <Button type="submit" className="w-fit" disabled={!ready || pending}>
           Verify email
         </Button>
       </form>

@@ -1,3 +1,4 @@
+import { beforeReady } from "./support/before-ready";
 import { openPersonal } from "./support/overview";
 import { editProject, changeProjectState } from "./support/new-project";
 import { goBackAndSignOut } from "./support/go-back-and-sign-out";
@@ -937,7 +938,10 @@ test("shows both limits and links an alerting agent outside the agent list", asy
   });
   await send(herdrObservation(base, overflow, 4, "blocked", new Date().toISOString()));
 
-  await page.goto(path);
+  await beforeReady(page, path, async () => {
+    await expect(page.getByRole("button", { name: "Search", exact: true })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Link agent session" })).toBeDisabled();
+  });
   const alerts = page.getByRole("list", { name: "Herdr notifications" });
   const agent = page.getByRole("combobox", { name: "Agent session", exact: true });
   const overflowKey = `${deviceId}/${base.streamId}/${overflow.agentSessionId}`;

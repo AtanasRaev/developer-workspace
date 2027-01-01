@@ -1,5 +1,6 @@
 "use client";
 
+import { useHydrated } from "@/components/app/use-hydrated";
 import type { ClientItem } from "@devws/contracts";
 import { ClientId, ClientName } from "@devws/contracts/client-values";
 import { type FormEvent, useId, useState, useLayoutEffect, useRef } from "react";
@@ -25,6 +26,7 @@ export function ClientNameForm({
   onSaved: (item: ClientItem) => void;
   clearNotice: () => void;
 }) {
+  const ready = useHydrated();
   const [dirty, setDirty] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
@@ -50,7 +52,7 @@ export function ClientNameForm({
   );
   useLeaveWarning(dirty, "The unsaved client name will be lost.");
   const endpoint = `/api/v1/workspaces/${workspaceId}/clients`;
-  const disabled = pending || issue?.kind === "unknown";
+  const disabled = !ready || pending || issue?.kind === "unknown";
 
   function saveName(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
