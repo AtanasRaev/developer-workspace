@@ -1,3 +1,4 @@
+import { CheckOnHistory } from "@/components/app/work-history/work-page-access";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { ProjectMark } from "@/components/ui/project-mark";
@@ -55,6 +56,12 @@ export default async function SessionPage({
     ]),
   );
   const team = workspace.type === "TEAM";
+  const access = {
+    workspaceId,
+    owner: workspace.isOwner,
+    role: workspace.role,
+    userId: principal.userId,
+  };
   const archived = !!project.archivedAt;
   const supported = isSupportedTimeZone(me.preferences.timezone);
   const zone = supported ? me.preferences.timezone : "UTC";
@@ -74,6 +81,7 @@ export default async function SessionPage({
       tabIndex={-1}
       className="mx-auto grid w-full max-w-5xl min-w-0 gap-5 wrap-anywhere"
     >
+      <CheckOnHistory access={access} projectId={projectId} archived={archived} />
       <a href={back} className="w-fit text-sm font-medium text-accent-foreground hover:underline">
         <span aria-hidden="true">← </span>Back to Time
       </a>
@@ -97,12 +105,7 @@ export default async function SessionPage({
         )}
       </header>
       <SessionDetails
-        access={{
-          workspaceId,
-          owner: workspace.isOwner,
-          role: workspace.role,
-          userId: principal.userId,
-        }}
+        access={access}
         team={team}
         editable={!archived && session.canEditDetails === true}
         apiPath={apiBase + "/completed-timer-sessions/" + session.id}
