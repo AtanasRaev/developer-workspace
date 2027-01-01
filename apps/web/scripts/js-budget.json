@@ -1,10 +1,10 @@
 {
   "marginBytes": 8192,
   "routes": {
-    "/": 610238,
+    "/": 619198,
     "/_global-error": 572631,
     "/_not-found": 610238,
-    "/admin": 650644,
+    "/admin": 659885,
     "/admin/feedback": 650644,
     "/admin/feedback/[feedbackId]": 660957,
     "/admin/users/[userId]": 654274,
@@ -38,10 +38,10 @@
     "/app/workspaces/[workspaceId]/projects/[projectId]/invoices/new": 784357,
     "/app/workspaces/[workspaceId]/projects/[projectId]/reports": 665472,
     "/app/workspaces/[workspaceId]/projects/[projectId]/sessions/[sessionId]": 676573,
-    "/app/workspaces/[workspaceId]/projects/[projectId]/settings": 812690,
+    "/app/workspaces/[workspaceId]/projects/[projectId]/settings": 820877,
     "/app/workspaces/[workspaceId]/projects/[projectId]/tasks": 665472,
     "/app/workspaces/[workspaceId]/projects/[projectId]/tasks/[taskId]": 792533,
-    "/app/workspaces/[workspaceId]/projects/[projectId]/time-entries": 963886,
+    "/app/workspaces/[workspaceId]/projects/[projectId]/time-entries": 972342,
     "/app/workspaces/[workspaceId]/projects/[projectId]/time-entries/[entryId]": 939948,
     "/app/workspaces/[workspaceId]/settings": 649368,
     "/app/workspaces/[workspaceId]/team": 807844,
@@ -54,11 +54,11 @@
     "/beta": 610238,
     "/check-your-email": 623795,
     "/forgot-password": 623795,
-    "/getting-started/guide": 610238,
+    "/getting-started/guide": 619198,
     "/reset-password": 624362,
     "/sign-in": 623678,
     "/sign-up": 623690,
     "/verify-email": 624346
   },
-  "total": 2247046
+  "total": 2269389
 }

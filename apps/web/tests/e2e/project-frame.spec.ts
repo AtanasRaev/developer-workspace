@@ -5,6 +5,7 @@ import { BASE_URL, E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
 import {
   deleteE2eUsers,
+  withDelayedPage,
   seedReceivedReports,
   seedTaskPages,
   withTestDatabase,
@@ -2281,5 +2282,37 @@ test("A return during archive or restore keeps the confirmed status until the do
     await expect(status).toBeFocused();
     await page.unroute("**" + p.project);
     await page.unroute("**" + p.settings, document.handle);
+  }
+});
+
+test("A late Settings stream follows a bookmark only before user input", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(90000);
+  const p = await personal(page);
+  const cpu = await context.newCDPSession(page);
+
+  await cpu.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+  for (const press of [false, true]) {
+    await page.goto("about:blank");
+    await page.route(
+      p.settings,
+      (route) =>
+        withDelayedPage(async () => {
+          await route.continue();
+          await page.waitForURL(p.settings + "#project-budget", { waitUntil: "commit" });
+          await page.waitForTimeout(1000);
+          if (press) await page.keyboard.press("a");
+        }),
+      { times: 1 },
+    );
+    await page.goto(p.path + "#project-budget", { waitUntil: "commit" });
+    await page.waitForURL(p.settings + "#project-budget", { waitUntil: "load" });
+
+    await expect(budget(page)).toBeEnabled({ timeout: 15000 });
+    const section = page.locator("#project-budget");
+    if (press) await expect(section).not.toBeInViewport();
+    else await expect(section).toBeInViewport();
   }
 });
