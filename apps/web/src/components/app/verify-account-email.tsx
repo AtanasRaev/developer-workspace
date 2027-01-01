@@ -36,7 +36,8 @@ export function VerifyAccountEmail({
   const [message, setMessage] = useState("");
 
   const [typed, setTyped] = useState(false);
-  useLeaveWarning(typed, "Your verification code will be lost.");
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  useLeaveWarning(typed, "Your verification code will be lost.", unconfirmed);
   const code = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
     setTyped(!!code.current?.value);
@@ -73,7 +74,7 @@ export function VerifyAccountEmail({
     const value = new FormData(form).get("code");
     if (typeof value !== "string") return;
     setMessage("");
-    await submit(
+    const failure = await submit(
       "POST",
       path,
       { action: "confirm", code: value.trim() },
@@ -85,6 +86,7 @@ export function VerifyAccountEmail({
       },
       () => "This code is invalid or expired. Check the code or request a new one.",
     );
+    setUnconfirmed(failure === "unknown");
   }
 
   return (

@@ -999,7 +999,7 @@ for (const storage of ["blocked", "full", "ignored"]) {
     await button(page, "Sign out").click();
     await expect(
       page.getByText(
-        "Stay here to retry. If you leave, check My teams before you create this Team again.",
+        "The change may already be saved. Stay here to retry. If you leave, check My teams before you create this Team again.",
         { exact: true },
       ),
     ).toBeVisible();

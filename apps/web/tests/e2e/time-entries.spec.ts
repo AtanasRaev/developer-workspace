@@ -1,3 +1,4 @@
+import { checkUnconfirmedSignOut } from "./support/unsaved-sign-out";
 import { randomUUID } from "node:crypto";
 import { openPersonal } from "./support/overview";
 import { projectTab, changeProjectState } from "./support/new-project";
@@ -133,6 +134,7 @@ test("keeps one Kathmandu entry after a lost response and reloads a stale correc
   );
   await create.press("Enter");
   await expect(alert).toContainText("Retry to check the result.");
+  await checkUnconfirmedSignOut(page, true);
   await expect(start).toBeDisabled();
   await expect(end).toBeDisabled();
   expect(firstRequest).toEqual({

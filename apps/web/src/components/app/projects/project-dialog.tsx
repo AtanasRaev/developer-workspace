@@ -3,7 +3,7 @@ import { directoryReader } from "../directory-read";
 import { ProjectName } from "@devws/contracts/project-values";
 import { useContext, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
-import { useLeaveWarning } from "../work-history/use-leave-warning";
+import { confirmDiscard, useLeaveWarning } from "../work-history/use-leave-warning";
 import { ChangeDialog } from "./change-dialog";
 import { ProjectFields, useProjectFields } from "./project-fields";
 import { AccessDenied } from "../workspace-access";
@@ -56,9 +56,11 @@ export function ProjectDialog({
     onClose(mode);
   }
 
-  useLeaveWarning(fields.dirty, "Unsaved project details will be lost.");
+  const [uncertain, setUncertain] = useState(false);
+  const unconfirmed = uncertain || !!attempt;
+  useLeaveWarning(fields.dirty, "Unsaved project details will be lost.", unconfirmed);
   function dismiss() {
-    if (fields.dirty && !window.confirm("Discard your project details?")) return;
+    if (fields.dirty && !confirmDiscard(unconfirmed, "Discard your project details?")) return;
     close(attempt ? "recent" : submission === "idle" ? "cancel" : "reload");
   }
 
@@ -119,6 +121,7 @@ export function ProjectDialog({
       return;
     }
     if (result.kind !== "confirmed") {
+      if (result.kind === "unknown") setUncertain(true);
       if (!project && (result.kind === "unknown" || result.saved)) saveKey({ key, data });
       if (kind === "edit" && result.kind === "refused" && result.conflict) await readCurrent();
       setIssue({ message: result.message });

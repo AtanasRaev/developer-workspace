@@ -14,7 +14,7 @@ import {
   sendObservation,
   checkDeviceListDenied,
 } from "./support/enrollment";
-import { checkUnsavedSignOut } from "./support/unsaved-sign-out";
+import { checkUnconfirmedSignOut, checkUnsavedSignOut } from "./support/unsaved-sign-out";
 
 test.use({ screenshot: "off" });
 test.use({ viewport: { width: 320, height: 640 } });
@@ -404,6 +404,7 @@ test("uses the last server list after each lost answer without repeating the cha
   await button(page, "Save Office").press("Enter");
   const desk = row(page, "Desk");
   await expect(desk.getByRole("status")).toContainText("Office · The server did not confirm");
+  await checkUnconfirmedSignOut(page, true);
   await expect(button(page, "Save Office")).toBeDisabled();
   await button(page, "Cancel rename Office").press("Enter");
   await button(page, "Revoke device Desk").press("Enter");

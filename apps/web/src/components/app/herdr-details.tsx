@@ -344,7 +344,11 @@ function NameForm({
   const [uncertain, setUncertain] = useState("");
   const ready = useHydrated();
   const denied = useWorkspaceDenial();
-  useLeaveWarning(!!(draft.name || search));
+  useLeaveWarning(
+    !!(draft.name || search),
+    undefined,
+    !!uncertain && draft.name.normalize("NFC").trim() === uncertain,
+  );
   const options = profiles.filter((p) =>
     p.name.toLowerCase().includes(search.trim().toLowerCase()),
   );

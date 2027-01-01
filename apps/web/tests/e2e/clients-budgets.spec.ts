@@ -323,7 +323,7 @@ test("Personal creation and rename keep confirmed names and never repeat an unkn
   await name.press("Enter");
   expect(writes).toBe(3);
   await button(page, "Sign out").click();
-  await expect(page.getByText("The unsaved client name will be lost.")).toBeVisible();
+  await expect(page.getByText("The change may already be saved.")).toBeVisible();
   await button(page, "Stay").click();
   await question(page, () => link(page, "Budgets").click());
   await question(page, () => button(page, "Reload clients").click());

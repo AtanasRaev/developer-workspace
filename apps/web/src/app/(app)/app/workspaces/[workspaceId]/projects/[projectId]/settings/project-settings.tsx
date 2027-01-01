@@ -21,7 +21,11 @@ import {
 import { confirmed, type Saved, conflict, saveProject } from "./change";
 import { SAVE_NO_SCRIPT } from "@/components/app/resource-mutation";
 import { SavedNotice } from "@/components/app/finance-feedback";
-import { useLeaveWarning } from "@/components/app/work-history/use-leave-warning";
+import {
+  UNKNOWN_RESULT,
+  confirmDiscard,
+  useLeaveWarning,
+} from "@/components/app/work-history/use-leave-warning";
 import { AccessDenied } from "@/components/app/workspace-access";
 import { useHydrated } from "@/components/app/use-hydrated";
 import { clientLabels, NO_CLIENT_LABEL } from "@/components/app/clients/client-labels";
@@ -136,9 +140,18 @@ export function ProjectSettings({
     rate: useDraft<Money>(currentRate ?? empty, sameMoney),
     budget: useDraft<Money>(project.budget ?? empty, sameMoney),
   };
-  const [links, setLinks] = useState(false);
-  const dirty = links || fields.dirty || Object.values(draft).some((d) => d.dirty);
-  const reload = useLeaveWarning(dirty, "Unsaved project settings will be lost.");
+  const [links, setLinks] = useState<boolean | "unknown">(false);
+  const [unconfirmed, setUnconfirmed] = useState<Partial<Record<Change, boolean>>>({});
+  const uncertain =
+    links === "unknown" ||
+    !!(
+      (fields.dirty && unconfirmed.edit) ||
+      (draft.budget.dirty && unconfirmed.budget) ||
+      (draft.rate.dirty && unconfirmed.rate) ||
+      (draft.client.dirty && unconfirmed.client)
+    );
+  const dirty = !!links || fields.dirty || Object.values(draft).some((d) => d.dirty);
+  const reload = useLeaveWarning(dirty, "Unsaved project settings will be lost.", uncertain);
   const [question, ask] = useState<Dialog | ManualLinkItem>();
   const dialog = typeof question === "string" ? question : undefined;
   const removal = typeof question === "object" ? question : undefined;
@@ -262,10 +275,15 @@ export function ProjectSettings({
     );
   }
   function dismiss() {
-    if (fields.dirty && !window.confirm("Discard your changes to the project details?")) return;
+    if (
+      fields.dirty &&
+      !confirmDiscard(!!unconfirmed.edit, "Discard your changes to the project details?")
+    )
+      return;
     if (!removal) end();
     ask(undefined);
     fields.reset();
+    setUnconfirmed((previous) => ({ ...previous, edit: false }));
     setNotice(undefined);
   }
   function prepare(part: Change, next: Saved, clear: boolean): { key?: string; body?: object } {
@@ -292,6 +310,7 @@ export function ProjectSettings({
     return { body: part === "rate" ? { amount, currency } : { budget: { amount, currency } } };
   }
   function complete(part: Change, unchanged: boolean) {
+    setUnconfirmed((previous) => ({ ...previous, [part]: false }));
     if (part === "edit") fields.reset();
     else if (part !== "archive") draft[part].reset();
     ask(undefined);
@@ -326,6 +345,8 @@ export function ProjectSettings({
         }
         if (part === "archive" && (result.kind === "unknown" || result.message === conflict))
           ask(undefined);
+        if (result.kind === "unknown")
+          setUnconfirmed((previous) => ({ ...previous, [part]: true }));
         error(part, result.message);
         retry(part);
         return;
@@ -382,7 +403,11 @@ export function ProjectSettings({
                       if (e.detail > 1) return;
                       if (
                         !draft.budget.dirty ||
-                        window.confirm("Discard your changes and clear the budget?")
+                        window.confirm(
+                          unconfirmed.budget
+                            ? UNKNOWN_RESULT + " Clear the budget?"
+                            : "Discard your changes and clear the budget?",
+                        )
                       )
                         void save("budget", true);
                     }}
@@ -588,7 +613,10 @@ export function ProjectSettings({
               {archived
                 ? "Restoring this project revokes its active tokens."
                 : "Stop all running and paused timers first. The project becomes read-only. Its tasks, time entries and repository history stay available. Restoring it revokes its active tokens."}{" "}
-              {dirty && "This will discard your unsaved changes."}
+              {dirty &&
+                (uncertain
+                  ? UNKNOWN_RESULT + " This will discard your local changes."
+                  : "This will discard your unsaved changes.")}
             </p>
           )}
           {pending === "reading" && <p>Checking project…</p>}

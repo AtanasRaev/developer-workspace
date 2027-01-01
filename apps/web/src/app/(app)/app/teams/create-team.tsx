@@ -5,7 +5,11 @@ import { TeamWorkspaceName } from "@devws/contracts/workspace-values";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
-import { useLeaveWarning } from "@/components/app/work-history/use-leave-warning";
+import {
+  confirmDiscard,
+  UNKNOWN_RESULT,
+  useLeaveWarning,
+} from "@/components/app/work-history/use-leave-warning";
 import { useHydrated } from "@/components/app/use-hydrated";
 import { Feedback, openTeam, useTeamChanges, workspaces } from "@/components/app/teams/change";
 import { isId } from "@/components/app/directory-read";
@@ -25,10 +29,14 @@ export function CreateTeam({ userId }: { userId: string }) {
   const [attempt, setAttempt] = useState<{ key: string; creationKey: string; stored: boolean }>();
   const ready = useHydrated();
   const temporary = attempt?.stored === false;
+  const [unconfirmed, setUnconfirmed] = useState(false);
   useLeaveWarning(
     !!name,
-    temporary
-      ? "Stay here to retry. If you leave, check My teams before you create this Team again."
+    unconfirmed
+      ? UNKNOWN_RESULT +
+          (temporary
+            ? " Stay here to retry. If you leave, check My teams before you create this Team again."
+            : "")
       : "Your Team name will be lost.",
   );
   function reset(key: string) {
@@ -38,6 +46,7 @@ export function CreateTeam({ userId }: { userId: string }) {
       /* Storage is optional. */
     }
     setAttempt(undefined);
+    setUnconfirmed(false);
   }
   async function submit() {
     const parsed = TeamWorkspaceName.safeParse(name);
@@ -79,6 +88,7 @@ export function CreateTeam({ userId }: { userId: string }) {
     if (!result) return;
     if (result.kind === "confirmed") return enter(String(result.data.id), "created");
     if (result.kind === "unknown" || result.conflict) {
+      setUnconfirmed(true);
       // The server derives a unique slug from this account and creation key.
       const slug = "t-" + (await digest(userId + ":" + creationKey));
       const teams = stored ? await change.list() : await change.list().catch(() => []);
@@ -121,7 +131,7 @@ export function CreateTeam({ userId }: { userId: string }) {
             variant="outline"
             className="w-fit"
             onClick={() => {
-              if (confirm("Discard this Team name?")) {
+              if (confirmDiscard(unconfirmed, "Discard this Team name?")) {
                 reset(attempt.key);
                 setName("");
                 change.setError("");

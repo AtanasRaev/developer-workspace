@@ -63,3 +63,13 @@ export async function checkUnsavedSignOut(
   await expect(input).toHaveCount(0);
   expect((await page.request.get("/api/v1/me")).status()).toBe(401);
 }
+
+export async function checkUnconfirmedSignOut(page: Page, narrow = false) {
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  if (narrow) await button("Open menu").click();
+  await button("Sign out").click();
+  await expect(page.getByText("The change may already be saved.", { exact: true })).toBeVisible();
+  await expect(page.getByText(/will be lost/)).toHaveCount(0);
+  await button("Stay").click();
+  if (narrow) await page.keyboard.press("Escape");
+}

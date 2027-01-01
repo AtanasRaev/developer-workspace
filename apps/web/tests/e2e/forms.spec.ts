@@ -202,6 +202,43 @@ test("forms keep early input and ask before leaving only while a draft differs",
       await leaveClean(page);
     });
   }
+  for (const [url, endpoint, input, save, value] of [
+    [task, task.replace("/app/", "/api/v1/"), field("Title"), "Save task", "Saved title"],
+    ["/app/settings", "/api/v1/me", field("Display name"), "Save changes", "Saved name"],
+  ] as const) {
+    await page.goto(url);
+    await input.fill(value);
+    await page.route(endpoint, async (route) => {
+      if (route.request().method() !== "PATCH") return route.continue();
+      const saved = await route.fetch();
+      expect(saved.status()).toBe(200);
+      await route.abort();
+    });
+    await button(save).click();
+    await expect(
+      page
+        .getByRole("main")
+        .getByRole("alert")
+        .filter({ hasText: /(?:could|did) not confirm/ }),
+    ).toBeVisible();
+    await button("Sign out").click();
+    await expect(page.getByText("The change may already be saved.", { exact: true })).toBeVisible();
+    await expect(page.getByText(/will be lost/)).toHaveCount(0);
+    await button("Stay").click();
+    if (save === "Save changes") {
+      const question = page.waitForEvent("dialog").then(async (dialog) => {
+        await dialog.dismiss();
+        expect(dialog.message()).toContain("The change may already be saved.");
+      });
+      await button("Cancel").click();
+      await question;
+    }
+    await expect(input).toHaveValue(value);
+    await page.unroute(endpoint);
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.reload();
+    await expect(input).toHaveValue(value);
+  }
   // Stop the Settings session check before it can redirect the signed-out page.
   await page.goto("about:blank");
   await page.context().clearCookies();

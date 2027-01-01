@@ -221,7 +221,11 @@ export function TimeEntryForm({
     description !== (entry?.description ?? "") ||
     billable !== (entry ? entry.billable : false);
   if (dirty && notice?.href) setNotice(undefined);
-  const { reload, checkAccess, request: requestRef } = useWorkPage(access, dirty, !!status);
+  const {
+    reload,
+    checkAccess,
+    request: requestRef,
+  } = useWorkPage(access, dirty, !!status, retryOnly || issue?.kind === "unknown");
   useLayoutEffect(() => {
     if (notice) message.current?.focus();
   }, [notice]);

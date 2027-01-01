@@ -1,3 +1,4 @@
+import { checkUnconfirmedSignOut } from "./support/unsaved-sign-out";
 import { openPersonal } from "./support/overview";
 import {
   projectSettings,
@@ -162,6 +163,7 @@ test("retries the same request after the first response is lost", async ({ page 
   const retry = section.getByRole("button", { name: "Retry add", exact: true });
   await expect(retry).toBeVisible();
   await expect(section.getByLabel("GitHub URL")).toBeDisabled();
+  await checkUnconfirmedSignOut(page, true);
   expect(firstBody).toMatchObject({ creationKey: expect.any(String), url, label: "Saved once" });
 
   const retryResponse = page.waitForResponse(

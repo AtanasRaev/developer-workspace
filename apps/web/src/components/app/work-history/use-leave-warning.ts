@@ -24,7 +24,18 @@ function reload() {
   location.reload();
 }
 
-export function useLeaveWarning(edited: boolean, warning = "Unsaved entries will be lost.") {
+export const UNKNOWN_RESULT = "The change may already be saved.";
+
+export function confirmDiscard(unknown: boolean, question: string) {
+  return window.confirm(unknown ? UNKNOWN_RESULT + " Discard the local changes?" : question);
+}
+
+export function useLeaveWarning(
+  edited: boolean,
+  message = "Unsaved entries will be lost.",
+  unknown = false,
+) {
+  const warning = unknown ? UNKNOWN_RESULT : message;
   useLayoutEffect(() => {
     if (!edited) return;
     const entry = { warning };

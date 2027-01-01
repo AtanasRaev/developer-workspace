@@ -6,7 +6,7 @@ import { herdrBaseline, herdrSignal, herdrObservation } from "../fixtures/herdr-
 import { BASE_URL, E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
 import { scanAccessibility } from "./support/scan-accessibility";
-import { checkUnsavedSignOut } from "./support/unsaved-sign-out";
+import { checkUnconfirmedSignOut, checkUnsavedSignOut } from "./support/unsaved-sign-out";
 import { setDeviceOffline, seedAlertEvents } from "./support/test-db";
 
 const headers = { origin: BASE_URL };
@@ -389,6 +389,7 @@ test("recovers lost replies without a second profile and explains name and limit
   await draft(page).fill("Dawn");
   await create.click();
   await expect(page.getByText(/did not confirm profile creation/)).toBeVisible();
+  await checkUnconfirmedSignOut(page);
   await expect(title(page)).toHaveText("Unassigned");
   await expect(create).toBeDisabled();
   await select(page).selectOption({ label: "Dawn · Unspecified" });

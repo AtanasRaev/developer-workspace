@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { useFinanceDenial, SavedNotice } from "@/components/app/finance-feedback";
 import { change } from "@/components/app/invoices/invoice-change";
 import { checkInvoice, snapshot, type Detail } from "@/components/app/invoices/invoice-read";
-import { useLeaveWarning } from "@/components/app/work-history/use-leave-warning";
+import { confirmDiscard, useLeaveWarning } from "@/components/app/work-history/use-leave-warning";
 import { SAVE_NO_SCRIPT } from "@/components/app/resource-mutation";
 import { useHydrated } from "@/components/app/use-hydrated";
 import { DraftDueDate } from "../draft-due-date";
@@ -109,12 +109,14 @@ export function InvoiceEditor({ initial, endpoint, list, zone, today }: Props) {
   });
   const dateChanged = due !== (invoice.dueDate ?? "");
   const dirty = dateChanged || lines.length > 0;
-  useLeaveWarning(dirty, warning);
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  useLeaveWarning(dirty, warning, unconfirmed);
   const busy = useRef(false);
   function reset(saved: Detail) {
-    if (dirty && !window.confirm(warning)) return;
+    if (dirty && !confirmDiscard(unconfirmed, warning)) return;
     setInvoice(saved);
     setDue(saved.dueDate ?? "");
+    setUnconfirmed(false);
     setEdits({});
     setRestore({});
     setOther(null);
@@ -168,6 +170,7 @@ export function InvoiceEditor({ initial, endpoint, list, zone, today }: Props) {
       const result = await change(endpoint, invoice, operation, body);
       if (result.kind === "denied" || result.kind === "expired") return deny(result.kind);
       if (result.kind !== "confirmed") {
+        if (result.kind === "unknown" && operation === "update") setUnconfirmed(true);
         setNotice({
           message: result.message,
           check: result.kind === "unknown" || result.conflict,
@@ -179,6 +182,7 @@ export function InvoiceEditor({ initial, endpoint, list, zone, today }: Props) {
         router.replace(list);
       } else if (result.draft) {
         setInvoice({ ...result.draft, payments: null });
+        setUnconfirmed(false);
         setEdits({});
         setRestore({});
         setDue(result.draft.dueDate ?? "");

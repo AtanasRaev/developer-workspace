@@ -1,7 +1,7 @@
 "use client";
 
 import { useHydrated } from "@/components/app/use-hydrated";
-import { useLeaveWarning } from "@/components/app/work-history/use-leave-warning";
+import { confirmDiscard, useLeaveWarning } from "@/components/app/work-history/use-leave-warning";
 import type { TaskAssignee, TaskItem } from "@devws/contracts";
 import { MAX_TASK_REVISION } from "@devws/contracts/task-values";
 import {
@@ -78,7 +78,7 @@ export function TaskDetails({
   const mine = memberId && task.assignee?.userId === memberId;
   const canEdit = task.revision < MAX_TASK_REVISION;
   const ready = useHydrated();
-  useLeaveWarning(!!draft, "Unsaved task details will be lost.");
+  useLeaveWarning(!!draft, "Unsaved task details will be lost.", issue?.kind === "unknown");
   const disabled = !ready || pending || blocked || issue?.kind === "unknown";
   const archiveBlocked = active && !!draft;
 
@@ -303,7 +303,11 @@ export function TaskDetails({
                   variant="outline"
                   disabled={disabled}
                   onClick={() => {
-                    if (draft && !window.confirm("Discard your task details?")) return;
+                    if (
+                      draft &&
+                      !confirmDiscard(issue?.kind === "unknown", "Discard your task details?")
+                    )
+                      return;
                     form.current?.reset();
                     setDraft(undefined);
                     setInvalid(undefined);

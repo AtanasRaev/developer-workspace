@@ -1,3 +1,4 @@
+import { checkUnconfirmedSignOut } from "./support/unsaved-sign-out";
 import type { RecordInvoicePaymentInput } from "@devws/contracts";
 import { goBackAndSignOut } from "./support/go-back-and-sign-out";
 import { randomUUID } from "node:crypto";
@@ -158,6 +159,7 @@ test("unknown draft changes, date refusal, title reset, finalization and discard
   await page.route(api, lose, { times: 1 });
   await press(page, "Save changes");
   await expect(page.getByText(/result is unknown/)).toBeVisible();
+  await checkUnconfirmedSignOut(page);
   await press(page, "Check again");
   await expect(page.getByText("New text", { exact: true })).toBeVisible();
   await expect(line(page)).toHaveValue("New text");
@@ -509,8 +511,14 @@ test("cancel ends a lost payment operation and equal payments get separate rows"
     if (lost) {
       await expect(page.getByRole("dialog").getByRole("alert")).toContainText("unknown");
       await expect(page.getByRole("dialog").getByRole("alert")).toBeFocused();
-      page.once("dialog", (d) => d.dismiss());
+      const question = page.waitForEvent("dialog").then(async (dialog) => {
+        await dialog.dismiss();
+        expect(dialog.message()).toBe(
+          "The change may already be saved. Check the history before you record a payment again.",
+        );
+      });
       await press(page, "Cancel");
+      await question;
       await expect(page.getByRole("dialog")).toBeVisible();
       page.once("dialog", (d) => d.accept());
       await press(page, "Cancel");

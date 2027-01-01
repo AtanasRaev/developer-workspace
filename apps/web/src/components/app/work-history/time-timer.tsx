@@ -11,7 +11,7 @@ import { useHydrated } from "../use-hydrated";
 import { BillableCheckbox } from "../time-entries/billable-checkbox";
 import { useElapsed } from "../time-entries/use-elapsed";
 import { hasElapsed, sameDetails, useTimer } from "../time-entries/use-timer";
-import { useLeaveWarning } from "./use-leave-warning";
+import { confirmDiscard, useLeaveWarning } from "./use-leave-warning";
 import { TimerTask, WorkDescription, type DescriptionField } from "./timer-task";
 
 export type TimerProps = {
@@ -232,7 +232,8 @@ export function TimeTimer({
         (draft.base.revision !== snapshot.revision || !sameDetails(draft.base, snapshot))));
   const locked = !ready || timer.disabled || !!retry;
   const feedback = issue?.message || notice;
-  useLeaveWarning(edited);
+  const unconfirmed = !!retry || issue?.kind === "unknown";
+  useLeaveWarning(edited, undefined, unconfirmed);
   useLayoutEffect(() => {
     if (target.current) {
       const field = target.current === "edit" ? edit.current : description.current;
@@ -447,7 +448,8 @@ export function TimeTimer({
             variant="outline"
             disabled={pending || !!retry}
             onClick={() => {
-              if (home && edited && !window.confirm("Discard your timer details?")) return;
+              if (home && edited && !confirmDiscard(unconfirmed, "Discard your timer details?"))
+                return;
               target.current = "edit";
               timer.dismiss();
               setDraft(undefined);

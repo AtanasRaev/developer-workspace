@@ -50,7 +50,7 @@ export function ClientNameForm({
       onWorkspaceDenied: () => deny("denied"),
     },
   );
-  useLeaveWarning(dirty, "The unsaved client name will be lost.");
+  useLeaveWarning(dirty, "The unsaved client name will be lost.", issue?.kind === "unknown");
   const endpoint = `/api/v1/workspaces/${workspaceId}/clients`;
   const disabled = !ready || pending || issue?.kind === "unknown";
 

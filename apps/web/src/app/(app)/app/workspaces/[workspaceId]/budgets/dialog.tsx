@@ -6,7 +6,7 @@ import {
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { ChangeDialog } from "@/components/app/projects/change-dialog";
 import { change } from "@/components/app/projects/change";
-import { useLeaveWarning } from "@/components/app/work-history/use-leave-warning";
+import { confirmDiscard, useLeaveWarning } from "@/components/app/work-history/use-leave-warning";
 import { useFinanceDenial } from "@/components/app/finance-feedback";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -51,10 +51,11 @@ export function BudgetDialog({
   const [amount, setAmount] = useState(original);
   const [currency, setCurrency] = useState<string>(code);
   const dirty = amount !== original || currency !== code;
-  useLeaveWarning(dirty, "The unsaved budget will be lost.");
+  useLeaveWarning(dirty, "The unsaved budget will be lost.", issue?.reason === "unknown");
   const action = remove ? "Remove budget" : row.budget ? "Change budget" : "Set budget";
   function dismiss() {
-    if (dirty && !window.confirm("Discard the unsaved budget?")) return;
+    if (dirty && !confirmDiscard(issue?.reason === "unknown", "Discard the unsaved budget?"))
+      return;
     modal.current?.close();
     close(issue?.reason);
   }

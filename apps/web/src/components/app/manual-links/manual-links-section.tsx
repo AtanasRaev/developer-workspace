@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmDiscard } from "../work-history/use-leave-warning";
 import { useHydrated } from "@/components/app/use-hydrated";
 import type { ManualLinkItem } from "@devws/contracts";
 import {
@@ -77,7 +78,7 @@ export function ManualLinksSection({
   beforeChange?: () => Promise<boolean>;
   afterChange?: () => void;
   refreshPage?: (saved?: ManualLinkItem | string) => void;
-  onDraft?: (dirty: boolean) => void;
+  onDraft?: (dirty: boolean | "unknown") => void;
   busy?: boolean;
   removal?: {
     link?: ManualLinkItem;
@@ -161,7 +162,13 @@ export function ManualLinksSection({
     onDraft?.(value);
   }
   function discard() {
-    if (!dirty || window.confirm("Discard your changes to the repository link?")) {
+    if (
+      !dirty ||
+      confirmDiscard(
+        retryAdd || issue?.kind === "unknown",
+        "Discard your changes to the repository link?",
+      )
+    ) {
       mark(false);
       return true;
     }
@@ -328,6 +335,7 @@ export function ManualLinksSection({
   function showSelectedIssue(outcome: NonNullable<typeof issue>["kind"] | undefined) {
     if (outcome) refreshPage?.();
     if (outcome === "unknown") {
+      if (dirty) onDraft?.("unknown");
       setIssue({
         kind: "unknown",
         message: "The server did not confirm the change. Reload links to check the result.",
@@ -349,7 +357,10 @@ export function ManualLinksSection({
       signal,
     );
     if (outcome) refreshPage?.();
-    if (outcome === "unknown") setRetryAdd(true);
+    if (outcome === "unknown") {
+      if (dirty) onDraft?.("unknown");
+      setRetryAdd(true);
+    }
     if (outcome === "invalid" || outcome === "rejected") {
       if (retryAdd) {
         setIssue({

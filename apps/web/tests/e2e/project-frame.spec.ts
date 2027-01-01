@@ -1,3 +1,4 @@
+import { checkUnconfirmedSignOut } from "./support/unsaved-sign-out";
 import { paths, personal, team } from "./support/project-pages";
 import { randomUUID } from "node:crypto";
 import type { BrowserContext, Page, Route } from "@playwright/test";
@@ -486,10 +487,16 @@ for (const mode of [403, 409, 429, 503, "lost"] as const) {
     await page.getByLabel("Project name").fill("New project name");
     await write("Save changes", "PATCH");
     await expect(page.getByLabel("Project name")).toHaveValue("New project name");
+    if (mode === 503) {
+      const question = page.waitForEvent("dialog");
+      await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+      expect((await question).message()).toContain("The change may already be saved.");
+    }
     if (lost) await expect(page.getByRole("heading", { level: 1 })).toHaveText("New project name");
     await load();
     await page.getByLabel("Client", { exact: true }).selectOption(clientId);
     await write("Save client", "PATCH");
+    if (mode === 503) await checkUnconfirmedSignOut(page);
     await load();
     await expect(page.getByLabel("Client", { exact: true })).toHaveValue(lost ? clientId : "");
     await page.getByLabel("Hourly rate", { exact: true }).fill("45");

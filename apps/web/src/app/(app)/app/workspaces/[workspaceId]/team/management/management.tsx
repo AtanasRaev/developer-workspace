@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { WORKSPACE_ROLE_LABELS } from "@/components/app/workspace-role-labels";
 import { ChangeDialog } from "@/components/app/projects/change-dialog";
 import { Feedback, workspaces, pages } from "@/components/app/teams/change";
-import { useLeaveWarning } from "@/components/app/work-history/use-leave-warning";
+import { confirmDiscard, useLeaveWarning } from "@/components/app/work-history/use-leave-warning";
 import { useOverview } from "../overview";
 import { useMembership, type Person } from "../membership";
 
@@ -71,7 +71,8 @@ export function Management({
     }, 5000);
     return () => window.clearInterval(timer);
   }, [editing, owner, refresh]);
-  useLeaveWarning(dirty, "Your new Team name will be lost.");
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  useLeaveWarning(dirty, "Your new Team name will be lost.", unconfirmed);
   async function open(signal: AbortSignal) {
     const { data } = await (await change.read(base, { signal })).json();
     if (signal.aborted) return;
@@ -80,6 +81,7 @@ export function Management({
       return change.refresh();
     }
     if (data.name !== team) change.refresh();
+    setUnconfirmed(false);
     show({ original: data.name, text: data.name });
   }
   async function rename() {
@@ -98,6 +100,7 @@ export function Management({
       show(undefined);
       change.setNotice({ text: "Team name saved." });
     } else if (result.kind === "unknown") {
+      setUnconfirmed(true);
       const { data } = await (await change.read(base)).json();
       change.setError("The server did not confirm the change. Current Team name: " + data.name);
       if (data.name === parsed.data) show(undefined);
@@ -176,7 +179,7 @@ export function Management({
           pending={change.pending}
           label="Save name"
           dismiss={() => {
-            if (!dirty || confirm("Discard the new Team name?")) {
+            if (!dirty || confirmDiscard(unconfirmed, "Discard the new Team name?")) {
               show(undefined);
               change.setError("");
             }

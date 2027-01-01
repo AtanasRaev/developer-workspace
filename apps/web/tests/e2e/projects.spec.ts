@@ -380,7 +380,7 @@ test("retries a create with the original key when the first response is lost", a
 
   const discard = page.waitForEvent("dialog").then(async (question) => {
     await question.accept();
-    expect(question.message()).toBe("Discard your project details?");
+    expect(question.message()).toBe("The change may already be saved. Discard the local changes?");
   });
   await page.getByRole("button", { name: "Reload projects" }).press("Enter");
   await discard;
