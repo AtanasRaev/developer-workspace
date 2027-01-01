@@ -8,7 +8,7 @@
     "/admin/feedback": 650644,
     "/admin/feedback/[feedbackId]": 660957,
     "/admin/users/[userId]": 654274,
-    "/app": 1016018,
+    "/app": 1016281,
     "/app/invitations": 620176,
     "/app/settings": 686751,
     "/app/settings/feedback": 646376,
@@ -60,5 +60,5 @@
     "/sign-up": 623690,
     "/verify-email": 624346
   },
-  "total": 2281873
+  "total": 2282136
 }

@@ -6,6 +6,7 @@ import { month, dataReader } from "@/components/app/overview/read";
 import { sameDetails } from "@/components/app/time-entries/use-timer";
 import { returnCheck } from "@/lib/api/client";
 import { readers, recent, type Data } from "./read";
+import { activityMinimum } from "./activity-data";
 
 type Key = keyof Data;
 const primary: Key[] = ["timer", "projects", "agents", "work", "money"];
@@ -20,7 +21,12 @@ export function useHome(workspaceId: string, zone: string) {
   const [picked, show] = useState({ day: "", month: "" });
   function choose(unit: "day" | "month", value: string) {
     const limit = unit === "day" ? current.current.today : current.current.from.slice(0, 7);
-    if (value > limit || value === (selection.current[unit] || limit)) return;
+    if (
+      value < activityMinimum[unit] ||
+      value > limit ||
+      value === (selection.current[unit] || limit)
+    )
+      return;
     selection.current = { ...selection.current, [unit]: value === limit ? "" : value };
     show(selection.current);
     const keys: Key[] = unit === "day" ? ["saved", "observations"] : ["previous"];

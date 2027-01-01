@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import type { HerdrHistory } from "@devws/contracts/herdr-history";
+import type { HerdrHistory, HistoryLane } from "@devws/contracts/herdr-history";
 import {
   axis,
   deviceChoice,
@@ -30,20 +30,35 @@ function clock(zone: string, scale: Scale) {
   });
   return (time: string | number) => format.format(new Date(time));
 }
+
+function laneKey(lane: HistoryLane) {
+  return [lane.device.id, lane.streamId, lane.agentSessionId].join("/");
+}
+
+function useRows(limit: number, keys: string[]) {
+  const [expanded, show] = useState(false);
+  const [focused, focus] = useState<string>();
+  // Expand before React can remove the focused control from the list.
+  if (!expanded && focused && keys.indexOf(focused) >= limit) show(true);
+  return { limit, expanded, show, focus };
+}
+
 function Rows({
   children,
   limit,
   expanded,
   show,
-}: {
-  children: ReactNode[];
-  limit: number;
-  expanded: boolean;
-  show: (expanded: boolean) => void;
-}) {
+  focus,
+}: ReturnType<typeof useRows> & { children: ReactNode[] }) {
   return (
     <>
-      <ul className="grid min-w-0 divide-y">{expanded ? children : children.slice(0, limit)}</ul>
+      <ul
+        className="grid min-w-0 divide-y"
+        onFocus={(event) => focus(event.target.dataset.row)}
+        onBlur={() => focus(undefined)}
+      >
+        {expanded ? children : children.slice(0, limit)}
+      </ul>
       {children.length > limit && (
         <button
           className="w-fit rounded text-xs font-medium text-primary underline-offset-4 hover:underline"
@@ -73,13 +88,16 @@ function Saved({
   paints: Palette;
 }) {
   const ref = useReport();
-  const [expanded, show] = useState(false);
+  const rows = useRows(
+    6,
+    timeline.rows.map(({ item }) => item.kind + "/" + item.id),
+  );
   if (!day) return null;
   if (!day.rows.length) return <p>No saved work on this day.</p>;
   return (
     <div className="contents" ref={ref}>
       <p className="text-xs text-muted-foreground">Saved work · {duration(day.seconds)}</p>
-      <Rows limit={6} expanded={expanded} show={show}>
+      <Rows {...rows}>
         {timeline.rows.map(({ item, name, title, intervals, cut }) => {
           const { id, kind, project, inRangeSeconds } = item;
           const p = paints.get(project.id)!;
@@ -130,7 +148,7 @@ function Observations({
   time: ReturnType<typeof clock>;
 }) {
   const ref = useReport();
-  const [expanded, show] = useState(false);
+  const rows = useRows(5, history?.lanes?.map(laneKey) ?? []);
   if (!history) return null;
   const { totals, lanes = [], complete, truncated } = history;
   const devices = historyLabels(lanes.map((lane) => deviceChoice(lane.device)));
@@ -159,17 +177,11 @@ function Observations({
                 : "exact observations are unavailable for this day."}
             </p>
           ) : (
-            <Rows limit={5} expanded={expanded} show={show}>
+            <Rows {...rows}>
               {lanes.map((lane) => (
-                <li
-                  className="grid min-w-0 gap-1 py-1.5 wrap-anywhere"
-                  key={[lane.device.id, lane.streamId, lane.agentSessionId].join("/")}
-                >
+                <li className="grid min-w-0 gap-1 py-1.5 wrap-anywhere" key={laneKey(lane)}>
                   <details>
-                    <summary
-                      data-row={[lane.device.id, lane.streamId, lane.agentSessionId].join("/")}
-                      className="cursor-pointer text-xs"
-                    >
+                    <summary data-row={laneKey(lane)} className="cursor-pointer text-xs">
                       {lane.profile && lane.profile.name + " · "}
                       {lane.agentType ? agentNames[lane.agentType] : "Agent"} ·{" "}
                       {devices.get(lane.device.id)} · {shortHerdrId(lane.agentSessionId)}

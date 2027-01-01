@@ -4,6 +4,8 @@ import { historyLabels } from "@/components/app/herdr-labels";
 import type { axis } from "@/components/app/herdr-history-data";
 import { projectColors, projectColorName, defaultProjectMark } from "@/lib/project-mark";
 
+export const activityMinimum = { day: "1970-01-01", month: "1970-01" };
+
 type Project = DailyWork["projects"][number];
 export type Row = WorkHistory["items"][number];
 export type Span = { startsAt: string; endsAt: string };

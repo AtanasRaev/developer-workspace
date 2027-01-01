@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 import { Temporal } from "@js-temporal/polyfill";
 import { Button } from "@/components/ui/button";
+import { activityMinimum } from "./activity-data";
 
 export function CalendarControl({
   value,
@@ -14,9 +15,8 @@ export function CalendarControl({
   unit: "day" | "month";
 }) {
   const day = unit === "day";
-  const min = day ? "0001-01-01" : "0001-01";
+  const min = activityMinimum[unit];
   const field = useRef<HTMLInputElement>(null);
-  const digits = useRef("");
   const editing = useRef(false);
   useLayoutEffect(() => {
     const input = field.current!;
@@ -24,7 +24,6 @@ export function CalendarControl({
   }, [value]);
 
   function restore(input: HTMLInputElement) {
-    digits.current = "";
     editing.current = false;
     input.value = value;
   }
@@ -43,7 +42,7 @@ export function CalendarControl({
         type="button"
         className="size-8 p-0"
         aria-label={"Previous " + unit}
-        disabled={value === min}
+        disabled={value <= min}
         onClick={() => move(-1)}
       >
         ←
@@ -57,29 +56,16 @@ export function CalendarControl({
         ref={field}
         defaultValue={value}
         onBlur={(event) => restore(event.currentTarget)}
-        onPointerDown={() => {
-          digits.current = "";
-        }}
         onKeyDown={(event) => {
           if (event.key === "Escape") restore(event.currentTarget);
-          digits.current = /^\d$/.test(event.key) ? (digits.current + event.key).slice(-4) : "";
         }}
         onChange={(event) => {
           const input = event.currentTarget;
-          const year = input.value.slice(0, 4);
-          // Native date fields pad a partially typed year with leading zeros.
-          // Time also accepts real four-digit years such as 0002.
-          const partial =
-            year !== value.slice(0, 4) &&
-            year.startsWith("0") &&
-            digits.current !== "" &&
-            digits.current !== year;
           editing.current =
             !input.validity.valid ||
             input.value < min ||
             input.value > max ||
-            input.value.length !== max.length ||
-            partial;
+            input.value.length !== max.length;
           if (!editing.current) choose(input.value);
         }}
       />

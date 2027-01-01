@@ -217,6 +217,14 @@ test("ten overlapping records and simultaneous agents use separate rows and omit
   await expect(area.locator("li > svg")).toHaveCount(5);
   await expect(area.locator("details[open]")).toHaveCount(0);
   await expect(area.getByRole("link")).toHaveCount(6);
+  const fifth = area.locator("summary").filter({ hasText: "Device 4" });
+  await fifth.focus();
+  allLanes.unshift(allLanes.pop()!);
+  await resume(page);
+  await expect(area.locator("li > svg")).toHaveCount(6);
+  await expect(fifth).toBeFocused();
+  await expect(area.locator("summary").last()).toBeFocused();
+  await expect(area.getByRole("button", { name: "Show fewer" })).toBeVisible();
   await link.press("Enter");
   await expect(page).toHaveURL(p.path + "/sessions/" + session.id);
 });
@@ -537,14 +545,23 @@ test("typing a day and month keeps temporary values across reads and requests on
   await expect(button(page, "Next day")).toBeFocused();
   await expect(day(page)).toHaveValue("2026-12-31");
   expect(dates).toEqual(["2027-01-01", "2026-12-31"]);
-  await day(page).fill("1969-12-31");
-  await expect.poll(() => dates.at(-1)).toBe("1969-12-31");
-  await button(page, "Previous day").click();
-  await expect(day(page)).toHaveValue("1969-12-30");
-  await day(page).fill("0001-01-01");
-  await expect(button(page, "Previous day")).toBeDisabled();
-  await month(page).fill("0001-01");
-  await expect(button(page, "Previous month")).toBeDisabled();
+  for (const [field, unit, chosen, old, min, next] of [
+    [day(page), "day", "2026-12-31", "1969-12-31", "1970-01-01", "1970-01-02"],
+    [month(page), "month", "2026-12", "1969-12", "1970-01", "1970-02"],
+  ] as const) {
+    await expect(field).toHaveAttribute("min", min);
+    await field.focus();
+    await field.fill(old);
+    await expect(field).toHaveValue(old);
+    await field.blur();
+    await expect(field).toHaveValue(chosen);
+    await field.fill(next);
+    await button(page, "Previous " + unit).click();
+    await expect(field).toHaveValue(min);
+    await expect(button(page, "Previous " + unit)).toBeDisabled();
+  }
+  expect(dates).toEqual(["2027-01-01", "2026-12-31", "1970-01-02", "1970-01-01"]);
+  await expect.poll(() => months).toEqual(["2026-12-01", "1970-02-01", "1970-01-01"]);
 });
 
 test("a day shows each interval duration and keeps the session total in its link", async ({
@@ -851,4 +868,164 @@ test("six paused sessions refresh when an interval moves without a change to the
   await check(4);
   await expect(first).toContainText("01:25:00 – 01:35:00");
   await expect(daily(page)).toContainText("Saved work · 3 h");
+});
+
+test("moving left from a partial year never selects the padded year", async ({ page }) => {
+  const p = await personal(page);
+  await setE2eTimeZone(owner.email, "UTC");
+  await page.clock.install({ time: new Date("2027-01-01T12:00Z") });
+  await withTestDatabase(async (db) => {
+    for (const date of ["2026-11-30", "2026-12-30", "2026-12-31"])
+      await db.query(
+        'INSERT INTO "TimeEntry" (id,"workspaceId","projectId","creationKey","startsAt","endsAt",billable,"updatedAt") VALUES(gen_random_uuid(),$1,$2,gen_random_uuid(),$3,$4,false,now())',
+        [p.workspaceId, p.id, date + "T08:00Z", date + "T09:00Z"],
+      );
+  });
+  await page.reload();
+  await expect(day(page)).toHaveValue("2027-01-01");
+  await button(page, "Previous day").click();
+  await button(page, "Previous month").click();
+  await expect(daily(page)).toContainText("Saved work · 1 h");
+  await expect(bars(page)).toContainText("December 2026 · 2 h");
+  const reads: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith("/work-history/search") || r.url().includes("/daily-work?"))
+      reads.push(r.url());
+  });
+  for (const [field, unit, partial, chosen] of [
+    [day(page), "day", "0020-12-30", "2026-12-31"],
+    [month(page), "month", "0020-11", "2026-12"],
+  ] as const) {
+    await button(page, "Previous " + unit).press("Tab");
+    if (unit === "day") await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    await page.keyboard.type("20");
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowDown");
+    await expect(field).toHaveValue(partial);
+    if (unit === "day") await field.press("Escape");
+    await field.blur();
+    await expect(field).toHaveValue(chosen);
+  }
+  await expect(daily(page)).toContainText("Saved work · 1 h");
+  await expect(bars(page)).toContainText("December 2026 · 2 h");
+  expect(reads).toEqual([]);
+});
+
+test("an earlier entry keeps the sixth link focused in the expanded list", async ({ page }) => {
+  const p = await personal(page);
+  await setE2eTimeZone(owner.email, "UTC");
+  await page.clock.install({ time: new Date("2026-03-05T12:00Z") });
+  const insert = async (clock: string) =>
+    withTestDatabase(async (db) => {
+      const start = Date.parse("2026-03-05T" + clock + "Z");
+      await db.query(
+        'INSERT INTO "TimeEntry" (id,"workspaceId","projectId","creationKey","startsAt","endsAt",billable,"updatedAt") VALUES(gen_random_uuid(),$1,$2,gen_random_uuid(),$3,$4,false,now())',
+        [p.workspaceId, p.id, new Date(start), new Date(start + 60000)],
+      );
+    });
+  for (let i = 1; i <= 6; i++) await insert("0" + i + ":00");
+  await page.reload();
+  const links = daily(page).getByRole("link");
+  await expect(links).toHaveCount(6);
+  const target = links.filter({ hasText: "06:00:00" });
+  await target.focus();
+  await insert("00:01");
+  await resume(page);
+  await expect(daily(page)).toContainText("Saved work · 7 min");
+  await expect(links).toHaveCount(7);
+  await expect(target).toBeFocused();
+  await expect(links.last()).toBeFocused();
+  await expect(button(page, "Show fewer")).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(button(page, "Show fewer")).toBeFocused();
+  await button(page, "Show fewer").press("Enter");
+  await expect(links).toHaveCount(6);
+  await expect(button(page, "Show all 7")).toBeFocused();
+});
+
+test("a correction across midnight retries the day and inconsistent starts keep Try again", async ({
+  page,
+}) => {
+  const p = await personal(page);
+  await setE2eTimeZone(owner.email, "UTC");
+  await page.clock.install({ time: new Date("2026-12-04T12:00Z") });
+  const date = "2026-12-03";
+  const at = (clock: string) =>
+    (clock.startsWith("00") ? "2026-12-04" : date) + "T" + clock + ":00Z";
+  const id = randomUUID();
+  let histories = 0,
+    details = 0,
+    wrongStart = false;
+  await page.route(p.api + "/work-history/search", (route) => {
+    if (route.request().postDataJSON().from !== date) return route.continue();
+    const corrected = ++histories > 1;
+    const item = {
+      id,
+      project: { id: p.id, name: "Coast" },
+      kind: "session",
+      description: "Survey",
+      intervalCount: 2,
+      startedAt: new Date(at("08:00")),
+      endedAt: new Date(at(corrected ? "00:30" : "00:00")),
+      workedSeconds: 7200,
+      inRangeSeconds: corrected ? 5400 : 7200,
+    };
+    const items = [item];
+    // Even a second row with a different clipped total cannot prove a clock change yet.
+    if (wrongStart)
+      items.push({
+        ...item,
+        id: randomUUID(),
+        description: "Late work",
+        intervalCount: 1,
+        startedAt: new Date(at("23:15")),
+        endedAt: new Date(at("00:15")),
+        workedSeconds: 3600,
+        inRangeSeconds: 3600,
+      });
+    const inRangeSeconds = items.reduce((sum, row) => sum + row.inRangeSeconds, 0);
+    return route.fulfill({
+      json: {
+        data: {
+          timeZone: "UTC",
+          from: date,
+          to: date,
+          items,
+          totals: { rows: items.length, inRangeSeconds },
+        },
+      },
+    });
+  });
+  await page.route(p.project + "/completed-timer-sessions/" + id, (route) => {
+    details++;
+    const intervals = [
+      { startsAt: at(wrongStart ? "08:10" : "08:00"), endsAt: at(wrongStart ? "09:10" : "09:00") },
+      { startsAt: at("23:30"), endsAt: at("00:30") },
+    ];
+    return route.fulfill({
+      json: { data: { id, project: { id: p.id }, workedSeconds: 7200, intervals } },
+    });
+  });
+  await page.reload();
+  await expect(day(page)).toHaveValue("2026-12-04");
+  await day(page).fill(date);
+  const area = daily(page);
+  const survey = area.getByRole("link").filter({ hasText: "Survey" });
+  await expect(area).toContainText("Saved work · 1 h 30 min");
+  await expect(survey).toContainText("23:30:00 – 00:00:00");
+  await expect(area.locator("rect")).toHaveCount(2);
+  expect([histories, details]).toEqual([2, 2]);
+  wrongStart = true;
+  await button(page, "Next day").click();
+  await button(page, "Previous day").click();
+  await expect(survey).toContainText("intervals are unavailable");
+  await expect(area).not.toContainText("clock change");
+  await expect(area.locator("rect")).toHaveCount(0);
+  expect([histories, details]).toEqual([4, 4]);
+  wrongStart = false;
+  await area.getByRole("button", { name: "Try again" }).click();
+  await expect(survey).toContainText("08:00:00 – 09:00:00");
+  await expect(area.locator("rect")).toHaveCount(2);
+  expect([histories, details]).toEqual([5, 5]);
 });

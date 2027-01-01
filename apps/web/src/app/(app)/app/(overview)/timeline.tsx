@@ -31,10 +31,11 @@ export function useTimeline(
   const rows = (day?.rows ?? [])
     .map(({ item, spans }) => {
       const intervals = clip(spans ?? [], bounds);
+      const mismatch = clockMismatch(item.inRangeSeconds, bounds.dayMs, spans && intervals);
       return {
         item,
-        intervals,
-        mismatch: clockMismatch(item.inRangeSeconds, bounds.dayMs, spans && intervals),
+        intervals: mismatch ? [] : intervals,
+        mismatch,
         first: Date.parse(intervals[0]?.start ?? item.startedAt),
         name: labels.get(item.project.id)!,
         title:
@@ -84,7 +85,7 @@ export function useTimeline(
   const grid = ticks.map((t) => "M" + fraction(t) * 10000 + " 0v24").join("");
   return {
     bounds,
-    mismatch: rows.some((row) => row.mismatch),
+    mismatch: rows.some((row) => row.mismatch) && !!day?.rows.every((row) => row.spans),
     extended,
     rows,
     now,

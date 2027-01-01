@@ -21,12 +21,15 @@ export function activityReads(
       detail.id === item.id &&
       detail.project.id === item.project.id &&
       detail.intervals.length === item.intervalCount &&
-      detail.workedSeconds === item.workedSeconds
+      detail.workedSeconds === item.workedSeconds &&
+      Date.parse(detail.intervals[0]!.startsAt) === Date.parse(item.startedAt) &&
+      Date.parse(detail.intervals.at(-1)!.endsAt) === Date.parse(item.endedAt)
     )
       return detail.intervals;
+    return null;
   }
   return {
-    async saved(date: string): Promise<SavedDay> {
+    async saved(date: string, retry = true): Promise<SavedDay> {
       const items: Row[] = [];
       let totals: WorkHistory["totals"];
       let cursor: string | undefined;
@@ -52,13 +55,15 @@ export function activityReads(
       const rows: SavedDay["rows"] = [];
       // Bound the number of simultaneous session reads. Single intervals need no detail.
       for (let i = 0; i < items.length; i += 5) {
-        rows.push(
-          ...(await Promise.all(
-            items
-              .slice(i, i + 5)
-              .map(async (item) => ({ item, spans: await intervals(item).catch(() => undefined) })),
-          )),
+        const batch = await Promise.all(
+          items.slice(i, i + 5).map(async (item) => ({
+            item,
+            spans: await intervals(item).catch(() => undefined),
+          })),
         );
+        // A correction can arrive between history and detail. Retry only conflicting replies.
+        if (retry && batch.some((row) => row.spans === null)) return this.saved(date, false);
+        for (const { item, spans } of batch) rows.push({ item, spans: spans ?? undefined });
       }
       return { seconds: totals.inRangeSeconds, rows };
     },
