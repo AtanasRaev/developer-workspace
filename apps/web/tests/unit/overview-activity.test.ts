@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { DailyWork } from "@devws/contracts";
 import { axis } from "@/components/app/herdr-history-data";
-import { clip, monthly, monthDates } from "@/app/(app)/app/(overview)/activity-data";
+import { clip, monthly, monthDates, timeScale } from "@/app/(app)/app/(overview)/activity-data";
 
 describe("daily and monthly work", () => {
+  it("fits a short day and a long day on round time scales", () => {
+    expect(timeScale(1)).toEqual([0, 1, 2]);
+    expect(timeScale(400)).toEqual([0, 120, 240, 360, 480]);
+    expect(timeScale(21600)).toEqual([0, 7200, 14400, 21600]);
+  });
   it("clips both ends in a zone east of UTC and leaves pauses outside the day empty", () => {
     const scale = axis("2026-03-01", "Pacific/Kiritimati", []);
     expect(

@@ -8,7 +8,7 @@
     "/admin/feedback": 650644,
     "/admin/feedback/[feedbackId]": 660957,
     "/admin/users/[userId]": 654274,
-    "/app": 1008037,
+    "/app": 1013643,
     "/app/invitations": 620176,
     "/app/settings": 686751,
     "/app/settings/feedback": 646376,
@@ -19,12 +19,12 @@
     "/app/workspaces/[workspaceId]/clients": 779663,
     "/app/workspaces/[workspaceId]/clients/[clientId]": 784136,
     "/app/workspaces/[workspaceId]/development-cost-report": 667288,
-    "/app/workspaces/[workspaceId]/finances": 667926,
+    "/app/workspaces/[workspaceId]/finances": 667973,
     "/app/workspaces/[workspaceId]/herdr-devices": 675042,
     "/app/workspaces/[workspaceId]/herdr-monitoring": 688021,
     "/app/workspaces/[workspaceId]/herdr-monitoring/agents/[deviceId]/[agentSessionId]": 711806,
     "/app/workspaces/[workspaceId]/herdr-monitoring/alerts": 670377,
-    "/app/workspaces/[workspaceId]/herdr-monitoring/history": 659447,
+    "/app/workspaces/[workspaceId]/herdr-monitoring/history": 659607,
     "/app/workspaces/[workspaceId]/herdr-monitoring/names": 671863,
     "/app/workspaces/[workspaceId]/invoices": 782665,
     "/app/workspaces/[workspaceId]/members": 650489,
@@ -60,5 +60,5 @@
     "/sign-up": 623690,
     "/verify-email": 624346
   },
-  "total": 2273544
+  "total": 2279498
 }

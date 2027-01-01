@@ -7,6 +7,8 @@ import { ProjectDialog, type Created } from "@/components/app/projects/project-d
 import { useHydrated } from "@/components/app/use-hydrated";
 import { TimeTimer } from "@/components/app/work-history/time-timer";
 import { historyLabels } from "@/components/app/herdr-labels";
+import { monthly } from "./activity-data";
+import { palette, Patterns } from "./project-paint";
 import { Daily } from "./daily";
 import { Monthly } from "./monthly";
 import { useHome } from "./use-home";
@@ -39,6 +41,10 @@ export function Home({
   const timer = results.timer?.value;
   const projects = results.projects?.value;
   const work = results.work?.value;
+  const month = picked.month || period.from.slice(0, 7);
+  const report = picked.month ? results.previous?.value : work;
+  const model = report && monthly(report, month);
+  const paints = palette(model?.projects, results.saved?.value?.rows);
   const money = results.money?.value;
   const agents = results.agents?.value;
   const details = results.details?.value;
@@ -150,11 +156,15 @@ export function Home({
         )
       )}
       <Blocks>
-        <div className="grid min-w-0 grid-cols-1 items-start gap-4 xl:@min-[50rem]:grid-cols-[minmax(19rem,1fr)_2fr]">
-          <div className="min-w-0">
+        <div className="grid min-w-0 grid-cols-1 gap-4 xl:@min-[50rem]:grid-cols-[minmax(19rem,1fr)_2fr]">
+          <div className="flex min-w-0 flex-col">
+            <Patterns paints={paints} />
             {status("timer")}
             {timer && (
-              <div hidden={!!results.timer?.error}>
+              <div
+                className="flex-1 [&_[data-timer]>div>fieldset]:basis-full [&>[data-timer]]:h-full [&>[data-timer]]:content-start"
+                hidden={!!results.timer?.error}
+              >
                 <TimeTimer
                   workspaceId={workspaceId}
                   userId={document.getElementById("page-account")!.dataset.userId!}
@@ -191,6 +201,7 @@ export function Home({
             )}
           </div>
           <Daily
+            paints={paints}
             retry={() => void refresh(["saved"])}
             base={base}
             today={period.today}
@@ -229,10 +240,12 @@ export function Home({
           </div>
         </section>
         <Monthly
-          value={picked.month || period.from.slice(0, 7)}
+          value={month}
+          today={period.today}
+          paints={paints}
           max={period.from.slice(0, 7)}
           choose={(value) => choose("month", value)}
-          work={picked.month ? results.previous?.value : work}
+          model={model}
           status={
             picked.month ? (
               status("previous")

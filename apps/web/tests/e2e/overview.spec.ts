@@ -49,6 +49,8 @@ test("a new account can use the checklist, Log time and New project from the key
   page,
 }) => {
   await signUp(page, owner);
+  await setE2eTimeZone(owner.email, "Europe/Sofia");
+  await page.clock.install({ time: new Date("2026-06-23T14:00Z") });
   await expectPageCsp(page, await page.goto("/app?cursor=old"));
   await expect(timer(page)).toContainText("No timer");
   await expect(metric(page, "This month")).toHaveText("0 s");
@@ -62,6 +64,13 @@ test("a new account can use the checklist, Log time and New project from the key
   await expect(main(page)).toContainText("No saved work on this day.");
   await expect(main(page)).toContainText("No observations");
   await expect(main(page)).toContainText("No project time this month.");
+  const now = main(page).getByRole("region", { name: "Daily activity" }).locator("line");
+  await expect(now).toHaveCount(1);
+  expect(
+    await now.evaluate(
+      (el) => Number(el.getAttribute("x1")) / el.parentElement!.getBoundingClientRect().width,
+    ),
+  ).toBeCloseTo(17 / 24, 2);
   await capture(page, "new");
   await main(page).getByRole("link", { name: "Log time" }).press("Enter");
   await expect(page).toHaveURL(/\/time\/new$/);
@@ -192,6 +201,7 @@ test("saved time agrees with Time, Finances and Projects while active work stays
     /Archived|Older work/,
   );
   const day = main(page).getByRole("region", { name: "Daily activity" });
+  await day.getByRole("button", { name: "Show all 7" }).click();
   await expect(day).toContainText("Archived · Archived");
   await expect(day).toContainText("Older work");
   await expect(day).toContainText("Saved work · 28 min");
@@ -211,7 +221,21 @@ test("saved time agrees with Time, Finances and Projects while active work stays
   await expect(metric(page, "Estimated earnings this month")).toHaveText("7.00 EUR6.00 USD");
   await expect(main(page)).toContainText("Received this month");
   await expect(main(page)).not.toContainText("Loading agent history");
-  await capture(page, "full");
+  for (const name of ["Time by project", "Work activity"]) {
+    const clipped = main(page)
+      .getByRole("region", { name })
+      .locator("li [title]")
+      .filter({ hasText: "W".repeat(200) });
+    await expect(clipped).toHaveAttribute("title", "W".repeat(200));
+    expect(
+      await clipped.evaluate(
+        (el) =>
+          el.clientWidth < el.scrollWidth &&
+          el.clientHeight <= parseFloat(getComputedStyle(el).lineHeight),
+      ),
+    ).toBe(true);
+  }
+  await capture(page, "long");
   await button(page, "Pause").press("Enter");
   await expect(timer(page)).toContainText("Paused");
   await expect(metric(page, "This month")).toHaveText("28 min");
@@ -1081,7 +1105,8 @@ test("a web stop needs this page's start and evidence of saved seconds", async (
   await expect(timer(page)).toContainText("Nothing was saved.");
   await expect(item).toContainText("To do");
   expect(reads()).toBe(0);
-  await page.unroute(url);
+  // Let the timer read after Stop finish before switching to the real timer.
+  await page.unrouteAll({ behavior: "wait" });
   expect(
     (
       await page.request.patch(url, {
@@ -1141,3 +1166,162 @@ for (const scope of ["Personal", "Project"]) {
     expect(await sizes()).toEqual(before);
   });
 }
+
+test("the day and month use the same project marks in both themes", async ({ page }) => {
+  test.setTimeout(75000);
+  const p = await personal(page, "Atlas");
+  await setE2eTimeZone(owner.email, "Europe/Sofia");
+  await button(page, "Hide checklist").click();
+  await expect(button(page, "Hide checklist")).toHaveCount(0);
+  await page.clock.install({ time: new Date("2026-06-23T14:00Z") });
+  const date = "2026-06-22";
+  const at = (clock: string) => date + "T" + clock + ":00+03:00";
+  const projects = [
+    ["Atlas", "purple"],
+    ["Beacon", "mint"],
+    ["Studio", "blue"],
+    ["Orbit", "orange"],
+    ["Tide", "purple"],
+    ["Summit", "pink"],
+  ].map(([name, color], i) => ({ name, color, id: i ? randomUUID() : p.id }));
+  await withTestDatabase(async (db) => {
+    await db.query("BEGIN");
+    await db.query('UPDATE "Project" SET color=$2 WHERE id=$1', [p.id, projects[0]!.color]);
+    for (const { id, name, color } of projects.slice(1)) {
+      await db.query(
+        'INSERT INTO "Project" (id,"workspaceId",name,color,"creationKey","updatedAt") VALUES($1,$2,$3,$4,gen_random_uuid(),now())',
+        [id, p.workspaceId, name, color],
+      );
+    }
+    const add = async (
+      project: number,
+      start: string,
+      end: string,
+      description: string | null,
+      session?: string,
+    ) => {
+      const entry = randomUUID();
+      await db.query(
+        'INSERT INTO "TimeEntry" (id,"workspaceId","projectId","creationKey","startsAt","endsAt",billable,"updatedAt",description,"completedSessionId") VALUES($1,$2,$3,gen_random_uuid(),$4,$5,$6,now(),$7,$8)',
+        [
+          entry,
+          p.workspaceId,
+          projects[project]!.id,
+          start,
+          end,
+          project < 4,
+          description,
+          session,
+        ],
+      );
+      if (project < 4)
+        await db.query(
+          'INSERT INTO "TimeEntryPriceSegment" ("workspaceId","entryId","startsAt","endsAt","rateAmount",currency,"rateRevision") VALUES($1,$2,$3,$4,60,$5,1)',
+          [p.workspaceId, entry, start, end, "EUR"],
+        );
+    };
+    for (const [index, d] of [1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19].entries()) {
+      const prefix = "2026-06-" + String(d).padStart(2, "0") + "T";
+      for (let i = 0; i < 3; i++) {
+        const start = Date.parse(prefix + "06:00Z") + i * 3 * 3600000;
+        const minutes = 30 + ((index * 7 + i * 2) % 11) * 15;
+        await add(
+          (index + i) % 5,
+          new Date(start).toISOString(),
+          new Date(start + minutes * 60000).toISOString(),
+          "Planning",
+        );
+      }
+    }
+    await add(0, at("08:00"), at("10:30"), "Map editor");
+    await add(1, at("10:00"), at("10:45"), "Review");
+    await add(2, at("10:45"), at("11:05"), "Team call");
+    const session = randomUUID(),
+      key = randomUUID();
+    await db.query(
+      'INSERT INTO "ProjectTimerRequest" ("workspaceId","requestKey","projectId","inputRevision",action) VALUES($1,$2,$3,0,$4)',
+      [p.workspaceId, key, projects[4]!.id, "start"],
+    );
+    await db.query(
+      'INSERT INTO "CompletedTimerSession"(id,"workspaceId","projectId","startRequestKey","stoppedAt",description) VALUES($1,$2,$3,$4,$5,$6)',
+      [session, p.workspaceId, projects[4]!.id, key, at("13:15"), "API tests"],
+    );
+    await add(4, at("11:05"), at("12:00"), null, session);
+    await add(4, at("12:30"), at("13:15"), null, session);
+    await add(3, at("13:30"), at("15:30"), "New filters");
+    await add(5, at("15:30"), at("16:00"), "Sync");
+    await add(1, at("16:00"), at("18:00"), "Dashboard");
+    await add(2, at("18:00"), at("18:30"), "Handover");
+    await db.query("COMMIT");
+  });
+  const lanes = ["codex", "claude", "opencode", "pi"].map((agentType, i) => {
+    const start = Date.parse(at("08:00")) + i * 45 * 60000;
+    const instant = (m: number) => new Date(start + m * 60000).toISOString();
+    return {
+      agentType,
+      device: { id: p.id, name: "Studio" },
+      streamId: randomUUID(),
+      agentSessionId: randomUUID(),
+      marks: [],
+      intervals: [
+        { start: instant(0), end: instant(115), state: "working" },
+        { start: instant(115), end: instant(145), state: "waiting" },
+        { start: instant(145), end: instant(163), state: "noData" },
+        { start: instant(163), end: instant(293), state: "working" },
+      ],
+    };
+  });
+  await page.route(p.api + "/herdr-history?*", async (route) => {
+    if (new URL(route.request().url()).searchParams.get("date") !== date) return route.continue();
+    await route.fulfill({
+      json: {
+        data: {
+          timeZone: "Europe/Sofia",
+          from: date,
+          to: date,
+          complete: true,
+          days: [{ observed: true }],
+          totals: {
+            workingMs: 980 * 60000,
+            waitingMs: 120 * 60000,
+            noDataMs: 72 * 60000,
+            idleMs: 0,
+            doneMs: 0,
+          },
+          detailAvailable: true,
+          lanes,
+        },
+      },
+    });
+  });
+  await expectPageCsp(page, await page.reload());
+  const day = page.getByRole("region", { name: "Daily activity" });
+  const bars = page.getByRole("region", { name: "Work activity" });
+  await expect(day.locator("line")).toHaveCount(1);
+  await expect(bars.locator('[aria-current="date"]')).toHaveText("23");
+  await button(page, "Previous day").click();
+  await expect(day.getByRole("button", { name: "Show all 8" })).toBeVisible();
+  await expect(day.locator("line")).toHaveCount(0);
+  await expect(day.locator("summary")).toHaveCount(4);
+  await expect(day.locator("rect")).toHaveCount(9);
+  await expect(day.getByRole("link").first()).toContainText("Atlas");
+  await expect(day.getByRole("link").nth(3)).toContainText("Gaps are pauses.");
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await expect(day.locator("foreignObject").first()).toContainText("Map editor");
+  expect((await timer(page).boundingBox())!.height).toBe((await day.boundingBox())!.height);
+  const hatch = await day.locator('rect[fill^="url"]').first().getAttribute("fill");
+  await expect(bars.locator('rect[fill^="url"]').first()).toHaveAttribute(
+    "fill",
+    hatch!.replace(")", "-bar)"),
+  );
+  await expect(rows(page)).toHaveCount(5);
+  for (const width of [1440, 360]) {
+    await page.setViewportSize({ width, height: 960 });
+    const select = timer(page).getByLabel("Timer project");
+    expect((await select.boundingBox())!.width).toBeGreaterThan(220);
+    expect(
+      (await timer(page).getByRole("button", { name: "Start timer" }).boundingBox())!.height,
+    ).toBeLessThan(50);
+  }
+  await capture(page, "full");
+});

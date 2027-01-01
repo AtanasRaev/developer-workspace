@@ -38,8 +38,8 @@ test("ten overlapping records and simultaneous agents use separate rows and omit
     project,
     description: "Route " + i,
     task: i ? null : { title: "Check maps" },
-    startedAt: at("01:00"),
-    endedAt: at("03:00"),
+    startedAt: at(i ? "01:10" : "01:00"),
+    endedAt: at(i ? "03:10" : "03:00"),
     workedSeconds: i ? 7200 : 3600,
     inRangeSeconds: i ? 7200 : 3600,
     intervalCount: i ? 1 : 2,
@@ -52,7 +52,7 @@ test("ten overlapping records and simultaneous agents use separate rows and omit
           timeZone: "UTC",
           from: date,
           to: date,
-          items,
+          items: [...items].reverse(),
           totals: { inRangeSeconds: 68400, rows: 10 },
         },
       },
@@ -78,7 +78,7 @@ test("ten overlapping records and simultaneous agents use separate rows and omit
   );
   const lanes = Array.from({ length: 4 }, (_, i) => ({
     agentSessionId: randomUUID(),
-    agentType: "Agent",
+    agentType: "codex",
     device: { id: randomUUID(), name: "Device " + i },
     marks: [],
     intervals: [
@@ -104,7 +104,16 @@ test("ten overlapping records and simultaneous agents use separate rows and omit
             noDataMs: 7200000,
           },
           detailAvailable: true,
-          lanes,
+          lanes: [
+            ...lanes,
+            ...[4, 5].map((i) => ({
+              ...lanes[0]!,
+              agentSessionId: randomUUID(),
+              device: { id: randomUUID(), name: "Device " + i },
+              intervals: [],
+              marks: [{ time: at("03:00"), kind: "finished" }],
+            })),
+          ],
         },
       },
     }),
@@ -122,21 +131,55 @@ test("ten overlapping records and simultaneous agents use separate rows and omit
   await expect(region(page, "Your timer")).toContainText("Working");
   const area = daily(page);
   await expect(area).toContainText("Saved work · 19 h");
+  const chart = area.locator("svg:has(rect)");
+  await expect(area.getByRole("link")).toHaveCount(6);
+  await expect(area.getByRole("link").first()).toContainText("Check maps");
+  const expand = area.getByRole("button", { name: "Show all 10" });
+  await expand.press("Enter");
   await expect(area.getByRole("link")).toHaveCount(10);
+  const fewer = area.getByRole("button", { name: "Show fewer" });
+  await expect(fewer).toBeFocused();
+  await fewer.press("Enter");
+  await expect(expand).toBeFocused();
+  await expect(area.getByRole("link")).toHaveCount(6);
+  await expand.press("Enter");
   const link = area.getByRole("link", { name: /Check maps/ });
   await expect(link).toHaveAttribute("href", p.path + "/sessions/" + session.id);
   await expect(link).toContainText(
     "Only the total is shown because the intervals are unavailable.",
   );
-  await expect(link.locator("rect")).toHaveCount(0);
+  await expect(chart.locator("rect")).toHaveCount(9);
   await area.getByRole("button", { name: "Try again" }).press("Enter");
   await expect(link).toContainText("01:00:00 – 01:30:00 · 02:30:00 – 03:00:00");
-  await expect(link.locator("rect")).toHaveCount(2);
+  await expect(chart.locator("rect")).toHaveCount(11);
+  await expect(chart.locator("foreignObject")).toHaveCount(0);
+  await expect(chart.locator("line")).toHaveCount(1);
+  const blocks = await chart
+    .locator("rect")
+    .evaluateAll((nodes) => nodes.map((el) => el.getBoundingClientRect().toJSON()));
+  expect(new Set(blocks.map((b) => b.y)).size).toBe(10);
+  expect(blocks[0].y).toBe(blocks[1].y);
+  expect(blocks[0].right).toBeLessThan(blocks[1].left);
+  expect(blocks.every((b) => b.width >= 3)).toBe(true);
+  await fewer.press("Enter");
+  await expect(chart.locator("rect")).toHaveCount(11);
+  await expand.press("Enter");
   await expect(area.getByRole("link", { name: /Route 1/ })).toHaveAttribute(
     "href",
     p.path + "/time-entries/" + items[1]!.id,
   );
-  await expect(area.locator("li > svg")).toHaveCount(4);
+  await expect(area.locator("li > svg")).toHaveCount(5);
+  await expect(area.locator("summary").first()).toContainText("Codex");
+  const agents = area.getByRole("button", { name: "Show all 6" });
+  await agents.press("Enter");
+  await expect(area.locator("li > svg")).toHaveCount(6);
+  const close = area.getByRole("button", { name: "Show fewer" }).last();
+  await expect(close).toBeFocused();
+  await close.press("Enter");
+  await expect(agents).toBeFocused();
+  expect((await chart.boundingBox())!.width).toBe(
+    (await area.locator("li > svg").first().boundingBox())!.width,
+  );
   await expect(area).toContainText("Working · 4 h");
   await expect(area).toContainText("Waiting · 2 h");
   await expect(area).toContainText("No observations · 2 h");
@@ -193,8 +236,13 @@ for (const [date, start, end, hours] of [
     await expect(link).toContainText(
       hours === 23 ? "00:00:00 GMT-5 – 00:00:00 GMT-4" : "00:00:00 GMT-4 – 00:00:00 GMT-5",
     );
-    await expect(link.locator("rect")).toHaveAttribute("x", "0.000");
-    await expect(link.locator("rect")).toHaveAttribute("width", "10000");
+    const chart = daily(page).locator("svg:has(rect)");
+    await expect(chart.locator("line")).toHaveCount(0);
+    await expect(chart.locator("rect")).toHaveAttribute("x", "0");
+    await expect(chart.locator("path")).toHaveCount(hours + 1);
+    expect((await chart.locator("rect").boundingBox())!.width).toBeCloseTo(
+      (await chart.boundingBox())!.width - 2,
+    );
   });
 }
 
@@ -257,10 +305,15 @@ test("rapid day changes discard late replies and an old selection makes no autom
   await expect(button(page, "Next day")).toBeDisabled();
   await expect(day(page)).toHaveAttribute("max", "2026-10-15");
   await expect(daily(page)).toContainText("Survey 2026-10-15");
+  const chart = daily(page).locator("svg:has(rect)");
+  await expect(chart.locator("line")).toHaveCount(1);
+  await expect(chart.locator("rect")).toHaveAttribute("width", "3");
+  await expect(daily(page).getByRole("link")).toContainText("1 min");
   await button(page, "Previous day").press("Enter");
   await seen.wait;
   await button(page, "Previous day").press("Enter");
   await expect(daily(page)).toContainText("Survey 2026-10-13");
+  await expect(chart.locator("line")).toHaveCount(0);
   pending.open();
   await expect(daily(page)).toContainText("Some agent data is missing");
   await expect(daily(page)).toContainText("Some sessions may be missing");
@@ -328,15 +381,44 @@ test("one monthly response powers both charts, billing groups and the keyboard t
   await expect(bars(page)).toContainText("Could not load monthly work.");
   await bars(page).getByRole("button", { name: "Try again" }).press("Enter");
   await expect(ring(page)).toContainText("1 h 18 min");
-  await expect(ring(page).locator("circle")).toHaveCount(6);
-  await expect(ring(page).locator("circle").first()).toHaveClass(/a54908/);
+  await expect(ring(page).locator("svg[viewBox] > circle")).toHaveCount(6);
+  await expect(ring(page).locator("svg[viewBox] > circle").first()).toHaveClass(/a54908/);
   await expect(bars(page).locator("rect")).toHaveCount(6);
   await expect(bars(page).locator("rect").first()).toHaveClass(/a54908/);
   await expect(ring(page)).toContainText("Other projects28 min · 35.9%");
   await expect(ring(page)).toContainText("Harbour 9 · Archived");
-  const names = await ring(page).locator("li > span:first-child").allTextContents();
+  const names = await ring(page).locator("li > span[title]").allTextContents();
   expect(new Set(names).size).toBe(6);
   await expect(bars(page)).toContainText("February 2026 · 1 h 18 min");
+  const fills = await bars(page)
+    .locator("rect")
+    .evaluateAll((els) => els.slice(0, 5).map((el) => el.getAttribute("fill")));
+  expect(new Set(fills).size).toBe(5);
+  const stack = await bars(page)
+    .locator("rect")
+    .evaluateAll((els) => els.map((e) => e.getBoundingClientRect().toJSON()));
+  expect(stack.slice(1).every((b, i) => b.bottom < stack[i].top)).toBe(true);
+  expect(
+    await ring(page)
+      .locator("svg[viewBox] > circle")
+      .evaluateAll((nodes) =>
+        nodes.reduce((sum, node) => sum + parseFloat(node.getAttribute("stroke-dasharray")!), 0),
+      ),
+  ).toBeLessThan(100);
+  for (const [i, fill] of fills.entries()) {
+    await expect(ring(page).locator("svg[viewBox] > circle").nth(i)).toHaveAttribute(
+      "stroke",
+      fill!.replace("-bar", "-ring"),
+    );
+    for (const card of [ring(page), bars(page)])
+      await expect(card.locator("li circle").nth(i)).toHaveAttribute(
+        "fill",
+        fill!.replace("-bar", ""),
+      );
+  }
+  for (const tick of ["0", "20 min", "40 min", "1 h", "1 h 20 min"])
+    await expect(bars(page).getByText(tick, { exact: true })).toBeVisible();
+  await expect(bars(page).locator('[aria-current="date"]')).toHaveCount(0);
   const lastDay = bars(page).locator("span").filter({ hasText: /^28$/ });
   await expect(lastDay).toBeVisible();
   expect(

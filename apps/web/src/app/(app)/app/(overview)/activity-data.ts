@@ -31,7 +31,7 @@ export function monthDates(value: string) {
   );
 }
 
-type Series = { label: string; tone: string; values: number[]; seconds: number };
+type Series = { id?: string; label: string; tone: string; values: number[]; seconds: number };
 function series(label: string, tone: string, values: number[]): Series {
   return { label, tone, values, seconds: values.reduce((sum, n) => sum + n, 0) };
 }
@@ -42,14 +42,17 @@ export function monthly(work: DailyWork, value: string) {
   const known = new Map(work.totals.map((day) => [day.date, day]));
   const days = dates.map((date) => known.get(date)!);
   const labels = historyLabels(work.projects, "project");
-  const projects = work.projects
+  const projects: Series[] = work.projects
     .map((project) => {
       const byDate = new Map(project.days.map((d) => [d.date, d.seconds]));
-      return series(
-        labels.get(project.id)!,
-        color(project),
-        dates.map((date) => byDate.get(date) ?? 0),
-      );
+      return {
+        id: project.id,
+        ...series(
+          labels.get(project.id)!,
+          color(project),
+          dates.map((date) => byDate.get(date) ?? 0),
+        ),
+      };
     })
     .filter((item) => item.seconds)
     .sort((a, b) => b.seconds - a.seconds || a.label.localeCompare(b.label))
@@ -85,4 +88,13 @@ export function monthly(work: DailyWork, value: string) {
     total: days.reduce((sum, d) => sum + d.seconds, 0),
     peak: Math.max(...days.map((d) => d.seconds)),
   };
+}
+
+export function timeScale(peak: number) {
+  const steps = [
+    1, 2, 5, 10, 15, 20, 30, 60, 120, 300, 600, 900, 1200, 1800, 3600, 7200, 10800, 14400, 21600,
+    28800, 43200,
+  ];
+  const step = steps.find((s) => 4 * s >= peak) ?? Math.ceil(peak / 14400) * 3600;
+  return Array.from({ length: Math.max(2, Math.ceil(peak / step)) + 1 }, (_, i) => i * step);
 }

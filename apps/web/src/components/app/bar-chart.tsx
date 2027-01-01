@@ -1,17 +1,19 @@
 "use client";
 
 // Keep the entire SVG in one render. Streaming SVG fragments can add inline styles.
-type Bar = { x: number; y: number; height: number; tone: string };
+type Bar = { x: number; y: number; height: number; tone: string; fill?: string };
 export function BarChart({
   count,
   baseline,
   bars,
   width,
+  lines,
 }: {
   count: number;
   baseline: number;
   bars: Bar[];
   width: number;
+  lines?: number;
 }) {
   return (
     <svg
@@ -20,17 +22,17 @@ export function BarChart({
       viewBox={`0 0 ${count * 40} 160`}
       preserveAspectRatio="none"
     >
-      {Array.from({ length: count }, (_, i) => (
+      {Array.from({ length: lines ?? count }, (_, i) => (
         <path
           key={i}
-          d={`M${20 + i * 40} 0v160`}
+          d={lines ? `M0 ${(i * 160) / lines}h${count * 40}` : `M${20 + i * 40} 0v160`}
           className="stroke-border"
           strokeDasharray="3 4"
           vectorEffect="non-scaling-stroke"
         />
       ))}
       <path d={`M0 ${baseline}h${count * 40}`} stroke="currentColor" />
-      {bars.map(({ x, y, height, tone }, i) => (
+      {bars.map(({ x, y, height, tone, fill }, i) => (
         <rect
           key={i}
           x={x}
@@ -39,7 +41,7 @@ export function BarChart({
           width={width}
           rx="1"
           className={tone}
-          fill="currentColor"
+          fill={fill ?? "currentColor"}
         />
       ))}
     </svg>
