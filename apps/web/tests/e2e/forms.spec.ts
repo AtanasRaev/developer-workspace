@@ -239,9 +239,25 @@ test("forms keep early input and ask before leaving only while a draft differs",
     await page.reload();
     await expect(input).toHaveValue(value);
   }
-  // Stop the Settings session check before it can redirect the signed-out page.
-  await page.goto("about:blank");
-  await page.context().clearCookies();
+  await field("Display name").fill("Draft name");
+  await button("Sign out").click();
+  await expect(page.getByText("Your unsaved display name will be lost.")).toBeVisible();
+  await page.route("/api/auth/sign-out", (route) => route.abort(), { times: 1 });
+  await button("Sign out anyway").click();
+  await expect(button("Sign out")).toBeEnabled();
+  await keepDraft(page, field("Display name"));
+  await button("Sign out").click();
+  const extra: string[] = [];
+  const dismiss = async (dialog: Dialog) => {
+    extra.push(dialog.type());
+    await dialog.dismiss();
+  };
+  page.on("dialog", dismiss);
+  await button("Sign out anyway").press("Enter");
+  await expect(page).toHaveURL("/sign-in");
+  page.off("dialog", dismiss);
+  expect(extra).toEqual([]);
+  expect((await page.request.get("/api/v1/me")).status()).toBe(401);
   await beforeReady(page, "/sign-in", async () => {
     await field("Email").fill(user.email);
     await enterEarly(field("Password"), E2E_PASSWORD, "Sign in");

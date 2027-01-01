@@ -19,6 +19,12 @@ function warn(event: BeforeUnloadEvent) {
   event.returnValue = true;
 }
 
+export function clearLeaveWarnings() {
+  entries.clear();
+  window.removeEventListener("beforeunload", warn);
+  for (const update of listeners) update();
+}
+
 function reload() {
   window.removeEventListener("beforeunload", warn);
   location.reload();

@@ -4,7 +4,11 @@ import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { postAuth } from "@/modules/identity/auth-client";
 import { GENERIC_AUTH_ERROR } from "@/modules/identity/auth-errors";
-import { onWarningsChanged, signOutWarnings } from "./work-history/use-leave-warning";
+import {
+  clearLeaveWarnings,
+  onWarningsChanged,
+  signOutWarnings,
+} from "./work-history/use-leave-warning";
 import { AccessDenied } from "./workspace-access";
 import { useHydrated } from "./use-hydrated";
 
@@ -49,9 +53,9 @@ export function SignOutButton({ children }: { children: React.ReactNode }) {
     setPending(true);
     const result = await postAuth("/api/auth/sign-out");
     if (result.ok) {
-      if (confirmed && clearWorkspace) {
-        // Unmount the forms and their leave warnings before the document changes.
-        clearWorkspace("Signing out…", <p>Signing out…</p>);
+      if (confirmed) {
+        clearLeaveWarnings();
+        clearWorkspace?.("Signing out…", <p>Signing out…</p>);
       }
       location.replace("/sign-in");
       return;
