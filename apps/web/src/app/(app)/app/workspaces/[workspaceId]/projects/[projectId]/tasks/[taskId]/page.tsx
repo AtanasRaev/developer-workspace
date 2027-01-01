@@ -1,3 +1,4 @@
+import { CheckOnHistory } from "@/components/app/work-history/work-page-access";
 import { ProjectMark } from "@/components/ui/project-mark";
 import { Icon } from "@/components/ui/icon";
 import { address } from "@/components/app/task-directory/query";
@@ -64,6 +65,16 @@ export default async function TaskPage({ params }: TaskPageProps) {
       tabIndex={-1}
       className="mx-auto grid w-full max-w-5xl min-w-0 gap-5 wrap-anywhere"
     >
+      <CheckOnHistory
+        access={{
+          workspaceId,
+          userId: principal.userId,
+          role: workspace.role,
+          owner: workspace.isOwner,
+        }}
+        projectId={projectId}
+        archived={!!project.archivedAt}
+      />
       <Link
         href={listPath}
         className="w-fit text-sm font-medium text-accent-foreground hover:underline"

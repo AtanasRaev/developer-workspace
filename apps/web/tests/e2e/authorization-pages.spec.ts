@@ -146,9 +146,9 @@ async function expectVisible(request: APIRequestContext, path: string, team?: st
       expect(response.headers().location).toBe(target);
     } else {
       expect(response.status()).toBe(200);
-      expect(await response.text()).toContain(
-        "NEXT_REDIRECT;replace;" + target.replaceAll("&", "&amp;") + ";307;",
-      );
+      // The redirect can arrive in an HTML attribute or in a streamed script.
+      const body = await response.text();
+      expect(body.replaceAll("&amp;", "&")).toContain("NEXT_REDIRECT;replace;" + target + ";307;");
     }
     const list = await request.get(target, options);
     expect(list.status()).toBe(200);

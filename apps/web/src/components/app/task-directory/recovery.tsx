@@ -12,9 +12,10 @@ import {
   useState,
 } from "react";
 
+import { Icon } from "@/components/ui/icon";
 import { Button } from "@/components/ui/button";
 import { AccessDenied } from "../workspace-access";
-import { SESSION_EXPIRED } from "../session-keep-alive";
+import { ExpiredSession, SESSION_EXPIRED } from "../session-keep-alive";
 import { recoveryMessage, repeatMessage, type Write, type writeTask } from "./change";
 
 function focusHeading(node: HTMLHeadingElement | null) {
@@ -36,7 +37,7 @@ function stayOnPanel(event: Event) {
 }
 
 function Recovery({
-  signedOut,
+  signedOut: initiallySignedOut,
   saved,
   outcome,
 }: {
@@ -44,6 +45,8 @@ function Recovery({
   saved: ReturnType<typeof draft>;
   outcome?: Promise<string>;
 }) {
+  const expired = useContext(ExpiredSession);
+  const signedOut = initiallySignedOut || expired;
   const { show, retry } = useRecovery(!!saved);
   const { title, description } = (show && saved) || {};
   // The panel replaces TaskAccess and its session listener.
@@ -60,7 +63,18 @@ function Recovery({
       id="main-content"
       className="mx-auto mt-8 grid max-w-lg gap-4 rounded-xl border bg-card p-5 wrap-anywhere shadow-sm"
     >
-      <h1 className="text-lg font-semibold" tabIndex={-1} ref={focusHeading}>
+      {signedOut && (
+        <span className="flex items-center gap-2 text-xl font-semibold">
+          <Icon name="logo" className="size-8 text-primary" />
+          DevAxis
+        </span>
+      )}
+      <h1
+        key={String(signedOut)}
+        className="text-lg font-semibold"
+        tabIndex={-1}
+        ref={focusHeading}
+      >
         {signedOut ? "You are signed out. Sign in again." : "Your workspace access changed."}
       </h1>
       {outcome && <p role="status">{message}</p>}
@@ -89,6 +103,11 @@ function Recovery({
       <Button className="justify-self-start" onClick={() => location.reload()}>
         Reload page
       </Button>
+      {signedOut && (
+        <a className="w-fit underline" href="/sign-in">
+          Sign in
+        </a>
+      )}
     </main>
   );
 }

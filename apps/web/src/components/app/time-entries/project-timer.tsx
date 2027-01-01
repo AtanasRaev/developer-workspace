@@ -34,6 +34,8 @@ export function ProjectTimer({
 }) {
   const {
     snapshot,
+    stoppedProjectId,
+    reloadAfterArchive,
     pending,
     issue,
     retry,
@@ -91,8 +93,22 @@ export function ProjectTimer({
           ? snapshot.state === "running"
             ? "Timer running"
             : "Timer paused"
-          : "No unfinished timer"}
+          : stoppedProjectId
+            ? "Timer stopped"
+            : "No unfinished timer"}
         {pending ? ". Checking timer…" : "."}
+        {stoppedProjectId && (
+          <>
+            {" "}
+            {stoppedProjectId === projectId ? (
+              "Reload the page to check the list."
+            ) : (
+              <a className="underline" href={`${projectsPath}/${stoppedProjectId}/time-entries`}>
+                Open All entries in the other project.
+              </a>
+            )}
+          </>
+        )}
       </p>
       {active ? (
         <div className="grid gap-1">
@@ -122,6 +138,11 @@ export function ProjectTimer({
         onReload={() => void execute()}
         pending={pending}
       />
+      {reloadAfterArchive && (
+        <Button type="button" variant="outline" disabled={pending} onClick={() => void execute()}>
+          Reload timer
+        </Button>
+      )}
       {active && canBill ? (
         <div className="grid gap-1">
           <BillableCheckbox

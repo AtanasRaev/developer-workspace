@@ -106,7 +106,7 @@ export function useApiMutation<Result>(
     describeIssue?: (
       status: 400 | 409,
       code: string | undefined,
-    ) => string | MutationIssue | undefined,
+    ) => string | MutationIssue | null | undefined,
     signal?: AbortSignal,
   ): Promise<IssueKind | undefined> {
     if (running.current || refreshing || blocked) return;
@@ -141,6 +141,8 @@ export function useApiMutation<Result>(
       }
       if (response.status === 400 || response.status === 409) {
         const detail = describeIssue?.(response.status, await readIssueCode(response));
+        // A null result means the page already shows the refusal.
+        if (detail === null) return "invalid";
         if (typeof detail === "string") {
           outcome = { kind: "invalid", message: detail };
         } else if (detail) {

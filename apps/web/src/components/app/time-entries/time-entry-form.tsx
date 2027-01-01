@@ -18,9 +18,10 @@ import { AccessDenied } from "../workspace-access";
 import { useWorkPage } from "../work-history/work-page-access";
 import type { WorkAccess } from "../work-history/work-access";
 import { TimerTask, WorkDescription, type DescriptionField } from "../work-history/timer-task";
+import { ProjectArchive } from "./project-entry";
 import { EntryProject, type ProjectChoice } from "./entry-project";
 import { formatDuration } from "./duration";
-import { type FormEvent, useRef, useState, useContext, useLayoutEffect } from "react";
+import { type FormEvent, useRef, useState, useContext, useEffect, useLayoutEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -173,6 +174,12 @@ export function TimeEntryForm({
   timeZone: string;
   entry?: EditableEntry;
 }) {
+  const archive = useContext(ProjectArchive);
+  const status = archive?.status;
+  const archiveNotice = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    archiveNotice.current?.focus();
+  }, [status]);
   const [retryOnly, setRetryOnly] = useState(false);
   const deny = useContext(AccessDenied);
   const { issue, setIssue, pending, blocked, submit } = useApiMutation((data) => data, {
@@ -214,7 +221,7 @@ export function TimeEntryForm({
     description !== (entry?.description ?? "") ||
     billable !== (entry ? entry.billable : false);
   if (dirty && notice?.href) setNotice(undefined);
-  const { reload, checkAccess, request: requestRef } = useWorkPage(access, dirty);
+  const { reload, checkAccess, request: requestRef } = useWorkPage(access, dirty, !!status);
   useLayoutEffect(() => {
     if (notice) message.current?.focus();
   }, [notice]);
@@ -258,6 +265,10 @@ export function TimeEntryForm({
   }
 
   function describeIssue(status: 400 | 409, code: string | undefined) {
+    if (archive && code === "project_archived") {
+      archive.refuse();
+      if (!retryOnly) return null;
+    }
     if (retryOnly) return { kind: "conflict" as const, message: uncertain };
     if (code === "task_archived")
       return "This task is archived. Select another task or remove the task.";
@@ -338,6 +349,7 @@ export function TimeEntryForm({
         uncertain,
         (data) => {
           const { id, duration } = confirmation(data, body);
+          archive?.clear();
           const href = listPath + "/" + id;
           attempt.current = null;
           setRetryOnly(false);
@@ -406,6 +418,20 @@ export function TimeEntryForm({
             notice.text
           )}
         </p>
+      )}
+      {status && status !== "restored" && (
+        <div className="grid gap-2 text-sm">
+          <p key={status.refusal} role="alert" tabIndex={-1} ref={archiveNotice}>
+            This project was archived.
+            {!retryOnly && " Copy your text, or save again after the project is restored."}
+          </p>
+          <a
+            className="w-fit underline"
+            href={`/app/workspaces/${access.workspaceId}/projects/${projectId}`}
+          >
+            Open archived project
+          </a>
+        </div>
       )}
       {recovery.retry}
       <fieldset disabled={disabled || retryOnly} className="grid min-w-0 gap-4 text-sm">

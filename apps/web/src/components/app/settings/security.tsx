@@ -1,13 +1,20 @@
 "use client";
 import { sessionChanged } from "@/lib/account-events";
 import { apiFetch } from "@/lib/api/client";
-import { type FormEvent, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import {
+  type FormEvent,
+  useContext,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogWorking } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { authErrorMessage, readAuthError } from "@/modules/identity/auth-errors";
-import { SESSION_EXPIRED, shouldRedirectOnExpiry } from "../session-keep-alive";
+import { ExpiredSession, SESSION_EXPIRED, shouldRedirectOnExpiry } from "../session-keep-alive";
 import { useHydrated } from "../use-hydrated";
 import { Panel, Row } from "./panels";
 
@@ -76,6 +83,7 @@ export function Security({ email }: { email: string }) {
   const [issue, setIssue] = useState("");
   const alert = useRef<HTMLParagraphElement>(null);
   const detail = useRef<AbortController | null>(null);
+  const frameExpired = useContext(ExpiredSession);
   const [view, setView] = useState<View>({ expired: false, rows: {} });
   const pending = !!action && view.rows[action]?.kind === "pending";
   // A frame response can arrive before React renders the latest result.
@@ -96,8 +104,8 @@ export function Security({ email }: { email: string }) {
     if (issue && !pending) error.current?.focus();
   }, [issue, pending]);
   useLayoutEffect(() => {
-    if (view.expired) alert.current?.focus();
-  }, [view.expired]);
+    if (view.expired && frameExpired) alert.current?.focus();
+  }, [view.expired, frameExpired]);
 
   function close() {
     detail.current?.abort();
@@ -115,8 +123,7 @@ export function Security({ email }: { email: string }) {
       return;
     }
     event?.preventDefault();
-    if (expired) queueMicrotask(() => alert.current?.focus());
-    else publish({ rows, expired: true });
+    if (!expired) publish({ rows, expired: true });
   }
   const onExpired = useEffectEvent((event: Event) => expire(event));
   useLayoutEffect(() => {
@@ -189,7 +196,11 @@ export function Security({ email }: { email: string }) {
     let message = refusal(response, action);
     record(action, { kind: "refused", message });
     detail.current = controller;
-    if (latest.current.expired || response.status === 401) return expire();
+    if (latest.current.expired) return expire();
+    if (response.status === 401) {
+      if (shouldRedirectOnExpiry()) window.location.replace("/sign-in");
+      return;
+    }
     setIssue(message);
     if (response.status === 429) return;
     if (action === "reset" || action === "here") message = (await readAuthError(response)).message;
@@ -209,7 +220,7 @@ export function Security({ email }: { email: string }) {
     return (
       <Row
         title={title}
-        hint={hint}
+        hint={view.expired ? null : hint}
         feedback={
           <p role="status" className="text-accent-foreground empty:hidden">
             {view.rows[key]?.message}
@@ -223,16 +234,23 @@ export function Security({ email }: { email: string }) {
     );
   }
 
-  return (
-    <>
-      {view.expired && (
-        <p role="alert" tabIndex={-1} ref={alert}>
+  if (view.expired)
+    return (
+      <>
+        <p id="session-expired-notice" role="alert" tabIndex={-1} ref={alert}>
           Your session ended. Sign in again to continue.{" "}
           <a className="underline" href="/sign-in">
             Sign in
           </a>
         </p>
-      )}
+        {(Object.keys(actions) as Action[]).map(
+          (key) => view.rows[key] && <div key={key}>{row(key)}</div>,
+        )}
+      </>
+    );
+
+  return (
+    <>
       <div className="grid min-w-0 items-start gap-5 lg:grid-cols-2">
         <Panel title="Password" icon="settings">
           {row("password")}

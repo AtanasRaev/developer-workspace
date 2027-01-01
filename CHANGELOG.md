@@ -29,7 +29,13 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 - A reopened feedback message keeps focus after the account check if you did not move focus.
 
-- The app checks the account when you return to a tab or another tab reports a session change. A different account clears the page and its drafts. When the browser restores a document, its content stays hidden until the account check succeeds. If the check fails, select **Try again**. Back and Forward in the same document have no new check. K14 remains open for pages in memory after a loss of access.
+- The app checks the account when you return to a tab or another tab reports a session change. A different account clears the page and its drafts. When the browser restores a document, its content stays hidden until the account check succeeds. If the check fails, select **Try again**. If the server confirms sign-out, each open app and admin window uses its usual session expiry behavior.
+- Back and Forward check access to cached sessions, time entries, tasks, invoices and print pages. The page stays visible during the check.
+- The tab title and top bar show **Page not found** when the server refuses access.
+- When **Security** or **Tasks** stays open after sign-out, the frame removes account and workspace details. Focus moves to the notice. **Send feedback** stays available for a refused message. After a successful retry, **Feedback sent.** gets focus. When you close the dialog, the control disappears. Focus returns to the session notice.
+- On **All entries**, a timer action and **Create time entry** give focus to the same notice if the project was archived. The page keeps the form open and stops automatic list updates. You can edit the entry and save it after the Owner restores the project. A successful save or **Start timer** clears the notice. If a previous save had no confirmation, check the list before you add more time.
+- If the page does not refresh after the timer stops, the timer panel tells you to reload the page or links to **All entries** in the other project. This also applies after a retry.
+- A bookmark to project **Settings** can reach a section that loads late. Back, Forward and reload leave the scroll position to the browser.
 - **Send feedback** checks the account again before it shows a refused message in a reopened dialog. Leaving the document cancels a pending send. The server can still save a message that it has received.
 - After the browser restores a page, focus returns to the previous control or moves to **Try again** if the check fails. Project Settings stays visible if you cancel its reload. A change of account clears pending page content without removing controls that React still manages.
 - The signed-in web app checks the account on all API reads, writes and retries. If another account signs in, the server refuses the old page's API requests without renewing the new session or repairing its preferences.

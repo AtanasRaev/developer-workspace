@@ -1,9 +1,10 @@
+import { NotFoundTitle } from "@/components/not-found-title";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { buttonVariants } from "@/components/ui/button";
 
 export const metadata: Metadata = {
-  title: "Page not found · Developer Workspace",
+  title: "Page not found · DevAxis",
 };
 
 /**
@@ -17,6 +18,7 @@ export default function NotFound() {
       tabIndex={-1}
       className="mx-auto flex min-h-dvh w-full max-w-2xl flex-col justify-center gap-4 px-4 py-10"
     >
+      <NotFoundTitle />
       <h1 className="text-lg font-semibold">Page not found</h1>
       <p className="text-sm text-muted-foreground">This page does not exist.</p>
       <div>

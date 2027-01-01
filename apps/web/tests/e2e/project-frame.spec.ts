@@ -5,6 +5,7 @@ import { BASE_URL, E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
 import {
   deleteE2eUsers,
+  withDelayedPage,
   seedReceivedReports,
   seedTaskPages,
   withTestDatabase,
@@ -1944,7 +1945,10 @@ for (const switchAccount of [false, true]) {
         ).click();
         await rates.ready;
         await expect(secret(page)).toBeFocused();
-        await button(second, "Sign out").click();
+        expect((await second.request.post("/api/auth/sign-out", { headers, data: {} })).ok()).toBe(
+          true,
+        );
+        await second.goto("/sign-in");
         await expect(second).toHaveURL("/sign-in");
         await expect(secret(page)).toBeVisible();
         if (switchAccount) {
@@ -2280,4 +2284,77 @@ test("A return during archive or restore keeps the confirmed status until the do
     await page.unroute("**" + p.project);
     await page.unroute("**" + p.settings, document.handle);
   }
+});
+
+test("A late Settings stream follows a bookmark only before user input", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(90000);
+  const p = await personal(page);
+  const cpu = await context.newCDPSession(page);
+
+  await cpu.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+  for (const press of [false, true]) {
+    await page.goto("about:blank");
+    await page.route(
+      p.settings,
+      (route) =>
+        withDelayedPage(async () => {
+          await route.continue();
+          await page.waitForURL(p.settings + "#project-budget", { waitUntil: "commit" });
+          await page.waitForTimeout(1000);
+          if (press) await page.keyboard.press("a");
+        }),
+      { times: 1 },
+    );
+    await page.goto(p.path + "#project-budget", { waitUntil: "commit" });
+    await page.waitForURL(p.settings + "#project-budget", { waitUntil: "load" });
+
+    await expect(budget(page)).toBeEnabled({ timeout: 15000 });
+    const section = page.locator("#project-budget");
+    if (press) await expect(section).not.toBeInViewport();
+    else await expect(section).toBeInViewport();
+  }
+});
+
+test("Settings leaves a bookmark to the browser on reload, Back and Forward", async ({ page }) => {
+  const p = await personal(page);
+  const mark = p.settings + "#project-budget";
+  await page.addInitScript(() => {
+    const scroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (...args) {
+      if (this.id === "project-budget") document.documentElement.dataset.followed = "yes";
+      scroll.apply(this, args);
+    };
+  });
+  async function restored() {
+    await expect(budget(page)).toBeEnabled();
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    await expect(page.locator("html")).not.toHaveAttribute("data-followed", "yes");
+  }
+  await page.goto("/beta");
+  await page.goto(mark);
+  await expect(page.locator("#project-budget")).toBeInViewport();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  // The target arrives after the browser has restored the top of the page.
+  await page.route(p.settings, (route) =>
+    withDelayedPage(async () => {
+      await route.continue();
+      await page.waitForTimeout(1000);
+    }),
+  );
+  await page.reload();
+  await restored();
+  await page.goto("/beta");
+  await page.goBack();
+  await restored();
+  await page.goBack();
+  await page.goForward();
+  await restored();
 });
