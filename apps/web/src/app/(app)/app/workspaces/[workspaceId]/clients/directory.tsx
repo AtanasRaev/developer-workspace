@@ -1,10 +1,8 @@
 "use client";
+import { clientLabels } from "@/components/app/clients/client-labels";
 import type { ClientItem, ClientTotals } from "@devws/contracts";
-import { useState, useContext } from "react";
-import { SavedNotice } from "@/components/app/finance-feedback";
+import { useState, useContext, useLayoutEffect, useRef, useMemo } from "react";
 import { ClientNameForm } from "@/components/app/clients/client-name-form";
-import { clientLabel } from "@/components/app/clients/client-labels";
-import { historyLabels } from "@/components/app/herdr-labels";
 import { nameKey } from "@/components/app/name-key";
 import { directoryReader } from "@/components/app/directory-read";
 import { AccessDenied } from "@/components/app/workspace-access";
@@ -13,6 +11,7 @@ import { Figures, Filters } from "../finance-list";
 type Props = {
   workspaceId: string;
   clients: ClientItem[];
+  allClients?: ClientItem[];
   rows?: ClientTotals["rows"];
   currency?: string;
   cursor?: string;
@@ -21,7 +20,16 @@ type Props = {
 };
 const amounts = ["estimated", "invoiced", "received", "outstanding", "overdue"] as const;
 
-export function Directory({ workspaceId, clients, rows, currency, cursor, next, clientId }: Props) {
+export function Directory({
+  workspaceId,
+  clients,
+  allClients,
+  rows,
+  currency,
+  cursor,
+  next,
+  clientId,
+}: Props) {
   const [saved, setSaved] = useState<ClientItem[]>([]);
   const [notice, setNotice] = useState<ClientItem>();
   const clearNotice = () => setNotice(undefined);
@@ -32,11 +40,23 @@ export function Directory({ workspaceId, clients, rows, currency, cursor, next, 
   const detail = items.find((c) => c.id === clientId);
   const path = "/app/workspaces/" + workspaceId + "/clients";
   const limited = !rows || items.length > 500;
-  const labels = limited ? null : historyLabels(items, "client");
-  const label = (c: ClientItem) => labels?.get(c.id) ?? clientLabel(c);
+  const labels = useMemo(
+    () => clientLabels([...(allClients ?? []), ...clients, ...saved]),
+    [allClients, clients, saved],
+  );
+  const label = (c: ClientItem) => labels.get(c.id)!;
+  const updated = useRef<HTMLAnchorElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    if (notice) (title.current ?? updated.current)?.focus();
+  }, [notice]);
   function link(c: ClientItem) {
     return (
-      <a className="underline underline-offset-4" href={path + "/" + c.id}>
+      <a
+        ref={notice?.id === c.id ? updated : undefined}
+        className="underline underline-offset-4"
+        href={path + "/" + c.id}
+      >
         <bdi>{label(c)}</bdi>
       </a>
     );
@@ -66,7 +86,7 @@ export function Directory({ workspaceId, clients, rows, currency, cursor, next, 
     (r) => detail || matches(r.client ? label(r.client) : "No client"),
   );
   const table = display.map(({ client, currency, projectCount, invoiceCount, amounts: money }) => ({
-    key: (client?.id ?? "none") + currency,
+    key: (client?.id ?? "none") + (currency ?? ""),
     heading: (
       <>
         {client ? detail ? <bdi>{label(detail)}</bdi> : link(client) : "No client"}
@@ -82,7 +102,7 @@ export function Directory({ workspaceId, clients, rows, currency, cursor, next, 
       if (matches(label(client)) && !createdRows.some((r) => r.client?.id === client.id))
         table.unshift({
           key: client.id,
-          heading: link(client),
+          heading: <>{link(client)}</>,
           values: Array<string>(7).fill("Unknown"),
         });
     }
@@ -91,7 +111,7 @@ export function Directory({ workspaceId, clients, rows, currency, cursor, next, 
       <noscript>Turn on JavaScript to save changes and search.</noscript>
       {detail ? (
         <section className="grid gap-3">
-          <h2 className="text-xl font-semibold">
+          <h2 ref={title} tabIndex={-1} className="text-xl font-semibold">
             <bdi>{label(detail)}</bdi>
           </h2>
           <ClientNameForm
@@ -130,7 +150,7 @@ export function Directory({ workspaceId, clients, rows, currency, cursor, next, 
         </>
       )}
       {notice && (
-        <SavedNotice result={notice}>
+        <p role="status">
           {detail ? "Client name saved." : "Client created."}{" "}
           {!limited && (
             <a
@@ -142,7 +162,7 @@ export function Directory({ workspaceId, clients, rows, currency, cursor, next, 
               Refresh figures
             </a>
           )}
-        </SavedNotice>
+        </p>
       )}
       <div>
         <h2 className="text-base font-semibold">

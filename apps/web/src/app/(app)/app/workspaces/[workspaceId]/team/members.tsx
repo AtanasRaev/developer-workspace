@@ -1,5 +1,6 @@
 "use client";
 
+import { useHydrated } from "@/components/app/use-hydrated";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { historyLabels } from "@/components/app/herdr-labels";
@@ -28,6 +29,7 @@ export function Members({
   const params = useSearchParams();
   const cursor = params.get("cursor");
   const { snapshot, failed, reload } = useOverview(workspaceId, userId, cursor, false, owner);
+  const ready = useHydrated();
   const [search, setSearch] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
   useLeaveWarning(!!search, "Your member search will be lost.");
@@ -77,6 +79,7 @@ export function Members({
       <label className="grid min-w-0 gap-1 font-medium sm:max-w-52">
         {title}
         <Select
+          disabled={!ready}
           value={value}
           onChange={(event) =>
             history.replaceState(

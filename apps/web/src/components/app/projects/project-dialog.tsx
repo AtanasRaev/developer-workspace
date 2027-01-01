@@ -24,10 +24,8 @@ export function ProjectDialog({
   action,
   path,
   team,
-  warnOnDiscard = false,
   close: onClose,
 }: {
-  warnOnDiscard?: boolean;
   action: Action;
   path: string;
   team: boolean;
@@ -58,10 +56,9 @@ export function ProjectDialog({
     onClose(mode);
   }
 
-  const warn = warnOnDiscard && fields.dirty;
-  useLeaveWarning(warn);
+  useLeaveWarning(fields.dirty, "Unsaved project details will be lost.");
   function dismiss() {
-    if (warn && !window.confirm("Discard your project details?")) return;
+    if (fields.dirty && !window.confirm("Discard your project details?")) return;
     close(attempt ? "recent" : submission === "idle" ? "cancel" : "reload");
   }
 

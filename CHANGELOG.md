@@ -4,6 +4,13 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Forms
+
+- Forms keep early input or disable the fields until the page is ready. Sign-in fields still accept browser autofill.
+- Project and task dialogs and account names ask before you discard changes. Restoring the original value clears the warning, including for repository links.
+- A short code distinguishes client names that look the same. The client link keeps focus when totals arrive. **Hide token** returns focus to the button that created the token.
+- An invoice line keeps the caret in view after you paste several lines.
+
 ### Overview
 
 - Personal **Overview** shows your timer, saved work, monthly earnings, recent projects and current AI agent sessions. Use **Teams** in the sidebar or the workspace switch to open a Team.

@@ -2,7 +2,7 @@
 
 import type { ClientItem } from "@devws/contracts";
 import { ClientId, ClientName } from "@devws/contracts/client-values";
-import { type FormEvent, useId, useState } from "react";
+import { type FormEvent, useId, useState, useLayoutEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -26,6 +26,10 @@ export function ClientNameForm({
   clearNotice: () => void;
 }) {
   const [dirty, setDirty] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    setDirty(input.current?.value !== (client?.name ?? ""));
+  }, [client?.name]);
   const deny = useFinanceDenial("client");
   const fieldId = useId();
   const descriptionId = `${fieldId}-description`;
@@ -104,6 +108,7 @@ export function ClientNameForm({
         ) : null}
         <Label htmlFor={fieldId}>{client ? "Client name" : "New client name"}</Label>
         <Input
+          ref={input}
           id={fieldId}
           name="name"
           defaultValue={client?.name}

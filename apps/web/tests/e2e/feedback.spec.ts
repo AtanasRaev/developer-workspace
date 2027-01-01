@@ -1,3 +1,4 @@
+import { beforeReady } from "./support/before-ready";
 import type { Page } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
@@ -409,8 +410,9 @@ test("feedback fields keep astral characters and block submission above their li
 
   await setE2ePlatformRole("ADMIN", user.email);
   const detailPath = `/admin/feedback/${item.id}`;
-  await page.goto(detailPath);
   const note = page.getByLabel("Admin note");
+  await beforeReady(page, detailPath, () => expect(note).toBeDisabled());
+  await expect(note).toBeEnabled();
   const save = page.getByRole("button", { name: "Save feedback" });
   const maxNote = "🧭".repeat(1000);
   const patches: string[] = [];

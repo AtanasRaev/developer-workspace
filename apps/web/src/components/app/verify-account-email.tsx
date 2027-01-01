@@ -37,6 +37,9 @@ export function VerifyAccountEmail({
   useLeaveWarning(typed, "Your verification code will be lost.");
   const code = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
+    setTyped(!!code.current?.value);
+  }, []);
+  useLayoutEffect(() => {
     if (message && !pending && document.activeElement === document.body) code.current?.focus();
   }, [message, pending]);
 

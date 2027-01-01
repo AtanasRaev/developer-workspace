@@ -1119,6 +1119,7 @@ test("New task requires both choices for an Admin, a missing project or an archi
     await expect(button(tab, "Create task")).toBeDisabled();
     await project.selectOption(id);
     await expect(button(tab, "Create task")).toBeEnabled();
+    tab.once("dialog", (dialog) => dialog.accept());
     await button(tab, "Cancel").click();
     await expect(opener).toBeFocused();
   }

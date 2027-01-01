@@ -9,7 +9,7 @@ import {
   SUPPORTED_PROJECT_CURRENCIES,
 } from "@devws/contracts/project-values";
 
-import { useContext, useRef, useState, useEffect, type ReactNode } from "react";
+import { useMemo, useContext, useRef, useState, useEffect, type ReactNode } from "react";
 import { Panel, Row } from "@/components/app/settings/panels";
 import { ChangeDialog } from "@/components/app/projects/change-dialog";
 import { useProjectVisibility } from "../project-guard";
@@ -24,7 +24,7 @@ import { SavedNotice } from "@/components/app/finance-feedback";
 import { useLeaveWarning } from "@/components/app/work-history/use-leave-warning";
 import { AccessDenied } from "@/components/app/workspace-access";
 import { useHydrated } from "@/components/app/use-hydrated";
-import { clientLabel, NO_CLIENT_LABEL } from "@/components/app/clients/client-labels";
+import { clientLabels, NO_CLIENT_LABEL } from "@/components/app/clients/client-labels";
 import { ManualLinksSection } from "@/components/app/manual-links/manual-links-section";
 import { TerminalTokens } from "@/components/app/projects/terminal-tokens";
 import { Button } from "@/components/ui/button";
@@ -128,6 +128,7 @@ export function ProjectSettings({
     refuse,
   );
   const { project, currentRate, clients, repositoryLinks, terminalTokens } = saved;
+  const labels = useMemo(() => clientLabels(clients), [clients]);
   const fields = useProjectFields(project);
   const empty = { amount: "", currency: preferredCurrency ?? "" };
   const draft = {
@@ -447,7 +448,9 @@ export function ProjectSettings({
       <SavedHead
         value={{
           project,
-          client: client?.name ?? (project.clientId ? "Client unavailable" : undefined),
+          client:
+            (client && labels.get(client.id)) ??
+            (project.clientId ? "Client unavailable" : undefined),
         }}
       >
         {children}
@@ -463,7 +466,7 @@ export function ProjectSettings({
         </Row>
         {row(
           "client",
-          client ? clientLabel(client) : NO_CLIENT_LABEL,
+          client ? labels.get(client.id)! : NO_CLIENT_LABEL,
           <select
             aria-label="Client"
             className={selectClass}
@@ -474,7 +477,7 @@ export function ProjectSettings({
             <option value="">{NO_CLIENT_LABEL}</option>
             {clients.map((c) => (
               <option key={c.id} value={c.id}>
-                {clientLabel(c)}
+                {labels.get(c.id)}
               </option>
             ))}
           </select>,

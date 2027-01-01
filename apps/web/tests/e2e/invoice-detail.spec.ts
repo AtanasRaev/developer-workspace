@@ -603,26 +603,30 @@ test("a multiline paste keeps the caret in view inside a narrow English or Hebre
       "תיעוד מלא של תהליך העבודה\nומסירת התוצאות הסופיות ללקוח",
     ],
   ] as const) {
-    await field.fill(original);
-    await field.evaluate((input: HTMLInputElement) => input.setSelectionRange(45, 45));
-    await page.evaluate((value) => navigator.clipboard.writeText(value), paste);
-    await page.keyboard.press("Control+v");
-    await expect(field).toHaveValue(
-      original.slice(0, 45) + paste.replace("\n", " ") + original.slice(45),
-    );
-    await expect(field).toHaveCSS("direction", direction);
-    await expect(field).toBeFocused();
-    expect(await field.evaluate((input: HTMLInputElement) => input.selectionStart)).toBe(
-      45 + paste.length,
-    );
-    // Chromium scrolls on an arrow key if the caret was outside the field.
-    const offset = () => field.evaluate((input) => input.scrollLeft);
-    const before = await offset();
-    expect(direction === "rtl" ? -before : before).toBeGreaterThan(0);
-    await page.keyboard.press(direction === "ltr" ? "ArrowRight" : "ArrowLeft");
-    expect.soft(await offset(), direction).toBe(before);
-    await page.keyboard.press("Control+z");
-    await expect(field).toHaveValue(original);
+    for (const position of [0, 45]) {
+      await field.fill(original);
+      await field.press("Home");
+      for (let i = 0; i < position; i++)
+        await page.keyboard.press(direction === "ltr" ? "ArrowRight" : "ArrowLeft");
+      await page.evaluate((value) => navigator.clipboard.writeText(value), paste);
+      await page.keyboard.press("Control+v");
+      await expect(field).toHaveValue(
+        original.slice(0, position) + paste.replace("\n", " ") + original.slice(position),
+      );
+      await expect(field).toHaveCSS("direction", direction);
+      await expect(field).toBeFocused();
+      expect(await field.evaluate((input: HTMLInputElement) => input.selectionStart)).toBe(
+        position + paste.length,
+      );
+      // Chromium scrolls on an arrow key if the caret was outside the field.
+      const offset = () => field.evaluate((input) => input.scrollLeft);
+      const before = await offset();
+      expect(direction === "rtl" ? -before : before).toBeGreaterThan(0);
+      await page.keyboard.press(direction === "ltr" ? "ArrowRight" : "ArrowLeft");
+      expect.soft(await offset(), direction).toBe(before);
+      await page.keyboard.press("Control+z");
+      await expect(field).toHaveValue(original);
+    }
   }
 });
 

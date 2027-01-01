@@ -1,5 +1,6 @@
 "use client";
 
+import { useHydrated } from "@/components/app/use-hydrated";
 import { useRecovery } from "../use-recovery";
 import { WORK_DESCRIPTION_LIMIT } from "@devws/contracts/work-description-values";
 import type {
@@ -196,7 +197,7 @@ export function TimeEntryForm({
   const message = useRef<HTMLParagraphElement>(null);
   const locked = blocked || issue?.kind === "rejected" || (!!entry && issue?.kind === "unknown");
   const recovery = useRecovery(locked);
-  const disabled = pending || locked;
+  const disabled = !useHydrated() || pending || locked;
   const reloadLabel = entry
     ? "Reload time entry"
     : projects

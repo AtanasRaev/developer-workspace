@@ -423,7 +423,12 @@ test("Owner creates with a mark, edits, handles a conflict, archives and restore
   await expect(dialog).toContainText("changed elsewhere");
   await expect(dialog).toContainText("Saved name: Studio design");
   await expect(name).toHaveValue("Outdated");
+  const discard = page.waitForEvent("dialog").then(async (question) => {
+    await question.accept();
+    expect(question.message()).toBe("Discard your project details?");
+  });
   await button(page, "Reload projects").click();
+  await discard;
   await act(page, "Studio design", "Edit");
   await name.fill("Archive demo");
   await dialog.getByRole("group", { name: "Icon" }).getByRole("radio", { name: "Default" }).check();
@@ -542,6 +547,7 @@ test("Leaving an unconfirmed change reloads the list and both counts", async ({ 
     await expect(dialog.getByRole("alert")).toHaveText(
       "We could not confirm that the project was created. Reload the projects. If it was saved, it is first in the list.",
     );
+    page.once("dialog", (dialog) => dialog.accept());
     if (exit === "Escape") await page.keyboard.press("Escape");
     else await button(page, exit!).click();
     await expect(link(page, "Active " + (index + 1))).toHaveAttribute("aria-current", "page");
@@ -645,6 +651,7 @@ test("Cancel and Escape refresh a project archived elsewhere after an edit confl
     await name.fill("   ");
     await button(page, "Save changes").click();
     await expect(alert).toBeFocused();
+    page.once("dialog", (dialog) => dialog.accept());
     await button(page, "Cancel").click();
     await act(page, "Canvas", "Edit");
     expect(reads).toBe(0);

@@ -1,5 +1,6 @@
 "use client";
 
+import { useHydrated } from "@/components/app/use-hydrated";
 import type { ManualLinkItem } from "@devws/contracts";
 import {
   MANUAL_LINK_LABEL_MAX_LENGTH,
@@ -138,6 +139,7 @@ export function ManualLinksSection({
   }, [issue, repository, selection, remove]);
   const [checking, setChecking] = useState(false);
   const locked =
+    !useHydrated() ||
     checking ||
     !!change ||
     pending ||
@@ -465,7 +467,17 @@ export function ManualLinksSection({
               action={pagePath}
               noValidate
               aria-busy={pending}
-              onChange={onDraft ? () => mark(true) : undefined}
+              onChange={
+                onDraft
+                  ? (event) => {
+                      const data = new FormData(event.currentTarget);
+                      mark(
+                        data.get("url") !== (edit?.url ?? "") ||
+                          data.get("label") !== (edit?.label ?? ""),
+                      );
+                    }
+                  : undefined
+              }
               onSubmit={save}
               className="grid min-w-0 gap-3 rounded-lg border border-border p-4"
             >

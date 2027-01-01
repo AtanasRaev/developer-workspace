@@ -306,8 +306,9 @@ test("Personal creation and rename keep confirmed names and never repeat an unkn
   await expect(link(page, "Quartz")).toBeVisible();
   expect(writes).toBe(2);
   await expect(main.getByRole("row").last()).toContainText("Unknown");
-  await savedNotice(page, "Client created.");
-  await expect(link(page, "Refresh figures")).toBeFocused();
+  await expect(main.getByRole("status")).toContainText("Client created.");
+  await expect(link(page, "Quartz")).toBeFocused();
+  await expect(link(page, "Refresh figures")).toBeVisible();
   await create.click();
   await expect(main.getByRole("status")).toHaveCount(0);
   await name.fill("Ocean");
@@ -346,8 +347,9 @@ test("Personal creation and rename keep confirmed names and never repeat an unkn
   await save.dblclick();
   await expect(main.getByRole("heading", { name: "Forest" })).toBeVisible();
   expect(writes).toBe(5);
-  await savedNotice(page, "Client name saved.");
-  await expect(link(page, "Refresh figures")).toBeFocused();
+  await expect(main.getByRole("status")).toContainText("Client name saved.");
+  await expect(main.getByRole("heading", { name: "Forest" })).toBeFocused();
+  await expect(link(page, "Refresh figures")).toBeVisible();
   await page.route("**/api/v1/workspaces/*/clients/*", loseAnswer, { times: 1 });
   await rename.fill("Lake");
   await expect(main.getByRole("status")).toHaveCount(0);
@@ -791,8 +793,8 @@ test("both limits retain a way to manage records", async ({ page }) => {
   await button(page, "Create client").click();
   await expect(main).toContainText("more than 500 clients");
   await expect(main.getByRole("table")).toHaveCount(0);
-  await expect(main.getByRole("link", { name: /^Rowan \([\w-]{22}\)$/ })).toBeVisible();
-  await expect(main.getByRole("link", { name: /^Client 20 \([\w-]{22}\)$/ })).toHaveCount(1);
+  await expect(main.getByRole("link", { name: /^Rowan$/ })).toBeVisible();
+  await expect(main.getByRole("link", { name: /^Client 20$/ })).toHaveCount(1);
   await link(page, "First client page").click();
   await expect(main).toContainText("more than 500 clients");
   await expect(main.getByRole("table")).toHaveCount(0);
@@ -800,10 +802,10 @@ test("both limits retain a way to manage records", async ({ page }) => {
   await main.locator("summary").filter({ hasText: "New client" }).click();
   await page.getByLabel("New client name").fill("Elm");
   await button(page, "Create client").click();
-  await page.getByRole("link", { name: /^Elm \(/ }).click();
+  await page.getByRole("link", { name: /^Elm$/ }).click();
   await page.getByLabel("Client name", { exact: true }).fill("Fir");
   await button(page, "Save client name").click();
-  await expect(main.getByRole("heading", { name: /^Fir \(/ })).toBeVisible();
+  await expect(main.getByRole("heading", { name: /^Fir$/ })).toBeVisible();
   await link(page, "Budgets").click();
   await expect(main.getByRole("table").locator("tbody tr")).toHaveCount(500);
   await page.setViewportSize({ width: 360, height: 650 });

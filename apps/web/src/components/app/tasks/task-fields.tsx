@@ -71,16 +71,31 @@ export function readTaskFields(
 export function TaskInputs({
   disabled,
   task,
+  onEdit,
   invalidField,
   error,
 }: {
   disabled: boolean;
   task?: TaskFields;
+  onEdit: (changed: boolean) => void;
   invalidField?: string;
   error?: ReactNode;
 }) {
   return (
-    <fieldset disabled={disabled} className="grid min-w-0 gap-4">
+    <fieldset
+      onChange={(event) => {
+        const fields = new FormData(event.currentTarget.form!);
+        onEdit(
+          fields.get("title") !== (task?.title ?? "").replace(/[\r\n]/g, "") ||
+            fields.get("description") !== (task?.description ?? "").replace(/\r\n?/g, "\n") ||
+            fields.get("type") !== (task?.type ?? "") ||
+            fields.get("priority") !== (task?.priority ?? "NORMAL") ||
+            fields.get("status") !== (task?.status ?? "TODO"),
+        );
+      }}
+      disabled={disabled}
+      className="grid min-w-0 gap-4"
+    >
       <div className="grid min-w-0 gap-2">
         <Label htmlFor="task-title">Title</Label>
         <Input

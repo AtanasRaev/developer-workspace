@@ -21,22 +21,15 @@ export default async function ClientPage({
   if (!ClientId.safeParse(clientId).success) notFound();
   const { principal, clients, totals } = await clientData(workspaceId);
   const path = "/app/workspaces/" + workspaceId;
-  const { client, projects } = await loadProjectPage(() =>
+  const { projects } = await loadProjectPage(() =>
     ownerRead(principal, workspaceId, async (db, id) => {
-      const client = totals
-        ? clients.get(clientId)
-        : await db.client.findFirst({
-            where: { workspaceId: id, id: clientId },
-            select: { id: true, name: true },
-          });
-      if (!client) notFound();
+      if (!clients.has(clientId)) notFound();
       const projects = await db.project.findMany({
         where: { workspaceId: id, clientId },
         select: { id: true, ...projectDisplaySelect, archivedAt: true },
         orderBy: [{ name: "asc" }, { id: "asc" }],
       });
       return {
-        client,
         projects: projects.map((p) => ({
           id: p.id,
           ...projectDisplay(p),
@@ -58,7 +51,7 @@ export default async function ClientPage({
       <FinanceHeader workspaceId={workspaceId} userId={principal.userId} current="clients" />
       <Directory
         workspaceId={workspaceId}
-        clients={totals ? [...clients.values()] : [client]}
+        clients={[...clients.values()]}
         clientId={clientId}
         rows={totals?.rows.filter((row) => row.client?.id === clientId)}
       />

@@ -170,7 +170,7 @@ Open **Tasks** below **Overview**. **My tasks** shows your active Personal tasks
 - After creation, select **Open task** to see the task even if the filters hide it.
 - If the app cannot confirm creation, it locks the fields. **Try again** sends the same workspace, project, entries and creation key. Only a confirmation gives the message **Task created.** A refusal or a conflict cannot tell you if the first request created the task. The fields stay locked.
 - Check the list before you create another task. **Start a new task** lets you edit the entries in the open dialog. The next request uses a new key.
-- **Cancel** and Escape discard the entries and the key. If the result is still unknown, the page tells you to check the list. **New task** always opens with an empty title and description.
+- **Cancel** and Escape ask for confirmation if the task fields changed. If you confirm, the dialog discards the entries and the key. If the result is still unknown, the page tells you to check the list. **New task** always opens with an empty title and description.
 - If names are the same, check the project creation date in UTC or the Team role. For equal dates, equal roles or equal Team names, compare the last characters of the IDs. If a Team has the name **Personal**, only the Team label includes part of its ID.
 - Use the task menu to change the status of a Personal task. On a Team, the Owner and the assigned Member can change the status. You can also drag a card to another column. The card stays in its column while the app shows **Saving…**.
 - Select **Take task** for an unassigned Team task. Select **Give back** to remove your assignment. The Owner can use **Assign task** to change the assignment.
@@ -201,7 +201,7 @@ Open a task from its title, card or **Open task** link. You can copy the page ad
 
 The page shows the task, its project and who can see it. Creation and update times use UTC. On a Team task you can see the assignee and previous assignees on completed work. The page also shows pull requests and saved GitHub attachments.
 
-- The Owner can change the title, description, type, priority and status in **Edit task**. **Save task** sends the revision and only the fields that changed. **Cancel** discards your entries, including after a refusal. Save or cancel your edits before you select **Archive task**.
+- The Owner can change the title, description, type, priority and status in **Edit task**. **Save task** sends the revision and only the fields that changed. **Cancel** asks before it discards changed entries, including after a refusal. Save or cancel your edits before you select **Archive task**.
 - If the server refuses a change or the result is unknown, the fields keep your entries. The app waits up to 30 seconds for a task change. It does not send the request again automatically.
 - After a conflict or an unknown result, you cannot save or cancel. Copy any text you need. Select **Reload task**. The browser reloads the page. You lose unsaved entries. The task page shows the saved values, including the status and assignee. If the connection fails, the browser can show an error page. When the connection is available, reload the page again.
 - Select **Archive task** to archive the task immediately. On an archived task, the Owner can select **Restore task** if the project is active. Tasks in archived projects are read-only.
@@ -342,9 +342,16 @@ If the server confirms that you lost access, the page clears the names and amoun
 - Open **Finances**. Select **Clients**. The directory shows current project counts and estimates. Invoice totals use the client saved on each invoice. **No client** comes last.
 - Open **New client**. Enter a display name in **New client name**. Select **Create client**.
 - Select a client name to see the amounts by currency, current projects and up to five recent invoices. To rename the client, change **Client name**. Select **Save client name**. Assigned projects use the new name. Old invoices keep the saved name.
-- If the workspace has more than 500 clients, the directory shows names with full references and no totals. After you add client 501, select **First client page** to open the paged directory. You can still create and rename clients.
+- If two client names look the same, a short code identifies each client. The code also distinguishes a client from a choice such as **No client**. Project **Settings** uses the same codes, even for clients on different pages.
+- If the workspace has more than 500 clients, the directory shows names without totals. After you add client 501, select **First client page** to open the paged directory. You can still create and rename clients.
 - To assign a client, open **Settings** in an active project. Select a name in **Client**. Select **Save client**. To clear the assignment, select **No client** and save.
 - Only the workspace owner can open the client directory or see the assignment controls. Team members can continue to open the project.
+
+## Form input (Implemented)
+
+Wait for disabled fields to become available. Sign-in fields accept browser autofill. Client names and searches keep text that you type while the page loads.
+
+If you change project details, a repository link, a task, a client name, a display name or an invoice, the app asks before you discard the change. To leave without a question, save the change or restore the original value. Saving one section of project **Settings** keeps changes in the other sections. The warning stays active for those changes. **Preferences** saves each choice immediately.
 
 ## Project budgets (Implemented)
 
@@ -600,7 +607,7 @@ Open **Projects** in a Personal or Team workspace. **Active** and **Archived** s
 4. Check the line text, rates, duration and total. Each row shows the amount for that entry alone. The total uses the rates and seconds for all selected entries. Rounding can change individual line amounts on the draft.
 5. If necessary, enter a due date. A draft can have a past due date. You cannot finalize it until you change or remove that date.
 6. Select **Create draft**. If the client or entries changed, check the selection again. If the result is unknown, check the project drafts before you try again. A draft holds the work until you discard or finalize it. Finalization assigns the work to the invoice permanently.
-7. Check the due date and the text that the client will read. Each line can have up to 200 Unicode code points. If you enter more, the field keeps the full text and shows the count. In Chromium, a group of pasted line breaks becomes one space. At each end of the pasted text, the field adds a space only if text would otherwise join. Press Ctrl+Z to undo the paste. Press Ctrl+Shift+Z to redo it. The other lines keep their edits. If the field reports a line break, replace it with a space. If you clear a line that was blank, it stays blank. Select **Use the task title again** to copy the current title on save. If no task is available, the server uses the saved project name. It never copies private session descriptions.
+7. Check the due date and the text that the client will read. Each line can have up to 200 Unicode code points. If you enter more, the field keeps the full text and shows the count. In Chromium, a group of pasted line breaks becomes one space. At each end of the pasted text, the field adds a space only if text would otherwise join. The field shows the caret at the end of the pasted text. Press Ctrl+Z to undo the paste. Press Ctrl+Shift+Z to redo it. The other lines keep their edits. If the field reports a line break, replace it with a space. If you clear a line that was blank, it stays blank. Select **Use the task title again** to copy the current title on save. If no task is available, the server uses the saved project name. It never copies private session descriptions.
 8. Select **Save changes**. If the draft changed elsewhere, select **Check again**. Compare your input with **Saved values**. Select **Use saved version** to replace your input.
 9. Open **Print view** on the invoice detail page. Select **Print invoice** to open the browser print dialog. Each printed draft page shows **Draft invoice**.
 10. Select **Finalize invoice** and confirm to assign an invoice number. Select **Discard draft** and confirm to remove a draft and release its entries.

@@ -818,6 +818,7 @@ test("New task keeps Personal text, focuses each error and links to a filtered r
   await button(page, "New task").click();
   await fillTask(page, "Field research");
   await snapshot(page, "new-personal");
+  page.once("dialog", (dialog) => dialog.accept());
   await page.keyboard.press("Escape");
   await expect(button(page, "New task")).toBeFocused();
   await link(page, "Open task").click();
@@ -1121,6 +1122,7 @@ test("duplicate project choices and a lost creation reply keep the original dest
   await expect(dialog.getByLabel("Title")).toHaveValue(title);
   await expect(button(page, "Try again")).toBeEnabled();
   await expect(button(page, "Start a new task")).toBeEnabled();
+  page.once("dialog", (dialog) => dialog.accept());
   await page.keyboard.press("Escape");
   await expect(feedback(page)).toHaveText(
     "We could not confirm that the task was created. Check the list before you create it again.",
@@ -1535,6 +1537,7 @@ test("a late session check preserves open text and redirects after a locked draf
       });
       await button(page, "Create task").click();
       await expect(button(page, "Try again")).toBeEnabled();
+      page.once("dialog", (dialog) => dialog.accept());
       await button(page, "Cancel").click();
       await expect(feedback(page)).toContainText("Check the list before you create it again.");
       await page.context().clearCookies();

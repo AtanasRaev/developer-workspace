@@ -27,6 +27,40 @@ function endTypingGroup(input: HTMLInputElement) {
   input.setSelectionRange(start, end, direction ?? "none");
 }
 
+// insertText can leave the old scroll offset. Measure the insertion point
+// with the same text direction, including runs in the opposite direction.
+function revealCaret(input: HTMLInputElement) {
+  const end = input.selectionEnd;
+  if (end === null || input.scrollWidth <= input.clientWidth) return;
+  const style = getComputedStyle(input);
+  const rtl = style.direction === "rtl";
+  if (end === input.value.length) {
+    input.scrollLeft = rtl ? -input.scrollWidth : input.scrollWidth;
+    return;
+  }
+  const mirror = document.createElement("span");
+  Object.assign(mirror.style, {
+    position: "fixed",
+    visibility: "hidden",
+    whiteSpace: "pre",
+    font: style.font,
+    letterSpacing: style.letterSpacing,
+    direction: style.direction,
+  });
+  const text = document.createTextNode(input.value);
+  mirror.append(text);
+  document.body.append(mirror);
+  const range = document.createRange();
+  range.setStart(text, end);
+  range.collapse(true);
+  const box = mirror.getBoundingClientRect();
+  const x = range.getBoundingClientRect().left - (rtl ? box.right : box.left);
+  mirror.remove();
+  const width = input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  const left = input.scrollLeft - (rtl ? width : 0);
+  if (x < left || x > left + width) input.scrollLeft = x + (rtl ? width / 2 : -width / 2);
+}
+
 function pasteLine(event: ClipboardEvent<HTMLInputElement>) {
   const text = event.clipboardData.getData("text/plain");
   const { value, selectionStart, selectionEnd } = event.currentTarget;
@@ -48,11 +82,7 @@ function pasteLine(event: ClipboardEvent<HTMLInputElement>) {
   if (document.execCommand("insertText", false, line)) {
     event.preventDefault();
     endTypingGroup(input);
-    // Keep Chromium's native scroll position inside a line. At the end, reveal the last character.
-    if (input.selectionEnd === input.value.length) {
-      input.scrollLeft =
-        getComputedStyle(input).direction === "rtl" ? -input.scrollWidth : input.scrollWidth;
-    }
+    revealCaret(input);
   }
 }
 

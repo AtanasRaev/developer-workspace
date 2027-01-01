@@ -91,13 +91,30 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
   await page.getByRole("link", { name: "Clients", exact: true }).press("Enter");
   await expect(page.getByRole("heading", { name: "Finances", exact: true })).toBeVisible();
   await page.locator("summary").filter({ hasText: "New client" }).press("Enter");
+  let resume!: () => void;
+  const totals = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  await page.route(
+    "**/client-totals",
+    async (route) => {
+      await totals;
+      await route.continue();
+    },
+    { times: 1 },
+  );
   await page.getByLabel("New client name").fill("First client");
   await page.getByRole("button", { name: "Create client" }).press("Enter");
-  await expect(page.getByRole("status").filter({ hasText: "Client created." })).toBeFocused();
-  // The totals replace the temporary row and its link.
-  const firstClient = page.getByRole("link", { name: "First client" });
+  const firstClient = page.getByRole("link", { name: "First client", exact: true });
+  try {
+    await expect(page.getByRole("status").filter({ hasText: "Client created." })).toBeVisible();
+    await expect(firstClient).toBeFocused();
+  } finally {
+    resume();
+  }
   await expect(page.getByRole("row").filter({ has: firstClient })).toContainText("No currency");
-  await firstClient.press("Enter");
+  await expect(firstClient).toBeFocused();
+  await page.keyboard.press("Enter");
   const clientName = page.getByLabel("Client name", { exact: true });
   await expect(clientName).toHaveValue("First client");
   await clientName.fill("Renamed client");
@@ -118,8 +135,7 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
     return data.id as string;
   }
   function label(name: string, id: string) {
-    const reference = Buffer.from(id.replaceAll("-", ""), "hex").toString("base64url");
-    return `${name.replace(/\s+/gu, " ").trim()} (${reference})`;
+    return name.replace(/\s+/gu, " ").trim() + " · " + id.slice(-8);
   }
   const choices: [string, string][] = [];
   for (const name of [
@@ -139,14 +155,13 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
     choices.push([label(name, id), id]);
   }
   const generatedLabel = choices[0]![0];
+  choices[0]![0] = "Duplicate client · " + choices[0]![1].slice(-9);
   const generatedLabelId = await addClient(generatedLabel);
   choices.push([label(generatedLabel, generatedLabelId), generatedLabelId]);
   await page.getByRole("link", { name: "Clients", exact: true }).press("Enter");
   const table = page.getByRole("table", { name: "Client directory" });
   await expect(table.getByRole("link")).toHaveCount(choices.length + 1);
-  for (const [text, id] of choices) {
-    const name = text.slice(0, text.lastIndexOf(" ("));
-    const expected = name === generatedLabel ? name : name + " · " + id.slice(-8);
+  for (const [expected, id] of choices) {
     await expect(table.locator('a[href$="/' + id + '"]')).toHaveText(expected);
   }
   await expectNoHorizontalScroll(page);
@@ -156,18 +171,18 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
   await projectSettings(page);
   const client = page.getByLabel("Client", { exact: true });
   const saveClient = page.getByRole("button", { name: "Save client", exact: true });
-  const renamedOption = client.getByRole("option", { name: /^Renamed client \([\w-]{22}\)$/ });
+  const renamedOption = client.getByRole("option", { name: /^Renamed client$/ });
   await client.selectOption({ label: await renamedOption.innerText() });
   await saveClient.press("Enter");
   await expect(saveClient).toBeEnabled();
   await page.reload();
-  await expect(client.locator("option:checked")).toHaveText(/^Renamed client \([\w-]{22}\)$/);
+  await expect(client.locator("option:checked")).toHaveText(/^Renamed client$/);
   const projectApi = new URL(page.url()).pathname
     .replace("/settings", "")
     .replace(/^\/app\//, "/api/v1/");
   for (const [label, id] of [...choices, ["No client", null]] as const) {
     await expect(client.getByRole("option", { name: label, exact: true })).toHaveCount(1);
-    await client.selectOption({ label });
+    await client.selectOption(id ?? "");
     await saveClient.press("Enter");
     await expect(saveClient).toBeEnabled();
     await page.reload();
@@ -363,7 +378,12 @@ test("retries a create with the original key when the first response is lost", a
   expect(response.request().postDataJSON().creationKey).toBe(firstKey);
   expect(response.status()).toBe(409);
 
+  const discard = page.waitForEvent("dialog").then(async (question) => {
+    await question.accept();
+    expect(question.message()).toBe("Discard your project details?");
+  });
   await page.getByRole("button", { name: "Reload projects" }).press("Enter");
+  await discard;
   await expect(search).toHaveValue("");
   await expect(page.getByRole("link", { name, exact: true })).toHaveCount(1);
 });

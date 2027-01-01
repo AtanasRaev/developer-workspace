@@ -1,0 +1,155 @@
+import type { Dialog, Locator, Page } from "@playwright/test";
+import { BASE_URL, E2E_PASSWORD, E2E_USERS } from "./support/env";
+import { expect, signUp, test } from "./support/fixtures";
+import { seed } from "./support/finance";
+import { withTestDatabase } from "./support/test-db";
+
+import { beforeReady } from "./support/before-ready";
+async function keepDraft(page: Page, field: Locator) {
+  await field.press("End");
+  const typed = await field.inputValue();
+  const question = page.waitForEvent("dialog", { timeout: 3000 }).then(async (dialog) => {
+    await dialog.dismiss();
+    expect(dialog.type()).toBe("beforeunload");
+  });
+  await Promise.all([question, page.evaluate(() => location.reload())]);
+  await expect(field).toHaveValue(typed);
+}
+
+async function leaveClean(page: Page) {
+  const questions: string[] = [];
+  const record = async (dialog: Dialog) => {
+    questions.push(dialog.type());
+    await dialog.accept();
+  };
+  page.on("dialog", record);
+  await page.reload();
+  page.off("dialog", record);
+  expect(questions).toEqual([]);
+}
+
+test("forms keep early input and ask before leaving only while a draft differs", async ({
+  page,
+}) => {
+  test.setTimeout(120000);
+  const user = E2E_USERS.forms;
+  await signUp(page, user);
+  const path = (await page
+    .getByRole("link", { name: "Finances", exact: true })
+    .getAttribute("href"))!.replace(/\/finances$/, "");
+  const workspace = path.split("/")[3]!;
+  const { client, project } = await seed(workspace);
+  const projectPath = path + "/projects/" + project;
+  const { invoice, entry } = await withTestDatabase(async (db) => {
+    const row = await db.query(
+      'SELECT (SELECT id FROM "Invoice" WHERE "projectId"=$1 AND "finalizedAt" IS NULL) invoice, (SELECT id FROM "TimeEntry" WHERE "projectId"=$1 ORDER BY "startsAt" LIMIT 1) entry',
+      [project],
+    );
+    return row.rows[0];
+  });
+  const result = await page.request.post(projectPath.replace("/app/", "/api/v1/") + "/tasks", {
+    headers: { origin: BASE_URL },
+    data: { creationKey: crypto.randomUUID(), title: "Plan", type: "BUG" },
+  });
+  expect(result.ok()).toBe(true);
+  const task = projectPath + "/tasks/" + (await result.json()).data.id;
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const field = (name: string) => page.getByLabel(name, { exact: true });
+  const description = field("Description · Optional");
+  const settings = projectPath + "/settings";
+  const time = projectPath + "/time-entries";
+  const cases: [string, Locator, string, Locator[]?][] = [
+    [time, description, "Notes", [field("Start"), button("Start timer")]],
+    [time + "/" + entry, description, "Correction", [field("End")]],
+    [task, field("Title"), "Edit", [field("Description")]],
+    [
+      settings,
+      field("GitHub URL"),
+      "https://github.com/example/example",
+      [field("Hourly rate"), field("Budget amount"), field("Client")],
+    ],
+    [projectPath + "/invoices/" + invoice, field("Line 1 text"), "New text"],
+    [projectPath + "/invoices/new", field("Draft due date"), "2027-03-07"],
+    ["/app/settings", field("Display name"), "New name"],
+  ];
+  for (const [url, input, value, others = []] of cases) {
+    await test.step(url, async () => {
+      await beforeReady(page, url, async () => {
+        for (const control of [input, ...others]) await expect(control).toBeDisabled();
+      });
+      await expect(input).toBeEnabled();
+      const original = await input.inputValue();
+      await input.fill(value);
+      await keepDraft(page, input);
+      await input.fill(original);
+      await leaveClean(page);
+    });
+  }
+  for (const name of ["Hourly rate", "Budget amount"]) {
+    await page.goto(settings);
+    const input = field(name);
+    await input.fill("120");
+    await keepDraft(page, input);
+    await input.clear();
+    await leaveClean(page);
+  }
+  const code = field("Verification code");
+  await beforeReady(page, "/app/settings", () => code.fill("000000"));
+  await expect(field("Display name")).toBeEnabled();
+  await keepDraft(page, code);
+  await code.clear();
+  await leaveClean(page);
+
+  const rename = field("Client name");
+  await beforeReady(page, path + "/clients/" + client, () => rename.fill("Spring"));
+  await keepDraft(page, rename);
+  await button("Save client name").click();
+  await expect(page.getByRole("heading", { name: "Spring" })).toBeFocused();
+  await leaveClean(page);
+  await expect(rename).toHaveValue("Spring");
+  const search = field("Search clients");
+  await beforeReady(page, path + "/clients", () => search.fill("Spring"));
+  await expect(page.getByRole("table").getByRole("link")).toHaveText(["Spring", "Spring"]);
+  await expect(search).toHaveValue("Spring");
+  await beforeReady(page, "/app", async () => {
+    await expect(field("Activity day")).toBeDisabled();
+    await expect(field("Group work by")).toBeDisabled();
+  });
+  await expect(field("Activity day")).toBeEnabled();
+  await expect(field("Group work by")).toBeEnabled();
+  await beforeReady(page, "/app/settings?tab=preferences", () =>
+    expect(button("Dark")).toBeDisabled(),
+  );
+  await expect(button("Dark")).toBeEnabled();
+
+  for (const [url, open, label] of [
+    ["/app", "New project", "Project name"],
+    [path + "/projects", "New project", "Project name"],
+    [projectPath, "New task", "Title"],
+    ["/app/tasks", "New task", "Title"],
+    [settings, "Edit project", "Project name"],
+  ] as const) {
+    await test.step(url + " " + open, async () => {
+      await page.goto(url);
+      await button(open).click();
+      const input = page.getByRole("dialog").getByLabel(label, { exact: true });
+      const original = await input.inputValue();
+      await input.fill("Draft");
+      await keepDraft(page, input);
+      page.once("dialog", (dialog) => dialog.dismiss());
+      await page.keyboard.press("Escape");
+      await expect(input).toHaveValue("Draft");
+      await input.fill(original);
+      await page.keyboard.press("Escape");
+      await expect(input).toBeHidden();
+      await leaveClean(page);
+    });
+  }
+  await page.context().clearCookies();
+  await beforeReady(page, "/sign-in", async () => {
+    await field("Email").fill(user.email);
+    await field("Password").fill(E2E_PASSWORD);
+  });
+  await button("Sign in").click();
+  await expect(page).toHaveURL("/app");
+});

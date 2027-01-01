@@ -36,6 +36,7 @@ export default async function ClientsPage({
       </a>
       <Directory
         workspaceId={workspaceId}
+        allClients={page ? [...clients.values()] : undefined}
         clients={page?.items ?? [...clients.values()]}
         rows={totals?.rows}
         currency={currency}

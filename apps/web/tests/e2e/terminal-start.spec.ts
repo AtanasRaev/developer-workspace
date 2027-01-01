@@ -45,6 +45,7 @@ test("issues a control token by keyboard, uses it to pause a timer, and issues a
   const token = await secretField.inputValue();
   expect(token.startsWith("dwst_")).toBe(true);
   await hide.press("Enter");
+  await expect(create).toBeFocused();
   await expect(secretField).toHaveCount(0);
 
   const cli = await playwright.request.newContext({ baseURL: projectUrl.origin });

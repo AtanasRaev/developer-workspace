@@ -1,5 +1,7 @@
 "use client";
 
+import { useHydrated } from "@/components/app/use-hydrated";
+import { useLeaveWarning } from "@/components/app/work-history/use-leave-warning";
 import type { TaskAssignee, TaskItem } from "@devws/contracts";
 import { MAX_TASK_REVISION } from "@devws/contracts/task-values";
 import {
@@ -90,7 +92,14 @@ export function TaskDetails({
   const active = !projectArchived && !task.archivedAt;
   const mine = memberId && task.assignee?.userId === memberId;
   const canEdit = task.revision < MAX_TASK_REVISION;
-  const disabled = pending || blocked || issue?.kind === "unknown";
+  const ready = useHydrated();
+  useLeaveWarning(!!draft, "Unsaved task details will be lost.");
+  useLayoutEffect(() => {
+    if (!draft) return;
+    document.addEventListener("click", followLink, true);
+    return () => document.removeEventListener("click", followLink, true);
+  }, [draft]);
+  const disabled = !ready || pending || blocked || issue?.kind === "unknown";
   const archiveBlocked = active && !!draft;
 
   const restore = useEffectEvent((event: PageTransitionEvent) => {
@@ -296,7 +305,6 @@ export function TaskDetails({
               method="post"
               action={pagePath}
               noValidate
-              onChange={() => setDraft(draft ?? task)}
               onSubmit={update}
               className="grid min-w-0 gap-4"
             >
@@ -306,7 +314,8 @@ export function TaskDetails({
               <TaskInputs
                 key={(draft ?? task).revision}
                 task={draft ?? task}
-                disabled={pending}
+                onEdit={(changed) => setDraft(changed ? (draft ?? task) : undefined)}
+                disabled={!ready || pending}
                 invalidField={invalid}
               />
               <div className="flex flex-wrap justify-end gap-2">
@@ -315,6 +324,7 @@ export function TaskDetails({
                   variant="outline"
                   disabled={disabled}
                   onClick={() => {
+                    if (draft && !window.confirm("Discard your task details?")) return;
                     form.current?.reset();
                     setDraft(undefined);
                     setInvalid(undefined);

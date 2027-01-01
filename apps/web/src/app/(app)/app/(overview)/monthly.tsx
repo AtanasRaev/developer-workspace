@@ -1,3 +1,4 @@
+import { useHydrated } from "@/components/app/use-hydrated";
 import { useState, type ReactNode } from "react";
 import { Dot, paint, type Palette } from "./project-paint";
 import { BarChart } from "@/components/app/bar-chart";
@@ -223,6 +224,7 @@ export function Monthly({
   paints: Palette;
   status: ReactNode;
 }) {
+  const ready = useHydrated();
   const [billing, setBilling] = useState(false);
 
   const label = new Date(value + "-01").toLocaleDateString("en-US", {
@@ -245,6 +247,7 @@ export function Monthly({
             {model && " · " + duration(model.total)}
           </span>
           <select
+            disabled={!ready}
             aria-label="Group work by"
             className="max-w-full rounded border bg-background p-1"
             value={billing ? "billing" : "project"}
