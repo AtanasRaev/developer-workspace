@@ -929,13 +929,20 @@ test("Team choice, consent, Member visibility, revoked assignment and ownership 
     await context.close();
   }
 });
+
+async function prepareGitHubWorkspace(page: Page) {
+  await deleteE2eUsers([E2E_USERS.githubPullRequests.email]);
+  await signUp(page, E2E_USERS.githubPullRequests);
+  // Leave Overview before the fixture changes the workspace ID that its requests use.
+  await page.goto("about:blank");
+  await bindE2eGitHubPullRequestWorkspace();
+  return (await (await page.request.get("/api/v1/workspaces")).json()).data[0].id;
+}
+
 test("Branch attachments on task and session survive disconnect and allow offline removal", async ({
   page,
 }) => {
-  await deleteE2eUsers([E2E_USERS.githubPullRequests.email]);
-  await signUp(page, E2E_USERS.githubPullRequests);
-  await bindE2eGitHubPullRequestWorkspace();
-  const workspace = (await (await page.request.get("/api/v1/workspaces")).json()).data[0].id;
+  const workspace = await prepareGitHubWorkspace(page);
   const api = "/api/v1/workspaces/" + workspace + "/projects";
   const id = await create(page, api, { name: "Attachment history" });
   const project = api.replace("/api/v1", "/app") + "/" + id;
@@ -1385,10 +1392,7 @@ test("Shows invisible branch characters and sends the original name. Checks a re
 test("Back restores the project summary after connect, choice and check in the same document", async ({
   page,
 }) => {
-  await deleteE2eUsers([E2E_USERS.githubPullRequests.email]);
-  await signUp(page, E2E_USERS.githubPullRequests);
-  await bindE2eGitHubPullRequestWorkspace();
-  const workspace = (await (await page.request.get("/api/v1/workspaces")).json()).data[0].id;
+  const workspace = await prepareGitHubWorkspace(page);
   const base = "/api/v1/workspaces/" + workspace + "/projects";
   const f = await fake(page);
   const pilot = {
@@ -2016,10 +2020,7 @@ test("Details retry the exact removal and discard a write on page restoration", 
 
 for (const target of ["task", "Time", "manual PR", "repository", "GitHub", "disconnect"]) {
   test("History reads current links after interrupted removal on " + target, async ({ page }) => {
-    await deleteE2eUsers([E2E_USERS.githubPullRequests.email]);
-    await signUp(page, E2E_USERS.githubPullRequests);
-    await bindE2eGitHubPullRequestWorkspace();
-    const workspace = (await (await page.request.get("/api/v1/workspaces")).json()).data[0].id;
+    const workspace = await prepareGitHubWorkspace(page);
     const base = "/api/v1/workspaces/" + workspace + "/projects";
     const projects = base.replace("/api/v1", "/app");
     const main = page.getByRole("main");
