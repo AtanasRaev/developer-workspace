@@ -1,3 +1,4 @@
+import { ConnectionStatus, GitHubActivity } from "./connection-status";
 import { HerdrHistory, HerdrHistoryQuery } from "./herdr-history";
 import {
   HerdrAlert,
@@ -345,6 +346,8 @@ const components = {
   GitHubRepositoryStateEnvelope: dataEnvelope(GitHubRepositoryState),
   GitHubRepositoryResultEnvelope: dataEnvelope(GitHubRepositoryResult),
   GitHubBranchPageEnvelope: dataEnvelope(GitHubBranchPage),
+  ConnectionStatusEnvelope: dataEnvelope(ConnectionStatus),
+  GitHubActivityEnvelope: dataEnvelope(GitHubActivity),
   GitHubCiStatusEnvelope: dataEnvelope(GitHubCiStatus),
   GitHubCommitPageEnvelope: dataEnvelope(GitHubCommitPage),
   GitHubIssuePageEnvelope: dataEnvelope(GitHubIssuePage),
@@ -3316,6 +3319,52 @@ export function buildOpenApiDocument(sessionCookieName: string) {
             ),
             ...HERDR_WRITE_ERRORS,
             "409": errorResponse("The profile or session conflicts with saved data."),
+          },
+        },
+      },
+      "/api/v1/connection-status": {
+        get: {
+          operationId: "getConnectionStatus",
+          security: SESSION_SECURITY,
+          summary: "Read saved repository checks and personal device status.",
+          description:
+            "Omit workspaceId for all accessible workspaces. Lists have at most 50 entries each. Totals include all entries.",
+          parameters: [
+            {
+              name: "workspaceId",
+              in: "query",
+              required: false,
+              schema: { type: "string", format: "uuid" },
+            },
+          ],
+          responses: {
+            "200": successResponse("Saved checks and device status.", "ConnectionStatusEnvelope"),
+            "400": errorResponse("Invalid query."),
+            "404": errorResponse("Workspace not found."),
+            ...AUTH_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/github-activity": {
+        get: {
+          operationId: "getGitHubActivity",
+          security: SESSION_SECURITY,
+          summary: "Read GitHub activity for the Personal workspace Owner.",
+          description:
+            "Use a UTC interval of up to 25 hours. The start is inclusive. The end is exclusive. Only read results include counts and events. See incomplete for omissions.",
+          parameters: [
+            workspaceIdParameter,
+            ...["from", "to"].map((name) => ({
+              name,
+              in: "query",
+              required: true,
+              schema: { type: "string", format: "date-time", pattern: "Z$" },
+            })),
+          ],
+          responses: {
+            "200": successResponse("Activity by project.", "GitHubActivityEnvelope"),
+            "429": githubLimit,
+            ...HERDR_ERRORS,
           },
         },
       },

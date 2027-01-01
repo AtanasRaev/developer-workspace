@@ -129,3 +129,30 @@ export async function graphqlRequest(key: string, send: () => Promise<Response>)
   if (status !== 200) throw new Error("GitHub request failed");
   return value;
 }
+
+// Reserve capacity for interactive reads. Only the activity fan-out observes this
+// extra stop. Token cleanup must run even after a stop or a timeout.
+export class ActivityBudget {
+  readonly deadline = AbortSignal.timeout(8000);
+  private readonly stopped = new Map<string, number>();
+  blocked(key: string) {
+    return this.deadline.aborted || this.stopped.has(key);
+  }
+  observe(key: string, headers: Headers) {
+    const remaining = headers.get("x-ratelimit-remaining");
+    if (remaining === null || !/^\d+$/.test(remaining) || Number(remaining) > 20) return;
+    const now = Date.now();
+    const reset = Number(headers.get("x-ratelimit-reset")) * 1000;
+    const until =
+      Number.isSafeInteger(reset) && reset > now ? Math.min(reset, now + 3600000) : now + 60000;
+    this.stopped.set(key, Math.max(until, this.stopped.get(key) ?? 0));
+  }
+  async save(key: string) {
+    const until = this.stopped.get(key);
+    if (!until) return;
+    await getDb().$executeRaw`
+ INSERT INTO "RateLimit" (id,key,count,"lastRequest")
+ VALUES (gen_random_uuid(),${"github|reserve|" + key},1,${until})
+ ON CONFLICT (key) DO UPDATE SET "lastRequest"=greatest("RateLimit"."lastRequest",excluded."lastRequest")`;
+  }
+}

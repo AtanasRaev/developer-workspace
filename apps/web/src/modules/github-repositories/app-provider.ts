@@ -13,6 +13,7 @@ import { z } from "zod";
 import { ApiError } from "@/lib/api/errors";
 import { getLogger } from "@/lib/logger";
 import {
+  type ActivityBudget,
   limitedRequest,
   Paused,
   ProviderLimit,
@@ -336,10 +337,11 @@ const collaborator = z.object({
 
 const permissionBits = { pull_requests: 1, contents: 2, issues: 4, checks: 8, statuses: 16 };
 type Grant = keyof typeof permissionBits;
-export type Permission = "pull_requests" | "contents" | "issues" | "ci";
+export type Permission = "pull_requests" | "contents" | "issues" | "ci" | "activity";
 
-// The CI query needs three grants. Each other request needs one.
+// Activity needs both Contents and Pull requests. CI needs three grants.
 function grants(permission: Permission): Grant[] {
+  if (permission === "activity") return ["contents", "pull_requests"];
   return permission === "ci" ? ["contents", "checks", "statuses"] : [permission];
 }
 
@@ -352,9 +354,16 @@ class MissingPermission extends Error {}
 class Recheck extends Error {}
 
 type Stage =
-  Exclude<Endpoint, "discovery"> | "signing" | "item" | "reviews" | "branch_details" | "ci_status";
+  | Exclude<Endpoint, "discovery">
+  | "signing"
+  | "item"
+  | "reviews"
+  | "branch_details"
+  | "ci_status"
+  | "activity";
 export class SavedOperation {
   constructor(readonly dataStage: "list" | "item" = "list") {}
+  activity?: ActivityBudget;
   confirmationUsed = false;
   // The optional query or a token cleanup of this request set an installation pause.
   ownPause = false;
@@ -425,9 +434,17 @@ async function withRepository<T>(
   beforeData?: () => Promise<void>,
 ) {
   const key = `${app.appId}|${target.installationId}`;
-  const send = limitedRequest(key);
+  const budget = operation.activity;
+  const limited = limitedRequest(key);
+  const send: typeof request = async (...args) => {
+    if (args[3] !== "DELETE" && budget?.blocked(key)) throw new Paused();
+    const response = await limited(...args);
+    budget?.observe(key, response.headers);
+    return response;
+  };
   const data = limitedRequest(key, beforeData);
-  const signal = AbortSignal.timeout(6000);
+  const timeout = AbortSignal.timeout(6000);
+  const signal = budget ? AbortSignal.any([budget.deadline, timeout]) : timeout;
   let token: string | undefined;
   try {
     const jwt = appToken(Number(app.appId), app.key);
@@ -507,7 +524,10 @@ async function withRepository<T>(
                   stage,
                   async (...args) => {
                     signal.throwIfAborted();
-                    return request(...args);
+                    if (budget?.blocked(key)) throw new Paused();
+                    const response = await request(...args);
+                    budget?.observe(key, response.headers);
+                    return response;
                   },
                   "/graphql",
                   token!,
@@ -542,6 +562,7 @@ async function withRepository<T>(
     );
   } finally {
     if (token && (await revoke(token, undefined, send))) operation.ownPause = true;
+    await budget?.save(key);
   }
 }
 

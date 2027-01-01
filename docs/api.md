@@ -416,6 +416,39 @@ Invalid input or mixed Authorization and cookie credentials give `400 VALIDATION
 
 Duplicates, the 20-item limit, stale state, unavailable targets and new writes on archived projects give `409 CONFLICT`. A user can start 20 verifications per UTC minute across both collections and both create and open. Further attempts give `429 RATE_LIMITED`. GitHub throttling, timeouts and inconclusive results give `503 SERVICE_UNAVAILABLE`. See [verification and retry rules](github-attachments.md).
 
+## GitHub activity (Implemented)
+
+Use `GET /api/v1/workspaces/{id}/github-activity?from=<UTC>&to=<UTC>` with the Personal Owner's browser session. Convert the two local midnights to UTC separately. Use timestamps with the suffix `Z`. The start is inclusive. The end is exclusive. The interval must be positive and cannot exceed 25 hours. Each user can make three requests per UTC minute. Excess requests give 429. Request this data when the page opens, when the day changes or when the user requests it.
+
+`data.projects` lists active projects with saved GitHub App connections. The server orders projects by the last project update (`Project.updatedAt`, newest first), then by project ID. This is the local activity indicator. The server has no saved GitHub activity time. It selects up to 20 connections without a recorded loss. Each result includes `projectId` and `status`.
+
+- `read` includes `openPullRequests`, `events` and `incomplete`. The count includes all open pull requests in the repository at the time of the query. The day and author filters apply only to events.
+- `not_read` indicates a project outside the limit, an installation pause, a low budget or an expired request budget.
+- `no_permission` indicates a missing Contents or Pull requests grant. `needs_attention` indicates a lost or changed connection. `unavailable` indicates a temporary failure or an invalid result. Only a successful read can give a count of zero.
+
+Events use the GitHub user ID of the connector. A change to the login has no effect. Commits use the linked author and the history time (`committedDate`, the committer time). The server uses the full commit ID to remove duplicates across branches. Each commit has `type: commit`, a seven-character `shortId` and the first line of the message in `subject`. A pull request by this author can have an `opened` event at creation and a `merged` event at merge, regardless of who performed the merge. Each has `number` and `title`. All events have a UTC `time` and a GitHub `url`. Events start with the earliest time. Subjects and titles have a limit of 256 characters.
+
+The server reads the default branch and the first 20 branch names in alphabetical order. Only current branch histories in this repository can supply commits. This excludes commits reachable only from deleted branches, tags or forks. Bots, other accounts and co-author trailers do not qualify. The server makes no requests for additional pages. The `incomplete` array identifies possible omissions in the returned histories and pull requests.
+
+| Value           | Limit                                                                                                                         |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `branches`      | GitHub reported more branch names.                                                                                            |
+| `history`       | A branch target is absent or GitHub reported more than the first 20 commits in a branch history for the interval.             |
+| `unlinked`      | GitHub could not link a commit author to a user ID. This can occur with an unlinked email address.                            |
+| `pull_requests` | GitHub reported more than 100 pull requests. The query selects the 100 most recently updated pull requests across all states. |
+
+The server runs up to three reads at a time. All reads share an eight-second GitHub deadline. The existing six-second limit per provider operation also applies. Token cleanup has its separate one-second limit. A GraphQL error or an answer above 512 KiB withholds that repository's result. The server never repeats its activity query.
+
+With recent checks, each repository costs four REST calls and one GraphQL query. REST checks the installation, issues a token for that repository, checks the scope and revokes the token. **20 repositories cost 100 calls** (80 REST and 20 GraphQL). Each full access check adds six REST calls. With one check per repository, the total is 220. A denial or a concurrent change can require another check. The [saved list checks](#saved-repository-lists-implemented-g3-part-1) and installation pauses apply. The server skips activity when it knows that the GraphQL budget is exhausted. If a response during activity shows 20 or fewer remaining requests or points, the server stops new activity calls for that installation until reset. It uses one minute without a valid reset time and a maximum of one hour. Cleanup still runs.
+
+## Connection status (Implemented)
+
+Use `GET /api/v1/connection-status` with a browser session. Add `?workspaceId=<UUID>` to select one accessible workspace. Omit it for all accessible workspaces. This read makes no GitHub request. It does not update the session, repair membership or write data. Both reads in this section and the activity section use `Cache-Control: no-store`.
+
+- `data.github.connections` lists up to 50 saved connections on active projects, most recently updated project first. Each row has the project ID, name, color, icon, state, reason and `verifiedAt`. Totals include all connections. `total`, `problems` and `unknown` count connections, problems and unknown states. `oldestCheckAt` is the earliest successful check among working connections. It is null if none qualify.
+- `works` requires a current successful App check and the two read grants. `problem` indicates a changed binding, lost access or a missing grant. Loss reasons follow the repository state rules. A stale or absent check or a pilot without a current grant snapshot gives `unknown`. A saved check time is the start of the last successful access check. The server has no synchronization time. Treat `Synced` as unknown.
+- `data.herdr.devices` lists up to 50 of the user's own Personal devices, newest first. A Team selection gives no devices. The list includes revoked devices. Each row has `id`, `name`, `online` and `lastHeartbeatAt`. The last heartbeat can be null. As in monitoring, a device is online only if it has no revocation and its saved heartbeat is less than 90 seconds old. The counts `total` and `online` include devices outside the list. A recent heartbeat does not prove a continuous connection. The server has no live socket state for `Connected`.
+
 ## GitHub repository connection (Implemented, v0.3 first slice)
 
 Use `/api/v1/workspaces/{id}/projects/{projectId}/github-repository` with a browser session for the Personal workspace owner. For the pilot, only the configured workspace can verify a repository. The pilot uses the configured installation and repository. For saved App connections, see [Personal connections](#personal-github-app-connections-implemented-g2) and [Team connections](#team-github-app-connections-implemented-g5-part-1).

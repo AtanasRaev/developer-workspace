@@ -322,6 +322,12 @@ The database checks the project and membership in the same workspace. Only the c
 - The server accepts a repository ID only from the current flow for this user, session, project, App and slot revision. A successful choice deletes the flow. The server checks the current role by immutable GitHub user ID with a one-repository Metadata read token. It repeats local checks under database locks after the network requests. Transfer, suspension, removal or a visibility change blocks the choice. A changed login cannot transfer access to another user. An inconsistent numeric ID or App ID makes verification unavailable. Only the collaborator lookup by login can establish role loss from a different user ID.
 - GitHub grants Contents read for commits and branches. This also permits file reads. G2 requests only Metadata read for installation tokens. It uses no file endpoint and saves no file data.
 
+### Activity and status reads (Implemented)
+
+A slow repository can delay the answer after another repository loses access. The activity read checks all results again in one database snapshot after the last worker finishes. It discards stale results. A single day can use many GitHub requests. The server limits the rate per user, project count, concurrent requests, time and response size. It reserves installation capacity for other reads. Only token cleanup can continue after a pause.
+
+A status count can reveal a hidden connection or device even when the list omits it. The status read applies the same membership, project and device filters before it calculates totals. It uses the repository state rules to limit loss details. Neither read accepts a caller-selected GitHub account or device owner.
+
 ### Access checks for lists (Implemented, G3 part 1)
 
 - A list GET can update the verification record, record loss and count requests. These maintenance operations need no Origin check. The request cannot select a different installation, connector or repository. A role change on GitHub can take up to ten minutes to detect.

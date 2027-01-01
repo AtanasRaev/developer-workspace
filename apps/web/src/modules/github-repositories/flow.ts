@@ -61,8 +61,9 @@ export function appState(
   slot: Slot,
   userId: string,
   context?: StateContext,
+  appId: string | null = configuredApp()?.appId ?? null,
 ): GitHubRepositoryState {
-  const available = configuredApp()?.appId === slot.appId;
+  const available = appId !== null && appId === slot.appId;
   const changed = context?.team && !context.connectorOwner;
   const member = context?.team && !context.owner;
   const usable =

@@ -57,6 +57,8 @@ export async function readSaved<
   for (let attempt = 0; ; attempt++) {
     try {
       requireFresh(before);
+      if (permission === "activity" && !hasPermission(before.slot.listPermissions!, permission))
+        return finish({ status: "permission_missing" }, null);
       const result = await readWithApp(
         before.app,
         access.target,
@@ -91,7 +93,8 @@ export async function readSaved<
       if (result.status === "permission_missing" || result.status === "unavailable")
         operation.failure(result.status);
       // An answer that can contain a GraphQL result also checks the pause at the end.
-      const page = "reviews" in result || "details" in result || "ci" in result;
+      const page =
+        permission === "activity" || "reviews" in result || "details" in result || "ci" in result;
       const final = await access.current(
         page ? "data" : "result",
         workPage("items" in result ? result.items : undefined, access.target.accountId),
@@ -102,7 +105,7 @@ export async function readSaved<
       return finish(result, final.work);
     } catch (error) {
       if (!(error instanceof Expired)) throw error;
-      if (attempt) {
+      if (attempt || permission === "activity") {
         operation.failure(error);
         throw new ApiError("SERVICE_UNAVAILABLE");
       }

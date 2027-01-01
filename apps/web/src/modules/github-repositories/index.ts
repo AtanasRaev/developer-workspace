@@ -97,8 +97,12 @@ export async function readGitHubRepository(
   return repositoryState(principal.userId, context);
 }
 
-export function repositoryState(userId: string, context: StateContext): GitHubRepositoryState {
-  if (context.slot?.binding === "app") return appState(context.slot, userId, context);
+export function repositoryState(
+  userId: string,
+  context: StateContext,
+  appId?: string | null,
+): GitHubRepositoryState {
+  if (context.slot?.binding === "app") return appState(context.slot, userId, context, appId);
   return state(
     context.slot,
     context.project,

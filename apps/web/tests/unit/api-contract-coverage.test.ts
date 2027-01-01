@@ -304,6 +304,7 @@ const requestExamples: Record<string, Record<string, unknown>> = {
 // Status expectations include the domain errors that the route module can return.
 // Keep this independent of the document so a status removal or addition requires review.
 const errorGroups: [number[], string[]][] = [
+  [[400, 401, 403, 404, 429, 500], ["getGitHubActivity"]],
   [[500], ["getHealth", "getOpenApiDocument"]],
   [[500, 503], ["getReady"]],
   [
@@ -314,6 +315,7 @@ const errorGroups: [number[], string[]][] = [
   [
     [400, 401, 404, 500],
     [
+      "getConnectionStatus",
       "getWorkspace",
       "getWorkStatusSharing",
       "listSharedWorkStatuses",
