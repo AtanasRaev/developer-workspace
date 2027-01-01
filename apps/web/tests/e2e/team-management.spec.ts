@@ -377,6 +377,7 @@ for (const action of [
           if (action === "create")
             expect(new Set(writes.slice(1).map((w) => w.creationKey)).size).toBe(1);
         } else if (action === "rename") {
+          await expect(page.locator("dialog[open]")).toHaveCount(0);
           await expect(page.locator("main h2")).toHaveText(name);
           await expect(page.getByRole("banner")).toContainText(name);
         } else if (action === "transfer") {

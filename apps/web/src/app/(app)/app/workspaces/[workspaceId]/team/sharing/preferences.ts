@@ -2,6 +2,7 @@ import { useContext, useEffect, useEffectEvent, useCallback, useRef, useState } 
 import { AccessDenied } from "@/components/app/workspace-access";
 import { directoryReader } from "@/components/app/directory-read";
 import { sendChange } from "@/components/app/projects/send-change";
+import { openChannel } from "@/lib/account-events";
 import { channelName, readActivity, type ActivitySettings } from "@/components/app/team-sharing";
 
 type Settings = ActivitySettings & { shareWorkStatus: boolean; shareWorkProject: boolean };
@@ -31,7 +32,7 @@ export function usePreferences(
   userId: string,
   checkDeletion: (activity: ActivitySettings | null) => void,
 ) {
-  const key = channelName(workspaceId);
+  const key = channelName(workspaceId, userId);
   const base = "/api/v1/workspaces/" + workspaceId + "/";
   const deny = useContext(AccessDenied);
   const [settings, setSettings] = useState<Settings>();
@@ -89,7 +90,7 @@ export function usePreferences(
 
   useEffect(() => {
     mounted.current = true;
-    const changes = new BroadcastChannel(key);
+    const changes = openChannel(key);
     channel.current = changes;
     async function load() {
       request.current?.abort();
@@ -122,7 +123,7 @@ export function usePreferences(
     function checked(event: Event) {
       if (needsRead((event as CustomEvent<ActivitySettings | null>).detail)) void load();
     }
-    changes.onmessage = load;
+    if (changes) changes.onmessage = load;
     window.addEventListener(key + "-checked", checked);
     window.addEventListener("focus", load);
     document.addEventListener("visibilitychange", load);
@@ -130,7 +131,7 @@ export function usePreferences(
     return () => {
       mounted.current = false;
       request.current?.abort();
-      changes.close();
+      changes?.close();
       window.removeEventListener(key + "-checked", checked);
       window.removeEventListener("focus", load);
       document.removeEventListener("visibilitychange", load);

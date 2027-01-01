@@ -562,11 +562,8 @@ test("focus checks the account once and removes the draft after sign-in in anoth
   const other = await popup;
   await other.getByRole("button", { name: "Sign out" }).click();
   await expect(other).toHaveURL("/sign-in");
-  await signUp(other, E2E_USERS.timeOther);
-  await expect(description(page)).toHaveValue("Private notes");
-  // Headless Chromium keeps both windows visible and can keep both focused.
   const reloaded = page.waitForEvent("framenavigated");
-  await page.evaluate(() => window.dispatchEvent(new FocusEvent("focus")));
+  await signUp(other, E2E_USERS.timeOther);
   await expect(bar(page)).toHaveCount(0);
   await reloaded;
   await expect(description(page)).toHaveCount(0);
@@ -763,6 +760,9 @@ for (const action of ["Save details", "Stop"])
       }
       const second = await page.context().newPage();
       await second.goto("/app");
+      await page.addInitScript(() => {
+        Reflect.deleteProperty(window, "BroadcastChannel");
+      });
       await page.goto(time(t.workspaceId));
       await expect(button(page, "Edit details")).toBeEnabled();
       await expect(bar(page)).toContainText("Owner notes");

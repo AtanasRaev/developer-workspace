@@ -143,6 +143,7 @@ export const E2E_USERS = {
   settingsPreferences: { name: "Alex Morgan", email: "e2e-settings-preferences@example.test" },
   settingsSecurity: { name: "Alex Morgan", email: "e2e-settings-security@example.test" },
   settingsPassword: { name: "Alex Morgan", email: "e2e-settings-password@example.test" },
+  settingsFeedbackOther: { name: "Alex Morgan", email: "e2e-settings-feedback-other@example.test" },
   settingsFeedback: { name: "Alex Morgan", email: "e2e-settings-feedback@example.test" },
   settingsRefused: { name: "Alex Morgan", email: "e2e-settings-refused@example.test" },
   settingsOffline: { name: "Alex Morgan", email: "e2e-settings-offline@example.test" },

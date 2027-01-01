@@ -6,6 +6,8 @@ import { ADMIN_DENIAL_HEADER } from "@/lib/security/admin-routing";
 
 const BASE = "http://localhost:3000";
 const PUBLIC_ORIGIN = "https://workspace.example.invalid";
+const readPageSession = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/page-session", () => ({ readPageSession }));
 const { readPlatformAdmin } = vi.hoisted(() => ({ readPlatformAdmin: vi.fn() }));
 
 vi.mock("@/modules/plans/authorization", () => ({ readPlatformAdmin }));
@@ -230,3 +232,21 @@ describe("proxy: HSTS", () => {
     },
   );
 });
+
+it.each(["/app/tasks", "/admin/users/invalid"])(
+  "marks a different account even when access to %s is denied",
+  async (path) => {
+    readPlatformAdmin.mockResolvedValue(null);
+    const input = request(path, "__Host-better-auth.session_token=abc.def");
+    input.headers.set("rsc", "1");
+    input.headers.set("x-expected-user-id", "original");
+    for (const userId of ["original", "other"]) {
+      readPageSession.mockResolvedValue({ userId });
+      const response = await proxy(input);
+      expect(readPageSession).toHaveBeenCalledWith(input.headers, { readOnly: true });
+      expect(response.headers.get("x-account-changed")).toBe(userId === "original" ? null : "1");
+      if (path.startsWith("/admin"))
+        expect(response.headers.get("x-middleware-request-" + ADMIN_DENIAL_HEADER)).toBe("1");
+    }
+  },
+);

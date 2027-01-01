@@ -26,10 +26,28 @@ export function useWorkspaceDenial() {
   );
 }
 
-export function clearPrivatePage(reload: boolean) {
+export function clearPrivatePage(reload: boolean, changed = false) {
   // Inline scripts from the initial server render can still contain private labels.
   for (const script of document.querySelectorAll("body script:not([src])")) script.remove();
   if (!reload) return;
+  if (changed) {
+    // React unmounts the frame. Only remove pending server fragments and
+    // their placeholders. The router can still update its own nodes.
+    for (const node of document.querySelectorAll(
+      'body > div[hidden][id^="S:"], template[id^="P:"], template[id^="B:"]',
+    ))
+      node.remove();
+    // Drop filters, fragments and one-use notices with the previous account.
+    // The router's replaceState would copy its tree and render the cleared page again.
+    History.prototype.replaceState.call(
+      history,
+      { workspaceAccessReloaded: true },
+      "",
+      location.pathname,
+    );
+    location.reload();
+    return;
+  }
   // Keep the reload limit on this history entry, even if the API still denies access.
   if (history.state?.workspaceAccessReloaded) return "retry";
   history.replaceState({ ...history.state, workspaceAccessReloaded: true }, "");

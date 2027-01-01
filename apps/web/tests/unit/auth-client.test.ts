@@ -1,3 +1,4 @@
+import { channelName } from "@/components/app/team-sharing";
 import { describe, expect, it, vi } from "vitest";
 import { postAuth } from "@/modules/identity/auth-client";
 import { GENERIC_AUTH_ERROR, NETWORK_AUTH_ERROR } from "@/modules/identity/auth-errors";
@@ -73,4 +74,45 @@ describe("postAuth", () => {
       fieldError: false,
     });
   });
+});
+
+it("tells other tabs about successful session changes without sending account data", async () => {
+  const posted = vi.fn();
+  const closed = vi.fn();
+  vi.stubGlobal(
+    "BroadcastChannel",
+    class {
+      constructor(name: string) {
+        expect(name).toBe("devaxis-session");
+      }
+      postMessage = posted;
+      close = closed;
+    },
+  );
+  try {
+    for (const path of ["/api/auth/sign-up/email", "/api/auth/verify-email"] as const) {
+      await postAuth(path, {}, fakeFetch(Response.json({})));
+      expect(posted).not.toHaveBeenCalled();
+    }
+    for (const path of [
+      "/api/auth/sign-in/email",
+      "/api/auth/sign-out",
+      "/api/auth/reset-password",
+    ] as const) {
+      await postAuth(path, {}, fakeFetch(Response.json({ code: "failed" }, { status: 401 })));
+      expect(posted).not.toHaveBeenCalled();
+      await postAuth(path, {}, fakeFetch(Response.json({ token: "example" })));
+      expect(posted.mock.calls).toEqual([[null]]);
+      expect(closed).toHaveBeenCalledOnce();
+      posted.mockClear();
+      closed.mockClear();
+    }
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("isolates sharing changes by account and workspace", () => {
+  expect(channelName("team", "first")).not.toBe(channelName("team", "next"));
+  expect(channelName("team", "first")).not.toBe(channelName("other", "first"));
 });

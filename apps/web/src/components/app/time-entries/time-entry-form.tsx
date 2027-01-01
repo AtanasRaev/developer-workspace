@@ -1,5 +1,6 @@
 "use client";
 
+import { useRecovery } from "../use-recovery";
 import { WORK_DESCRIPTION_LIMIT } from "@devws/contracts/work-description-values";
 import type {
   CreateTimeEntryInput,
@@ -194,6 +195,7 @@ export function TimeEntryForm({
   const [notice, setNotice] = useState<{ href?: string; text: string }>();
   const message = useRef<HTMLParagraphElement>(null);
   const locked = blocked || issue?.kind === "rejected" || (!!entry && issue?.kind === "unknown");
+  const recovery = useRecovery(locked);
   const disabled = pending || locked;
   const reloadLabel = entry
     ? "Reload time entry"
@@ -404,6 +406,7 @@ export function TimeEntryForm({
           )}
         </p>
       )}
+      {recovery.retry}
       <fieldset disabled={disabled || retryOnly} className="grid min-w-0 gap-4 text-sm">
         {projects && (
           <EntryProject
@@ -428,7 +431,11 @@ export function TimeEntryForm({
               task={task}
               choose={setTask}
             />
-            <WorkDescription ref={descriptionRef} value={description} change={setDescription} />
+            <WorkDescription
+              ref={descriptionRef}
+              value={recovery.show ? description : ""}
+              change={setDescription}
+            />
           </div>
         )}
       </fieldset>

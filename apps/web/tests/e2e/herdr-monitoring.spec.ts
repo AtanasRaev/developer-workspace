@@ -1268,8 +1268,9 @@ test("automatic reads preserve edits, stop when hidden or offline and report old
     if (r.resourceType() === "fetch" || pathname.endsWith("/herdr-monitoring"))
       reads.push(r.method() + " " + pathname + search);
   });
-  const expectReads = (updates: number, names: number) =>
+  const expectReads = (updates: number, names: number, accounts: number) =>
     expect([...reads].sort()).toEqual([
+      ...Array(accounts).fill("GET /api/v1/me"),
       ...Array(names).fill("GET " + devices),
       ...Array(updates).fill("GET " + monitoring + "?profiles=true"),
     ]);
@@ -1301,7 +1302,7 @@ test("automatic reads preserve edits, stop when hidden or offline and report old
     }, value);
   await hide(true);
   await minute();
-  expectReads(1, 0);
+  expectReads(1, 0, 0);
   const time = page.locator("main p time").first();
   const checked = await time.getAttribute("datetime");
   await sendObservation(
@@ -1316,13 +1317,13 @@ test("automatic reads preserve edits, stop when hidden or offline and report old
   await expect(page.getByRole("button", { name: "Idle 1" })).toBeAttached();
   expect(await time.getAttribute("datetime")).toBe(checked);
   await expect(desk).toHaveCount(0);
-  expectReads(2, 1);
+  expectReads(2, 1, 1);
   await expect(field).toBeFocused();
   fail = false;
   await minute();
   await expect(desk).toBeVisible();
   await expect(page.getByText(/Data are old/)).toHaveCount(0);
-  expectReads(3, 2);
+  expectReads(3, 2, 1);
   // Start the write just before the next tick. Its timeout is 30 seconds.
   await page.clock.fastForward(50000);
   let release!: () => void;
@@ -1341,12 +1342,12 @@ test("automatic reads preserve edits, stop when hidden or offline and report old
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(save).toBeDisabled();
   await expect(target).toHaveValue("");
-  expectReads(3, 2);
+  expectReads(3, 2, 2);
   release();
   const notice = page.getByText(/The server did not confirm the change/);
   await expect(notice).toBeFocused();
   await expect(save).toBeEnabled();
-  expectReads(4, 3);
+  expectReads(4, 3, 2);
   await expect(page.getByRole("button", { name: "Working 1" })).toBeAttached();
   await field.focus();
   const path = projects.replace("/projects", "/herdr-devices/") + deviceId;
@@ -1357,7 +1358,7 @@ test("automatic reads preserve edits, stop when hidden or offline and report old
   await expect(field).toHaveValue("draft");
   await expect(save).toBeDisabled();
   await minute();
-  expectReads(5, 3);
+  expectReads(5, 3, 2);
   await expect(field).toBeFocused();
   expect((await page.request.post("/api/auth/sign-out", { headers, data: {} })).ok()).toBe(true);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));

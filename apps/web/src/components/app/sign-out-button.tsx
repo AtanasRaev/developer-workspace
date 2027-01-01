@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { postAuth } from "@/modules/identity/auth-client";
@@ -14,7 +13,6 @@ import { useHydrated } from "./use-hydrated";
  * that the session is gone. After an error the cookie is still there, so a second try works.
  */
 export function SignOutButton({ children }: { children: React.ReactNode }) {
-  const router = useRouter();
   const clearWorkspace = useContext(AccessDenied);
   const [warnings, ask] = useState<string[]>([]);
   const question = warnings.length > 0;
@@ -54,11 +52,8 @@ export function SignOutButton({ children }: { children: React.ReactNode }) {
       if (confirmed && clearWorkspace) {
         // Unmount the forms and their leave warnings before the document changes.
         clearWorkspace("Signing out…", <p>Signing out…</p>);
-        location.replace("/sign-in");
-        return;
       }
-      router.replace("/sign-in");
-      router.refresh();
+      location.replace("/sign-in");
       return;
     }
     setError(

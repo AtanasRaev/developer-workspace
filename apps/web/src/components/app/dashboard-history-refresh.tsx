@@ -1,15 +1,12 @@
 "use client";
 
+import { reloadOnRestore } from "./session-keep-alive";
 import { useEffect } from "react";
 
 export function DashboardHistoryRefresh() {
   useEffect(() => {
-    function refreshOnRestore(event: PageTransitionEvent) {
-      if (event.persisted) window.location.reload();
-    }
-
-    window.addEventListener("pageshow", refreshOnRestore);
-    return () => window.removeEventListener("pageshow", refreshOnRestore);
+    window.addEventListener("pageshow", reloadOnRestore);
+    return () => window.removeEventListener("pageshow", reloadOnRestore);
   }, []);
 
   return null;

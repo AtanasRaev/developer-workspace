@@ -171,6 +171,11 @@ test("Settings warns once on each exit and clears secrets and drafts across acco
       () => projectTab(page, "Overview").click(),
       () => page.getByRole("link", { name: "Back to projects" }).click(),
       () => page.evaluate(() => history.back()),
+      () =>
+        page.evaluate(() => {
+          window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+          window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+        }),
       () => page.evaluate(() => location.reload()),
     ]) {
       const event = page.waitForEvent("dialog", { timeout: 5000 });
@@ -179,6 +184,7 @@ test("Settings warns once on each exit and clears secrets and drafts across acco
       expect(prompt.type()).toBe("beforeunload");
       await prompt.dismiss();
       await running;
+      await expect(budget(page)).toBeVisible();
       await expect(budget(page)).toHaveValue("12435");
     }
     await editProject(page);
@@ -1446,6 +1452,9 @@ test("A verified Member account switch allows a later transfer on every guarded 
   const t = paths(workspaceId, id);
   try {
     for (const [i, tab] of tabs.entries()) {
+      await tab.addInitScript(() => {
+        Reflect.deleteProperty(window, "BroadcastChannel");
+      });
       await tab.goto(t.path + ["", "/github", "/reports"][i]);
       await expect(tab.locator("aside .sidebar-profile button")).toBeEnabled();
       await expect(projectTab(tab, "Settings")).toHaveCount(0);
@@ -1936,11 +1945,14 @@ for (const switchAccount of [false, true]) {
         await expect(secret(page)).toBeFocused();
         await button(second, "Sign out").click();
         await expect(second).toHaveURL("/sign-in");
-        if (switchAccount) await signUp(second, other);
         await expect(secret(page)).toBeVisible();
-        await resume(page, switchAccount);
-        if (switchAccount) await expect(alert(page)).toContainText("no longer have access");
-        else await expect(page).toHaveURL("/sign-in");
+        if (switchAccount) {
+          await signUp(second, other);
+          await expect(main(page)).toContainText("Page not found");
+        } else {
+          await resume(page);
+          await expect(page).toHaveURL("/sign-in");
+        }
       } finally {
         rates.release();
         await second.close();
@@ -2021,7 +2033,7 @@ test("A return restarts an incomplete read and a timer leaves it alone", async (
   await expect(page.getByText("Project budget saved.")).toBeFocused();
 });
 
-test("Returns during an action give one account check when the action ends or is canceled", async ({
+test("Returns during an action check the account and defer the project read until completion or cancellation", async ({
   page,
 }) => {
   const p = await personal(page);
@@ -2051,11 +2063,13 @@ test("Returns during an action give one account check when the action ends or is
     };
     page.on("request", count);
     try {
-      await resume(page);
-      await resume(page, true);
+      await page.evaluate(() => {
+        window.dispatchEvent(new Event("focus"));
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
       if (reading) await expect(button(page, "Save changes")).toBeDisabled();
       else await expect(button(page, "Save budget")).toBeDisabled();
-      expect(checks).toEqual([]);
+      await expect.poll(() => checks).toEqual(["account"]);
       if (action === "cancel") await page.keyboard.press("Escape");
       else delay.release();
       await expect.poll(() => checks).toEqual(["account", "project"]);

@@ -5,7 +5,13 @@ import { expect, expectNoHorizontalScroll, signIn, signUp, test } from "./suppor
 import { controlDeadline } from "./support/deadline";
 import { scanAccessibility } from "./support/scan-accessibility";
 import { team as projectTeam } from "./support/project-pages";
-import { deleteE2eUsers, seedTaskPages, archiveSurvey, moveSurvey } from "./support/test-db";
+import {
+  withTestDatabase,
+  deleteE2eUsers,
+  seedTaskPages,
+  archiveSurvey,
+  moveSurvey,
+} from "./support/test-db";
 
 const api = "/api/v1/tasks/search";
 const main = (page: Page) => page.getByRole("main");
@@ -1560,6 +1566,9 @@ for (const retry of [false, true])
       await t.guest.close();
       const second = await page.context().newPage();
       await second.goto("/app");
+      await page.addInitScript(() => {
+        Reflect.deleteProperty(window, "BroadcastChannel");
+      });
       await page.goto("/app/tasks?tab=team&team=" + t.workspaceId);
       await button(page, "New task").click();
       const title = "Private survey proposal";
@@ -1574,16 +1583,34 @@ for (const retry of [false, true])
       await expect(second).toHaveURL("/sign-in");
       await signIn(second, member.email);
       await expect(second).toHaveURL("/app");
+      const pending = gate();
+      await page.route(
+        "/api/v1/me",
+        async (route) => {
+          await pending.wait;
+          await route.continue();
+        },
+        { times: 1 },
+      );
+      const checking = page.waitForRequest("/api/v1/me");
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await checking;
       const refused = page.waitForResponse(path);
       await button(page, retry ? "Try again" : "Create task").click();
-      expect((await refused).status()).toBe(401);
-      await expect(main(page).getByRole("heading")).toHaveText("Your account changed.");
-      await expect(main(page)).toHaveText("Your account changed.Reload page");
+      const response = await refused;
+      expect(response.status()).toBe(401);
+      expect((await response.json()).error.details[0].code).toBe("account_changed");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      pending.release();
+      await withTestDatabase(async (db) => {
+        expect((await db.query('SELECT id FROM "Task" WHERE title=$1', [title])).rows).toEqual([]);
+      });
+      const id = (await (await second.request.get("/api/v1/me")).json()).data.user.id;
+      await expect(page.locator("#page-account")).toHaveAttribute("data-user-id", id);
       expect(await page.content()).not.toMatch(/Private survey proposal|Survey notes/);
       await page.context().clearCookies();
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-      await expect(button(page, "Reload page")).toBeVisible();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
       expect(await page.content()).not.toMatch(/Private survey proposal|Survey notes/);
     },
   );

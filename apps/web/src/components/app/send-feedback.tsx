@@ -1,5 +1,6 @@
 "use client";
 
+import { useRecovery } from "./use-recovery";
 import { apiFetch } from "@/lib/api/client";
 import {
   MAX_FEEDBACK_MESSAGE_LENGTH,
@@ -61,6 +62,12 @@ export function SendFeedback({ icon }: { icon: React.ReactNode }) {
   const [sendEditsAsNew, setSendEditsAsNew] = useState(false);
   const [messageTooLong, setMessageTooLong] = useState(false);
   const [closedWithUnknownResult, setClosedWithUnknownResult] = useState(false);
+  // A refusal belongs to the draft, even when the dialog closes or a retry fails.
+  const [messageText, setMessageText] = useState("");
+  const [refused, setRefused] = useState(false);
+  const [open, setOpen] = useState(false);
+  const recovery = useRecovery(refused && open);
+  const showMessage = !refused || (open && recovery.show);
   const pending = result.kind === "pending";
 
   useEffect(() => {
@@ -95,13 +102,14 @@ export function SendFeedback({ icon }: { icon: React.ReactNode }) {
     } else if (result.kind !== "mismatch") {
       setResult({ kind: "idle" });
     }
+    setOpen(false);
     dialog.current?.close();
     if (request) refreshFirstPage();
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (activeRequest.current) return;
+    if (activeRequest.current || !showMessage) return;
     const form = event.currentTarget;
     const data = new FormData(form);
     const category = data.get("category");
@@ -153,6 +161,8 @@ export function SendFeedback({ icon }: { icon: React.ReactNode }) {
           setResult({ kind: "mismatch" });
         } else {
           form.reset();
+          setMessageText("");
+          setRefused(false);
           submissionId.current = null;
           setSendEditsAsNew(false);
           setResult({ kind: "sent" });
@@ -160,6 +170,7 @@ export function SendFeedback({ icon }: { icon: React.ReactNode }) {
         refreshFirstPage();
       } else if (response.status === 401) {
         if (shouldRedirectOnExpiry()) return location.replace("/sign-in");
+        setRefused(true);
         setResult({
           kind: "error",
           message:
@@ -195,6 +206,7 @@ export function SendFeedback({ icon }: { icon: React.ReactNode }) {
         type="button"
         disabled={!ready}
         onClick={() => {
+          setOpen(true);
           dialog.current?.showModal();
           if (closedWithUnknownResult) notice.current?.focus();
           setClosedWithUnknownResult(false);
@@ -253,13 +265,18 @@ export function SendFeedback({ icon }: { icon: React.ReactNode }) {
             </div>
             <div className="grid gap-2">
               <Label htmlFor="feedback-message">Message</Label>
+              {recovery.retry}
               <textarea
+                hidden={!showMessage}
+                value={showMessage ? messageText : ""}
                 id="feedback-message"
                 name="message"
                 onChange={(event) => {
                   const value = event.currentTarget.value;
+                  setMessageText(value);
                   setMessageTooLong(Array.from(value.trim()).length > MAX_FEEDBACK_MESSAGE_LENGTH);
                   if (value === "") {
+                    setRefused(false);
                     submissionId.current = null;
                     setSendEditsAsNew(false);
                     if (result.kind === "mismatch") setResult({ kind: "idle" });
@@ -315,7 +332,7 @@ export function SendFeedback({ icon }: { icon: React.ReactNode }) {
               </p>
             )}
             <div className="flex flex-wrap gap-2">
-              <Button type="submit" disabled={pending || messageTooLong}>
+              <Button type="submit" disabled={!showMessage || pending || messageTooLong}>
                 {pending ? "Sending…" : sendEditsAsNew ? "Send edits as new feedback" : "Send"}
               </Button>
               <Button type="button" variant="outline" onClick={close}>

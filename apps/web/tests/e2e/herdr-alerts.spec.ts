@@ -328,7 +328,7 @@ test("checks only visible summaries, keeps focus and list, and clears private hi
   current = 1;
   await visibility(false);
   await expect(changed).toBeVisible();
-  expect(calls).toEqual(["summary"]);
+  expect(calls).toEqual(["me", "summary"]);
   await expect(field).toBeFocused();
   await expect(field).toHaveValue("today");
   await latest.focus();
@@ -350,7 +350,7 @@ test("checks only visible summaries, keeps focus and list, and clears private hi
   await expect(eventRows(page)).toHaveCount(1);
   await expect(tab(page)).toHaveAccessibleName("Alerts 2 unread");
   await expect(field).toBeFocused();
-  expect(calls).toEqual(Array(4).fill("summary"));
+  expect(calls).toEqual(["me", ...Array(4).fill("summary")]);
   const write = page.waitForRequest("**/herdr-alerts/read");
   await mark(page).press("Enter");
   expect((await write).postDataJSON()).toEqual({ through: first.newestId });

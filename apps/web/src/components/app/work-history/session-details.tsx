@@ -1,4 +1,5 @@
 "use client";
+import { useRecovery } from "../use-recovery";
 import { WORK_DESCRIPTION_LIMIT } from "@devws/contracts/work-description-values";
 import type {
   CompletedTimerSessionDetail,
@@ -84,6 +85,7 @@ export function SessionDetails({
   }, [notice]);
   const editing = !!draft;
   const readOnly = !editable || locked;
+  const recovery = useRecovery(editing && readOnly);
   useLayoutEffect(() => {
     if (editing) description.current?.focus();
   }, [editing]);
@@ -153,6 +155,7 @@ export function SessionDetails({
             save();
           }}
         >
+          {recovery.retry}
           <fieldset disabled={pending} className="grid min-w-0 gap-4 sm:grid-cols-2">
             <legend className="mb-3 font-semibold">Edit details</legend>
             {readOnly ? (
@@ -169,7 +172,7 @@ export function SessionDetails({
             <WorkDescription
               readOnly={readOnly}
               ref={description}
-              value={draft.description}
+              value={recovery.show ? draft.description : ""}
               change={(value) => setDraft({ ...draft, description: value })}
               hint={team ? "The Team Owner can read this." : undefined}
             />

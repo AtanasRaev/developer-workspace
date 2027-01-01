@@ -1,26 +1,172 @@
 "use client";
 
-import { apiFetch } from "@/lib/api/client";
+import { CHECK_RECOVERY } from "./use-recovery";
+import { openChannel, sessionChanged } from "@/lib/account-events";
+import { createPortal, flushSync } from "react-dom";
+import { ACCOUNT_CHANGED, guardNavigation, checkOnReturn, apiFetch } from "@/lib/api/client";
 import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { Button } from "@/components/ui/button";
 import { clearPrivatePage } from "./workspace-access";
 
-// Reject the refreshed tree during render. Clean up the old document before paint.
+// Some views already require a new document on restore. Let the frame
+// check the account first, before a form can ask about unsaved text.
+const reloads = new WeakMap<PageTransitionEvent, () => void>();
+export function reloadOnRestore(event: PageTransitionEvent, reload = () => location.reload()) {
+  if (event.persisted) reloads.set(event, reload);
+}
+
+// The account belongs to the document, even when Next reuses this layout.
 export function AccountMarker({ userId, children }: { userId: string; children: ReactNode }) {
   const [account] = useState(userId);
-  const changed = account !== userId;
+  const [denied, setDenied] = useState(false);
+  const [retry, setRetry] = useState<() => void>();
+  const changed = denied || account !== userId;
   useLayoutEffect(() => {
-    if (changed) clearPrivatePage(true);
+    if (changed) {
+      sessionChanged();
+      clearPrivatePage(true, true);
+    }
   }, [changed]);
+
+  useLayoutEffect(() => {
+    if (changed) return;
+    const deny = () => flushSync(() => setDenied(true));
+    const restore = guardNavigation(account, deny);
+    const channel = openChannel();
+    const events = new AbortController();
+    const options = { capture: true, signal: events.signal };
+    let last: Promise<Response> | undefined;
+    let restored: PageTransitionEvent | undefined;
+    let focused: HTMLElement | null = null;
+    function hide() {
+      if (!restored && !document.body.hidden && document.activeElement instanceof HTMLElement)
+        focused = document.activeElement;
+      document.body.hidden = true;
+    }
+    function show() {
+      flushSync(() => setRetry(undefined));
+      document.body.hidden = false;
+      if (focused?.isConnected) focused.focus({ preventScroll: true });
+      focused = null;
+      window.dispatchEvent(new Event(PAGE_READY));
+    }
+    async function reveal(request: Promise<Response>, event: PageTransitionEvent) {
+      const current = () => !events.signal.aborted && request === last && restored === event;
+      try {
+        const response = await request;
+        if (!current()) return;
+        if (response.status === 401) return deny();
+        if (!response.ok) throw new Error();
+        const id = (await response.clone().json()).data.user.id;
+        if (!current()) return;
+        if (!id) throw new Error();
+        if (id !== account) return deny();
+      } catch {
+        if (current()) {
+          flushSync(() => setRetry(() => check));
+          document.body.hidden = false;
+          document.querySelector<HTMLButtonElement>("#account-retry button")?.focus();
+        }
+        return;
+      }
+      restored = undefined;
+      const reload = reloads.get(event);
+      if (!reload) return show();
+      // A person with unsaved edits can cancel the reload and stay here.
+      window.addEventListener(
+        "beforeunload",
+        (event) => {
+          if (event.defaultPrevented) show();
+        },
+        { once: true, signal: events.signal },
+      );
+      reload();
+    }
+    function check() {
+      const request = checkOnReturn();
+      last = request;
+      window.dispatchEvent(new CustomEvent(CHECK_RECOVERY, { detail: request }));
+      if (restored) void reveal(request, restored);
+      // Ordinary returns leave expiry and network errors to the current view.
+      else void request.catch(() => {});
+    }
+    let paired = "";
+    let frame = 0;
+    function resume(event: Event) {
+      if (event.type === "focus" && event.target !== window) return;
+      if (document.hidden && event.type !== "pageshow") {
+        paired = "";
+        return;
+      }
+      if (!paired || paired === event.type) check();
+      else {
+        const request = checkOnReturn(last);
+        if (event === restored) void reveal(request, restored);
+      }
+      paired = event.type;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        paired = "";
+      });
+    }
+    window.addEventListener(
+      "pageshow",
+      (event) => {
+        if (!event.persisted) return;
+        hide();
+        restored = event;
+        resume(event);
+      },
+      options,
+    );
+    window.addEventListener(
+      "pagehide",
+      () => {
+        hide();
+        restored = undefined;
+        paired = "";
+      },
+      options,
+    );
+    if (channel) channel.onmessage = check;
+    window.addEventListener(ACCOUNT_CHANGED, deny, options);
+    window.addEventListener("focus", resume, options);
+    window.addEventListener("visibilitychange", resume, options);
+    return () => {
+      events.abort();
+      cancelAnimationFrame(frame);
+      channel?.close();
+      document.body.hidden = false;
+      restore();
+    };
+  }, [account, changed]);
+
   if (changed) return null;
   return (
     <>
       <span hidden id="page-account" data-user-id={account} />
       {children}
+      {retry &&
+        createPortal(
+          <dialog
+            id="account-retry"
+            ref={(dialog) => {
+              dialog?.showModal();
+            }}
+            aria-labelledby="account-error"
+            onCancel={(event) => event.preventDefault()}
+          >
+            <p id="account-error">Could not check the account.</p>
+            <Button onClick={retry}>Try again</Button>
+          </dialog>,
+          document.body,
+        )}
     </>
   );
 }
 
+export const PAGE_READY = "devaxis:page-ready";
 export const SESSION_EXPIRED = "devaxis:session-expired";
 
 // Security can keep a confirmed password change on screen with a sign-in link.

@@ -4,14 +4,16 @@ import { apiFetch } from "@/lib/api/client";
 import { useContext, useEffect, useRef } from "react";
 import { AccessDenied, useWorkspaceDenial } from "./workspace-access";
 import { directoryReader } from "./directory-read";
+import { openChannel } from "@/lib/account-events";
 import { channelName, readActivity, type ActivitySettings } from "./team-sharing";
 
 export function TeamPresenceActivity({
+  userId,
   workspaceId,
   membershipVersion,
   shareOnlinePresence,
   shareLastActive,
-}: ActivitySettings & { workspaceId: string }) {
+}: ActivitySettings & { workspaceId: string; userId: string }) {
   const denied = useWorkspaceDenial();
   const deny = useContext(AccessDenied);
   const opened = useRef<string>(null);
@@ -19,8 +21,8 @@ export function TeamPresenceActivity({
 
   useEffect(() => {
     const base = "/api/v1/workspaces/" + workspaceId + "/";
-    const key = channelName(workspaceId);
-    const channel = new BroadcastChannel(key);
+    const key = channelName(workspaceId, userId);
+    const channel = openChannel(key);
     let version = membershipVersion;
     let expired = false;
     let enabled = shareOnlinePresence || shareLastActive;
@@ -83,13 +85,14 @@ export function TeamPresenceActivity({
       if (enabled && change.signal) void recordActivity();
     }
     // A message only requests a consent check on the next trusted activity.
-    channel.onmessage = (event) => {
-      if (event.data?.activity) {
-        pending?.abort();
-        pending = undefined;
-        enabled = true;
-      }
-    };
+    if (channel)
+      channel.onmessage = (event) => {
+        if (event.data?.activity) {
+          pending?.abort();
+          pending = undefined;
+          enabled = true;
+        }
+      };
     window.addEventListener(key, changed);
     // A server refresh replaces the settings without opening another page.
     if (opened.current !== workspaceId) {
@@ -104,13 +107,13 @@ export function TeamPresenceActivity({
 
     return () => {
       pending?.abort();
-      channel.close();
+      channel?.close();
       window.removeEventListener(key, changed);
       window.removeEventListener("pointerdown", recordActivity);
       window.removeEventListener("keydown", recordActivity);
       window.removeEventListener("wheel", recordActivity);
     };
-  }, [workspaceId, membershipVersion, shareOnlinePresence, shareLastActive, denied, deny]);
+  }, [userId, workspaceId, membershipVersion, shareOnlinePresence, shareLastActive, denied, deny]);
 
   return null;
 }

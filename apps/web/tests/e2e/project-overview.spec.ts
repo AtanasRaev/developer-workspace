@@ -662,7 +662,7 @@ for (const switchAccount of [true, false])
       await button(second, "Sign out").click();
       await expect(second).toHaveURL("/sign-in");
       if (switchAccount) await signUp(second, member);
-      await resume(page);
+      if (!switchAccount) await resume(page);
       if (switchAccount) await expect(main(page)).toContainText("Page not found");
       else await expect(page).toHaveURL("/sign-in");
       await page.goBack();
@@ -764,6 +764,9 @@ for (const action of ["Start timer", "Create task"])
     await t.guest.close();
     const second = await page.context().newPage();
     await second.goto("/app");
+    await page.addInitScript(() => {
+      Reflect.deleteProperty(window, "BroadcastChannel");
+    });
     await page.goto(t.path);
     await ready(page);
     const draft = "Private survey draft";

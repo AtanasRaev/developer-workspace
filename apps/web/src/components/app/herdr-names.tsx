@@ -1,4 +1,5 @@
 "use client";
+import { useRecovery } from "./use-recovery";
 import { apiFetch } from "@/lib/api/client";
 import { useRowPointerGuard } from "./use-row-pointer-guard";
 import { useContext, useLayoutEffect, useRef, useState } from "react";
@@ -126,6 +127,7 @@ export function AgentNames({ initial, workspaceId, userId }: Props) {
     draft?.entry &&
     !names.some((p) => p.id === draft.entry?.id && p.revision === draft.entry.revision);
 
+  const recovery = useRecovery(!!stale);
   const list = JSON.stringify([
     offers.map((o) => o.key),
     results.map((p) => [p.id, p.revision, p.liveSession]),
@@ -386,13 +388,14 @@ export function AgentNames({ initial, workspaceId, userId }: Props) {
                 ? "The new name appears everywhere, including earlier alerts and history."
                 : "The new name will not be assigned to an agent."}
             </p>
+            {recovery.retry}
             <label>
               Name
               <Input
                 autoComplete="off"
                 ref={focusInput}
-                readOnly={busy}
-                value={draft.name}
+                readOnly={busy || !recovery.show}
+                value={recovery.show ? draft.name : ""}
                 onChange={(e) => {
                   setDiscard(false);
                   edit({ ...draft, name: e.target.value });

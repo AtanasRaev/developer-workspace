@@ -23,6 +23,16 @@ In **Account settings**, open **Preferences**. Select **System** (default), **Li
 - The overview, tasks, workspace, settings, Teams and admin layouts show the application frame. The app pages show a loading message. The server sends the admin content in the first response so that you can read it without JavaScript. Each segment has a page error and a page for missing records. The frame stays available in each state. A frame error shows **Try again**, **Overview** and **Sign out**. Error pages do not show internal error details.
 - The first page of the overview lists the 20 newest workspaces. Select **Next workspace page** to see more workspaces. On a later page, select **First workspace page** to return to the start. Your Personal workspace appears first on each page.
 
+### Account checks and browser history (Implemented)
+
+The app and admin layouts use one `AccountMarker` per document. The guard adds no request on open or during an idle minute. On Account settings, the number of automatic `GET /api/v1/me` requests on open, in an idle minute and on return was 1, 0 and 0. It is now 1, 0 and 1. The frame shares the return request with automatic page checks. A focus event and a visibility event in the same frame use one request. A session message also starts a check. The check leaves the page and focus in place. If the account changes, the frame removes its content and loads a new document.
+
+Back and Forward in the same document use the normal router cache. The guard adds no request, delay or hidden state to these actions. If the router needs a server response, the guard discards a response for a different account. K14 remains open. After a change of rights for the same account, the router can still show a page from memory.
+
+When the browser restores a document from its cache, the frame hides the content until the account check finishes. This costs one request and the time for the server to answer. For the same account, the frame shows the saved page. Focus returns to the previous control if it is still available. Pages that require a reload still reload. If you cancel the reload in Project Settings, you can continue to edit the page. A different account or a signed-out session causes a new document load. If the server does not answer within 15 seconds, the network is offline or the check fails, the page shows **Could not check the account.** Focus moves to **Try again**. Select this button to repeat the check. The private content stays hidden until the check succeeds.
+
+The Team creation key uses a digest of the account ID and Team name. Team results and project change notices use the account ID. Sharing preferences and activity use a channel for the account and workspace. Member search text stays in memory. The address can contain filter values and record IDs. The browser controls its own list of previous addresses.
+
 ## Project GitHub page (Implemented, U2)
 
 Open a project. Select **GitHub** in the project header. The project shows the saved repository name and connection state. For manual links, open **Settings**. Go to **Repository links**.
@@ -610,5 +620,7 @@ The initial period is the full current month in the Owner's account time zone. T
 
 - Select **Beta** in the app header to open the public notice. The notice explains beta testing, feedback, and data handling.
 - Select **Send feedback** to open the form. Select a category and enter a message. **Include current page path** is selected by default. Clear it to omit the path. The form sends the pathname without the query string or fragment. The dialog supports keyboard focus and Escape.
+- If the session ends after a password change, you can copy a refused message. Each time you open **Send feedback** again, the app checks the account before it shows the message. You can see the text if you are signed out or use the same account. The app discards the draft when you send it successfully, clear the field, leave the page or change accounts.
+- Escape, **Cancel**, the request deadline and leaving the document stop a pending send. This also applies when the page reloads after an account change. The server can still save a message that it has received. Check **My feedback** before you send the message again.
 - In **Account settings**, open **Data**. Use the link under **My feedback** to see your submissions and their current status.
 - In **Platform administration**, select **Feedback** to filter submissions by status and category. Select a submission to see its details and update its status or admin note. The page shows message text, notes, and paths as plain text.
