@@ -49,8 +49,11 @@ describe("E2E server port", () => {
     expect(env.E2E_PORT).toBe(port);
     expect(env.BASE_URL).toBe("http://localhost:" + port);
     expect(env.serverEnv(TEST_URL).BETTER_AUTH_URL).toBe(env.BASE_URL);
-    vi.stubEnv("SERVER_LOG_KEY", "/tmp/synthetic-e2e/server.log");
+    vi.stubEnv("TEST_DATABASE_URL", TEST_URL);
+    const serverLog = "/tmp/synthetic-e2e/server.log";
+    vi.stubEnv(SERVER_LOG_KEY, serverLog);
     const { default: config } = await import("../../playwright.config");
+    expect(process.env[SERVER_LOG_KEY]).toBe(serverLog);
     expect(config.outputDir).toBe(`test-results/e2e-${port}`);
   });
 

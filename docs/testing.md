@@ -149,16 +149,20 @@ Playwright sets `MAIL_TRANSPORT=capture`. The web server writes mail to `/tmp/de
 
 ### The selected port is in use (Implemented, v0.0.6)
 
-Playwright does not use an existing server (`reuseExistingServer: false`). The selected port is the value of `E2E_PORT` (default 3100). When a server is on the selected port, the run stops with "is already used". A crashed run can leave its `next start` process on the port. The tests do not stop processes automatically. Do these steps:
+Playwright does not use an existing server (`reuseExistingServer: false`). The selected port is the value of `E2E_PORT` (default 3100). When a server is on the selected port, the run stops with "is already used". A crashed run can leave its `next start` process on the port. The tests do not stop processes automatically.
+
+Set the port of the failed run in this shell first (for example, `export E2E_PORT=3300` or `unset E2E_PORT` for the default). Keep this setting for the next run.
+
+Do these steps:
 
 1. Find the process that listens on the selected port. Use one of these commands:
 
    ```sh
-   ss -ltnp "sport = :${E2E_PORT-3100}"
+   ss -ltnp "sport = :${E2E_PORT:-3100}"
    ```
 
    ```sh
-   lsof -nP -iTCP:"${E2E_PORT-3100}" -sTCP:LISTEN
+   lsof -nP -iTCP:"${E2E_PORT:-3100}" -sTCP:LISTEN
    ```
 
 2. Show the command and the working directory of the process. Replace `<PID>` with the process ID from step 1:

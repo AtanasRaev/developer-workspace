@@ -10,8 +10,15 @@ it("uses the selected port in the E2E launcher and recovery commands", () => {
   expect(server).toContain("start-server.ts <port>");
   expect(server).toContain("http://localhost:<port>");
   expect(server).toContain("http://localhost:3100");
-  expect(server).toContain('ss -ltnp "sport = :${E2E_PORT-3100}"');
-  expect(server).toContain('lsof -nP -iTCP:"${E2E_PORT-3100}"');
+  const recovery = server
+    .split("### The selected port is in use")[1]!
+    .split("1. Find the process")[0]!;
+  expect(recovery).toContain("Set the port of the failed run in this shell first");
+  expect(recovery).toContain("`export E2E_PORT=3300`");
+  expect(recovery).toContain("`unset E2E_PORT` for the default");
+  expect(recovery).toContain("Keep this setting for the next run.");
+  expect(server).toContain('ss -ltnp "sport = :${E2E_PORT:-3100}"');
+  expect(server).toContain('lsof -nP -iTCP:"${E2E_PORT:-3100}"');
   expect(server).not.toContain("port 3100");
 });
 
