@@ -962,7 +962,7 @@ test("shows both limits and links an alerting agent outside the agent list", asy
 
 test("live agents show confirmed profiles, scoped links and lost coverage", async ({ page }) => {
   await signUp(page, E2E_USERS.herdrLive);
-  const link = page.getByRole("link", { name: "AI agents", exact: true });
+  const link = page.getByRole("link", { name: "Open AI agents", exact: true });
   const path = (await link.getAttribute("href"))!;
   const api = path.replace("/app/", "/api/v1/").replace("/herdr-monitoring", "");
   const headers = { origin: new URL(page.url()).origin };

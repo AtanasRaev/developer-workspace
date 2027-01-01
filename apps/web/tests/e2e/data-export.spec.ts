@@ -1,3 +1,4 @@
+import { moreTeams, navigation } from "./support/overview";
 import { execFileSync } from "node:child_process";
 import { E2E_USERS } from "./support/env";
 import { expect, signUp, test } from "./support/fixtures";
@@ -42,15 +43,10 @@ test("downloads the personal and workspace ZIP files from settings", async ({ pa
 
   await seedWorkspacePageTeams("dataExport", "Export Team");
   await page.goto("/app");
-  const oldest = page
-    .getByRole("list", { name: "Workspaces", exact: true })
-    .getByRole("listitem")
-    .filter({ has: page.getByText("Export Team 1", { exact: true }) });
-  await expect(oldest).toHaveCount(0);
-  await page.getByRole("link", { name: "Next workspace page" }).click();
-  await oldest.getByRole("link", { name: "Workspace settings" }).click();
-  await checkDownload("workspace", "Export Team 1");
-
+  await (await moreTeams(page, "Export Team 21")).click();
+  await expect(page).toHaveURL(/\/projects$/);
+  await (await navigation(page)).getByRole("link", { name: "Workspace settings" }).click();
+  await checkDownload("workspace", "Export Team 21");
   await page.getByRole("link", { name: "Account settings" }).click();
   await page.getByRole("link", { name: "Data and privacy", exact: true }).click();
   const selector = page.getByRole("list", { name: "Workspaces for export" });

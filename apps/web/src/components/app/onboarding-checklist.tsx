@@ -1,3 +1,5 @@
+"use client";
+import { useState } from "react";
 import type { deriveOnboardingSteps } from "@/modules/onboarding/steps";
 import { DismissOnboarding } from "./onboarding-preference";
 
@@ -8,8 +10,10 @@ export function OnboardingChecklist({
   restore: boolean;
   steps: ReturnType<typeof deriveOnboardingSteps>;
 }) {
+  const [hidden, hide] = useState(false);
+  if (hidden) return null;
   return (
-    <section aria-labelledby="get-started" className="grid gap-4 rounded-lg border p-4">
+    <section aria-labelledby="get-started" className="grid gap-4 rounded-xl border bg-card p-4">
       <header className="grid gap-1">
         <h2 id="get-started" tabIndex={-1} className="text-xl font-semibold">
           Get started
@@ -19,7 +23,7 @@ export function OnboardingChecklist({
           Read the getting started guide
         </a>
       </header>
-      <ol aria-label="Get started steps" className="grid gap-3">
+      <ol aria-label="Get started steps" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {steps.map((step) => (
           <li key={step.id} className="grid gap-1">
             <h3 className="text-sm font-semibold">
@@ -33,7 +37,7 @@ export function OnboardingChecklist({
           </li>
         ))}
       </ol>
-      <DismissOnboarding restore={restore} />
+      <DismissOnboarding restore={restore} dismiss={() => hide(true)} />
     </section>
   );
 }

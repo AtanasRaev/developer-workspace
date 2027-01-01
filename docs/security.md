@@ -338,6 +338,10 @@ Only the current Owner can read or edit invoice line text. The Owner can read al
 
 Daily work uses the work history access checks. Only the current Owner with the Owner role can read all work, including work of former members. For other Team members, the query checks the entry recorder and the start receipt of each linked session. It excludes billing fields from the query and the response. No response contains amounts or recorder IDs.
 
+## Personal workspace Overview
+
+The server selects the signed-in user's Personal workspace. The page uses the shared `AccountMarker` check on return. Its `apiFetch` requests wait for a pending `returnCheck`. The workspace routes check access to the requested data. The page does not read Team reports or send requests to GitHub. The project search can return a saved repository name. On a document restore, the browser reloads the page.
+
 ## Project pages (Implemented)
 
 The server checks project membership before it opens a project or redirects a project task list. Only the current Owner can open project **Settings** or **All entries**. The server checks ownership before it loads client choices, rates, repository links or CLI token records for Settings. The Team project header and project response omit the client and budget for other members.
@@ -401,7 +405,7 @@ Rule: logs contain only fixed messages, fixed event names, status numbers, durat
 
 Next.js writes an error that a server component throws to stderr. That output contains the error message, the `cause` chain and the stack. A database error message can contain the database host. Thus:
 
-- `toPageFailure` and `withPageErrors` in `apps/web/src/lib/page-errors.ts` catch the errors of the page data loading: the session read in `readPageSession`, and `getMe` and `listWorkspacesForUser` on the overview.
+- `toPageFailure` and `withPageErrors` in `apps/web/src/lib/page-errors.ts` catch errors when the page loads. This includes the session, Personal workspace, time zone and checklist reads on Overview.
 - They log `page.unhandled_error` with `error: { name, code }` only. Then they throw a new error with the fixed message `Page request failed` and no `cause`.
 - They throw the Next.js control-flow errors (`redirect()`, `notFound()`, dynamic rendering signals) again without a change (`unstable_rethrow`).
 - `apps/web/tests/unit/page-errors.test.ts` and `apps/web/tests/integration/page-session.test.ts` cover this.

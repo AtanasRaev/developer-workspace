@@ -517,6 +517,7 @@ export const reads: Row[] = [
   { ...saveBudget, name: "budget figures", match: /GET .*\/project-budgets$/ },
   { ...saveClient, name: "client figures", match: /GET .*\/client-totals$/ },
   { name: "home", path: () => "/app" },
+  { name: "Overview daily work", path: () => "/app", match: /GET .*\/daily-work$/ },
   {
     name: "workspace menu",
     path: () => "/app/settings",

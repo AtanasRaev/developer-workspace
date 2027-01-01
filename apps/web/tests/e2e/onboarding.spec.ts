@@ -58,7 +58,10 @@ test("a new verified user completes the core checklist and can hide and show it"
   const help = page.getByRole("link", { name: "Help / Get started" });
   await expect(done).toHaveCount(1);
 
-  await expect(page.getByText("No Team workspaces.", { exact: false })).toBeVisible();
+  await page.getByRole("main").getByRole("link", { name: "My teams" }).press("Enter");
+  await expect(page.getByText(/No teams yet/)).toBeVisible();
+  await page.goBack();
+  await expect(done).toHaveCount(1);
 
   await checklist.getByRole("link", { name: "Enter a project name" }).press("Enter");
   await expect(page.getByText("No active projects.", { exact: false })).toBeVisible();

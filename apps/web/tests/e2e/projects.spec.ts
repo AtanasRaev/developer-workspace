@@ -1,3 +1,4 @@
+import { personalOverview } from "./support/overview";
 import { projectSettings, editProject, changeProjectState } from "./support/new-project";
 import { newProject, openCreatedProject } from "./support/new-project";
 import { defaultProjectMark } from "@devws/contracts/project-mark";
@@ -11,10 +12,8 @@ test.use({ viewport: { width: 320, height: 640 } });
 async function openProjects(page: Page, user: { name: string; email: string }) {
   await signUp(page, user);
   await expect(page).toHaveURL("/app");
-  const workspace = page.getByRole("list", { name: "Workspaces" }).getByRole("listitem");
-  await expect(workspace).toContainText("Personal workspace");
-  await expect(workspace).toContainText("Your role: Owner");
-  await workspace.getByRole("link", { name: "Projects", exact: true }).press("Enter");
+  await personalOverview(page, user.name);
+  await page.getByRole("main").getByRole("link", { name: "Projects", exact: true }).press("Enter");
   await expect(page.getByRole("heading", { name: "Projects", exact: true })).toBeVisible();
   return new URL(page.url()).pathname;
 }

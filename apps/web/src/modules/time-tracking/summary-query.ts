@@ -2,8 +2,8 @@ import "server-only";
 import type { FlatProjectDisplay } from "@devws/contracts";
 import { projectColumns } from "@/modules/projects/display";
 import { Prisma } from "@/generated/prisma/client";
-import { earningsSummaryCtes, pricedContributionsCte } from "@/modules/finance/summary-query";
-import type { EarningsCurrencyRow, EarningsQueryRow } from "@/modules/finance/summary-totals";
+import { earningsSummaryCtes } from "@/modules/finance/summary-query";
+import type { EarningsQueryRow } from "@/modules/finance/summary-totals";
 
 type InstantRanges = ReadonlyArray<{ start: Date; end: Date }>;
 type DateSpans = ReadonlyArray<{ ranges: InstantRanges }>;
@@ -164,26 +164,5 @@ export function timeSummarySql(
                 FROM project_page), '[]'::jsonb) AS projects,
       COALESCE((SELECT jsonb_agg(to_jsonb(entry_page) - 'page_end' ORDER BY page_end DESC, "id" DESC)
                 FROM entry_page), '[]'::jsonb) AS entries
-  `;
-}
-
-export interface MonthlyDashboardQueryRow {
-  durationSeconds: number;
-  earnings: EarningsCurrencyRow[];
-}
-
-export function monthlyDashboardSql(workspaceId: string, ranges: InstantRanges): Prisma.Sql {
-  return Prisma.sql`
-    WITH ${timeContributionsCtes(workspaceId, [{ ranges }])},
-    ${pricedContributionsCte(workspaceId)},
-    earnings_totals AS (
-      SELECT currency, SUM(seconds)::integer AS seconds,
-             trunc(SUM(seconds * rate_units))::text AS "rateUnitsSeconds"
-      FROM priced_contributions GROUP BY currency
-    )
-    SELECT
-      COALESCE((SELECT SUM(seconds)::integer FROM contributions), 0) AS "durationSeconds",
-      COALESCE((SELECT jsonb_agg(earnings_totals ORDER BY currency)
-                FROM earnings_totals), '[]'::jsonb) AS earnings
   `;
 }

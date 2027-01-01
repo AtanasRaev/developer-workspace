@@ -16,7 +16,8 @@ import { GET as listWorkspaces, POST as createWorkspace } from "@/app/api/v1/wor
 import { getAuth } from "@/lib/auth";
 import * as calendarRange from "@/lib/calendar-range";
 import { readHistory } from "@/modules/herdr/history";
-import { getMonthlyDashboard } from "@/modules/time-tracking/monthly-dashboard";
+import { getDailyWork } from "@/modules/time-tracking/daily-work";
+import { getFinanceHistory } from "@/modules/finance/finance-history";
 import { getTimeSummary } from "@/modules/time-tracking/summary";
 import { searchWorkHistory } from "@/modules/time-tracking/work-history";
 import { requireAuth } from "@/modules/workspaces/authorization";
@@ -621,7 +622,7 @@ describe("PATCH /api/v1/me/preferences", () => {
     });
   });
 
-  it("uses the saved zone on the next summary, dashboard and history reads", async () => {
+  it("uses the saved zone on the next summary, daily work, finance and history reads", async () => {
     const { cookie, userId } = await createSignedInUser(db, "calendar@example.com");
     const { id } = await db.workspace.findFirstOrThrow({ where: { ownerId: userId } });
     const principal = await requireAuth(cookieHeaders(cookie));
@@ -629,7 +630,11 @@ describe("PATCH /api/v1/me/preferences", () => {
       if (timeZone !== "UTC")
         expect((await patch(cookie, { timezone: timeZone })).status).toBe(200);
       expect(await getTimeSummary(principal, id, {})).toMatchObject({ timeZone });
-      expect(await getMonthlyDashboard(principal)).toMatchObject({ timeZone });
+      const dates = { from: "2026-03-01", to: "2026-03-31" };
+      expect(await getDailyWork(principal, id, dates)).toMatchObject({ timeZone });
+      expect(await getFinanceHistory(principal, id, { ...dates, interval: "month" })).toMatchObject(
+        { timeZone },
+      );
       expect(await searchWorkHistory(principal, id, {})).toMatchObject({ timeZone });
       expect(
         await readHistory(principal, id, { period: "day", groupBy: "agentType" }),

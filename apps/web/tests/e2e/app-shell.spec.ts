@@ -1243,7 +1243,7 @@ test("streamed headings wait for visibility and respect later input", async ({ p
       const target = page.locator("#" + id);
       for (const cancel of [false, true]) {
         await page.goto("/app");
-        await expect(target).toBeVisible();
+        await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
         if (narrow) await trigger.click();
         if (id === "team-workspaces") await workspaceSwitch(page).click();
         const link = page.locator("aside").getByRole("link", {
@@ -1549,14 +1549,14 @@ test("Help opens the checklist before saving and never redirects a later edit", 
   );
   for (const query of ["help=main-content", "help=team-workspaces&help=get-started"]) {
     await page.goto("/app?" + query);
-    await expect(page.locator("#team-workspaces")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
     await expect(page.locator("#get-started")).toHaveCount(0);
     await expect(page.locator("body")).toBeFocused();
   }
   await page.route("**" + preference, (route) => route.abort());
   await page.goto("/app?help=get-started");
   await expect(page.getByRole("main").getByRole("alert")).toHaveText(
-    "Could not save your checklist preference.",
+    "Could not confirm your checklist preference. Reload to try again.",
   );
   await expect(page.locator("#get-started")).toBeFocused();
   await expect(page.getByRole("button", { name: "Hide checklist" })).toBeEnabled();

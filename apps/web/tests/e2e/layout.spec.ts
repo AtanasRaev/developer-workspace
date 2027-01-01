@@ -1,3 +1,4 @@
+import { personalOverview } from "./support/overview";
 import { E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, signUp, test } from "./support/fixtures";
 
@@ -15,7 +16,7 @@ test("pages have no horizontal scroll at 320 px, also with a name of 200 charact
 
   await signUp(page, USER);
   await expect(page).toHaveURL("/app");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(`Welcome, ${USER.name}`);
-  await expect(page.getByRole("list", { name: "Workspaces" })).toContainText("Your role: Owner");
+  await personalOverview(page, USER.name);
+
   await expectNoHorizontalScroll(page);
 });

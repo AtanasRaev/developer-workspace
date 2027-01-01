@@ -1,4 +1,4 @@
-import { Temporal } from "@js-temporal/polyfill";
+import { month, dataReader } from "@/components/app/overview/read";
 import type {
   ClientItem,
   ProjectDetailItem,
@@ -18,25 +18,12 @@ import { request } from "@/components/app/github/request";
 import { liveRows } from "@/components/app/herdr-live-rows";
 import { statuses, total } from "@/components/app/task-directory/query";
 import { hasElapsed, readSnapshot } from "@/components/app/time-entries/use-timer";
-import { matchesRole, preset } from "@/components/app/work-history/query";
+import { matchesRole } from "@/components/app/work-history/query";
 import { readHistory } from "@/components/app/work-history/read-history";
 import type { WorkAccess } from "@/components/app/work-history/work-access";
 import type { Project } from "./mark";
 
 export type Scope = { project: Project; access: WorkAccess; team: boolean };
-type Deny = ((message: string) => void) | null;
-
-export function month(zone: string | null) {
-  const now = Temporal.Now.instant();
-  let date;
-  try {
-    date = now.toZonedDateTimeISO(zone ?? "UTC");
-  } catch {
-    date = now.toZonedDateTimeISO("UTC");
-  }
-  return { ...preset("month", date.toPlainDate().toString()), zone: date.timeZoneId };
-}
-
 // Only a disagreement between successful reads warrants a second pair.
 async function consistent<T>(read: (retrying: boolean) => Promise<T | null>) {
   const result = (await read(false)) ?? (await read(true));
@@ -47,7 +34,7 @@ async function consistent<T>(read: (retrying: boolean) => Promise<T | null>) {
 export function readers(
   { project, access: { workspaceId, owner } }: Scope,
   signal: AbortSignal,
-  deny: Deny,
+  deny: Parameters<typeof dataReader>[1],
   period: ReturnType<typeof month>,
   onRepository: (state: GitHubRepositoryState) => void,
 ) {
@@ -58,21 +45,7 @@ export function readers(
   const { from, to, zone } = period;
   const filter = "?projectId=" + projectId;
   const range = filter + "&from=" + from + "&to=" + to;
-  async function data<T>(url: string, body?: object): Promise<T> {
-    const response = await read(
-      url,
-      body
-        ? {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(body),
-          }
-        : undefined,
-    );
-    const { data } = await response.json();
-    if (data == null) throw new Error();
-    return data;
-  }
+  const data = dataReader(signal, deny);
   async function tasks(retrying: boolean) {
     const search = (status: string) =>
       data<TaskSearch>("/api/v1/tasks/search", {

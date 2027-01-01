@@ -15,7 +15,7 @@ In **Account settings**, open **Preferences**. Select **System** (default), **Li
 | `/`          | `src/app/page.tsx`                      | All             | Product name and links to sign-in and sign-up. With a valid session: a link to `/app`.     |
 | `/sign-up`   | `src/app/sign-up/page.tsx`              | All             | Registration form for your name and email address. With a valid session: a link to `/app`. |
 | `/sign-in`   | `src/app/sign-in/page.tsx`              | All             | Sign-in form (email, password). With a valid session: a link to `/app`.                    |
-| `/app`       | `src/app/(app)/app/(overview)/page.tsx` | Signed-in users | User name, workspaces and roles, and the Personal workspace dashboard                      |
+| `/app`       | `src/app/(app)/app/(overview)/page.tsx` | Signed-in users | Personal workspace Overview, timer, time, earnings, projects and AI agents                 |
 | `/app/tasks` | `src/app/(app)/app/tasks/page.tsx`      | Signed-in users | Search tasks across projects.                                                              |
 | Unknown      | `src/app/not-found.tsx`                 | All             | "Page not found" (`404`) and a link to `/`                                                 |
 
@@ -70,7 +70,7 @@ Task details and the Time page show [saved attachments](github-attachments.md#sl
 
 ## My teams and Team management (Implemented)
 
-Open **Teams** on the overview or in the Personal sidebar. **My teams** at `/app/teams` lists all your Teams and your role in each one. Select **Switch to team** to open **Members**.
+Open **My teams** on **Overview** or **Teams** in the Personal sidebar. **My teams** at `/app/teams` lists all your Teams and your role in each one. Select **Switch to team** to open **Members**.
 
 To create a Team, enter a name in **Team workspace name**. Select **Create team workspace**. You become the Owner. Sharing starts off. Your Personal workspace stays separate. If the reply is lost, the app checks your Teams for the creation key. **Retry creation** uses the same key. To end the attempt, select **Cancel** and confirm. The app deletes the key. You can then create another Team with the same name.
 
@@ -352,12 +352,18 @@ If the server confirms that you lost access, the page clears the names and amoun
 - To remove a saved budget, select **Clear budget**. New and existing projects start with no budget.
 - Only the current workspace owner can see the budget and its controls. An archived project shows the saved budget to the owner in a read-only view. Refer to the [project budget API](api.md#project-budgets-implemented-v06-third-slice).
 
-## Monthly Personal workspace dashboard (Implemented, v0.1 seventh slice)
+## Personal workspace Overview
 
-- **This month** shows recorded time, billable time, billable time without a rate, and estimated earnings for the current month in the owner's time zone. If the time zone is unavailable, the dashboard shows a message and uses UTC.
-- The totals include saved time from archived projects. For work across a month boundary, each month includes only its part of the saved time and its earnings. The dashboard shows an estimate for each currency with a saved rate.
-- The timer state is shown separately from the totals. Select the timer's project name to open **All entries**.
-- The dashboard loads current data when you open it or return to it. Select **Refresh** to update the snapshot in an open tab.
+Open `/app` to see your Personal workspace. The date uses your saved time zone. If the server cannot use that zone, it uses UTC and shows a notice. Old workspace cursors have no effect. Use the workspace switch or **My teams** to open a Team.
+
+- Use **Log time** to open the time entry form. Use **New project** to open the Projects dialog. **Help / Get started** shows the checklist again.
+- The timer is the same timer as in **Time overview**. The rate is the latest saved project rate. The estimate uses the rates saved with the work. A rate change applies to future work.
+- **Worked today**, **This week** and **This month** include saved work on archived projects. The week starts on Monday. Daily work and financial history use the first midnight when local midnight occurs twice.
+- The billable share uses all saved seconds this month. Work without a billing decision has a separate label. **Estimated earnings** and **Received this month** show each currency separately. Open **Finances** to find work without a rate. Select **Project rates** there.
+- **Projects** shows up to five active projects. The last day with saved work in the 62-day report comes first. For the same day, more time this month comes first. The next sort key is the name. The remaining places show recently updated projects. Select a row to open the project.
+- **AI agents** shows up to five current sessions. Sessions that need input come first. Use **Add a device** if you have no device.
+
+The page reads each section when you open it, when you return and every minute while it is visible. **Unknown** means that a value is unavailable. Use **Try again** in the affected section. A date or time zone change clears both time and earnings before the new reads. A timer change starts a new read of the timer, time and earnings. A stop in another tab can take until the next read to appear.
 
 ## AI agents and Herdr devices
 

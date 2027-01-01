@@ -1,3 +1,4 @@
+import { openTeamProjects } from "./support/overview";
 import { projectTab, changeProjectState } from "./support/new-project";
 import { newProject, openCreatedProject } from "./support/new-project";
 import { defaultProjectMark } from "@devws/contracts/project-mark";
@@ -188,7 +189,7 @@ test("shows a stopped interval across the Sofia offset change and in Kathmandu",
   await expect(end).toHaveText("2024-10-27 06:45:01 UTC+05:45");
 });
 
-test("keeps the dashboard timer inline and refreshes the mounted Team timer project", async ({
+test("keeps the Overview timer inline and refreshes the mounted Team timer project", async ({
   page,
 }) => {
   const personal = await openProjects(page, E2E_USERS.timerRefresh);
@@ -199,14 +200,14 @@ test("keeps the dashboard timer inline and refreshes the mounted Team timer proj
   await expect(timer.getByRole("status")).toHaveText("Timer running.");
   await page.goto("/app");
   const link = page
-    .getByRole("region", { name: "Timer", exact: true })
+    .getByRole("region", { name: "Your timer", exact: true })
     .getByRole("link", { name: "Short" });
   await expect(link).toBeVisible();
   expect
     .soft(
       await link.evaluate((element) => {
         const state = document.createRange();
-        state.selectNodeContents(element.parentElement!.firstChild!);
+        state.selectNodeContents(element.closest("[data-timer]")!.querySelector("strong")!);
         return (
           state.getBoundingClientRect().bottom >
           element.querySelector("svg")!.getBoundingClientRect().top
@@ -219,12 +220,7 @@ test("keeps the dashboard timer inline and refreshes the mounted Team timer proj
   await page.getByLabel("Team workspace name").fill("Timer team");
   await page.getByRole("button", { name: "Create team workspace" }).click();
   await expect(page).toHaveURL(/\/team$/);
-  await page.goto("/app");
-  await page
-    .getByRole("listitem")
-    .filter({ hasText: "Timer team" })
-    .getByRole("link", { name: "Projects", exact: true })
-    .click();
+  await openTeamProjects(page, "Timer team");
   await newProject(page);
   await page.getByLabel("Project name").fill("Before");
   await page.getByRole("button", { name: "Create project" }).click();
