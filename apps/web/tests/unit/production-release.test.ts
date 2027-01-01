@@ -427,7 +427,7 @@ function releaseFixture(initial: string | null = "dpl_Previous") {
       case "/api/v1/ready":
         return Response.json({ data: { status: "ready" } });
       case "/sign-in":
-        return new Response("<title>Sign in · Developer Workspace</title>");
+        return new Response("<title>Sign in · DevAxis</title>");
       case "/api/v1/workspaces":
         return Response.json({ error: { code: "UNAUTHENTICATED" } }, { status: 401 });
       default:

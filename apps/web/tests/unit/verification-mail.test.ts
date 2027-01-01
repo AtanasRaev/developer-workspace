@@ -49,12 +49,44 @@ describe("email verification transport", () => {
     expect(JSON.parse(String(options?.body))).toEqual({
       from: sender,
       to: [message.to],
-      subject: "Verify your Developer Workspace email",
+      subject: "Verify your DevAxis email",
       text:
-        "Enter this code on the Team invitations page. It expires in 15 minutes.\n\n" +
-        message.code,
+        "Enter this code on the DevAxis Team invitations page. It expires in 15 minutes.\n\n" +
+        message.code +
+        "\n\nIf you did not request this code, ignore this email.",
     });
   });
+
+  it.each([
+    [
+      "verify",
+      "Verify your DevAxis email",
+      "Use this link to verify your DevAxis email and set your password. It expires in 24 hours.",
+    ],
+    [
+      "reset",
+      "Reset your DevAxis password",
+      "Use this link to reset your DevAxis password. It expires in 30 minutes.",
+    ],
+  ] as const)(
+    "sends one %s link with its lifetime and safety advice",
+    async (kind, subject, instruction) => {
+      const link =
+        "https://app.example.test/" +
+        (kind === "verify" ? "verify-email" : "reset-password") +
+        "#token=example";
+      fetchMock.mockResolvedValue(Response.json({ id: "fixture-email-id" }));
+      await sendAuthLink(message.to, kind, link);
+      expect(fetchMock).toHaveBeenCalledOnce();
+      expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body))).toEqual({
+        from: sender,
+        to: [message.to],
+        subject,
+        text:
+          instruction + "\n\n" + link + "\n\nIf you did not request this link, ignore this email.",
+      });
+    },
+  );
 
   it.each([
     ["RESEND_API_KEY", undefined],

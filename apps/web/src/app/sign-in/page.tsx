@@ -4,7 +4,7 @@ import { AuthPage } from "@/components/auth/auth-page";
 import { SignInForm } from "@/components/auth/sign-in-form";
 import { getPageSession } from "@/lib/page-session";
 
-export const metadata: Metadata = { title: "Sign in · Developer Workspace" };
+export const metadata: Metadata = { title: "Sign in · DevAxis" };
 
 export default async function SignInPage({
   searchParams,
@@ -16,15 +16,12 @@ export default async function SignInPage({
   return (
     <AuthPage
       title="Sign in"
-      description="Sign in with your email address and password."
+      description="Enter your email address and password."
       signedIn={principal !== null}
       footer={
         <>
           No account?{" "}
-          <Link
-            href="/sign-up"
-            className="font-medium text-foreground underline underline-offset-4"
-          >
+          <Link href="/sign-up" className="auth-link">
             Create account
           </Link>
         </>
@@ -36,12 +33,14 @@ export default async function SignInPage({
         </p>
       ) : null}
       <SignInForm />
-      <Link href="/forgot-password" className="text-sm underline underline-offset-4">
-        Forgot password?
-      </Link>
-      <Link href="/check-your-email" className="text-sm underline underline-offset-4">
-        Resend verification email
-      </Link>
+      <div className="flex flex-wrap justify-between gap-3">
+        <Link href="/forgot-password" className="auth-link">
+          Forgot password?
+        </Link>
+        <Link href="/check-your-email" className="auth-link">
+          Resend verification email
+        </Link>
+      </div>
     </AuthPage>
   );
 }

@@ -365,7 +365,7 @@ jobs:
           curl --fail --silent --show-error --max-time 10 "${origin}/api/v1/ready" |
             jq -e '.data.status == "ready"'
           curl --fail --silent --show-error --max-time 10 "${origin}/sign-in" -o "${RUNNER_TEMP}/compose-sign-in.html"
-          grep -Fq 'Sign in · Developer Workspace' "${RUNNER_TEMP}/compose-sign-in.html"
+          grep -Fq 'Sign in · DevAxis' "${RUNNER_TEMP}/compose-sign-in.html"
           actual_role="$(docker compose exec -T postgres psql -XAt -U devws -d devws -c \
             "SELECT DISTINCT usename FROM pg_stat_activity WHERE datname = 'devws' AND query LIKE 'SELECT current_setting(''TimeZone'')%'")"
           test "${actual_role}" = devws_app_runtime

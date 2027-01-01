@@ -156,11 +156,7 @@ export async function releaseProduction(
     const checks: [string, number, (response: Response) => Promise<boolean>][] = [
       ["/api/v1/health", 200, async (response) => (await response.json())?.data?.status === "ok"],
       ["/api/v1/ready", 200, async (response) => (await response.json())?.data?.status === "ready"],
-      [
-        "/sign-in",
-        200,
-        async (response) => (await response.text()).includes("Sign in · Developer Workspace"),
-      ],
+      ["/sign-in", 200, async (response) => (await response.text()).includes("Sign in · DevAxis")],
       [
         "/api/v1/workspaces",
         401,

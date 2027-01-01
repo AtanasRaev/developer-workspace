@@ -12,7 +12,7 @@ import { PageFocus, SkipToMain } from "@/components/page-focus";
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 
 export const metadata: Metadata = {
-  title: "Developer Workspace",
+  title: "DevAxis",
   description: "Projects, time tracking and development activity in one workspace.",
 };
 
