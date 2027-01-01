@@ -15,25 +15,16 @@ export function SignUpForm() {
       submitLabel="Create account"
       pendingLabel="Creating account…"
     >
-      {({ invalid, describedBy }) => (
+      {(field) => (
         <>
           <FormField
-            id="name"
+            {...field("name")}
             label="Name"
             type="text"
             autoComplete="name"
             maxLength={NAME_MAX}
-            invalid={invalid}
-            errorId={describedBy}
           />
-          <FormField
-            id="email"
-            label="Email"
-            type="email"
-            autoComplete="email"
-            invalid={invalid}
-            errorId={describedBy}
-          />
+          <FormField {...field("email")} label="Email" type="email" autoComplete="email" />
         </>
       )}
     </AuthForm>

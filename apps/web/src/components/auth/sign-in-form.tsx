@@ -13,23 +13,14 @@ export function SignInForm() {
       submitLabel="Sign in"
       pendingLabel="Signing in…"
     >
-      {({ invalid, describedBy }) => (
+      {(field) => (
         <>
+          <FormField {...field("email")} label="Email" type="email" autoComplete="email" />
           <FormField
-            id="email"
-            label="Email"
-            type="email"
-            autoComplete="email"
-            invalid={invalid}
-            errorId={describedBy}
-          />
-          <FormField
-            id="password"
+            {...field("password")}
             label="Password"
             type="password"
             autoComplete="current-password"
-            invalid={invalid}
-            errorId={describedBy}
           />
         </>
       )}

@@ -17,16 +17,7 @@ export function EmailRequestForm({ verification }: { verification?: boolean }) {
       submitLabel={verification ? "Resend verification email" : "Send reset link"}
       pendingLabel="Sending…"
     >
-      {({ invalid, describedBy }) => (
-        <FormField
-          id="email"
-          label="Email"
-          type="email"
-          autoComplete="email"
-          invalid={invalid}
-          errorId={describedBy}
-        />
-      )}
+      {(field) => <FormField {...field("email")} label="Email" type="email" autoComplete="email" />}
     </AuthForm>
   );
 }

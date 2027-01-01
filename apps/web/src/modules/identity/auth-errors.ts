@@ -24,22 +24,24 @@ const MESSAGES: Readonly<Record<string, string>> = {
   CROSS_SITE_NAVIGATION_LOGIN_BLOCKED: "Reload the page and try again.",
 };
 
-/**
- * Codes that are about the values in the form fields. Only for these codes do the fields get
- * `aria-invalid`. Network, rate-limit, origin, server and unknown errors are not field errors.
- * `VALIDATION_ERROR` (any body schema failure) is not in the list: it gets the generic message.
- */
-const FIELD_ERROR_CODES: ReadonlySet<string> = new Set([
-  "SIGNUP_NOT_ALLOWED",
-  "PASSWORD_TOO_SHORT",
-  "PASSWORD_TOO_LONG",
-  "INVALID_EMAIL",
-  "INVALID_EMAIL_OR_PASSWORD",
-]);
-
-/** True when a failed auth response is about the values in the form fields. */
-export function isFieldError({ status, code }: Pick<AuthFailure, "status" | "code">): boolean {
-  return status < 500 && status !== 429 && code !== undefined && FIELD_ERROR_CODES.has(code);
+/** Only the inputs named by a refusal get aria-invalid. */
+export function authErrorFields({
+  status,
+  code,
+}: Pick<AuthFailure, "status" | "code">): readonly string[] {
+  if (status >= 500 || status === 429) return [];
+  switch (code) {
+    case "SIGNUP_NOT_ALLOWED":
+    case "INVALID_EMAIL":
+      return ["email"];
+    case "PASSWORD_TOO_SHORT":
+    case "PASSWORD_TOO_LONG":
+      return ["password", "newPassword"];
+    case "INVALID_EMAIL_OR_PASSWORD":
+      return ["email", "password"];
+    default:
+      return [];
+  }
 }
 
 export interface AuthFailure {
@@ -67,8 +69,8 @@ export function authErrorMessage({ status, code, retryAfter }: AuthFailure): str
 export interface AuthErrorResult {
   /** The fixed user message. */
   message: string;
-  /** True when the error is about the field values (the fields get `aria-invalid`). */
-  fieldError: boolean;
+  /** Input names that can clear this error. An empty list means the whole form. */
+  fields: readonly string[];
 }
 
 /** Reads a failed auth response and returns its fixed user message. */
@@ -87,5 +89,5 @@ export async function readAuthError(response: Response): Promise<AuthErrorResult
     code,
     retryAfter: response.headers.get("x-retry-after"),
   };
-  return { message: authErrorMessage(failure), fieldError: isFieldError(failure) };
+  return { message: authErrorMessage(failure), fields: authErrorFields(failure) };
 }

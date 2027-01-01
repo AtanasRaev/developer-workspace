@@ -1,9 +1,9 @@
-import { navigation } from "./support/overview";
+import { navigation, personalOverview } from "./support/overview";
 import { newProjectTask, openCreatedTask } from "./support/new-project";
 import { interceptEnrollment } from "./support/enrollment";
 import { openCreatedProject } from "./support/new-project";
-import { E2E_USERS } from "./support/env";
-import { expect, signUp, test } from "./support/fixtures";
+import { E2E_PASSWORD, E2E_USERS } from "./support/env";
+import { capturedMail, deleteCapturedMail, expect, signUp, test } from "./support/fixtures";
 
 test.use({ screenshot: "off" });
 
@@ -20,6 +20,80 @@ test("the getting started guide gives full repository links", async ({ request }
   ]) {
     expect(guideText).toContain(`[${label}](${repositoryDocs}${target})`);
   }
+});
+
+test("a new account follows the start page guide to a saved time entry", async ({ page }) => {
+  const user = E2E_USERS.guide;
+  const project = "Guide project";
+  const link = (name: string) => page.getByRole("link", { name, exact: true });
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await page.goto("/");
+  await link("Get started").click();
+  const steps = page.locator("main ol");
+  await expect(steps).toBeVisible();
+  const labels = await steps
+    .getByRole("listitem")
+    .evaluateAll((items) =>
+      items.map((item) => Array.from(item.querySelectorAll("strong"), (label) => label.innerText)),
+    );
+  const fullGuide = await page.request.get("/getting-started?format=text");
+  expect(fullGuide.ok()).toBe(true);
+  const text = await fullGuide.text();
+  let offset = 0;
+  for (const label of labels.flat()) {
+    const control = `**${label}**`;
+    const index = text.indexOf(control, offset);
+    expect(index, control).toBeGreaterThanOrEqual(0);
+    offset = index + control.length;
+  }
+  const [register] = labels[0]!;
+  const [setPassword] = labels[1]!;
+  const [openSignIn, signIn] = labels[2]!;
+  const [checklist, enterProject, projectName, createProject] = labels[3]!;
+  const [openProject, tasks, newTask, title, type, createTask] = labels[4]!;
+  const [time, timerName, timerProject] = labels[5]!;
+  expect(labels[6]).toHaveLength(2);
+  const [start, stop] = labels[6]!;
+
+  await deleteCapturedMail("verify", user.email);
+  await steps.getByRole("link", { name: register }).click();
+  await page.getByLabel("Name").fill(user.name);
+  await page.getByLabel("Email").fill(user.email);
+  await button(register!).click();
+  await expect(page).toHaveURL("/check-your-email");
+  await page.goto(await capturedMail("verify", user.email));
+  await page.getByLabel("Name").fill(user.name);
+  await page.getByLabel("New password").fill(E2E_PASSWORD);
+  await button(setPassword!).click();
+  await link(openSignIn!).click();
+  await page.getByLabel("Email").fill(user.email);
+  await page.getByLabel("Password", { exact: true }).fill(E2E_PASSWORD);
+  await button(signIn!).click();
+  await personalOverview(page, user.name);
+  await expect(page.getByRole("heading", { name: checklist })).toBeVisible();
+  await link(enterProject!).click();
+  await page.getByLabel(projectName!).fill(project);
+  await button(createProject!).click();
+  await link(`${openProject} ${project}`).click();
+  const sections = page.getByRole("navigation", { name: "Project sections" });
+  await sections.getByRole("link", { name: tasks, exact: true }).click();
+  await button(newTask!).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel(title!).fill("First task");
+  await dialog.getByLabel(type!, { exact: true }).selectOption("FEATURE");
+  await button(createTask!).click();
+  await expect(page.getByRole("status").filter({ hasText: "Task created." })).toBeVisible();
+  await page.goBack();
+  await sections.getByRole("link", { name: time, exact: true }).click();
+  const timer = page.getByRole("region", { name: timerName });
+  await timer.getByLabel(timerProject!).selectOption({ label: project });
+  await timer.getByRole("button", { name: start, exact: true }).click();
+  await expect(timer.getByRole("timer")).toHaveText(/\d{2}:\d{2}:\d{2}/);
+  await expect(timer.getByRole("timer")).not.toHaveText("00:00:00");
+  await timer.getByRole("button", { name: stop, exact: true }).click();
+  await expect(timer).toContainText("Timer stopped.");
+  await page.reload();
+  await expect(page.getByRole("article").getByRole("link", { name: project })).toBeVisible();
 });
 
 test("the signed-in app shows the JavaScript notice with scripts off", async ({

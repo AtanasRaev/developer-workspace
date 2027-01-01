@@ -21,27 +21,23 @@ export function VerifyEmailForm() {
       submitLabel="Set password"
       pendingLabel="Setting password…"
     >
-      {({ invalid, describedBy }) => (
+      {(field) => (
         <>
           <FormField
-            id="name"
+            {...field("name")}
             label="Name"
             type="text"
             autoComplete="name"
             maxLength={200}
-            invalid={invalid}
-            errorId={describedBy}
           />
           <FormField
-            id="newPassword"
+            {...field("newPassword")}
             label="New password"
             type="password"
             autoComplete="new-password"
             minLength={15}
             maxLength={128}
             hint="Use 15 to 128 characters."
-            invalid={invalid}
-            errorId={describedBy}
           />
         </>
       )}

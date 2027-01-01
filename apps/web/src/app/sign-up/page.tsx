@@ -4,22 +4,19 @@ import { AuthPage } from "@/components/auth/auth-page";
 import { SignUpForm } from "@/components/auth/sign-up-form";
 import { getPageSession } from "@/lib/page-session";
 
-export const metadata: Metadata = { title: "Create account · Developer Workspace" };
+export const metadata: Metadata = { title: "Create account · DevAxis" };
 
 export default async function SignUpPage() {
   const principal = await getPageSession();
   return (
     <AuthPage
       title="Create account"
-      description="Registration is open only to allowed email addresses."
+      description="Use an approved email address. Open the link in your email to set your password."
       signedIn={principal !== null}
       footer={
         <>
           Have an account?{" "}
-          <Link
-            href="/sign-in"
-            className="font-medium text-foreground underline underline-offset-4"
-          >
+          <Link href="/sign-in" className="auth-link">
             Sign in
           </Link>
         </>
