@@ -5,8 +5,10 @@ import { join, parse, resolve, sep } from "node:path";
 
 export type MailKind = "verify" | "reset" | "invitation";
 
-export function captureDirectory(): string {
-  return `/tmp/devws-mail-${process.getuid!()}`;
+export function captureDirectory(address: string): string {
+  const url = new URL(address);
+  const port = url.port || (url.protocol === "https:" ? "443" : "80");
+  return `/tmp/devws-mail-${process.getuid!()}-${port}`;
 }
 
 export function captureFile(directory: string, kind: MailKind, address: string): string {

@@ -5,7 +5,7 @@ import {
   type MailKind,
 } from "../../../src/modules/identity/mail-capture";
 import { expect, type Page, type Response, test as base } from "@playwright/test";
-import { E2E_PASSWORD } from "./env";
+import { BASE_URL, E2E_PASSWORD } from "./env";
 import { clearRateLimits } from "./test-db";
 
 export { expect };
@@ -84,11 +84,11 @@ export async function submitRegistration(
 }
 
 export function deleteCapturedMail(kind: MailKind, email: string) {
-  return rm(captureFile(captureDirectory(), kind, email), { force: true });
+  return rm(captureFile(captureDirectory(BASE_URL), kind, email), { force: true });
 }
 
 export async function capturedMail(kind: MailKind, email: string): Promise<string> {
-  const path = captureFile(captureDirectory(), kind, email);
+  const path = captureFile(captureDirectory(BASE_URL), kind, email);
   let value = "";
   await expect
     .poll(async () => {

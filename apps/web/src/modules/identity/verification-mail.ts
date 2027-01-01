@@ -62,7 +62,7 @@ function getMailer(): Mailer {
   if (process.env.MAIL_TRANSPORT === "capture") {
     return async ({ to, kind, value }) => {
       try {
-        await captureMail(captureDirectory(), kind, to, value);
+        await captureMail(captureDirectory(process.env.BETTER_AUTH_URL!), kind, to, value);
       } catch {
         throw transportUnavailable();
       }

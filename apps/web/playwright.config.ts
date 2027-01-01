@@ -19,7 +19,7 @@ process.env[SERVER_LOG_KEY] ??= join(mkdtempSync(join(tmpdir(), "devws-e2e-")), 
  */
 export default defineConfig({
   testDir: "tests/e2e",
-  outputDir: "test-results/e2e",
+  outputDir: `test-results/e2e-${E2E_PORT}`,
   fullyParallel: false,
   workers: 1,
   retries: 0,

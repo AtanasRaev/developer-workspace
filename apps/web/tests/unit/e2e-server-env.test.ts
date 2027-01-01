@@ -31,6 +31,44 @@ const SHELL = {
   __NEXT_PROCESSED_ENV: "",
 };
 
+describe("E2E server port", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  it.each([
+    [undefined, 3100],
+    ["1024", 1024],
+    ["3200", 3200],
+    ["65535", 65535],
+  ] as const)("uses E2E_PORT %s for the server and the base URL", async (value, port) => {
+    vi.stubEnv("E2E_PORT", value);
+    vi.resetModules();
+    const env = await import("../e2e/support/env");
+    expect(env.E2E_PORT).toBe(port);
+    expect(env.BASE_URL).toBe("http://localhost:" + port);
+    expect(env.serverEnv(TEST_URL).BETTER_AUTH_URL).toBe(env.BASE_URL);
+    vi.stubEnv("TEST_DATABASE_URL", TEST_URL);
+    const serverLog = "/tmp/synthetic-e2e/server.log";
+    vi.stubEnv(SERVER_LOG_KEY, serverLog);
+    const { default: config } = await import("../../playwright.config");
+    expect(process.env[SERVER_LOG_KEY]).toBe(serverLog);
+    expect(config.outputDir).toBe(`test-results/e2e-${port}`);
+  });
+
+  it.each(["", "1023", "65536", "3200.5", "3e3", "0xc1c", " 3200", "abc"])(
+    "rejects E2E_PORT %j",
+    async (value) => {
+      vi.stubEnv("E2E_PORT", value);
+      vi.resetModules();
+      await expect(import("../e2e/support/env")).rejects.toThrow(
+        "E2E_PORT must be a whole number from 1024 to 65535.",
+      );
+    },
+  );
+});
+
 describe("E2E server environment", () => {
   beforeEach(() => vi.stubEnv(SERVER_LOG_KEY, "/tmp/synthetic-e2e/server.log"));
   afterEach(() => vi.unstubAllEnvs());
