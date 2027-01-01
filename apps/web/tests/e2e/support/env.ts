@@ -258,6 +258,7 @@ export const E2E_USERS = {
   accessibility: { name: "Accessibility Tester", email: "e2e-a11y@example.test" },
   accessibilityTeam: { name: "Team Owner", email: "e2e-a11y-team@example.test" },
   accessibilityAuth: { name: "Account Tester", email: "e2e-a11y-auth@example.test" },
+  guide: { name: "Guide User", email: "e2e-guide@example.test" },
   onboarding: { name: "First Run", email: "e2e-onboarding@example.test" },
   onboardingNoScript: { name: "First Run", email: "e2e-onboarding-no-script@example.test" },
   dataExport: { name: "Export User", email: "e2e-data-export@example.test" },

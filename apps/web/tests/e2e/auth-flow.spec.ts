@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { personalOverview } from "./support/overview";
 import { BASE_URL, E2E_PASSWORD, E2E_USERS } from "./support/env";
 import {
@@ -16,6 +17,20 @@ import { countUsers, withTestDatabase } from "./support/test-db";
 
 const USER = E2E_USERS.flow;
 const invalidLink = "This link is invalid, expired or already used. Request a new link.";
+
+async function checkLinkError(page: Page, submit: string) {
+  const password = page.getByLabel("New password");
+  const message = page.getByText(invalidLink, { exact: true });
+  await password.fill("short");
+  await page.getByRole("button", { name: submit }).click();
+  await expect(password).toBeFocused();
+  await expect(message).toHaveCount(1);
+  await expect(page.locator("form [role=alert]")).toHaveCount(2);
+  await expect(password).toHaveAccessibleDescription(/Request a new link/);
+  await password.fill(E2E_PASSWORD);
+  await expect(password).not.toHaveAttribute("aria-invalid");
+  await expect(page.locator("form [role=alert]")).toHaveText([invalidLink]);
+}
 
 // These tests use the account created by the first test.
 test.describe("one account", () => {
@@ -59,6 +74,7 @@ test.describe("one account", () => {
     await old.getByRole("button", { name: "Set password" }).click();
     await expect(old.locator("#auth-form-error")).toHaveText(invalidLink);
     await expect(old.locator("#auth-form-error")).toBeFocused();
+    await checkLinkError(old, "Set password");
     await expect(old.getByRole("link", { name: "Request a new link" })).toHaveAttribute(
       "href",
       "/check-your-email",
@@ -134,9 +150,13 @@ test.describe("one account", () => {
       await expect(field).toHaveAttribute("aria-invalid", "true");
       await expect(field).toHaveAccessibleDescription("The email or password is not correct.");
     }
+    await page.getByLabel("Email").fill("unknown@example.test");
+    await expect(alert).toHaveCount(0);
     await signIn(page, "unknown@example.test");
     await expect(alert).toBeFocused();
     await expect(alert).toHaveText("The email or password is not correct.");
+    await page.getByLabel("Password", { exact: true }).clear();
+    await expect(alert).toHaveCount(0);
     await expect(page).toHaveURL("/sign-in");
     expect((await context.cookies()).some((cookie) => cookie.name === SESSION_COOKIE)).toBe(false);
   });
@@ -171,6 +191,13 @@ test("sign-in announces the rate limit without marking credentials invalid", asy
   }
   await expect(alert).toHaveText(/^Too many attempts\. Try again in \d+ seconds?\.$/);
   await expect(page.locator("input[aria-invalid=true]")).toHaveCount(0);
+  const password = page.getByLabel("Password", { exact: true });
+  await password.clear();
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(password).toBeFocused();
+  await expect(page.locator("form [role=alert]")).toHaveCount(2);
+  await password.fill(E2E_PASSWORD);
+  await expect(alert).toHaveText(/^Too many attempts/);
 });
 
 test("/app without a session redirects to /sign-in", async ({ page }) => {
@@ -215,6 +242,7 @@ test("requests a password reset, changes the password and signs in again", async
   await page.getByRole("button", { name: "Reset password" }).click();
   await expect(page.locator("#auth-form-error")).toHaveText(invalidLink);
   await expect(page.locator("#auth-form-error")).toBeFocused();
+  await checkLinkError(page, "Reset password");
   await deleteCapturedMail("reset", user.email);
   await page.getByRole("link", { name: "Request a new link" }).click();
   await page.getByLabel("Email").fill(user.email);
@@ -259,7 +287,99 @@ test("field errors identify the first invalid field and clear on input", async (
   await expect(page.locator("#auth-form-error")).toBeFocused();
   await expect(email).toHaveAttribute("aria-invalid", "true");
   await expect(name).not.toHaveAttribute("aria-invalid");
+  await name.fill("Other name");
+  await expect(page.locator("#auth-form-error")).toBeVisible();
+  await expect(name).not.toHaveAccessibleDescription(/Registration is not available/);
+  await name.clear();
+  await submit.click();
+  await expect(name).toBeFocused();
+  await expect(page.locator("form [role=alert]")).toHaveCount(2);
+  await name.fill("New name");
+  await expect(name).not.toHaveAttribute("aria-invalid");
+  await expect(email).toHaveAttribute("aria-invalid", "true");
+  await expect(email).toHaveAccessibleDescription(
+    "Registration is not available for this email address.",
+  );
   await email.clear();
   await expect(page.locator("#auth-form-error")).toHaveCount(0);
   await expect(email).not.toHaveAttribute("aria-invalid");
+});
+
+test("a sign-in refusal marks only the field that can correct it", async ({ page }) => {
+  await page.goto("/sign-in");
+  const email = page.getByLabel("Email");
+  const password = page.getByLabel("Password", { exact: true });
+  const alert = page.locator("#auth-form-error");
+  let code = "INVALID_EMAIL";
+  await page.route("**/api/auth/sign-in/email", (route) =>
+    route.fulfill({ status: 400, json: { code } }),
+  );
+  await signIn(page, "first@example.test");
+  await expect(alert).toBeFocused();
+  await password.fill(E2E_PASSWORD + "-edit");
+  await expect(email).toHaveAttribute("aria-invalid", "true");
+  await expect(email).toHaveAccessibleDescription("Enter a valid email address.");
+  await expect(password).not.toHaveAttribute("aria-invalid");
+  await expect(password).not.toHaveAccessibleDescription(/email address/);
+  await email.fill("second@example.test");
+  await expect(alert).toHaveCount(0);
+
+  code = "PASSWORD_TOO_LONG";
+  await password.fill("x".repeat(129));
+  await password.press("Enter");
+  await expect(alert).toBeFocused();
+  await email.fill("third@example.test");
+  await expect(email).not.toHaveAttribute("aria-invalid");
+  await expect(password).toHaveAttribute("aria-invalid", "true");
+  await expect(password).toHaveAccessibleDescription("Use a password with 15 to 128 characters.");
+  await password.fill(E2E_PASSWORD);
+  await expect(alert).toHaveCount(0);
+});
+
+test("mail forms keep the last answer until a relevant edit or a new answer", async ({ page }) => {
+  for (const [path, submit] of [
+    ["/forgot-password", "Send reset link"],
+    ["/check-your-email", "Resend verification email"],
+  ] as const) {
+    await page.goto(path);
+    const email = page.getByLabel("Email");
+    const button = page.getByRole("button", { name: submit });
+    const status = page.getByRole("status");
+    const alert = page.locator("form [role=alert]");
+    await email.fill("example@example.test");
+    await button.click();
+    await expect(status).toBeVisible();
+
+    await page.route(
+      "**/api/auth/**",
+      async (route) => {
+        await expect(status).toBeVisible();
+        await route.abort();
+      },
+      { times: 1 },
+    );
+    await button.click();
+    await expect(alert).toHaveText(/Cannot connect/);
+    await expect(status).toHaveCount(0);
+    await email.clear();
+    await button.click();
+    await expect(email).toBeFocused();
+    await expect(alert).toHaveCount(2);
+    await email.fill("other@example.test");
+    await expect(alert).toHaveText(/Cannot connect/);
+    await page.route(
+      "**/api/auth/**",
+      (route) => route.fulfill({ status: 503, json: { code: "INVALID_EMAIL" } }),
+      { times: 1 },
+    );
+    await button.click();
+    await expect(alert).toHaveText("Something went wrong. Try again.");
+    await email.fill("next@example.test");
+    await expect(alert).toHaveText("Something went wrong. Try again.");
+    await button.click();
+    await expect(status).toBeVisible();
+    await expect(alert).toHaveCount(0);
+    await email.clear();
+    await expect(status).toHaveCount(0);
+  }
 });

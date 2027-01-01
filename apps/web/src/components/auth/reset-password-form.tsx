@@ -20,17 +20,15 @@ export function ResetPasswordForm() {
       submitLabel="Reset password"
       pendingLabel="Resetting password…"
     >
-      {({ invalid, describedBy }) => (
+      {(field) => (
         <FormField
-          id="newPassword"
+          {...field("newPassword")}
           label="New password"
           type="password"
           autoComplete="new-password"
           minLength={15}
           maxLength={128}
           hint="Use 15 to 128 characters."
-          invalid={invalid}
-          errorId={describedBy}
         />
       )}
     </AuthForm>

@@ -17,7 +17,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Account
 
-- The public pages and account emails use the DevAxis name. The start page links to the guide and beta notice. The account forms show input errors beside each field. Verification and password reset emails give the link expiry time and instructions for an unexpected email.
+- The public pages and account emails use the DevAxis name. The start page links to the guide and beta notice. The guide shows how to select a project in **Timer project** and save a time entry with **Stop**. Verification and password reset emails give the link expiry time and instructions for an unexpected email.
+- Account forms keep the server message during local checks. A new response replaces it. An edit clears it only if the message applies to that field. Local errors appear beside the fields. The first invalid field gets focus.
 
 - A reopened feedback message keeps focus after the account check if you did not move focus.
 

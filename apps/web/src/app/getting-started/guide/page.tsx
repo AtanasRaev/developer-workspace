@@ -13,21 +13,36 @@ export default function GettingStartedGuide() {
     >
       <ol className="list-decimal space-y-3 pl-5 marker:font-semibold marker:text-primary">
         <li>
+          Select{" "}
           <Link href="/sign-up" className="auth-link">
             Create account
-          </Link>{" "}
-          with your name and email address.
-        </li>
-        <li>Open the link in your email. Enter your name and set a password.</li>
-        <li>Sign in. In your Personal workspace, create a project.</li>
-        <li>
-          Open <strong>Tasks</strong> in the project. Add a task.
+          </Link>
+          . Enter your name and email address. Select <strong>Create account</strong>.
         </li>
         <li>
-          Open <strong>Time</strong> in the project. Select <strong>Start timer</strong>.
+          Open the latest verification link in your email. Enter your name and a password of 15 to
+          128 characters. Select <strong>Set password</strong>.
         </li>
         <li>
-          Select <strong>Stop timer</strong> to save the time.
+          Select <strong>Sign in</strong>. Enter your email address and password. Select{" "}
+          <strong>Sign in</strong>.
+        </li>
+        <li>
+          In <strong>Get started</strong>, select <strong>Enter a project name</strong>. Enter a
+          name in <strong>Project name</strong>. Select <strong>Create project</strong>.
+        </li>
+        <li>
+          Select <strong>Open project</strong>. Select <strong>Tasks</strong>. Select{" "}
+          <strong>New task</strong>. Enter a <strong>Title</strong>. Select a <strong>Type</strong>.
+          Select <strong>Create task</strong>.
+        </li>
+        <li>
+          Use the browser’s Back button to return to the project. Select <strong>Time</strong>.
+          Under <strong>Your timer</strong>, select your project in <strong>Timer project</strong>.
+        </li>
+        <li>
+          Select <strong>Start timer</strong>. Work for at least one second. Select{" "}
+          <strong>Stop</strong> to save the entry.
         </li>
       </ol>
       <Link href="/app" className="auth-link">

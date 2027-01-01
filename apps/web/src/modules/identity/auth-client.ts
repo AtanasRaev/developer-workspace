@@ -6,7 +6,11 @@
  * This module is client-safe: it has no server-only imports.
  */
 import { sessionChanged } from "@/lib/account-events";
-import { NETWORK_AUTH_ERROR, readAuthError } from "@/modules/identity/auth-errors";
+import {
+  type AuthErrorResult,
+  NETWORK_AUTH_ERROR,
+  readAuthError,
+} from "@/modules/identity/auth-errors";
 
 export type AuthPostPath =
   | "/api/auth/sign-up/email"
@@ -17,7 +21,7 @@ export type AuthPostPath =
   | "/api/auth/reset-password"
   | "/api/auth/verify-email";
 
-export type AuthResult = { ok: true } | { ok: false; message: string; fieldError: boolean };
+export type AuthResult = { ok: true } | ({ ok: false } & AuthErrorResult);
 
 export async function postAuth(
   path: AuthPostPath,
@@ -34,7 +38,7 @@ export async function postAuth(
       cache: "no-store",
     });
   } catch {
-    return { ok: false, message: NETWORK_AUTH_ERROR, fieldError: false };
+    return { ok: false, message: NETWORK_AUTH_ERROR, fields: [] };
   }
   if (response.ok) {
     if (

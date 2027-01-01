@@ -29,7 +29,7 @@ The start page, account forms, [guide](getting-started.md) and beta notice use `
 - Open `/sign-up` to register. On `/check-your-email`, you can request a new verification link. Open the latest link within 24 hours. On `/verify-email`, set your name and password.
 - Open `/forgot-password` to request a reset link. Open the latest link within 30 minutes. On `/reset-password`, set a new password.
 - Each email gives the time limit. Ignore the email if you did not request it. A new link replaces the previous link for the same operation. Use each link only once. See [Account security](security.md) for the controls on these links.
-- Open `/getting-started` for the first steps. Use the plain text link for the full guide. Open `/beta` for information about feedback.
+- Open `/getting-started` for the first steps. On **Time**, select the project in **Timer project** under **Your timer**. Select **Start timer**. After at least one second, select **Stop** to save the entry. Use the plain text link for the full guide. Open `/beta` for information about feedback.
 
 ### Account checks and browser history (Implemented)
 
@@ -520,8 +520,10 @@ The platform admin user page shows the source of each grant and labels the reser
 - The registration and activation forms accept names with a maximum of 200 characters. The server checks the name length.
 - During a request, the submit button shows a pending text and is disabled. A second submit cannot occur.
 - The browser checks the fields before submission. Each invalid field shows its message in an alert. The first invalid field gets focus.
-- If the server refuses a request or the connection fails, an alert below the fields gets focus. Each field uses `aria-describedby` to identify its message and the form alert.
-- The fields get `aria-invalid` only for an error about the field values: `SIGNUP_NOT_ALLOWED`, `PASSWORD_TOO_SHORT`, `PASSWORD_TOO_LONG`, `INVALID_EMAIL` and `INVALID_EMAIL_OR_PASSWORD` (`isFieldError` in `src/modules/identity/auth-errors.ts`). Network, rate-limit (`429`), origin, server (`5xx`), `VALIDATION_ERROR` and unknown errors do not mark the fields as not valid.
+- If the server refuses a request or the connection fails, one alert below the fields gets focus. Each affected field refers to this alert with `aria-describedby`. A local error can appear at the same time.
+- A new response replaces the previous message. An edit clears a message only if the message applies to that field. For example, a change to **Email** clears a mail request confirmation. A change to **Name** keeps a registration refusal.
+- The server can mark **Email** or the password field as invalid. The shared sign-in error marks both fields. A change to either field clears that error. A server refusal never marks **Name**.
+- A message about a link, a rate limit, the connection or the server stays visible during edits and local checks. These messages do not mark any field as invalid.
 - After registration, the browser opens **Check your email**. The verification link opens **Set password**. After sign-in, the browser goes to `/app`. After sign-out, it goes to `/sign-in`.
 - (From v0.0.6) Each form has `method="post"` and the path of its page as `action`. Without JavaScript, a submission thus fails safely: the page shows again with empty fields, and the credentials are not in the URL. The form shows a `<noscript>` notice that JavaScript is necessary. Refer to "Forms without JavaScript" in [docs/security.md](security.md).
 

@@ -39,7 +39,7 @@ describe("postAuth", () => {
     expect(await postAuth("/api/auth/sign-in/email", {}, fetchImpl)).toEqual({
       ok: false,
       message: "The email or password is not correct.",
-      fieldError: true,
+      fields: ["email", "password"],
     });
   });
 
@@ -53,7 +53,7 @@ describe("postAuth", () => {
     expect(await postAuth("/api/auth/sign-in/email", {}, fetchImpl)).toEqual({
       ok: false,
       message: "Too many attempts. Try again in 42 seconds.",
-      fieldError: false,
+      fields: [],
     });
   });
 
@@ -62,7 +62,7 @@ describe("postAuth", () => {
     expect(await postAuth("/api/auth/sign-up/email", {}, fetchImpl)).toEqual({
       ok: false,
       message: GENERIC_AUTH_ERROR,
-      fieldError: false,
+      fields: [],
     });
   });
 
@@ -71,7 +71,7 @@ describe("postAuth", () => {
     expect(await postAuth("/api/auth/sign-in/email", {}, fetchImpl)).toEqual({
       ok: false,
       message: NETWORK_AUTH_ERROR,
-      fieldError: false,
+      fields: [],
     });
   });
 });

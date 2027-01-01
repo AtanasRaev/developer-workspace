@@ -2,10 +2,10 @@
 
 ## Register on a hosted instance (Implemented, v0.8)
 
-1. Open `https://app.example.test/sign-up`. Replace `https://app.example.test` with the origin from your administrator.
+1. Open the start page at the address from your administrator. Select **Create account**.
 2. Enter your name and email address. Select **Create account**. If the instance uses an allowlist, ask your administrator to add your address.
-3. Open the verification link in your email. Enter your name and a password of 15 to 128 characters. Select **Set password**.
-4. Sign in. The overview shows **Get started** and your Personal workspace.
+3. Open the latest verification link in your email. Enter your name and a password of 15 to 128 characters. Select **Set password**.
+4. Select **Sign in**. Enter your email address and password. Select **Sign in**. The overview shows **Get started** in your Personal workspace.
 
 ## Install with Docker Compose (Implemented, v0.8)
 
@@ -25,17 +25,18 @@ chmod 600 .env
    docker compose up --wait
    ```
 
-5. Open `http://127.0.0.1:3000/sign-up` for the default local configuration. Complete the same registration steps.
+5. Open `http://127.0.0.1:3000` for the default local configuration. Complete the same registration steps.
 
 ## Start work (Implemented, v0.1 to v0.8)
 
 1. In **Get started**, select **Enter a project name**.
-2. Enter a name for the project.
-3. Select **Create project**.
-4. Above the list, select **Open project**.
-5. Open **Tasks** for the project. Select **New task**. Enter a title and select a type. Select **Create task**.
-6. Return to the project. Open **Time**. Select **Start timer**. When you finish, select **Stop timer** to save the time.
-7. Open **DevAxis** to return to the overview. **Get started** shows the completed steps. Select **Hide checklist** to hide it. Select **Help / Get started** to show it again.
+2. Enter a name in **Project name**. Select **Create project**.
+3. Select **Open project**. Select **Tasks**. Select **New task**.
+4. Enter a **Title**. Select a **Type**. Select **Create task**.
+5. Use the browser’s Back button to return to the project. Select **Time**.
+6. Under **Your timer**, select your project in **Timer project**. Select **Start timer**.
+7. Work for at least one second. Select **Stop** to save the entry.
+8. Select **DevAxis** to return to the overview. **Get started** shows the completed steps. Select **Hide checklist** to hide it. Select **Help / Get started** to show it again.
 
 ## Check finances (Implemented)
 
@@ -54,9 +55,9 @@ workspace() { node "$DEVWS_CHECKOUT/apps/cli/src/workspace.ts" "$@"; }
 
 For saved sign-in, unlock your Linux keyring. Make sure that `/usr/bin/secret-tool` is available. Use a configured HTTPS origin for CLI access. For self-hosted HTTPS, see the [reverse proxy guide](https://github.com/AtanasRaev/developer-workspace/blob/main/docs/self-hosting.md#reverse-proxy-implemented-v08).
 
-You can also create a timer token in **Account settings**. Open **Integrations**. Select **Create token**. Select your Personal project and **Timer start**. Select **Create token** again. Copy the token before you close the dialog. Continue at step 2.
+You can also create a timer token in **Account settings**. Open **Integrations**. Select **Create token**. Select your Personal project in **Project**. Select **Timer start** in **Permission**. Select **Create token** again. Select **Copy token** before you close the dialog. Continue at step 2.
 
-1. Open your active Personal project. Select **Settings**. In **Terminal tokens**, select **Create terminal token**.
+1. Open your active Personal project. Select **Settings**. In **Terminal tokens**, select **Create terminal token**. Copy the value from **New terminal token**.
 2. In the Git worktree for that project, run the commands below. Replace each placeholder with the matching value. The workspace and project IDs are in the project page URL.
 3. Enter the token at each hidden prompt. Keep it available until setup and sign-in finish.
 

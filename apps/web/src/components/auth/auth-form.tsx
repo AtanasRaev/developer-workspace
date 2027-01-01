@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { type AuthPostPath, postAuth } from "@/modules/identity/auth-client";
+import { type AuthPostPath, type AuthResult, postAuth } from "@/modules/identity/auth-client";
 
 export const AUTH_ERROR_ID = "auth-form-error";
 
@@ -27,7 +27,9 @@ interface AuthFormProps {
   fields: readonly string[];
   submitLabel: string;
   pendingLabel: string;
-  children: (state: { invalid: boolean; describedBy: string | undefined }) => ReactNode;
+  children: (
+    field: (id: string) => { id: string; invalid: boolean; errorId: string | undefined },
+  ) => ReactNode;
 }
 
 /**
@@ -51,12 +53,9 @@ export function AuthForm({
 }: AuthFormProps) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
-  const [notice, setNotice] = useState("");
-  const [error, setError] = useState<{
-    message: string;
-    fieldError: boolean;
-    attempt: number;
-  } | null>(null);
+  const [answer, setAnswer] = useState<AuthResult | null>(null);
+  const error = answer?.ok === false ? answer : null;
+  const notice = answer?.ok && "message" in success ? success.message : null;
   const busy = useRef(false);
   const errorRef = useRef<HTMLDivElement>(null);
 
@@ -69,7 +68,6 @@ export function AuthForm({
     if (busy.current) return;
     busy.current = true;
     setPending(true);
-    setNotice("");
     const data = new FormData(event.currentTarget);
     const body: Record<string, string> = {};
     for (const field of fields) {
@@ -78,20 +76,11 @@ export function AuthForm({
     }
     if (token) body.token = token;
     const result = await postAuth(path, body);
-    if (result.ok) {
-      setError(null);
-      if ("href" in success) {
-        router.replace(success.href);
-        router.refresh();
-        return;
-      }
-      setNotice(success.message);
-    } else {
-      setError((previous) => ({
-        message: result.message,
-        fieldError: result.fieldError,
-        attempt: (previous?.attempt ?? 0) + 1,
-      }));
+    setAnswer(result);
+    if (result.ok && "href" in success) {
+      router.replace(success.href);
+      router.refresh();
+      return;
     }
     setPending(false);
     busy.current = false;
@@ -103,10 +92,11 @@ export function AuthForm({
       action={pagePath}
       encType="application/x-www-form-urlencoded"
       onSubmit={onSubmit}
-      onInvalid={() => setError(null)}
-      onInput={() => {
-        setNotice("");
-        if (error?.fieldError) setError(null);
+      onChange={(event) => {
+        const input = event.target;
+        if (!(input instanceof HTMLInputElement)) return;
+        // The confirmation on both mail request forms applies to the submitted address.
+        if (notice ? input.name === "email" : error?.fields.includes(input.name)) setAnswer(null);
       }}
       className="grid gap-4"
       aria-busy={pending}
@@ -120,10 +110,10 @@ export function AuthForm({
         </p>
       ) : null}
       <fieldset disabled={pending} className="grid min-w-0 gap-4">
-        {/* Only errors about the field values mark the fields invalid. The alert is always linked. */}
-        {children({
-          invalid: error?.fieldError ?? false,
-          describedBy: error ? AUTH_ERROR_ID : undefined,
+        {children((id) => {
+          const invalid = error?.fields.includes(id) ?? false;
+          const described = invalid || error?.fields.length === 0;
+          return { id, invalid, errorId: described ? AUTH_ERROR_ID : undefined };
         })}
       </fieldset>
       {error ? (
