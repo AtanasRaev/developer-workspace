@@ -24,6 +24,18 @@ export function clip(spans: Span[], scale: ReturnType<typeof axis>) {
   });
 }
 
+export function intervalSeconds({ start, end }: { start: string; end: string }) {
+  return (Date.parse(end) - Date.parse(start)) / 1000;
+}
+
+export function clockMismatch(seconds: number, dayMs: number, intervals?: ReturnType<typeof clip>) {
+  return (
+    seconds * 1000 > dayMs ||
+    (intervals !== undefined &&
+      intervals.reduce((sum, span) => sum + intervalSeconds(span), 0) !== seconds)
+  );
+}
+
 export function monthDates(value: string) {
   const month = Temporal.PlainYearMonth.from(value);
   return Array.from({ length: month.daysInMonth }, (_, i) =>
@@ -97,4 +109,21 @@ export function timeScale(peak: number) {
   ];
   const step = steps.find((s) => 4 * s >= peak) ?? Math.ceil(peak / 14400) * 3600;
   return Array.from({ length: Math.max(2, Math.ceil(peak / step)) + 1 }, (_, i) => i * step);
+}
+
+export function projectShare(seconds: number, total: number) {
+  const rounded = ((100 * seconds) / total).toFixed(1);
+  if (rounded === "0.0" && seconds > 0) return "<0.1%";
+  if (rounded === "100.0" && seconds < total) return ">99.9%";
+  return rounded + "%";
+}
+
+// Reserve a visible segment and its gap for each positive value. Take the
+// extra space from the parts above the minimum, without changing report data.
+export function segmentSizes(sizes: number[], minimum: number) {
+  const added = sizes.reduce((sum, n) => sum + (n > 0 ? Math.max(0, minimum - n) : 0), 0);
+  if (!added) return sizes;
+  const spare = sizes.reduce((sum, n) => sum + Math.max(0, n - minimum), 0);
+  const fraction = spare > added ? 1 - added / spare : 0;
+  return sizes.map((n) => (n > 0 ? minimum + Math.max(0, n - minimum) * fraction : 0));
 }

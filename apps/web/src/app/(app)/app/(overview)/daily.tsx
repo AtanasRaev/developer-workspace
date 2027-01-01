@@ -15,6 +15,7 @@ import { agentNames } from "@/components/app/herdr-agent-labels";
 import { Dot, type Palette } from "./project-paint";
 import { TimelineChart, useTimeline, type Timeline } from "./timeline";
 import type { SavedDay } from "./activity-reads";
+import { useReport } from "./use-report";
 import { CalendarControl } from "./calendar-control";
 
 type Scale = ReturnType<typeof axis>;
@@ -29,8 +30,17 @@ function clock(zone: string, scale: Scale) {
   });
   return (time: string | number) => format.format(new Date(time));
 }
-function Rows({ children, limit }: { children: ReactNode[]; limit: number }) {
-  const [expanded, show] = useState(false);
+function Rows({
+  children,
+  limit,
+  expanded,
+  show,
+}: {
+  children: ReactNode[];
+  limit: number;
+  expanded: boolean;
+  show: (expanded: boolean) => void;
+}) {
   return (
     <>
       <ul className="grid min-w-0 divide-y">{expanded ? children : children.slice(0, limit)}</ul>
@@ -38,6 +48,7 @@ function Rows({ children, limit }: { children: ReactNode[]; limit: number }) {
         <button
           className="w-fit rounded text-xs font-medium text-primary underline-offset-4 hover:underline"
           type="button"
+          data-row="expand"
           aria-expanded={expanded}
           onClick={() => show(!expanded)}
         >
@@ -55,23 +66,27 @@ function Saved({
   time,
   paints,
 }: {
-  day: SavedDay;
+  day?: SavedDay;
   base: string;
   timeline: Timeline;
   time: ReturnType<typeof clock>;
   paints: Palette;
 }) {
+  const ref = useReport();
+  const [expanded, show] = useState(false);
+  if (!day) return null;
   if (!day.rows.length) return <p>No saved work on this day.</p>;
   return (
-    <>
+    <div className="contents" ref={ref}>
       <p className="text-xs text-muted-foreground">Saved work · {duration(day.seconds)}</p>
-      <Rows limit={6}>
+      <Rows limit={6} expanded={expanded} show={show}>
         {timeline.rows.map(({ item, name, title, intervals, cut }) => {
           const { id, kind, project, inRangeSeconds } = item;
           const p = paints.get(project.id)!;
           return (
             <li key={id} className="min-w-0">
               <a
+                data-row={kind + "/" + id}
                 href={
                   base +
                   "/projects/" +
@@ -86,20 +101,22 @@ function Saved({
                   <strong className="font-medium">{name}</strong> · {title}
                 </span>
                 <span className="font-medium tabular-nums">{duration(inRangeSeconds)}</span>
-                <span className="col-span-2 col-start-2 text-muted-foreground tabular-nums">
-                  {intervals.length
-                    ? intervals
-                        .map(({ start, end }) => time(start) + " – " + time(end))
-                        .join(" · ") + (intervals.length > 1 ? " · Gaps are pauses." : "")
-                    : "Only the total is shown because the intervals are unavailable."}
-                  {cut && " Work crosses midnight. Only this day is included."}
-                </span>
+                {!timeline.mismatch && (
+                  <span className="col-span-2 col-start-2 text-muted-foreground tabular-nums">
+                    {intervals.length
+                      ? intervals
+                          .map(({ start, end }) => time(start) + " – " + time(end))
+                          .join(" · ") + (intervals.length > 1 ? " · Gaps are pauses." : "")
+                      : "Only the total is shown because the intervals are unavailable."}
+                    {cut && " Work crosses midnight. Only this day is included."}
+                  </span>
+                )}
               </a>
             </li>
           );
         })}
       </Rows>
-    </>
+    </div>
   );
 }
 
@@ -108,16 +125,19 @@ function Observations({
   scale,
   time,
 }: {
-  history: HerdrHistory;
+  history?: HerdrHistory | null;
   scale: Timeline;
   time: ReturnType<typeof clock>;
 }) {
+  const ref = useReport();
+  const [expanded, show] = useState(false);
+  if (!history) return null;
   const { totals, lanes = [], complete, truncated } = history;
   const devices = historyLabels(lanes.map((lane) => deviceChoice(lane.device)));
   const label = (key: string, name: string) => (key === "waiting" ? "Waiting" : name);
   const available = history.detailAvailable && !scale.extended;
   return (
-    <>
+    <div className="contents" ref={ref}>
       {!complete && <p>Some agent data is missing. The totals may be low.</p>}
       {truncated && <p>The history reached a limit. Some sessions may be missing.</p>}
       {!history.days[0]?.observed && complete ? (
@@ -131,7 +151,7 @@ function Observations({
               </span>
             ))}
           </div>
-          {!available ? (
+          {scale.mismatch ? null : !available ? (
             <p>
               Only totals are shown because{" "}
               {scale.extended
@@ -139,14 +159,17 @@ function Observations({
                 : "exact observations are unavailable for this day."}
             </p>
           ) : (
-            <Rows limit={5}>
+            <Rows limit={5} expanded={expanded} show={show}>
               {lanes.map((lane) => (
                 <li
                   className="grid min-w-0 gap-1 py-1.5 wrap-anywhere"
                   key={[lane.device.id, lane.streamId, lane.agentSessionId].join("/")}
                 >
                   <details>
-                    <summary className="cursor-pointer text-xs">
+                    <summary
+                      data-row={[lane.device.id, lane.streamId, lane.agentSessionId].join("/")}
+                      className="cursor-pointer text-xs"
+                    >
                       {lane.profile && lane.profile.name + " · "}
                       {lane.agentType ? agentNames[lane.agentType] : "Agent"} ·{" "}
                       {devices.get(lane.device.id)} · {shortHerdrId(lane.agentSessionId)}
@@ -172,7 +195,7 @@ function Observations({
           )}
         </>
       )}
-    </>
+    </div>
   );
 }
 
@@ -223,13 +246,16 @@ export function Daily({
         <CalendarControl value={date} max={today} unit="day" choose={choose} />
       </header>
       <p className="my-2 text-xs text-muted-foreground">
-        {zone} · {scale.dayMs / 3600000} hours
+        {zone}
+        {timeline.mismatch
+          ? " · The chart is hidden because your browser and the server use different rules for this day’s clock change."
+          : " · " + scale.dayMs / 3600000 + " hours"}
       </p>
       <div className="mt-2 grid grid-cols-1 gap-2">
         <h3 className="font-semibold">You</h3>
-        <TimelineChart {...{ timeline, paints, time }} />
+        {!timeline.mismatch && <TimelineChart {...{ timeline, paints, time }} />}
         {workStatus}
-        {saved && <Saved key={"work-" + date} day={saved} {...{ base, timeline, paints, time }} />}
+        <Saved key={"work-" + date} day={saved} {...{ base, timeline, paints, time }} />
         {saved?.rows.some((row) => !row.spans) && (
           <button type="button" className="w-fit underline" onClick={retry}>
             Try again
@@ -240,13 +266,8 @@ export function Daily({
           Agent time is separate from your work. Blank areas have no observations.
         </p>
         {agentStatus}
-        {history === null ? (
-          <p>Agent history is available for the last 13 months.</p>
-        ) : (
-          history && (
-            <Observations key={"agents-" + date} history={history} scale={timeline} time={time} />
-          )
-        )}
+        {history === null && <p>Agent history is available for the last 13 months.</p>}
+        <Observations key={"agents-" + date} history={history} scale={timeline} time={time} />
       </div>
     </section>
   );

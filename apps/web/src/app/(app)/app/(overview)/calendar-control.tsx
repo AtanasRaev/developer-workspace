@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import { Temporal } from "@js-temporal/polyfill";
 import { Button } from "@/components/ui/button";
 
@@ -14,6 +15,20 @@ export function CalendarControl({
 }) {
   const day = unit === "day";
   const min = day ? "0001-01-01" : "0001-01";
+  const field = useRef<HTMLInputElement>(null);
+  const digits = useRef("");
+  const editing = useRef(false);
+  useLayoutEffect(() => {
+    const input = field.current!;
+    if (!editing.current && input.value !== value) input.value = value;
+  }, [value]);
+
+  function restore(input: HTMLInputElement) {
+    digits.current = "";
+    editing.current = false;
+    input.value = value;
+  }
+
   function move(n: number) {
     choose(
       day
@@ -39,16 +54,33 @@ export function CalendarControl({
         className="h-8 min-w-0 rounded-md border bg-background px-1 text-sm @max-[16rem]:order-first @max-[16rem]:w-full"
         min={min}
         max={max}
-        value={value}
+        ref={field}
+        defaultValue={value}
+        onBlur={(event) => restore(event.currentTarget)}
+        onPointerDown={() => {
+          digits.current = "";
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") restore(event.currentTarget);
+          digits.current = /^\d$/.test(event.key) ? (digits.current + event.key).slice(-4) : "";
+        }}
         onChange={(event) => {
           const input = event.currentTarget;
-          if (
-            input.validity.valid &&
-            input.value >= min &&
-            input.value <= max &&
-            input.value.length === max.length
-          )
-            choose(input.value);
+          const year = input.value.slice(0, 4);
+          // Native date fields pad a partially typed year with leading zeros.
+          // Time also accepts real four-digit years such as 0002.
+          const partial =
+            year !== value.slice(0, 4) &&
+            year.startsWith("0") &&
+            digits.current !== "" &&
+            digits.current !== year;
+          editing.current =
+            !input.validity.valid ||
+            input.value < min ||
+            input.value > max ||
+            input.value.length !== max.length ||
+            partial;
+          if (!editing.current) choose(input.value);
         }}
       />
       <Button

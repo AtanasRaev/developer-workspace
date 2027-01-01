@@ -2,7 +2,8 @@ import { useState, type ReactNode } from "react";
 import { Dot, paint, type Palette } from "./project-paint";
 import { BarChart } from "@/components/app/bar-chart";
 import { duration } from "@/components/app/time-entries/duration";
-import { type monthly, timeScale } from "./activity-data";
+import { type monthly, timeScale, projectShare, segmentSizes } from "./activity-data";
+import { useReport } from "./use-report";
 import { CalendarControl } from "./calendar-control";
 
 type Model = ReturnType<typeof monthly>;
@@ -12,19 +13,26 @@ function Bars({
   today,
   paints,
 }: {
-  model: Model;
+  model?: Model;
   billing: boolean;
   today: string;
   paints: Palette;
 }) {
+  const ref = useReport();
+  if (!model) return null;
+  if (!model.total) return <p>No saved work this month.</p>;
   const series = billing ? model.billing : model.projects;
   const { calendar, days, peak } = model;
   const ticks = timeScale(peak);
   const current = calendar.indexOf(today);
   const bars = days.flatMap((_, i) => {
     let bottom = 160;
-    return series.flatMap(({ id, tone, values }) => {
-      const height = (values[i]! / ticks.at(-1)!) * 160;
+    const heights = segmentSizes(
+      series.map(({ values }) => (values[i]! / ticks.at(-1)!) * 160),
+      3.5,
+    );
+    return series.flatMap(({ id, tone }, index) => {
+      const height = heights[index]!;
       bottom -= height;
       return height
         ? [
@@ -33,14 +41,14 @@ function Bars({
               fill: paint(id ? paints.get(id) : undefined, "-bar"),
               x: i * 40 + 6,
               y: bottom,
-              height: Math.max(height * 0.65, height - 1.5),
+              height: height - 1.5,
             },
           ]
         : [];
     });
   });
   return (
-    <>
+    <div ref={ref} className="contents">
       <div
         aria-hidden="true"
         className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-1 pt-2 text-[11px] leading-4 text-muted-foreground tabular-nums"
@@ -77,17 +85,22 @@ function Bars({
       </div>
       <ul className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
         {series.map(({ id, tone, label, seconds }, i) => (
-          <li key={i} className="flex max-w-full min-w-0 items-center gap-1">
+          <li
+            key={i}
+            className="flex max-w-full min-w-0 items-center gap-1 @max-[19rem]:grid @max-[19rem]:w-full @max-[19rem]:grid-cols-[auto_minmax(0,1fr)]"
+          >
             <Dot tone={tone} project={id ? paints.get(id) : undefined} />
             <span className="truncate" title={label}>
               {label}
             </span>
-            <span className="shrink-0">· {duration(seconds)}</span>
+            <span className="shrink-0 @max-[19rem]:col-span-2">· {duration(seconds)}</span>
           </li>
         ))}
       </ul>
       <details>
-        <summary className="cursor-pointer font-medium">Daily values</summary>
+        <summary data-row="values" className="cursor-pointer font-medium">
+          Daily values
+        </summary>
         <table className="w-full text-left text-xs">
           <caption className="sr-only">
             Time by day and {billing ? "billing decision" : "project"}
@@ -120,15 +133,19 @@ function Bars({
           </tbody>
         </table>
       </details>
-    </>
+    </div>
   );
 }
 
 function Ring({ model: { total, projects }, paints }: { model: Model; paints: Palette }) {
   let offset = 0;
   const segments = [];
-  for (const { id, tone, seconds } of projects) {
-    const share = (seconds / total) * 100;
+  const shares = segmentSizes(
+    projects.map(({ seconds }) => (seconds / total) * 100),
+    1.25,
+  );
+  for (const [index, { id, tone }] of projects.entries()) {
+    const share = shares[index]!;
     segments.push({
       tone,
       share,
@@ -139,9 +156,9 @@ function Ring({ model: { total, projects }, paints }: { model: Model; paints: Pa
   }
   return (
     <>
-      <div className="relative mx-auto grid aspect-square w-40 max-w-full place-items-center">
+      <div className="mx-auto grid w-40 max-w-full place-items-center gap-2">
         <svg
-          className="absolute inset-0 size-full -rotate-90"
+          className="col-start-1 row-start-1 aspect-square w-full -rotate-90"
           viewBox="0 0 100 100"
           aria-hidden="true"
         >
@@ -157,25 +174,28 @@ function Ring({ model: { total, projects }, paints }: { model: Model; paints: Pa
                 className={tone}
                 fill="none"
                 pathLength="100"
-                strokeDasharray={
-                  (projects.length === 1 ? share : Math.max(share * 0.65, share - 0.5)) + " 100"
-                }
+                strokeDasharray={(projects.length === 1 ? share : share - 0.5) + " 100"}
                 strokeDashoffset={-start}
               />
             );
           })}
         </svg>
-        <strong className="max-w-28 text-center text-base">{duration(total)}</strong>
+        <strong className="col-start-1 max-w-24 text-center text-base @min-[10rem]:row-start-1">
+          {duration(total)}
+        </strong>
       </div>
       <ul className="grid gap-2 text-xs">
         {projects.map(({ id, label, tone, seconds }, i) => (
-          <li key={i} className="flex min-w-0 items-center gap-2">
+          <li
+            key={i}
+            className="flex min-w-0 items-center gap-2 @max-[19rem]:grid @max-[19rem]:grid-cols-[auto_minmax(0,1fr)]"
+          >
             <Dot tone={tone} project={id ? paints.get(id) : undefined} />
             <span className="min-w-0 flex-1 truncate" title={label}>
               {label}
             </span>
-            <span className="tabular-nums">
-              {duration(seconds)} · {((100 * seconds) / total).toFixed(1)}%
+            <span className="tabular-nums @max-[19rem]:col-span-2">
+              {duration(seconds)} · {projectShare(seconds, total)}
             </span>
           </li>
         ))}
@@ -235,12 +255,7 @@ export function Monthly({
           </select>
         </div>
         {status}
-        {model &&
-          (model.total ? (
-            <Bars {...{ today, paints }} model={model} billing={billing} />
-          ) : (
-            <p>No saved work this month.</p>
-          ))}
+        <Bars key={value} {...{ today, paints }} model={model} billing={billing} />
       </section>
       <section data-slot="card" className={card} aria-labelledby="ring">
         <header className="flex flex-wrap items-baseline justify-between gap-1">

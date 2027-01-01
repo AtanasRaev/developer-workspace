@@ -1,9 +1,68 @@
 import { describe, expect, it } from "vitest";
 import type { DailyWork } from "@devws/contracts";
 import { axis } from "@/components/app/herdr-history-data";
-import { clip, monthly, monthDates, timeScale } from "@/app/(app)/app/(overview)/activity-data";
+import {
+  clip,
+  clockMismatch,
+  intervalSeconds,
+  monthly,
+  monthDates,
+  projectShare,
+  segmentSizes,
+  timeScale,
+} from "@/app/(app)/app/(overview)/activity-data";
 
 describe("daily and monthly work", () => {
+  it("uses only the clipped seconds and checks the server total even when the day is shorter", () => {
+    const bounds = axis("2026-03-01", "UTC", []);
+    const parts = clip(
+      [
+        { startsAt: "2026-02-28T23:59Z", endsAt: "2026-03-01T00:02Z" },
+        { startsAt: "2026-03-01T01:00Z", endsAt: "2026-03-01T02:00Z" },
+      ],
+      bounds,
+    );
+    expect(parts.map(intervalSeconds)).toEqual([120, 3600]);
+    expect(clockMismatch(3720, bounds.dayMs, parts)).toBe(false);
+    expect(clockMismatch(3721, bounds.dayMs, parts)).toBe(true);
+    expect(clockMismatch(3719, bounds.dayMs, parts)).toBe(true);
+    expect(clockMismatch(10, bounds.dayMs, [])).toBe(true);
+    expect(clockMismatch(3720, bounds.dayMs)).toBe(false);
+    expect(clockMismatch(86400, 23 * 3600000)).toBe(true);
+  });
+  it.each([
+    ["Europe/Sofia", "2026-03-29", 23],
+    ["Europe/Sofia", "2026-10-25", 25],
+    ["Australia/Lord_Howe", "2026-04-05", 24.5],
+    ["Australia/Lord_Howe", "2026-10-04", 23.5],
+  ] as const)("keeps the chart in %s on %s", (zone, date, hours) => {
+    const bounds = axis(date, zone, []);
+    const parts = clip(
+      [
+        {
+          startsAt: new Date(bounds.start - 60000).toISOString(),
+          endsAt: new Date(bounds.end + 60000).toISOString(),
+        },
+      ],
+      bounds,
+    );
+    expect(clockMismatch(hours * 3600, bounds.dayMs, parts)).toBe(false);
+  });
+  it("keeps real endpoints and exact labels while reserving space only for positive segments", () => {
+    expect([0, 2, 10, 9990, 9998, 10000].map((n) => projectShare(n, 10000))).toEqual([
+      "0.0%",
+      "<0.1%",
+      "0.1%",
+      "99.9%",
+      ">99.9%",
+      "100.0%",
+    ]);
+    expect(segmentSizes([0, 0.01, 0.02], 3.5)).toEqual([0, 3.5, 3.5]);
+    expect(segmentSizes([75, 25], 1.25)).toEqual([75, 25]);
+    const shares = segmentSizes([60, 39.99, 0.01], 1.25);
+    expect(shares[2]).toBe(1.25);
+    expect(shares.reduce((sum, n) => sum + n, 0)).toBeCloseTo(100);
+  });
   it("fits a short day and a long day on round time scales", () => {
     expect(timeScale(1)).toEqual([0, 1, 2]);
     expect(timeScale(400)).toEqual([0, 120, 240, 360, 480]);

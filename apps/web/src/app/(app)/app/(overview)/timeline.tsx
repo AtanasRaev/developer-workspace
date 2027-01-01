@@ -3,7 +3,7 @@ import type { HistoryLane } from "@devws/contracts/herdr-history";
 import { axis, historyLabels } from "@/components/app/herdr-history-data";
 import { duration } from "@/components/app/time-entries/duration";
 import type { SavedDay } from "./activity-reads";
-import { clip } from "./activity-data";
+import { clip, clockMismatch, intervalSeconds } from "./activity-data";
 import { paint, type Palette } from "./project-paint";
 
 const hour = 3600000;
@@ -34,6 +34,7 @@ export function useTimeline(
       return {
         item,
         intervals,
+        mismatch: clockMismatch(item.inRangeSeconds, bounds.dayMs, spans && intervals),
         first: Date.parse(intervals[0]?.start ?? item.startedAt),
         name: labels.get(item.project.id)!,
         title:
@@ -81,7 +82,17 @@ export function useTimeline(
   );
   const position = (iso: string) => (fraction(Date.parse(iso)) * 10000).toFixed(3);
   const grid = ticks.map((t) => "M" + fraction(t) * 10000 + " 0v24").join("");
-  return { bounds, extended, rows, now, fraction, ticks, position, grid };
+  return {
+    bounds,
+    mismatch: rows.some((row) => row.mismatch),
+    extended,
+    rows,
+    now,
+    fraction,
+    ticks,
+    position,
+    grid,
+  };
 }
 
 export type Timeline = ReturnType<typeof useTimeline>;
@@ -90,18 +101,19 @@ function layout({ rows, fraction }: Timeline, width: number) {
   const ends: number[] = [];
   const blocks = rows.flatMap((row) => {
     if (!row.intervals.length) return [];
-    const spans = row.intervals.map(({ start, end }) => {
+    const spans = row.intervals.map((span) => {
+      const { start, end } = span;
       const x = Math.min(width - 3, width * fraction(Date.parse(start)));
       const size = Math.max(3, width * fraction(Date.parse(end)) - x - 2);
-      return { x, size };
+      return { x, size, seconds: intervalSeconds(span) };
     });
     // Reserve the entire session, including its pauses, on one track.
     let track = ends.findIndex((end) => end <= spans[0]!.x);
     if (track < 0) track = ends.length;
-    return spans.map(({ x, size }, i) => {
+    return spans.map(({ x, size, seconds }, i) => {
       if (i && x < ends[track]!) track = ends.length;
       ends[track] = x + size + 2;
-      return { x, size, row, track, wide: width >= 400 && size >= 79 };
+      return { x, size, seconds, row, track, wide: width >= 400 && size >= 79 };
     });
   });
   const heights = ends.map(() => 20);
@@ -158,7 +170,7 @@ export function TimelineChart({
               </g>
             );
           })}
-          {blocks.map(({ x, size, track, row, wide }, i) => {
+          {blocks.map(({ x, size, seconds, track, row, wide }, i) => {
             const p = paints.get(row.item.project.id)!;
             const y = 22 + offsets[track]!;
             return (
@@ -169,7 +181,7 @@ export function TimelineChart({
                     <div className="h-full rounded-r-sm bg-card/90 px-1 py-1.5 text-[11px] leading-4 text-foreground">
                       <div className="truncate font-semibold">{row.name}</div>
                       <div className="truncate">{row.title}</div>
-                      <div className="truncate">{duration(row.item.inRangeSeconds)}</div>
+                      <div className="truncate">{duration(seconds)}</div>
                     </div>
                   </foreignObject>
                 )}
