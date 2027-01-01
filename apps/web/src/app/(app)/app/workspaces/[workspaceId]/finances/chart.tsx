@@ -1,5 +1,6 @@
 "use client";
 
+import { BarChart } from "@/components/app/bar-chart";
 import type { chartBars } from "@/components/app/finance-data";
 
 // Render each SVG in one pass. React can add an inline style to streamed SVG fragments.
@@ -22,21 +23,12 @@ export function Chart({ baseline, bars }: Pick<ReturnType<typeof chartBars>, "ba
         ))}
       </div>
       <div aria-hidden="true">
-        <svg className="h-40 w-full" viewBox={`0 0 ${count * 40} 160`} preserveAspectRatio="none">
-          {Array.from({ length: count }, (_, i) => (
-            <path
-              key={i}
-              d={`M${20 + i * 40} 0v160`}
-              className="stroke-border"
-              strokeDasharray="3 4"
-              vectorEffect="non-scaling-stroke"
-            />
-          ))}
-          <path d={`M0 ${baseline}h${count * 40}`} stroke="currentColor" />
-          {bars.map(({ x, y, height }, i) => (
-            <rect key={x} x={x} y={y} height={height} width="9" rx="1" className={colors[i % 3]} />
-          ))}
-        </svg>
+        <BarChart
+          count={count}
+          baseline={baseline}
+          width={9}
+          bars={bars.map((bar, i) => ({ ...bar, tone: colors[i % 3]! }))}
+        />
       </div>
     </>
   );

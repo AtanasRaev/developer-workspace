@@ -7,6 +7,8 @@ import { ProjectDialog, type Created } from "@/components/app/projects/project-d
 import { useHydrated } from "@/components/app/use-hydrated";
 import { TimeTimer } from "@/components/app/work-history/time-timer";
 import { historyLabels } from "@/components/app/herdr-labels";
+import { Daily } from "./daily";
+import { Monthly } from "./monthly";
 import { useHome } from "./use-home";
 import { Figures, Projects, Sessions } from "./panels";
 import { available, type Data } from "./read";
@@ -27,7 +29,7 @@ export function Home({
   checklist?: Pick<ComponentProps<typeof OnboardingChecklist>, "evidence" | "restore">;
 }) {
   const ready = useHydrated();
-  const { period, results, refresh, publish, more } = useHome(workspaceId, zone);
+  const { period, results, refresh, publish, more, picked, choose } = useHome(workspaceId, zone);
   const base = "/app/workspaces/" + workspaceId;
   const [dialog, open] = useState(false);
   const [created, confirm] = useState<Created | "recent">();
@@ -48,7 +50,16 @@ export function Home({
     if (!result)
       return (
         <p className="px-5 py-3 text-muted-foreground">
-          Loading {key === "money" ? "earnings" : key}…
+          Loading{" "}
+          {(
+            {
+              money: "earnings",
+              saved: "saved work",
+              observations: "agent history",
+              previous: "monthly work",
+            } as Partial<Record<keyof Data, string>>
+          )[key] ?? key}
+          …
         </p>
       );
     if (result.error)
@@ -62,7 +73,7 @@ export function Home({
       );
   }
   return (
-    <main id="main-content" tabIndex={-1} className="grid min-w-0 grid-cols-1 gap-5">
+    <main id="main-content" tabIndex={-1} className="@container grid min-w-0 grid-cols-1 gap-5">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Overview</h1>
@@ -139,44 +150,58 @@ export function Home({
         )
       )}
       <Blocks>
-        <div>
-          {status("timer")}
-          {timer && (
-            <div hidden={!!results.timer?.error}>
-              <TimeTimer
-                workspaceId={workspaceId}
-                userId={document.getElementById("page-account")!.dataset.userId!}
-                role="OWNER"
-                owner
-                team={false}
-                projects={choices.map((p) => ({
-                  ...p,
-                  projectName: p.name,
-                  name: labels.get(p.id)!,
-                }))}
-                initial={timer}
-                home={{
-                  publish,
-                  recordSession,
-                  unknown: !!results.projects?.error,
-                  loading: !results.projects,
-                  reload: () => void refresh(["projects"]),
-                  rate:
-                    rate && rate.id === timer.projectId
-                      ? rate.rate
-                        ? rate.rate.amount + " " + rate.rate.currency + " per hour"
-                        : "No rate"
-                      : "Unknown",
-                }}
-              />
-            </div>
-          )}
-          {timer?.projectId && results.rate?.error && status("rate")}
-          {projects?.nextCursor && (
-            <button className="mt-2 underline" onClick={more}>
-              Load more timer projects
-            </button>
-          )}
+        <div className="grid min-w-0 grid-cols-1 items-start gap-4 xl:@min-[50rem]:grid-cols-[minmax(19rem,1fr)_2fr]">
+          <div className="min-w-0">
+            {status("timer")}
+            {timer && (
+              <div hidden={!!results.timer?.error}>
+                <TimeTimer
+                  workspaceId={workspaceId}
+                  userId={document.getElementById("page-account")!.dataset.userId!}
+                  role="OWNER"
+                  owner
+                  team={false}
+                  projects={choices.map((p) => ({
+                    ...p,
+                    projectName: p.name,
+                    name: labels.get(p.id)!,
+                  }))}
+                  initial={timer}
+                  home={{
+                    publish,
+                    recordSession,
+                    unknown: !!results.projects?.error,
+                    loading: !results.projects,
+                    reload: () => void refresh(["projects"]),
+                    rate:
+                      rate && rate.id === timer.projectId
+                        ? rate.rate
+                          ? rate.rate.amount + " " + rate.rate.currency + " per hour"
+                          : "No rate"
+                        : "Unknown",
+                  }}
+                />
+              </div>
+            )}
+            {timer?.projectId && results.rate?.error && status("rate")}
+            {projects?.nextCursor && (
+              <button className="mt-2 underline" onClick={more}>
+                Load more timer projects
+              </button>
+            )}
+          </div>
+          <Daily
+            retry={() => void refresh(["saved"])}
+            base={base}
+            today={period.today}
+            date={picked.day || period.today}
+            zone={period.zone}
+            choose={(day) => choose("day", day)}
+            saved={results.saved?.value}
+            history={results.observations?.value}
+            workStatus={status("saved")}
+            agentStatus={status("observations")}
+          />
         </div>
         <section data-slot="card" className={panel + " py-3"} aria-label="Time and earnings">
           <h2 className="sr-only">Time and earnings</h2>
@@ -203,6 +228,21 @@ export function Home({
             <p>The running timer is not included.</p>
           </div>
         </section>
+        <Monthly
+          value={picked.month || period.from.slice(0, 7)}
+          max={period.from.slice(0, 7)}
+          choose={(value) => choose("month", value)}
+          work={picked.month ? results.previous?.value : work}
+          status={
+            picked.month ? (
+              status("previous")
+            ) : results.work?.error ? (
+              <p>Retry tracked time in Time and earnings.</p>
+            ) : !work ? (
+              <p>Loading monthly work…</p>
+            ) : null
+          }
+        />
         <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-[2fr_1fr]">
           <section data-slot="card" aria-labelledby="recent-projects" className={panel}>
             <header className={header}>

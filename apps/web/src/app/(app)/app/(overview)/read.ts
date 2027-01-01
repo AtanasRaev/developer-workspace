@@ -12,8 +12,14 @@ import { month, dataReader } from "@/components/app/overview/read";
 import { hasElapsed, readSnapshot } from "@/components/app/time-entries/use-timer";
 import { preset } from "@/components/app/work-history/query";
 
+import { activityReads, type SavedDay } from "./activity-reads";
+import type { HerdrHistory } from "@devws/contracts/herdr-history";
+
 export type Period = ReturnType<typeof month>;
 export type Data = {
+  saved: SavedDay;
+  observations: HerdrHistory | null;
+  previous: DailyWork;
   timer: TimerSnapshot;
   projects: ProjectSearch;
   agents: HerdrMonitoring;
@@ -62,7 +68,9 @@ export function recent(work: DailyWork, period: Period) {
 export function readers(api: string, period: Period, data: ReturnType<typeof dataReader>) {
   const { today, from, to } = period;
   const start = Temporal.PlainDate.from(today).subtract({ days: 61 }).toString();
+  const activity = activityReads(api, period, data);
   return {
+    ...activity,
     async timer() {
       const value = readSnapshot({ data: await data(api + "/timer") }, false, true);
       if (!hasElapsed(value)) throw new Error();
@@ -76,17 +84,7 @@ export function readers(api: string, period: Period, data: ReturnType<typeof dat
         cursor,
       }),
     agents: () => data<HerdrMonitoring>(api + "/herdr-monitoring?profiles=true"),
-    async work() {
-      const work = await data<DailyWork>(api + "/daily-work?from=" + start + "&to=" + today);
-      if (
-        work.from !== start ||
-        work.to !== today ||
-        work.totals.length !== 62 ||
-        work.totals.some((d) => d.billableSeconds === undefined || d.undecidedSeconds === undefined)
-      )
-        throw new Error();
-      return work;
-    },
+    work: () => activity.daily(start, today, 62),
     async money() {
       const history = await data<FinanceHistory>(
         api + "/finance-history?from=" + from + "&to=" + to + "&interval=month",

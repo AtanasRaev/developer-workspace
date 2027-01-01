@@ -7,7 +7,7 @@ function baseLabel({ name, archived, revoked }: HistoryChoice) {
 
 export function historyLabels(
   items: HistoryChoice[],
-  context: "filter" | "token" | "client" = "filter",
+  context: "filter" | "token" | "client" | "project" = "filter",
 ) {
   const token = context === "token";
   // A project can move between pages while the choices load.
@@ -22,6 +22,7 @@ export function historyLabels(
   for (;;) {
     const seen = new Set(token ? [] : ["All", "Unassigned"].map(nameKey));
     if (context === "client") seen.add(nameKey("No client"));
+    if (context === "project") seen.add(nameKey("Other projects"));
     const collisions = new Set<string>();
     for (const { item, label, width } of entries) {
       const key = nameKey(label);

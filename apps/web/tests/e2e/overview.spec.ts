@@ -59,6 +59,9 @@ test("a new account can use the checklist, Log time and New project from the key
   );
   await expect(metric(page, "Estimated earnings this month")).toHaveText("No amounts reported");
   await expect(main(page).getByRole("navigation", { name: "Personal workspace" })).toHaveCount(0);
+  await expect(main(page)).toContainText("No saved work on this day.");
+  await expect(main(page)).toContainText("No observations");
+  await expect(main(page)).toContainText("No project time this month.");
   await capture(page, "new");
   await main(page).getByRole("link", { name: "Log time" }).press("Enter");
   await expect(page).toHaveURL(/\/time\/new$/);
@@ -184,7 +187,16 @@ test("saved time agrees with Time, Finances and Projects while active work stays
     .getByText(/^Maps · /)
     .allTextContents();
   expect(new Set(maps).size).toBe(2);
-  await expect(main(page)).not.toContainText(/Private studio|Archived|Older work/);
+  await expect(main(page)).not.toContainText("Private studio");
+  await expect(main(page).getByRole("list", { name: "Recent projects" })).not.toContainText(
+    /Archived|Older work/,
+  );
+  const day = main(page).getByRole("region", { name: "Daily activity" });
+  await expect(day).toContainText("Archived · Archived");
+  await expect(day).toContainText("Older work");
+  await expect(day).toContainText("Saved work · 28 min");
+  await expect(main(page).getByRole("region", { name: "Work activity" })).toContainText("28 min");
+  await expect(main(page).getByRole("region", { name: "Time by project" })).toContainText("28 min");
   await expect(main(page).getByRole("link", { name: "My teams" })).toHaveCount(0);
   await expect(page.locator("aside a[href='/app/teams']")).toHaveAttribute("href", "/app/teams");
   await expect(timer(page)).toContainText("Map the northern route");
@@ -198,6 +210,7 @@ test("saved time agrees with Time, Finances and Projects while active work stays
   await expect(main(page)).toContainText("Billable work without a rate · 5 min");
   await expect(metric(page, "Estimated earnings this month")).toHaveText("7.00 EUR6.00 USD");
   await expect(main(page)).toContainText("Received this month");
+  await expect(main(page)).not.toContainText("Loading agent history");
   await capture(page, "full");
   await button(page, "Pause").press("Enter");
   await expect(timer(page)).toContainText("Paused");
@@ -218,8 +231,16 @@ test("saved time agrees with Time, Finances and Projects while active work stays
     "This month7 min",
   );
 });
-const paths = ["timer", "daily-work", "finance-history", "projects/search", "herdr-monitoring"];
-test("opening, a quiet minute and a return each read the five sources once without GitHub", async ({
+const paths = [
+  "timer",
+  "daily-work",
+  "finance-history",
+  "projects/search",
+  "herdr-monitoring",
+  "work-history/search",
+  "herdr-history",
+];
+test("opening, a quiet minute and a return each read the seven sources once without GitHub", async ({
   page,
 }) => {
   const p = await personal(page);
@@ -260,6 +281,8 @@ function gate() {
   return { open, wait };
 }
 for (const [path, label] of [
+  ["work-history/search", "saved work"],
+  ["herdr-history", "agent history"],
   ["timer", "the timer"],
   ["daily-work", "tracked time"],
   ["finance-history", "earnings"],
@@ -283,6 +306,9 @@ for (const [path, label] of [
     );
     await page.goto("/app");
     async function available(skip?: string) {
+      if (skip !== "work-history/search")
+        await expect(main(page)).toContainText("No saved work on this day.");
+      if (skip !== "herdr-history") await expect(main(page)).toContainText("No observations");
       if (skip !== "timer") await expect(timer(page)).toContainText("No timer");
       if (skip !== "daily-work") await expect(metric(page, "Worked today")).toHaveText("0 s");
       if (skip !== "finance-history")
@@ -339,6 +365,9 @@ test("a Monday month boundary and a changed zone invalidate both dated answers",
   await expect(metric(page, "This week")).toHaveText("10 min");
   await expect(metric(page, "This month")).toHaveText("10 min");
   await expect(metric(page, "Estimated earnings this month")).toHaveText("No amounts reported");
+  await expect(main(page)).toContainText("Saved work · 10 min");
+  await expect(page.getByLabel("Activity day", { exact: true })).toHaveValue("2026-05-31");
+  await expect(page.getByLabel("Activity month", { exact: true })).toHaveValue("2026-05");
   const old = gate(),
     seen = gate(),
     money = gate();
@@ -373,9 +402,15 @@ test("a Monday month boundary and a changed zone invalidate both dated answers",
   await expect(metric(page, "Estimated earnings this month")).toHaveText("No amounts reported");
   await expect(metric(page, "This month")).toHaveText("0 s");
   await expect(rows(page)).toContainText("Yesterday");
+  await expect(page.getByLabel("Activity day", { exact: true })).toHaveValue("2026-06-01");
+  await expect(page.getByLabel("Activity month", { exact: true })).toHaveValue("2026-06");
+  await expect(main(page)).toContainText("No saved work on this day.");
+  await expect(main(page)).toContainText("No project time this month.");
   await setE2eTimeZone(owner.email, "Invalid/Zone");
   await resume(page);
   await expect(main(page)).toContainText("The server used UTC.");
+  await expect(main(page)).toContainText("Saved work · 10 min");
+  await expect(page.getByLabel("Activity month", { exact: true })).toHaveValue("2026-05");
   await expect(metric(page, "This month")).toHaveText("10 min");
 });
 test("an external stop cannot show saved work beside the old clock", async ({ page }) => {

@@ -1,6 +1,6 @@
 import type { HerdrHistory, HistoryLane } from "@devws/contracts/herdr-history";
 import { Temporal } from "@js-temporal/polyfill";
-import { dayBounds, localCalendar } from "@/lib/calendar-range";
+import { dayBounds, localCalendar } from "@/lib/local-calendar";
 import { formatHerdrDuration, shortHerdrId } from "./herdr-format";
 import type { HistoryChoice } from "./herdr-labels";
 export { historyLabels, reportLabel, type HistoryChoice } from "./herdr-labels";

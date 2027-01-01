@@ -16,6 +16,28 @@ export function useHome(workspaceId: string, zone: string) {
   const { results, set, reserve, active, load, mounted } = useLoader<Data>();
   const [period, display] = useState(() => month(zone));
   const current = useRef(period);
+  const selection = useRef({ day: "", month: "" });
+  const [picked, show] = useState({ day: "", month: "" });
+  function choose(unit: "day" | "month", value: string) {
+    const limit = unit === "day" ? current.current.today : current.current.from.slice(0, 7);
+    if (value > limit || value === (selection.current[unit] || limit)) return;
+    selection.current = { ...selection.current, [unit]: value === limit ? "" : value };
+    show(selection.current);
+    const keys: Key[] = unit === "day" ? ["saved", "observations"] : ["previous"];
+    clear(keys);
+    if (unit === "day" || value !== limit) void refresh(keys);
+  }
+  function clear(keys: Key[]) {
+    for (const key of keys) {
+      active.current[key]?.abort();
+      delete values.current[key];
+    }
+    set((prev) => {
+      const next = { ...prev };
+      for (const key of keys) delete next[key];
+      return next;
+    });
+  }
   const values = useRef<Partial<Data>>({});
   const pages = useRef(1);
   const lastCheck = useRef<Promise<Response> | undefined>(undefined);
@@ -58,6 +80,9 @@ export function useHome(workspaceId: string, zone: string) {
             error:
               "Could not load " +
               {
+                saved: "saved work",
+                observations: "agent history",
+                previous: "monthly work",
                 timer: "the timer",
                 projects: "projects",
                 work: "tracked time",
@@ -93,7 +118,15 @@ export function useHome(workspaceId: string, zone: string) {
       set((prev) => ({ ...prev, work: undefined, money: undefined, rate: undefined }));
       delete values.current.work;
       active.current.rate?.abort();
-      void refresh(["timer", "work", "money"]);
+      const keys: Key[] = ["timer", "work", "money"];
+      if (
+        !selection.current.day &&
+        (snapshot.state === "idle" || snapshot.revision > before.revision + 1)
+      ) {
+        clear(["saved"]);
+        keys.push("saved");
+      }
+      void refresh(keys);
     } else void rate();
   }
 
@@ -111,17 +144,24 @@ export function useHome(workspaceId: string, zone: string) {
   }
   async function refresh(keys = primary, next = month(current.current.zone), retry = false) {
     if (!mounted.current) return;
-    // One calendar for all dated blocks. Invalidate both before issuing either read.
-    if (next.today !== current.current.today || next.zone !== current.current.zone) {
+    const changedZone = next.zone !== current.current.zone;
+    if (next.today !== current.current.today || changedZone) {
       current.current = next;
       display(next);
-      for (const key of ["work", "money", "details"] as const) {
-        active.current[key]?.abort();
-        delete values.current[key];
-      }
-      set((prev) => ({ ...prev, work: undefined, money: undefined, details: undefined }));
-      keys = [...new Set<Key>([...keys, "work", "money"])];
-    }
+      let { day, month } = selection.current;
+      if (day >= next.today) day = "";
+      if (month >= next.from.slice(0, 7)) month = "";
+      selection.current = { day, month };
+      show(selection.current);
+      const dated: Key[] = ["work", "money"];
+      if (!day || changedZone) dated.push("saved", "observations");
+      if (month && changedZone) dated.push("previous");
+      clear([...dated, "details"]);
+      keys = [...new Set([...keys, ...dated])];
+    } else if (keys === primary && !selection.current.day)
+      keys = [...keys, "saved", "observations"];
+    const day = selection.current.day || next.today;
+    const selectedMonth = selection.current.month;
     if (keys.includes("work") || keys.includes("projects")) active.current.details?.abort();
     // With an active timer, keep the last pair until we know if a stop
     // invalidated this sample. The initial reads can render independently.
@@ -162,6 +202,17 @@ export function useHome(workspaceId: string, zone: string) {
               return page;
             });
             break;
+          case "saved":
+            return run("saved", async (source) => {
+              const result = await source.saved(day);
+              if (activeTimer && day === next.today) await timer;
+              return result;
+            });
+          case "observations":
+            return run("observations", (source) => source.observations(day));
+          case "previous":
+            if (selectedMonth) return run("previous", (source) => source.previous(selectedMonth));
+            return;
           case "timer":
             return timer;
           case "agents":
@@ -191,6 +242,8 @@ export function useHome(workspaceId: string, zone: string) {
   }, "overview");
   return {
     period,
+    picked,
+    choose,
     results,
     refresh,
     publish,
