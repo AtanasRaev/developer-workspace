@@ -1,3 +1,4 @@
+import { navigation } from "./support/overview";
 import { newProjectTask, openCreatedTask } from "./support/new-project";
 import { interceptEnrollment } from "./support/enrollment";
 import { openCreatedProject } from "./support/new-project";
@@ -58,7 +59,7 @@ test("a new verified user completes the core checklist and can hide and show it"
   const help = page.getByRole("link", { name: "Help / Get started" });
   await expect(done).toHaveCount(1);
 
-  await page.getByRole("main").getByRole("link", { name: "My teams" }).press("Enter");
+  await (await navigation(page)).getByRole("link", { name: "Teams", exact: true }).press("Enter");
   await expect(page.getByText(/No teams yet/)).toBeVisible();
   await page.goBack();
   await expect(done).toHaveCount(1);

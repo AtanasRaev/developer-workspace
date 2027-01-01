@@ -4,7 +4,7 @@ import { Home } from "./home";
 import { withPageErrors } from "@/lib/page-errors";
 import { requirePageSession } from "@/lib/page-session";
 import { getPageMe } from "@/modules/identity/me";
-import { readOnboardingPreference, readOnboardingSteps } from "@/modules/onboarding";
+import { readOnboardingPreference, readOnboardingEvidence } from "@/modules/onboarding";
 import { personalWorkspaceForMenu } from "@/modules/workspaces/queries";
 export const metadata: Metadata = { title: "Overview · DevAxis" };
 
@@ -23,15 +23,15 @@ export default async function OverviewPage({
     ]),
   );
   if (!workspace) notFound();
-  const steps =
+  const evidence =
     !preference.hidden || help === "get-started"
-      ? await withPageErrors(() => readOnboardingSteps(principal, workspace.id))
+      ? await withPageErrors(() => readOnboardingEvidence(principal, workspace.id))
       : undefined;
   return (
     <Home
       workspaceId={workspace.id}
       zone={me.preferences.timezone}
-      checklist={steps && { steps, restore: preference.hidden }}
+      checklist={evidence && { evidence, restore: preference.hidden }}
     />
   );
 }

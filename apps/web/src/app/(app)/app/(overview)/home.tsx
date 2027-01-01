@@ -24,13 +24,15 @@ export function Home({
 }: {
   workspaceId: string;
   zone: string;
-  checklist?: Pick<ComponentProps<typeof OnboardingChecklist>, "steps" | "restore">;
+  checklist?: Pick<ComponentProps<typeof OnboardingChecklist>, "evidence" | "restore">;
 }) {
   const ready = useHydrated();
   const { period, results, refresh, publish, more } = useHome(workspaceId, zone);
   const base = "/app/workspaces/" + workspaceId;
   const [dialog, open] = useState(false);
   const [created, confirm] = useState<Created | "recent">();
+  const [savedSession, recordSession] = useState<string>();
+  const [confirmedProject, recordProject] = useState<string>();
   const trigger = useRef<HTMLButtonElement>(null);
   const timer = results.timer?.value;
   const projects = results.projects?.value;
@@ -92,9 +94,8 @@ export function Home({
       {checklist && (
         <OnboardingChecklist
           {...checklist}
-          hasProject={!!projects?.items.length}
-          created={typeof created === "object" ? created.id : undefined}
-          timer={timer}
+          projectId={confirmedProject ?? projects?.items[0]?.id}
+          webSessionProjectId={savedSession}
         />
       )}
       {dialog && (
@@ -108,7 +109,10 @@ export function Home({
             if (mode === "recent") confirm(mode);
             else trigger.current?.focus();
             if (mode !== "cancel") void refresh(["projects"]);
-            if (typeof mode === "object") confirm(mode);
+            if (typeof mode === "object") {
+              recordProject(mode.id);
+              confirm(mode);
+            }
           }}
         />
       )}
@@ -153,6 +157,7 @@ export function Home({
                 initial={timer}
                 home={{
                   publish,
+                  recordSession,
                   unknown: !!results.projects?.error,
                   loading: !results.projects,
                   reload: () => void refresh(["projects"]),
@@ -223,9 +228,6 @@ export function Home({
             {agents && <Sessions agents={agents} base={base} />}
           </section>
         </div>
-        <a className="w-fit text-muted-foreground hover:underline" href="/app/teams">
-          My teams
-        </a>
       </Blocks>
     </main>
   );

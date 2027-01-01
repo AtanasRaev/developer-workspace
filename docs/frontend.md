@@ -21,7 +21,6 @@ In **Account settings**, open **Preferences**. Select **System** (default), **Li
 
 - The layout for `/app` (`src/app/(app)/app/layout.tsx`) checks the session on the server. Without a valid session, it redirects to `/sign-in`. The admin layout checks platform access.
 - The overview, tasks, workspace, settings, Teams and admin layouts show the application frame. The app pages show a loading message. The server sends the admin content in the first response so that you can read it without JavaScript. Each segment has a page error and a page for missing records. The frame stays available in each state. A frame error shows **Try again**, **Overview** and **Sign out**. Error pages do not show internal error details.
-- The first page of the overview lists the 20 newest workspaces. Select **Next workspace page** to see more workspaces. On a later page, select **First workspace page** to return to the start. Your Personal workspace appears first on each page.
 
 ### Account checks and browser history (Implemented)
 
@@ -70,7 +69,7 @@ Task details and the Time page show [saved attachments](github-attachments.md#sl
 
 ## My teams and Team management (Implemented)
 
-Open **My teams** on **Overview** or **Teams** in the Personal sidebar. **My teams** at `/app/teams` lists all your Teams and your role in each one. Select **Switch to team** to open **Members**.
+Open **Teams** in the Personal sidebar. **My teams** at `/app/teams` lists all your Teams and your role in each one. Select **Switch to team** to open **Members**.
 
 To create a Team, enter a name in **Team workspace name**. Select **Create team workspace**. You become the Owner. Sharing starts off. Your Personal workspace stays separate. If the reply is lost, the app checks your Teams for the creation key. **Retry creation** uses the same key. To end the attempt, select **Cancel** and confirm. The app deletes the key. You can then create another Team with the same name.
 
@@ -354,10 +353,10 @@ If the server confirms that you lost access, the page clears the names and amoun
 
 ## Personal workspace Overview
 
-Open `/app` to see your Personal workspace. The date uses your saved time zone. If the server cannot use that zone, it uses UTC and shows a notice. Old workspace cursors have no effect. Use the workspace switch or **My teams** to open a Team.
+Open `/app` to see your Personal workspace. The date uses your saved time zone. If the server cannot use that zone, it uses UTC and shows a notice. Old workspace cursors have no effect. Use the workspace switch or **Teams** in the sidebar to open a Team.
 
 - Use **Log time** to open the time entry form. Use **New project** to open the Projects dialog. If you close the dialog after an unconfirmed save, follow **Projects** in the message. Check the first project before you try again. The default list shows the most recently updated active project first, even if it has no saved work.
-- **Help / Get started** shows the checklist again. When an incomplete project step has an active project or an incomplete timer step has a stopped timer, Overview requests the steps once for that change. A hidden checklist stays hidden.
+- **Help / Get started** shows the checklist again. The checklist uses the project that the page creates or reads. It marks the timer step **Done** when the page confirms a web start and stop with saved work. If it cannot confirm both actions and the saved time, reload the page to check the step. A hidden checklist stays hidden.
 - The timer is the same timer as in **Time overview**. The rate is the latest saved project rate. The estimate uses the rates saved with the work. A rate change applies to future work.
 - **Worked today**, **This week** and **This month** include saved work on archived projects. The week starts on Monday. Daily work and financial history use the first midnight when local midnight occurs twice.
 - The billable share uses all saved seconds this month. Work without a billing decision has a separate label. **Estimated earnings this month** and **Received this month** show each currency separately. Open **Finances** to find work without a rate. Select **Project rates** there.

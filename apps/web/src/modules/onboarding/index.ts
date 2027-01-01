@@ -25,7 +25,11 @@ export async function setOnboardingPreference({ userId }: SessionPrincipal, hidd
   return { hidden: onboardingHidden };
 }
 
-export async function readOnboardingSteps(
+export async function readOnboardingSteps(principal: SessionPrincipal, workspaceId: string) {
+  return deriveOnboardingSteps(await readOnboardingEvidence(principal, workspaceId));
+}
+
+export async function readOnboardingEvidence(
   principal: SessionPrincipal,
   requestedWorkspaceId: string,
 ) {
@@ -77,7 +81,7 @@ export async function readOnboardingSteps(
         select,
       }),
     ]);
-  return deriveOnboardingSteps({
+  return {
     workspaceId,
     projectId: (taskProject ?? project)?.id,
     taskProjectId: taskProject?.id,
@@ -86,5 +90,5 @@ export async function readOnboardingSteps(
     cliStart: cliStart[0]?.started ?? false,
     repositoryProjectId: repositoryProject?.id,
     device: Boolean(device),
-  });
+  };
 }

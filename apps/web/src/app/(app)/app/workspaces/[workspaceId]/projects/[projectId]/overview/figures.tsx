@@ -1,4 +1,4 @@
-import { Metric, Amounts, Missing } from "@/components/app/overview/metrics";
+import { MonthLabel, Metric, Amounts, Missing } from "@/components/app/overview/metrics";
 import { Share } from "@/components/app/budget-share";
 import { duration } from "@/components/app/time-entries/duration";
 import { toLocalTime } from "@/components/app/time-entries/to-local-time";
@@ -57,7 +57,7 @@ export function Figures({
         loading={loading.time}
         icon="time"
         label={owner ? "Tracked this month" : "Your time this month"}
-        note={time && time.from.slice(0, 7)}
+        note={time && <MonthLabel from={time.from} />}
       >
         {time && duration(time.seconds)}
       </Metric>
@@ -107,7 +107,7 @@ export function Time({ time }: { time: Blocks["time"] }) {
       <p className={line}>
         <strong className="text-xl">{duration(seconds)}</strong>
         <span className={muted}>
-          {time.from.slice(0, 7)} · {zone}
+          <MonthLabel from={time.from} /> · {zone}
         </span>
       </p>
       {parts && (
@@ -158,7 +158,9 @@ export function Finances({ finance }: { finance: Blocks["finances"] }) {
         <span className={muted}>Current hourly rate</span>
         {rate ? rate.amount + " " + rate.currency : "No rate set"}
       </p>
-      <h3 className="border-t pt-3 font-semibold">This month · {history.from.slice(0, 7)}</h3>
+      <h3 className="border-t pt-3 font-semibold">
+        This month · <MonthLabel from={history.from} />
+      </h3>
       {(["estimated", "invoiced", "received"] as const).map((field) => (
         <div key={field} className={line}>
           <span className={muted}>

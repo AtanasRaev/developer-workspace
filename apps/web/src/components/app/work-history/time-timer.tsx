@@ -79,6 +79,7 @@ export function TimeTimer({
   refresh?: () => void;
   home?: {
     publish: (value: TimerSnapshot) => void;
+    recordSession: (id: string) => void;
     rate: string;
     reload: () => void;
     unknown: boolean;
@@ -91,10 +92,7 @@ export function TimeTimer({
   const [draft, setDraft] = useState<Draft>();
   const [notice, setNotice] = useState("");
   const [last, remember] = useState(initial);
-  if (home && (last.revision !== initial.revision || !sameDetails(last, initial))) {
-    remember(initial);
-    setNotice(changedElsewhere);
-  }
+  const ownRevision = useRef<number | undefined>(undefined);
   const region = useRef<HTMLElement>(null);
   const reload = useRef<HTMLButtonElement>(null);
   const target = useRef<"edit" | "description" | null>(null);
@@ -120,6 +118,25 @@ export function TimeTimer({
       managed: home?.reload,
       updated(before, after, input) {
         if (home) {
+          // Only a continuous chain of confirmed changes proves the web start.
+          if (input && input.action !== "details") {
+            const ours = input.action === "start" || ownRevision.current === input.revision;
+            const next = after.revision === input.revision + 1;
+            if (
+              ours &&
+              next &&
+              input.action === "stop" &&
+              after.state === "idle" &&
+              before.projectId &&
+              (before.recordedSeconds > 0 ||
+                (before.runningSince &&
+                  Date.parse(before.serverNow) - Date.parse(before.runningSince) >= 1000))
+            ) {
+              home.recordSession(before.projectId);
+            }
+            ownRevision.current =
+              ours && next && after.state !== "idle" ? after.revision : undefined;
+          }
           remember(after);
           home.publish(after);
         }
@@ -188,6 +205,10 @@ export function TimeTimer({
     },
   });
   const { pending, issue, retry, change, execute } = timer;
+  if (home && !pending && (last.revision !== initial.revision || !sameDetails(last, initial))) {
+    remember(initial);
+    setNotice(changedElsewhere);
+  }
   const snapshot = hasElapsed(timer.snapshot) ? timer.snapshot : initial;
   const active = snapshot.state !== "idle";
   const values = draft ?? fields(snapshot);
@@ -409,7 +430,7 @@ export function TimeTimer({
         )}
       </div>
       {active && draft && form}
-      {stale && (
+      {stale && !(home && pending) && (
         <p>
           Your entries are still here. The timer changed. Check the current details before you
           continue.
