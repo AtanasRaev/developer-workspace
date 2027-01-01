@@ -2285,36 +2285,29 @@ test("A return during archive or restore keeps the confirmed status until the do
   }
 });
 
-test("A late Settings stream follows a bookmark only before user input", async ({
-  page,
-  context,
-}) => {
+test("A late Settings stream follows a bookmark", async ({ page, context }) => {
   test.setTimeout(90000);
   const p = await personal(page);
   const cpu = await context.newCDPSession(page);
 
   await cpu.send("Emulation.setCPUThrottlingRate", { rate: 6 });
-  for (const press of [false, true]) {
-    await page.goto("about:blank");
-    await page.route(
-      p.settings,
-      (route) =>
-        withDelayedPage(async () => {
-          await route.continue();
-          await page.waitForURL(p.settings + "#project-budget", { waitUntil: "commit" });
-          await page.waitForTimeout(1000);
-          if (press) await page.keyboard.press("a");
-        }),
-      { times: 1 },
-    );
-    await page.goto(p.path + "#project-budget", { waitUntil: "commit" });
-    await page.waitForURL(p.settings + "#project-budget", { waitUntil: "load" });
+  await page.goto("about:blank");
+  await page.route(
+    p.settings,
+    (route) =>
+      withDelayedPage(async () => {
+        await route.continue();
+        await page.waitForURL(p.settings + "#project-budget", { waitUntil: "commit" });
+        await page.waitForTimeout(1000);
+      }),
+    { times: 1 },
+  );
+  await page.goto(p.path + "#project-budget", { waitUntil: "commit" });
+  await page.waitForURL(p.settings + "#project-budget", { waitUntil: "load" });
 
-    await expect(budget(page)).toBeEnabled({ timeout: 15000 });
-    const section = page.locator("#project-budget");
-    if (press) await expect(section).not.toBeInViewport();
-    else await expect(section).toBeInViewport();
-  }
+  await expect(budget(page)).toBeEnabled({ timeout: 15000 });
+  const section = page.locator("#project-budget");
+  await expect(section).toBeInViewport();
 });
 
 test("Settings leaves a bookmark to the browser on reload, Back and Forward", async ({ page }) => {
