@@ -61,7 +61,7 @@ The migration service connects as the database owner through `DIRECT_URL`. The w
 
 ### Capture mail without network access (Implemented, v0.8)
 
-Set `MAIL_TRANSPORT=capture` for local tests. Leave `EMAIL_VERIFICATION_TRANSPORT` empty. Use synthetic addresses. Set a loopback origin and `TRUSTED_PROXY_HOPS=0`. The app writes mail to `/tmp/devws-mail-<uid>`, where `<uid>` is the app process user ID. In Compose, this directory is inside the web container. Public and reverse proxy configurations require Resend.
+Set `MAIL_TRANSPORT=capture` for local tests. Leave `EMAIL_VERIFICATION_TRANSPORT` empty. Use synthetic addresses. Set a loopback origin and `TRUSTED_PROXY_HOPS=0`. The app writes mail to `/tmp/devws-mail-<uid>-<port>`. The value of `<uid>` is the user ID of the app process. The value of `<port>` is the port in `BETTER_AUTH_URL`. If the URL has no port, the app uses 80 for HTTP and 443 for HTTPS. In Compose, this directory is inside the web container. Public and reverse proxy configurations require Resend.
 
 The directory contains the latest message per address and purpose. The file name has the prefix `verify-`, `reset-`, or `invitation-` and the SHA-256 hash of the lower-case address. Each file contains a link or code. Read it inside the container with `docker compose exec -T web cat <CAPTURE_FILE>`. Use the link in a browser at the configured origin. Delete capture files after the test. Production rejects the capture setting at startup.
 

@@ -14,7 +14,7 @@ This document describes the automated tests, the commands that run them, and the
 - Set a 30-second timeout on each unit test that starts a child process or creates a temporary Git repository. This gives Git and Node.js time to start on slow CI runners. Keep the default timeout for the unit suite.
 - The webhook ledger runbook test checks the current revision in all clones. In a shallow clone, it skips a historical case only when the commit is absent. Run `git fetch --unshallow` to make the other revisions available.
 - Integration tests use the real PostgreSQL test database (`TEST_DATABASE_URL`). The files run one after the other (`fileParallelism: false`). Refer to "Database cleanup" for the time when the tests delete data.
-- E2E tests use Chromium against a production build of the web app (`next build`, then `next start` on port 3100). The server uses the test database.
+- E2E tests use Chromium against a production build of the web app (`next build`, then `next start` on the selected port). The server uses the test database. For two E2E runs at the same time, each run needs its own port (`E2E_PORT`), test database and worktree. The default port is 3100.
 - Shared test helpers are in `apps/web/tests/setup/` (Vitest) and `apps/web/tests/e2e/support/` (Playwright).
 
 ## Safety rules (Implemented, v0.0.6)
@@ -103,14 +103,14 @@ The test `checks a known identity without reading later receipts` in `tests/inte
 
 ## E2E test server (Implemented, v0.0.6)
 
-`apps/web/playwright.config.ts` starts the server with `node tests/e2e/support/start-server.ts 3100`. This launcher runs `next build` and then `next start`. The values come from `serverEnv()` in `apps/web/tests/e2e/support/env.ts`.
+`apps/web/playwright.config.ts` starts the server with `node tests/e2e/support/start-server.ts <port>`. The launcher uses the port from `E2E_PORT` (default 3100). This launcher runs `next build` and then `next start`. The values come from `serverEnv()` in `apps/web/tests/e2e/support/env.ts`.
 
 | Variable                  | E2E value                                                           |
 | ------------------------- | ------------------------------------------------------------------- |
 | `DATABASE_URL`            | `TEST_DATABASE_URL`, after the test database guard                  |
 | `DIRECT_URL`              | The same value as `DATABASE_URL`. The server does not use it.       |
 | `BETTER_AUTH_SECRET`      | A synthetic value. It is not a secret.                              |
-| `BETTER_AUTH_URL`         | `http://localhost:3100`                                             |
+| `BETTER_AUTH_URL`         | `http://localhost:<port>` (default `http://localhost:3100`)         |
 | `SIGNUP_ALLOWED_EMAILS`   | The three E2E emails (`e2e-*@example.com` in `env.ts`)              |
 | `AUTH_TRUSTED_PROXY`      | `none` (credential limits use the path and normalized email)        |
 | `TRUSTED_PROXY_HOPS`      | `0`                                                                 |
@@ -119,7 +119,7 @@ The test `checks a known identity without reading later receipts` in `tests/inte
 
 ### Captured authentication mail (Implemented, v0.8)
 
-Playwright sets `MAIL_TRANSPORT=capture`. The web server writes mail to `/tmp/devws-mail-<uid>`. The browser tests read the synthetic messages from this directory. Teardown removes the test messages. Integration tests replace mail delivery with capture in a separate temporary directory for each test file.
+Playwright sets `MAIL_TRANSPORT=capture`. The web server writes mail to `/tmp/devws-mail-<uid>-<port>`. The value of `<uid>` is the user ID of the server process. The value of `<port>` is the port in `BETTER_AUTH_URL`. The browser tests read the synthetic messages from this directory. Teardown removes the test messages. Integration tests replace mail delivery with capture in a separate temporary directory for each test file.
 
 ### Server environment (Implemented, v0.0.6)
 
@@ -145,20 +145,24 @@ Playwright sets `MAIL_TRANSPORT=capture`. The web server writes mail to `/tmp/de
 - One worker runs the tests, one after the other. Before each test, a fixture deletes all `RateLimit` rows in the test database. Thus the sign-up limit (3 in 60 seconds) and the sign-in limit (5 in 60 seconds) do not stop a test, also when you run the suite two times in a row.
 - Before and after the run, the global setup and teardown delete the E2E users (and their workspaces) and the `RateLimit` rows. The E2E tests do not delete other data.
 - The `test` fixture (`apps/web/tests/e2e/support/fixtures.ts`) records each Content Security Policy violation in the browser (console messages and `securitypolicyviolation` events). A test fails when the list is not empty.
-- On a failure, Playwright keeps a screenshot and a trace in `apps/web/test-results/e2e/`.
+- On a failure, Playwright keeps a screenshot and a trace in `apps/web/test-results/e2e-<port>/`.
 
-### Port 3100 is in use (Implemented, v0.0.6)
+### The selected port is in use (Implemented, v0.0.6)
 
-Playwright does not use an existing server (`reuseExistingServer: false`). When a server is on port 3100, the run stops with "is already used". A crashed run can leave its `next start` process on the port. The tests do not stop processes automatically. Do these steps:
+Playwright does not use an existing server (`reuseExistingServer: false`). The selected port is the value of `E2E_PORT` (default 3100). When a server is on the selected port, the run stops with "is already used". A crashed run can leave its `next start` process on the port. The tests do not stop processes automatically.
 
-1. Find the process that listens on port 3100. Use one of these commands:
+Set the port of the failed run in this shell first (for example, `export E2E_PORT=3300` or `unset E2E_PORT` for the default). Keep this setting for the next run.
+
+Do these steps:
+
+1. Find the process that listens on the selected port. Use one of these commands:
 
    ```sh
-   ss -ltnp 'sport = :3100'
+   ss -ltnp "sport = :${E2E_PORT:-3100}"
    ```
 
    ```sh
-   lsof -nP -iTCP:3100 -sTCP:LISTEN
+   lsof -nP -iTCP:"${E2E_PORT:-3100}" -sTCP:LISTEN
    ```
 
 2. Show the command and the working directory of the process. Replace `<PID>` with the process ID from step 1:
@@ -171,16 +175,16 @@ Playwright does not use an existing server (`reuseExistingServer: false`). When 
    readlink /proc/<PID>/cwd
    ```
 
-3. Make sure that the process is the `next start` server (`next-server`) of this repository. The working directory must be `apps/web` of this repository.
+3. Make sure that the process is the `next start` server (`next-server`) of this repository. The working directory must be `apps/web` in the worktree of this run.
 4. Stop only this process:
 
    ```sh
    kill <PID>
    ```
 
-5. Run step 1 again. Make sure that no process listens on port 3100.
+5. Run step 1 again. Make sure that no process listens on the selected port.
 
-Do not stop a process that you cannot identify. Do not stop processes by name (for example `pkill`). Another program can use port 3100. Then stop that program in the usual way, or wait until it stops.
+Do not stop a process that you cannot identify. Do not stop processes by name (for example `pkill`). Another program can use the selected port. Then stop that program in the usual way, or wait until it stops.
 
 ### The E2E server does not start (Implemented, v0.0.7)
 
@@ -193,7 +197,7 @@ Error: Process from config.webServer was not able to start. Exit code: 1
 Possible causes:
 
 - `next build` failed. The build output is above the message.
-- `next start` stopped, for example with `EADDRINUSE`: another process uses port 3100, and it answers the readiness URL (`/api/v1/health`) with a status of 404 or more. Playwright then does not see the port as "already used" and starts the server. From v0.0.7, the launcher then prints this line:
+- `next start` stopped, for example with `EADDRINUSE`: another process uses the selected port, and it answers the readiness URL (`/api/v1/health`) with a status of 404 or more. Playwright then does not see the port as "already used" and starts the server. From v0.0.7, the launcher then prints this line:
 
   ```
   E2E: next start stopped with exit code 1. Its output is in <temporary directory>/devws-e2e-<random>/server.log. Refer to docs/testing.md, "The E2E server does not start".
@@ -202,8 +206,8 @@ Possible causes:
 Do these steps:
 
 1. Read the server output in the file of this line. The file contains output of `next start` with synthetic values only. Do not copy it into an issue or a chat without a check.
-2. When the output shows `EADDRINUSE`, identify the process on port 3100. Do steps 1 to 3 of "Port 3100 is in use".
-3. Stop the process only when it is the `next start` server of this repository (step 4 of "Port 3100 is in use"). Do not stop a process that you cannot identify. The tests never stop a process automatically.
+2. When the output shows `EADDRINUSE`, identify the process on the selected port. Do steps 1 to 3 of "The selected port is in use".
+3. Stop the process only when it is the `next start` server of this repository (step 4 of "The selected port is in use"). Do not stop a process that you cannot identify. The tests never stop a process automatically.
 4. Run step 6 in "Run the tests" again.
 5. When the run stops before the global teardown, the directory `devws-e2e-<random>` stays in the temporary directory. Delete it after you read the file.
 

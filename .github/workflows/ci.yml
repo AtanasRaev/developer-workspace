@@ -390,7 +390,9 @@ jobs:
             const { readFileSync } = require("node:fs");
             const { createHash } = require("node:crypto");
             const key = createHash("sha256").update("compose-smoke@example.com").digest("hex");
-            const path = `/tmp/devws-mail-${process.getuid()}/verify-${key}`;
+            const url = new URL(process.env.BETTER_AUTH_URL);
+            const port = url.port || (url.protocol === "https:" ? "443" : "80");
+            const path = `/tmp/devws-mail-${process.getuid()}-${port}/verify-${key}`;
             (async () => {
               for (let attempt = 0; attempt < 50; attempt++) {
                 try {

@@ -10,7 +10,11 @@ import { SERVER_LOG_KEY } from "./start-server";
  * Do not add real secrets or real email addresses here.
  */
 
-export const E2E_PORT = 3100;
+const port = process.env.E2E_PORT ?? "3100";
+export const E2E_PORT = Number(port);
+if (!/^[0-9]+$/.test(port) || E2E_PORT < 1024 || E2E_PORT > 65535) {
+  throw new Error("E2E_PORT must be a whole number from 1024 to 65535.");
+}
 
 export const BASE_URL = `http://localhost:${E2E_PORT}`;
 

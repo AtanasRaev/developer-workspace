@@ -3,6 +3,16 @@ import { expect, it } from "vitest";
 
 const repo = new URL("../../../../", import.meta.url);
 
+it("names the installed Better Auth version in the current instructions", () => {
+  const { version } = JSON.parse(
+    readFileSync(new URL("../../node_modules/better-auth/package.json", import.meta.url), "utf8"),
+  );
+  for (const file of ["README.md", "docs/database.md", "docs/security.md"]) {
+    const docs = readFileSync(new URL(file, repo), "utf8");
+    expect(docs).toContain(`Better Auth ${version}`);
+  }
+});
+
 it("omits duplicate registration codes from the form documentation", () => {
   const docs = readFileSync(new URL("docs/frontend.md", repo), "utf8");
   expect(docs).not.toContain("`USER_ALREADY_EXISTS`");
