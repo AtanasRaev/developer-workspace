@@ -58,6 +58,8 @@ describe("GET /api/v1/ready", () => {
 
 describe("route modules", () => {
   const routes = [
+    "@/app/api/v1/connection-status/route",
+    "@/app/api/v1/workspaces/[id]/github-activity/route",
     "@/app/api/v1/health/route",
     "@/app/api/v1/ready/route",
     "@/app/api/v1/me/route",

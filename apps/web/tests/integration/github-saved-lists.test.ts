@@ -333,6 +333,48 @@ it("judges each permission separately for selected repositories", async () => {
   }
 });
 
+it.each(["replacement", "newer check"])(
+  "discards a late grant check after a %s",
+  async (change) => {
+    await age(60);
+    server.handlers[lookup[0]!] = () =>
+      install({ permissions: { metadata: "read", pull_requests: "read" } });
+    let current: Awaited<ReturnType<typeof slot>> | undefined;
+    server.handlers[lookup[4]!] = async () => {
+      delete server.handlers[lookup[4]!];
+      if (change === "replacement") {
+        await data(await api(a, undefined, 1, 1, "disconnect"));
+        await slots.updateMany({
+          where: { workspaceId: a.id },
+          data: {
+            ...a.data,
+            revision: 3,
+            permissionsRevision: 3,
+            listPermissions: 7,
+            verifiedAt: new Date(),
+          },
+        });
+      } else {
+        server.handlers[lookup[0]!] = () => install();
+        // A second list now gets a data denial and verifies all grants.
+        server.handlers[base + "branches"] = () => new Response(null, { status: 404 });
+        const newer = await load();
+        if (newer.status !== 503) throw new Error("Expected a failed list read");
+      }
+      current = await slot();
+      return Response.json(role);
+    };
+    expect((await load()).status).toBe(change === "replacement" ? 409 : 503);
+    expect(current).toMatchObject({
+      listPermissions: 7,
+      accessLost: false,
+      revision: change === "replacement" ? 3 : 1,
+    });
+    if (change === "newer check") expect(paths().filter((p) => p === lookup[4])).toHaveLength(2);
+    expect(await slot()).toEqual(current);
+  },
+);
+
 it("runs one full check on a data denial and uses its result", async () => {
   await age(0);
   for (const status of [401, 403, 404, 410]) {
@@ -1520,6 +1562,29 @@ it("attributes a missing permission after a data denial to the installation", as
   expect(events).toMatchObject([
     { stage: "installation", outcome: "permission_missing", httpStatus: 200 },
   ]);
+});
+
+it("does not retry a list when the grant returns before expiry", async () => {
+  await age(1);
+  server.handlers[lookup[0]!] = () => {
+    server.handlers[lookup[0]!] = () => install();
+    return install({ permissions: { metadata: "read" } });
+  };
+  expect((await load()).status).toBe(503);
+  expect(paths()).toEqual([lookup[0], ...lookup, "/installation/token"]);
+  expect(await slot()).toMatchObject({ listPermissions: 7, revision: 1, accessLost: false });
+  expect(await data(await load())).toMatchObject(lists[1].expected);
+});
+
+it("does not repeat a denied data request if access expires during the denial", async () => {
+  await age(1);
+  server.handlers[base + "branches"] = async () => {
+    await age(601);
+    return new Response(null, { status: 404 });
+  };
+  expect((await load()).status).toBe(503);
+  expect(paths().filter((path) => path === base + "branches")).toHaveLength(1);
+  expect(paths().filter((path) => path === lookup[4])).toHaveLength(1);
 });
 
 it.each([200, 429])("discards an expired permission failure before a final %i", async (status) => {
