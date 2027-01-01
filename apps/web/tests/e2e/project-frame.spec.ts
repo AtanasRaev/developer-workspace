@@ -171,6 +171,11 @@ test("Settings warns once on each exit and clears secrets and drafts across acco
       () => projectTab(page, "Overview").click(),
       () => page.getByRole("link", { name: "Back to projects" }).click(),
       () => page.evaluate(() => history.back()),
+      () =>
+        page.evaluate(() => {
+          window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+          window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+        }),
       () => page.evaluate(() => location.reload()),
     ]) {
       const event = page.waitForEvent("dialog", { timeout: 5000 });
@@ -179,6 +184,7 @@ test("Settings warns once on each exit and clears secrets and drafts across acco
       expect(prompt.type()).toBe("beforeunload");
       await prompt.dismiss();
       await running;
+      await expect(budget(page)).toBeVisible();
       await expect(budget(page)).toHaveValue("12435");
     }
     await editProject(page);

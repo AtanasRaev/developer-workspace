@@ -7,6 +7,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 ### Account
 
 - The app checks the account when you return to a tab or another tab reports a session change. A different account clears the page and its drafts. When the browser restores a document, its content stays hidden until the account check succeeds. If the check fails, select **Try again**. Back and Forward in the same document have no new check. K14 remains open for pages in memory after a loss of access.
+- **Send feedback** checks the account again before it shows a refused message in a reopened dialog. Leaving the document cancels a pending send. The server can still save a message that it has received.
+- After the browser restores a page, focus returns to the previous control or moves to **Try again** if the check fails. Project Settings stays visible if you cancel its reload. A change of account clears pending page content without removing controls that React still manages.
 - The signed-in web app checks the account on all API reads, writes and retries. If another account signs in, the server refuses the old page's API requests without renewing the new session or repairing its preferences.
 - When a refresh detects a different account, the app and admin pages clear the old content and reload the document. The new account's content appears only in the new document. If the same person signs in again, the refresh keeps the text they entered.
 

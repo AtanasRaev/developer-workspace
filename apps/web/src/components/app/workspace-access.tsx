@@ -31,11 +31,12 @@ export function clearPrivatePage(reload: boolean, changed = false) {
   for (const script of document.querySelectorAll("body script:not([src])")) script.remove();
   if (!reload) return;
   if (changed) {
-    // A streamed page can leave server fragments outside the React tree.
-    // React can still remove its empty metadata container during unload.
-    document.body.replaceChildren(
-      ...document.body.querySelectorAll(":scope > div[hidden]:empty:not([id])"),
-    );
+    // React unmounts the frame. Only remove pending server fragments and
+    // their placeholders. The router can still update its own nodes.
+    for (const node of document.querySelectorAll(
+      'body > div[hidden][id^="S:"], template[id^="P:"], template[id^="B:"]',
+    ))
+      node.remove();
     // Drop filters, fragments and one-use notices with the previous account.
     // The router's replaceState would copy its tree and render the cleared page again.
     History.prototype.replaceState.call(

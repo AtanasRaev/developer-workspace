@@ -1066,9 +1066,9 @@ export async function exerciseDraft(page: Page) {
   }
 }
 
-export async function checkFeedback(owner: string) {
+export async function checkFeedback(owner: string, message = draft) {
   await withTestDatabase(async (db) => {
-    const saved = await db.query('SELECT "userId" FROM "Feedback" WHERE message=$1', [draft]);
+    const saved = await db.query('SELECT "userId" FROM "Feedback" WHERE message=$1', [message]);
     expect(saved.rows).toEqual([{ userId: owner }]);
   });
 }

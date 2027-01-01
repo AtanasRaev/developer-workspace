@@ -94,13 +94,15 @@ With the header, the server checks the session before renewal or Personal setup 
 
 The signed-in layouts also check the account on focus, when the tab becomes visible and when the browser restores the document. A session change sends a null message on the `devaxis-session` channel. Each receiver checks its own session. The message contains no account ID and grants no access. Without BroadcastChannel, the checks on return still operate.
 
-For client navigation, the browser adds the same header to the server component request. The proxy reads the session without renewal or repair. It sets `x-account-changed` on a response for another account. The frame discards that response before the router can use it. The server still checks access to the requested page with the current session. A request that already reached the server can complete under its original session.
+For client navigation, the browser adds the same header to the server component request. The proxy reads the session without renewal or repair. It sets `x-account-changed` on a response for another account. The frame discards that response before the router can use it. The server still checks access to the requested page with the current session.
 
-A change of account clears the document and its router cache. Back and Forward in the same document add no account request. K14 remains open. A page in the router cache can still show data after the same account loses access. The server checks rights on each request.
+`apiFetch` uses the caller's cancellation signal. Escape, Cancel and the request deadline can stop a pending write. Leaving the document also stops the browser request. This includes a reload after an account change. A request that already reached the server can complete under its original session. The frame does not retry the write.
+
+When the account changes, React removes the frame. The guard removes inline scripts and pending streamed blocks outside the frame. The new document has a new router cache. Back and Forward in the same document add no account request. K14 remains open. A page in the router cache can still show data after the same account loses access. The server checks rights on each request.
 
 The frame hides a document that the browser restores from its cache. A successful account check lets the same account use that page or start its usual reload. A different account or a signed-out session clears the page and starts a new document load. A timeout, network error or server error keeps the content hidden and shows **Could not check the account.** Select **Try again** to repeat the check.
 
-The Tasks recovery panel, time and session forms, feedback and agent names keep recovery text in memory. They check `GET /api/v1/me` before they show the text and each time you return. Only the original account or a signed-out browser can see the text. A different account causes the frame to discard the draft. A failed check keeps it hidden.
+The Tasks recovery panel, time and session forms, feedback and agent names keep recovery text in memory. They check `GET /api/v1/me` before they show the text and each time you return. Only the original account or a signed-out browser can see the text. A different account causes the frame to discard the draft. A failed check keeps it hidden. Closing **Send feedback** keeps a refused message in recovery. Each time you open the dialog again, the app checks the account before it shows the message.
 
 The refresh occurs only on requests that can send the new cookie (from v0.0.5):
 

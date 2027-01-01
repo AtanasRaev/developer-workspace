@@ -3,13 +3,7 @@
 import { CHECK_RECOVERY } from "./use-recovery";
 import { openChannel, sessionChanged } from "@/lib/account-events";
 import { createPortal, flushSync } from "react-dom";
-import {
-  ACCOUNT_CHANGED,
-  leaveAccount,
-  guardNavigation,
-  checkOnReturn,
-  apiFetch,
-} from "@/lib/api/client";
+import { ACCOUNT_CHANGED, guardNavigation, checkOnReturn, apiFetch } from "@/lib/api/client";
 import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
@@ -37,16 +31,26 @@ export function AccountMarker({ userId, children }: { userId: string; children: 
 
   useLayoutEffect(() => {
     if (changed) return;
-    const deny = () => {
-      leaveAccount();
-      flushSync(() => setDenied(true));
-    };
+    const deny = () => flushSync(() => setDenied(true));
     const restore = guardNavigation(account, deny);
     const channel = openChannel();
     const events = new AbortController();
     const options = { capture: true, signal: events.signal };
     let last: Promise<Response> | undefined;
     let restored: PageTransitionEvent | undefined;
+    let focused: HTMLElement | null = null;
+    function hide() {
+      if (!restored && !document.body.hidden && document.activeElement instanceof HTMLElement)
+        focused = document.activeElement;
+      document.body.hidden = true;
+    }
+    function show() {
+      flushSync(() => setRetry(undefined));
+      document.body.hidden = false;
+      if (focused?.isConnected) focused.focus({ preventScroll: true });
+      focused = null;
+      window.dispatchEvent(new Event(PAGE_READY));
+    }
     async function reveal(request: Promise<Response>, event: PageTransitionEvent) {
       const current = () => !events.signal.aborted && request === last && restored === event;
       try {
@@ -62,15 +66,22 @@ export function AccountMarker({ userId, children }: { userId: string; children: 
         if (current()) {
           flushSync(() => setRetry(() => check));
           document.body.hidden = false;
+          document.querySelector<HTMLButtonElement>("#account-retry button")?.focus();
         }
         return;
       }
       restored = undefined;
       const reload = reloads.get(event);
-      if (reload) return reload();
-      flushSync(() => setRetry(undefined));
-      document.body.hidden = false;
-      window.dispatchEvent(new Event(PAGE_READY));
+      if (!reload) return show();
+      // A person with unsaved edits can cancel the reload and stay here.
+      window.addEventListener(
+        "beforeunload",
+        (event) => {
+          if (event.defaultPrevented) show();
+        },
+        { once: true, signal: events.signal },
+      );
+      reload();
     }
     function check() {
       const request = checkOnReturn();
@@ -103,7 +114,7 @@ export function AccountMarker({ userId, children }: { userId: string; children: 
       "pageshow",
       (event) => {
         if (!event.persisted) return;
-        document.body.hidden = true;
+        hide();
         restored = event;
         resume(event);
       },
@@ -112,7 +123,7 @@ export function AccountMarker({ userId, children }: { userId: string; children: 
     window.addEventListener(
       "pagehide",
       () => {
-        document.body.hidden = true;
+        hide();
         restored = undefined;
         paired = "";
       },

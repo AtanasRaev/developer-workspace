@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
-import { apiFetch, guardNavigation, leaveAccount } from "@/lib/api/client";
+import { apiFetch, guardNavigation } from "@/lib/api/client";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -51,24 +51,22 @@ it("keeps browser requests to the application API in apiFetch", () => {
   expect(direct).toEqual([]);
 });
 
-it("keeps a submitted write alive on account change and respects explicit cancellation", async () => {
+it("sends a write with the original cancellation signal and lifetime", async () => {
   const send = vi.fn<typeof fetch>().mockResolvedValue(new Response());
   vi.stubGlobal("fetch", send);
   vi.stubGlobal("document", { getElementById: () => ({ dataset: { userId: "page" } }) });
-  for (const changed of [false, true]) {
-    const controller = new AbortController();
-    const submitted = apiFetch("/api/v1/feedback", {
-      method: "POST",
-      body: "{}",
-      signal: controller.signal,
-    });
-    if (changed) leaveAccount();
-    controller.abort();
-    const options = send.mock.lastCall![1]!;
-    expect(options.keepalive).toBe(true);
-    expect(options.signal?.aborted).toBe(!changed);
-    await submitted;
-  }
+  const controller = new AbortController();
+  const response = apiFetch("/api/v1/feedback", {
+    method: "POST",
+    body: "{}",
+    signal: controller.signal,
+  });
+  const options = send.mock.lastCall![1]!;
+  expect(options.keepalive).toBeUndefined();
+  expect(options.signal).toBe(controller.signal);
+  controller.abort();
+  expect(options.signal?.reason).toBe(controller.signal.reason);
+  await response;
 });
 
 it("prevents a prefetched response for another account from entering the router", async () => {

@@ -80,48 +80,82 @@ for (const reason of ["focus", "message", "restore", "sign out"] as const) {
   });
 }
 
-test("A client navigation cannot mix accounts while the return check waits", async ({
-  page,
-  context,
-}) => {
-  await context.addCookies(data.cookies);
-  await page.goto(data.task);
-  const destination = page.getByRole("link", { name: "Back to tasks" });
-  await expect(destination).toBeVisible();
-  await expect(page.getByRole("button", { name: "Send feedback" })).toBeEnabled();
-  await watchDocument(page);
-  let release!: () => void;
-  const wait = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  await page.route(
-    "/api/v1/me",
-    async (route) => {
-      await wait;
-      await route.continue();
+for (const rate of [1, 4]) {
+  test(
+    "A client navigation cannot mix accounts while the return check waits at CPU slowdown " + rate,
+    async ({ page, context }) => {
+      const errors: string[] = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      page.on("console", (message) => {
+        if (message.type() === "error") errors.push(message.text());
+      });
+      await page.addInitScript(() => {
+        Reflect.deleteProperty(window, "BroadcastChannel");
+      });
+      const session = await context.newCDPSession(page);
+      await session.send("Emulation.setCPUThrottlingRate", { rate });
+      await context.addCookies(data.cookies);
+      await page.goto(data.task);
+      const destination = page.getByRole("link", { name: "Back to tasks" });
+      await expect(destination).toBeVisible();
+      await expect(page.getByRole("button", { name: "Send feedback" })).toBeEnabled();
+      // Finish the initial task prefetch under the original account. A prefetch
+      // after the switch would clear the frame before the click we need to test.
+      await page.waitForLoadState("networkidle");
+      await watchDocument(page);
+      // Detect even a brief error while the new document loads.
+      await page.evaluate(() => {
+        new MutationObserver(() => {
+          if (/This page couldn.t load|Something went wrong/.test(document.body.innerText))
+            sessionStorage.setItem("pageError", "yes");
+        }).observe(document.body, { subtree: true, childList: true });
+      });
+      await page.route("**/app/**", async (route) => {
+        if (route.request().isNavigationRequest())
+          await new Promise((resolve) => setTimeout(resolve, 500));
+        await route.continue();
+      });
+      let release!: () => void;
+      const wait = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route(
+        "/api/v1/me",
+        async (route) => {
+          await wait;
+          await route.continue();
+        },
+        { times: 1 },
+      );
+      // Start before the cookie change. A click can follow a reload and use the
+      // new document. Only the old document can send a request before that reload.
+      const navigation = page.waitForRequest(
+        (r) =>
+          r.isNavigationRequest() ||
+          (r.headers().rsc === "1" &&
+            new URL(r.url()).pathname === "/app/tasks" &&
+            !r.headers()["next-router-prefetch"]),
+      );
+      await context.addCookies(data.memberCookies);
+      const check = page.waitForRequest("/api/v1/me");
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await check;
+      try {
+        await expect(page.locator("#page-account")).toHaveAttribute("data-user-id", data.owner);
+        await destination.click();
+        const request = await navigation;
+        expect(request.isNavigationRequest()).toBe(false);
+        expect(request.headers()["x-expected-user-id"]).toBe(data.owner);
+        await expect(page.locator("#page-account")).toHaveAttribute("data-user-id", data.member);
+        await expectCleared(page, data.owner);
+        expect(await page.evaluate(() => sessionStorage.getItem("pageError"))).toBeNull();
+        expect(errors).toEqual([]);
+      } finally {
+        release();
+      }
     },
-    { times: 1 },
   );
-  await context.addCookies(data.memberCookies);
-  const check = page.waitForRequest("/api/v1/me");
-  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await check;
-  try {
-    await expect(page.locator("#page-account")).toHaveAttribute("data-user-id", data.owner);
-    const navigation = page.waitForRequest(
-      (r) =>
-        r.headers().rsc === "1" &&
-        new URL(r.url()).pathname === "/app/tasks" &&
-        !r.headers()["next-router-prefetch"],
-    );
-    await destination.click();
-    expect((await navigation).headers()["x-expected-user-id"]).toBe(data.owner);
-    await expect(page.locator("#page-account")).toHaveAttribute("data-user-id", data.member);
-    await expectCleared(page, data.owner);
-  } finally {
-    release();
-  }
-});
+}
 
 test("One invisible account check covers a return with an open dialog", async ({
   page,
@@ -157,6 +191,91 @@ test("One invisible account check covers a return with an open dialog", async ({
   expect(requests).toBe(2);
 });
 
+test("Back while sending feedback cancels the first send before a retry", async ({
+  page,
+  context,
+}) => {
+  await context.addCookies(data.cookies);
+  await page.goto("/app/settings/feedback");
+  await expect(page.getByText("Show invoice totals", { exact: true })).toBeVisible();
+  await page.goto("/app/settings");
+  const text = "Retry after leaving the feedback dialog";
+  async function send() {
+    await page.getByRole("button", { name: "Send feedback" }).click();
+    await page.getByLabel("Message", { exact: true }).fill(text);
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+  }
+  let finish!: () => void;
+  const delayed = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  await page.route(
+    "/api/v1/feedback",
+    async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 2600));
+      await route.continue().catch(() => {});
+      finish();
+    },
+    { times: 1 },
+  );
+  const first = page.waitForRequest("/api/v1/feedback");
+  await send();
+  const request = await first;
+  await expect(page.getByRole("button", { name: "Sending…" })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByText("Show invoice totals", { exact: true })).toBeVisible();
+  const saved = page.getByText(text, { exact: true });
+  await expect(saved).toHaveCount(0);
+  await send();
+  await expect(page.getByText("Feedback sent.", { exact: true })).toBeVisible();
+  await delayed;
+  await request.response();
+  await page.reload();
+  await expect(saved).toHaveCount(1);
+  await checkFeedback(data.owner, text);
+  expect(request.failure()).not.toBeNull();
+});
+
+test("A slow successful restore returns focus to the feedback message", async ({
+  page,
+  context,
+}) => {
+  await context.addCookies(data.cookies);
+  const initial = page.waitForResponse("/api/v1/me");
+  await page.goto("/app/settings");
+  await initial;
+  await exerciseDraft(page);
+  const message = page.getByRole("dialog").getByLabel("Message");
+  const text = await message.inputValue();
+  await message.press("End");
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(
+    "/api/v1/me",
+    async (route) => {
+      await wait;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  const check = page.waitForRequest("/api/v1/me");
+  await page.evaluate(() => {
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  });
+  await check;
+  try {
+    await expect(message).toBeHidden();
+  } finally {
+    release();
+  }
+  await expect(message).toBeFocused();
+  await page.keyboard.type("X");
+  await expect(message).toHaveValue(text + "X");
+});
+
 for (const write of [true, false]) {
   test(
     "Account switch while waiting for a " + (write ? "write" : "read") + " with feedback open",
@@ -183,6 +302,10 @@ for (const write of [true, false]) {
         },
         { times: 1 },
       );
+      const aborted = page.waitForEvent(
+        "requestfailed",
+        (request) => new URL(request.url()).pathname === path,
+      );
       if (write) await page.getByRole("button", { name: "Send", exact: true }).click();
       else await page.evaluate(() => window.dispatchEvent(new Event("focus")));
       try {
@@ -195,6 +318,7 @@ for (const write of [true, false]) {
           channel.close();
         });
         await loaded;
+        expect((await aborted).failure()?.errorText).toContain("ABORTED");
         await expect(page.locator("#page-account")).toHaveAttribute("data-user-id", data.member);
         await expectCleared(page, data.owner);
       } finally {
@@ -272,6 +396,9 @@ for (const failure of ["no answer", "offline", "server error"]) {
     await opened;
     const field = page.getByLabel("Display name");
     await field.fill("Private draft on restore");
+    await page.getByRole("button", { name: "Send feedback" }).click();
+    const message = page.getByRole("dialog").getByLabel("Message");
+    await message.fill("Keep typing");
     const origin = await page.evaluate(() => performance.timeOrigin);
     if (failure === "offline") await context.setOffline(true);
     else
@@ -292,6 +419,7 @@ for (const failure of ["no answer", "offline", "server error"]) {
     ).toBe(true);
     const retry = page.getByRole("button", { name: "Try again" });
     await expect(retry).toBeVisible({ timeout: 22000 });
+    await expect(retry).toBeFocused();
     await expect(page.getByText("Could not check the account.")).toBeVisible();
     await expect(field).toBeHidden();
     await expect(page.getByRole("main")).toHaveCount(0);
@@ -300,6 +428,10 @@ for (const failure of ["no answer", "offline", "server error"]) {
     await context.setOffline(false);
     await retry.click();
     await expect(retry).toHaveCount(0);
+    await expect(message).toBeFocused();
+    await page.keyboard.type("X");
+    await expect(message).toHaveValue("Keep typingX");
+    await page.keyboard.press("Escape");
     await expect(field).toBeVisible();
     await expect(field).toHaveValue("Private draft on restore");
     expect(await page.evaluate(() => performance.timeOrigin)).toBe(origin);

@@ -617,6 +617,31 @@ test("a feedback refusal after a password change keeps the confirmation and the 
   await expect(notice).toHaveText(sessionText + " Sign in");
   await expect(result(page)).toHaveText(confirmedText);
   await expect(notice.getByRole("link")).toHaveAttribute("href", "/sign-in");
+
+  const open = page.getByRole("button", { name: "Send feedback" });
+  await open.click();
+  const field = dialog.locator("#feedback-message");
+  await expect(field).toHaveValue("Test feedback from Settings");
+  await page.route(me, (route) => route.fulfill({ status: 503 }));
+  const other = await page.context().newPage();
+  await signUp(other, E2E_USERS.settingsFeedbackOther);
+  const failed = dialog.getByText("Could not check the account.");
+  await expect(failed).toBeVisible();
+  await expect(field).toBeHidden();
+  await page.keyboard.press("Escape");
+  const recheck = page.waitForResponse(me);
+  await open.click();
+  expect((await recheck).status()).toBe(503);
+  await expect(failed).toBeVisible();
+  await expect(field).toHaveValue("");
+  await expect(dialog.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
+  await page.unroute(me);
+  const loaded = page.waitForEvent("load");
+  await dialog.getByRole("button", { name: "Try again" }).click();
+  await loaded;
+  await open.click();
+  await expect(field).toHaveValue("");
+  await other.close();
 });
 
 // Keep each response in its own handler until the test releases it.

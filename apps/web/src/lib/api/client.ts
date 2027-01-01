@@ -31,40 +31,6 @@ export function withReturnCheck<T>(check: Promise<Response> | undefined, start: 
   }
 }
 
-let leaving = false;
-export function leaveAccount() {
-  leaving = true;
-}
-
-// Keep a submitted change independent of the old form's cleanup. Preserve
-// explicit cancellation and timeouts while the document is still in use.
-const submitted = new WeakMap<AbortSignal, AbortSignal>();
-function requestOptions(init?: RequestInit) {
-  const signal = init?.signal;
-  const previous = signal && submitted.get(signal);
-  // A conflict read and its write must use the same deadline.
-  if (!init?.method || init.method === "GET")
-    return previous ? { ...init, signal: previous } : init;
-  if (!init.body && !signal) return init;
-  const options = { ...init };
-  if (!init.body || (typeof init.body === "string" && new Blob([init.body]).size <= 65536))
-    options.keepalive = true;
-  if (previous) options.signal = previous;
-  else if (signal && !signal.aborted) {
-    const request = new AbortController();
-    signal.addEventListener(
-      "abort",
-      () => {
-        if (!leaving) request.abort(signal.reason);
-      },
-      { once: true },
-    );
-    submitted.set(signal, request.signal);
-    options.signal = request.signal;
-  }
-  return options;
-}
-
 /** Use the account of the signed-in layout, even if another tab replaced the cookie. */
 export async function apiFetch(path: string, init?: RequestInit) {
   const account = document.getElementById("page-account")?.dataset.userId;
@@ -72,7 +38,7 @@ export async function apiFetch(path: string, init?: RequestInit) {
   if (returning && path === me && !init?.method) return (await returning).clone();
   const headers = new Headers(init?.headers);
   headers.set(EXPECTED_USER_ID_HEADER, account);
-  const response = await fetch(path, { ...requestOptions(init), headers });
+  const response = await fetch(path, { ...init, headers });
   if (response.status === 401) {
     const body = await response
       .clone()
