@@ -395,6 +395,15 @@ it.each([
   },
 );
 
+it("skips the full check when Checks was never granted and only Statuses was added", async () => {
+  await update({ listPermissions: 7 });
+  const before = await slot();
+  grant({ ...issueInstallationPermissions, statuses: "read" });
+  expect(await code(await read())).toBe("github_ci_permission");
+  expect(paths()).toEqual([lookup[0]]);
+  expect(await slot()).toEqual(before);
+});
+
 it("does not repeat the claim of an old snapshot without the CI bits", async () => {
   // The previous version saved this mask. It cannot know the new permissions.
   await update({ listPermissions: 7 });

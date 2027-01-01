@@ -650,7 +650,7 @@ Before each activity token request and query, the server checks the shared insta
 
 The status read checks current membership and session expiry with the saved data. A workspace filter also requires membership before the query. The server uses the repository state rules for each role. A Team member without ownership can see only the loss reasons `owner_changed` and `access_denied`. The response excludes repository names, GitHub identities, roles, installation IDs and credentials. The status read excludes revoked devices from the Personal Owner's list and totals. It makes no external request or database change.
 
-If an installation lacks a required grant that the saved check includes, the server runs the existing full access check. Only that check can update the saved grants. It verifies the connection again before the update. A temporary failure leaves the saved check unchanged.
+When a required grant is missing, the server compares all saved grants with the installation response. It runs the full access check if the installation lost any saved grant. Only that check can update the saved grants. It verifies the connection again before the update. A temporary failure leaves the saved check unchanged.
 
 The status read uses the last successful check for up to 24 hours. An event that requires a new check invalidates the saved grants. Confirmed loss and binding changes still give a problem. The status does not authorize a repository read. The ten-minute access rule still applies to reads. The server gets `canCheck` from the repository state for the caller. The count of unknown connections that the caller can check uses the same value. The existing **Check access** action still checks authorization.
 

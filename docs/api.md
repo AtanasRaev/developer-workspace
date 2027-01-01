@@ -437,7 +437,7 @@ The server reads the default branch and the first 20 branch names in alphabetica
 | `unlinked`      | GitHub could not link a commit author to a user ID. This can occur with an unlinked email address.                            |
 | `pull_requests` | GitHub reported more than 100 pull requests. The query selects the 100 most recently updated pull requests across all states. |
 
-If the installation lacks a required grant that the saved check includes, the server runs one full access check. If the check confirms the missing grant, activity gives `no_permission` and connection status gives `problem` immediately. The next activity read uses the recent check without a GitHub call. A GitHub permission event requires a new check immediately. Without an event, activity can report a restored grant as missing for up to ten minutes.
+If the installation lacks a required grant from the last successful check, the server runs one full access check. If the check confirms the missing grant, activity gives `no_permission` and connection status gives `problem` immediately. The next activity read uses the recent check without a GitHub call. A GitHub permission event requires a new check immediately. Without an event, activity can report a restored grant as missing for up to ten minutes.
 
 The server runs up to three reads at a time. The server stops new work after eight seconds. Each provider operation has a six-second limit. A GraphQL error or an answer above 512 KiB withholds that repository's result. The server never repeats its activity query.
 
@@ -1368,7 +1368,9 @@ The state request for the pilot or a saved connection uses one SQL statement. A 
 
 A list can use a successful check of the same connection that finishes during the request. This includes a manual check. If another check saves a visibility loss on the same connection, each list returns its access loss code. A disconnect and a new choice invalidate the old request even for the same repository and revision.
 
-If the installation lacks a required grant that the saved check includes, the server checks access again for that connection. This adds six REST calls to the installation lookup. A successful check saves the current grants and keeps the revision. If the grant is still missing, the list gives the permission error. The next list read with a recent check costs one installation lookup if the grant is still missing. It needs no extra full check. The same check applies to CI status, saved item requests and activity.
+If a read fails because a required grant is missing, the server compares all saved grants with the installation response. If any saved grant is missing, the server runs one full access check. This includes grants that the read does not need. The check adds six REST calls to the installation lookup. A successful check saves the current grants and keeps the revision. If the required grant is still missing, the list gives the permission error.
+
+This rule applies to lists, CI status, saved items and activity. With a recent check and no further loss, the next list or CI read for the missing grant costs one installation lookup. Activity uses the saved result if a required grant is missing. Each item create or open request repeats the full check while the required grant is missing.
 
 If GitHub restores the grant during the check, the server saves the successful result. Activity gives `unavailable`. A list gives 503 if the previous access check was still valid. If that check expired during the installation lookup, the list can use its usual single retry. A temporary check failure gives 503 for a list or `unavailable` for activity. It leaves the saved check unchanged. See [connection status](#connection-status-implemented).
 

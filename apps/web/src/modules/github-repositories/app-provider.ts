@@ -350,7 +350,11 @@ export function hasPermission(mask: number, permission: Permission) {
 }
 
 export class Expired extends Error {}
-class MissingPermission extends Error {}
+class MissingPermission extends Error {
+  constructor(readonly mask: number) {
+    super();
+  }
+}
 class Recheck extends Error {}
 
 type Stage =
@@ -458,8 +462,12 @@ async function withRepository<T>(
     if (install.suspended_at !== null) throw new Denied("installation_suspended");
     if (install.account.id !== target.accountId || install.account.type !== target.accountType)
       throw new Denied("owner_changed");
+    const mask = Object.entries(permissionBits).reduce(
+      (bits, [key, bit]) => (install.permissions[key] === "read" ? bits | bit : bits),
+      0,
+    );
     const required = permission ? grants(permission) : [];
-    if (required.some((grant) => !install.permissions[grant])) throw new MissingPermission();
+    if (required.some((grant) => !install.permissions[grant])) throw new MissingPermission(mask);
     const permissions = {
       metadata: "read",
       ...Object.fromEntries(required.map((grant) => [grant, "read"])),
@@ -511,10 +519,6 @@ async function withRepository<T>(
     if (repo.visibility !== target.visibility && (!target.team || permission))
       throw new Denied("visibility_changed", repo.visibility);
 
-    const mask = Object.entries(permissionBits).reduce(
-      (bits, [key, bit]) => (install.permissions[key] === "read" ? bits | bit : bits),
-      0,
-    );
     return await read(
       {
         name: repo.full_name,
@@ -646,7 +650,8 @@ export async function readWithApp<T extends { status: string }>(
     );
   } catch (error) {
     if (error instanceof ApiError || error instanceof Expired) throw error;
-    if (error instanceof MissingPermission) return { status: "permission_missing" } as const;
+    if (error instanceof MissingPermission)
+      return { status: "permission_missing", mask: error.mask } as const;
     if (error instanceof Denied || error instanceof Recheck)
       return {
         status: "recheck",

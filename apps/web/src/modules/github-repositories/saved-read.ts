@@ -81,11 +81,12 @@ export async function readSaved<
       }
       if (result.status === "permission_missing" || result.status === "unavailable")
         operation.failure(result.status);
-      // Confirm a new grant loss through the same check as a provider denial.
+      // A missing grant can hide the loss of another grant since the last check.
       if (
         result.status === "recheck" ||
         (result.status === "permission_missing" &&
-          hasPermission(before.slot.listPermissions!, permission))
+          "mask" in result &&
+          (before.slot.listPermissions! & ~result.mask) !== 0)
       ) {
         if (result.status === "recheck") operation.pending = result.diagnostic;
         const current = await access.current("check");

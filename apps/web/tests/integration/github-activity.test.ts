@@ -11,6 +11,7 @@ import { githubUser, issued, lookup, installation, role } from "../setup/github-
 import {
   repository,
   branchInstallationPermissions,
+  ciInstallationPermissions,
   configureGitHubPilot,
 } from "../setup/github-pilot";
 import { collaborator, teamConnection, teamProvider } from "../setup/github-team-items";
@@ -324,6 +325,46 @@ it.each(["activity", "branches"])(
     server.calls.mockClear();
     await read();
     expect(paths()).toEqual(kind === "activity" ? [] : [lookup[0]]);
+    expect(await slots.findFirstOrThrow()).toEqual(saved);
+  },
+);
+
+it.each([
+  ["getGitHubCiStatus", "checks", "github_ci_permission", 23],
+  ["listGitHubIssues", "issues", "github_issue_permission", 27],
+] as const)(
+  "detects the loss of Contents after %s already lacks %s",
+  async (operation, first, code, mask) => {
+    const projectId = await project();
+    await change(projectId, { listPermissions: 31 });
+    const permissions: Record<string, string> = { ...ciInstallationPermissions };
+    server.handlers[lookup[0]!] = () => Response.json({ ...installation, permissions });
+    async function read() {
+      server.calls.mockClear();
+      const query = operation === "getGitHubCiStatus" ? "&sha=" + "a".repeat(40) : "";
+      const response = await operationRequest(
+        operation,
+        { params: { id: personal, projectId }, cookie: owner.cookie, query: "?revision=1" + query },
+        false,
+      );
+      expect(response.status).toBe(409);
+      expect((await response.json()).error.details[0].code).toBe(code);
+    }
+    delete permissions[first];
+    await read();
+    expect(paths()).toEqual([lookup[0], ...fullCheck]);
+    expect((await slots.findFirstOrThrow()).listPermissions).toBe(mask);
+    expect((await summary()).github.connections[0]?.state).toBe("works");
+
+    delete permissions.contents;
+    await read();
+    expect((await summary()).github.connections[0]?.state).toBe("problem");
+    expect(paths()).toEqual([lookup[0], ...fullCheck]);
+    const saved = await slots.findFirstOrThrow();
+    expect(saved.listPermissions).toBe(mask - 2);
+
+    await read();
+    expect(paths()).toEqual([lookup[0]]);
     expect(await slots.findFirstOrThrow()).toEqual(saved);
   },
 );
