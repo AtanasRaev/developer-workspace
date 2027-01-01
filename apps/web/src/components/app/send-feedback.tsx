@@ -1,5 +1,6 @@
 "use client";
 
+import { apiFetch } from "@/lib/api/client";
 import {
   MAX_FEEDBACK_MESSAGE_LENGTH,
   MAX_FEEDBACK_PATH_LENGTH,
@@ -125,7 +126,7 @@ export function SendFeedback({ icon }: { icon: React.ReactNode }) {
     const timeout = window.setTimeout(() => controller.abort(), requestTimeoutMs);
     setResult({ kind: "pending" });
     try {
-      const response = await fetch("/api/v1/feedback", {
+      const response = await apiFetch("/api/v1/feedback", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         referrerPolicy: "origin",
@@ -157,7 +158,8 @@ export function SendFeedback({ icon }: { icon: React.ReactNode }) {
           setResult({ kind: "sent" });
         }
         refreshFirstPage();
-      } else if (response.status === 401 && !shouldRedirectOnExpiry()) {
+      } else if (response.status === 401) {
+        if (shouldRedirectOnExpiry()) return location.replace("/sign-in");
         setResult({
           kind: "error",
           message:

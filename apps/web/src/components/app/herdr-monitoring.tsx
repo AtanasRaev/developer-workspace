@@ -1,5 +1,6 @@
 "use client";
 
+import { apiFetch } from "@/lib/api/client";
 import type {
   HerdrMonitoring as HerdrMonitoringData,
   HerdrTargetOptions,
@@ -95,7 +96,7 @@ function LinkForm({
     const params = new URLSearchParams({ type, search: query.search, page: String(query.page) });
     async function load() {
       try {
-        const response = await fetch(`${apiPath}/targets?${params}`, {
+        const response = await apiFetch(`${apiPath}/targets?${params}`, {
           cache: "no-store",
           signal: controller.signal,
         });
@@ -362,7 +363,7 @@ export function AgentLinks({
     const signal = AbortSignal.timeout(30000);
     setMessage("");
     try {
-      const response = await fetch(path, {
+      const response = await apiFetch(path, {
         method: removing ? "DELETE" : "POST",
         headers: { "Content-Type": "application/json" },
         cache: "no-store",

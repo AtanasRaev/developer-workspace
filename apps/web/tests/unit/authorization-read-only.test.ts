@@ -47,6 +47,20 @@ it("reads a verified session without refresh or Personal setup repair", async ()
   expect(getDb).not.toHaveBeenCalled();
 });
 
+it("only defers renewal on an explicit request from the handler", async () => {
+  const headers = new Headers({ "x-expected-user-id": "unrelated" });
+  await requireAuth(headers, { readOnly: true });
+  expect(getSession).toHaveBeenLastCalledWith({
+    headers,
+    returnHeaders: true,
+    query: { disableRefresh: true },
+  });
+  const plain = new Headers();
+  await requireAuth(plain, { readOnly: true, deferRefresh: true });
+  expect(getSession).toHaveBeenLastCalledWith({ headers: plain, returnHeaders: true });
+  expect(hasCompletePersonalSetup).not.toHaveBeenCalled();
+});
+
 it("rejects an unverified session in read-only mode", async () => {
   getSession.mockResolvedValue(session(false));
   await expect(requireAuth(new Headers(), { readOnly: true })).rejects.toMatchObject({

@@ -598,7 +598,7 @@ export async function seedBranchAttachment(
   parent: { taskId: string } | { sessionId: string },
   branch: string,
   sha: string,
-  owner: "githubPullRequests" | "sessionPersonal" = "githubPullRequests",
+  owner: "githubPullRequests" | "sessionPersonal" | "teamPageOwner" = "githubPullRequests",
 ) {
   return withTestDatabase(async (client) => {
     const { rows } = await client.query<{ id: string }>(

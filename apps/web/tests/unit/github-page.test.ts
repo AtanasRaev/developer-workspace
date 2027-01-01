@@ -1,3 +1,4 @@
+import "../setup/page-account";
 import { describe, it, expect, vi } from "vitest";
 import {
   GitHubCommitQuery,

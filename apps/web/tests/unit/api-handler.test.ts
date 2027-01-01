@@ -386,6 +386,27 @@ describe("expected session account", () => {
     expect(handle).not.toHaveBeenCalled();
   });
 
+  it("checks again on cookie renewal and discards a different account's cookie", async () => {
+    requireAuthMock
+      .mockResolvedValueOnce({ ...principal(), needsRefresh: true })
+      .mockImplementationOnce(async (_, options) => {
+        options?.responseHeaders?.append("set-cookie", "session=other");
+        return principal("other");
+      });
+    const handle = vi.fn(async () => ({ data: true }));
+    const handler = apiHandler({ route: "/test", auth: true, handle });
+    const response = await apiRequest(handler, "/test", {
+      headers: { cookie: "session=test", "x-expected-user-id": USER_ID },
+    });
+    expect(requireAuthMock).toHaveBeenNthCalledWith(1, expect.any(Headers), {
+      readOnly: true,
+      deferRefresh: true,
+    });
+    expect(response.status).toBe(401);
+    expect(response.headers.has("set-cookie")).toBe(false);
+    expect(handle).not.toHaveBeenCalled();
+  });
+
   it("reads the session once without an expected account", async () => {
     requireAuthMock.mockResolvedValue(principal());
     const handler = apiHandler({

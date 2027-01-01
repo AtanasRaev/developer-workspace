@@ -1,7 +1,25 @@
 "use client";
 
+import { apiFetch } from "@/lib/api/client";
 import { useRouter } from "next/navigation";
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { clearPrivatePage } from "./workspace-access";
+
+// Reject the refreshed tree during render. Clean up the old document before paint.
+export function AccountMarker({ userId, children }: { userId: string; children: ReactNode }) {
+  const [account] = useState(userId);
+  const changed = account !== userId;
+  useLayoutEffect(() => {
+    if (changed) clearPrivatePage(true);
+  }, [changed]);
+  if (changed) return null;
+  return (
+    <>
+      <span hidden id="page-account" data-user-id={account} />
+      {children}
+    </>
+  );
+}
 
 export const SESSION_EXPIRED = "devaxis:session-expired";
 
@@ -20,7 +38,7 @@ export function SessionKeepAlive() {
   const router = useRouter();
   useEffect(() => {
     const controller = new AbortController();
-    fetch("/api/v1/me", {
+    apiFetch("/api/v1/me", {
       credentials: "same-origin",
       cache: "no-store",
       signal: controller.signal,

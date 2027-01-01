@@ -223,9 +223,18 @@ afterEach(() => {
 });
 afterAll(() => db.$disconnect());
 
-function check(op: string, answer: unknown) {
-  const text = JSON.stringify(answer);
+function checkText(op: string, text: string) {
   for (const value of forbidden) expect(text.includes(value), op + " exposed " + value).toBe(false);
+}
+
+function check(op: string, response: [string | Record<string, string>, string | null]) {
+  const [answer] = response;
+  if (typeof answer === "string") {
+    checkText(op, answer);
+  } else {
+    for (const [file, text] of Object.entries(answer)) checkText(op + " " + file, text);
+  }
+  checkText(op, JSON.stringify(response));
 }
 
 it("shows only the Team roster until a member shares presence and work status", async () => {
@@ -579,7 +588,7 @@ it("denies Team changes and checks the database after every refusal", async () =
   ]) {
     const response = await call(op, viewer);
     expect(response.status, op).toBe(403);
-    check(op, await response.text());
+    check(op, [await response.text(), null]);
   }
   const name = "Changed";
   const revision = 0;
@@ -639,7 +648,7 @@ it("hides another member's session and its links even with the saved IDs", async
     const response = await call(op, viewer, body, params);
     expect(response.status, op).toBe(404);
     expect(response.headers.get("location"), op).toBeNull();
-    check(op, await response.text());
+    check(op, [await response.text(), null]);
   }
 });
 
@@ -651,9 +660,9 @@ it("uses the current role on the next request and rejects a former member", asyn
   const change = async (role: "MEMBER" | "ADMIN" | "VIEWER") => {
     await db.workspaceMember.update({ where, data: { role } });
     expect(await data("getWorkspace", viewer)).toMatchObject({ role });
-    check(role, await project());
+    checkText(role, JSON.stringify(await project()));
     const history = await data("searchWorkHistory", viewer, range, {}, 200);
-    check(role, history);
+    checkText(role, JSON.stringify(history));
     expect(history.items).toMatchObject([{ id: sessionId, workedSeconds: 3600, intervalCount: 1 }]);
     expect(history.totals).toEqual({ rows: 1, inRangeSeconds: 3600 });
   };

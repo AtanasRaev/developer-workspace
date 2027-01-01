@@ -1,17 +1,17 @@
 import { Alert } from "@/components/ui/alert";
 import type { ReactNode } from "react";
-import { SessionKeepAlive } from "@/components/app/session-keep-alive";
+import { AccountMarker, SessionKeepAlive } from "@/components/app/session-keep-alive";
 import { requirePageSession } from "@/lib/page-session";
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
-  await requirePageSession({ readOnly: true });
+  const principal = await requirePageSession({ readOnly: true });
   return (
-    <>
+    <AccountMarker userId={principal.userId}>
       <SessionKeepAlive />
       <noscript>
         <Alert variant="notice">Enable JavaScript to use DevAxis.</Alert>
       </noscript>
       {children}
-    </>
+    </AccountMarker>
   );
 }

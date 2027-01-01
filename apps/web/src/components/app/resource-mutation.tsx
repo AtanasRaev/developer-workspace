@@ -1,5 +1,6 @@
 "use client";
 
+import { apiFetch } from "@/lib/api/client";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { Alert } from "@/components/ui/alert";
@@ -116,7 +117,7 @@ export function useApiMutation<Result>(
     let outcome: MutationIssue;
     try {
       const deadline = timeout && AbortSignal.timeout(timeout);
-      const response = await fetch(path, {
+      const response = await apiFetch(path, {
         signal: deadline ? (signal ? AbortSignal.any([signal, deadline]) : deadline) : signal,
         method,
         credentials: "same-origin",

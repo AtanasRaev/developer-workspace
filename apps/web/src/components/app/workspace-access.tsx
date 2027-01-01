@@ -26,6 +26,16 @@ export function useWorkspaceDenial() {
   );
 }
 
+export function clearPrivatePage(reload: boolean) {
+  // Inline scripts from the initial server render can still contain private labels.
+  for (const script of document.querySelectorAll("body script:not([src])")) script.remove();
+  if (!reload) return;
+  // Keep the reload limit on this history entry, even if the API still denies access.
+  if (history.state?.workspaceAccessReloaded) return "retry";
+  history.replaceState({ ...history.state, workspaceAccessReloaded: true }, "");
+  location.reload();
+}
+
 // The frame also holds private data, including the workspace and account names.
 export function WorkspaceAccess({ children }: { children: ReactNode }) {
   const [notice, setNotice] = useState<ReactNode>();
@@ -34,16 +44,7 @@ export function WorkspaceAccess({ children }: { children: ReactNode }) {
     // Unmount the frame and cancel its requests before navigation. A document
     // reload also discards the router's saved responses for Back and Forward.
     flushSync(() => setNotice(recovery ?? text));
-    // Inline scripts from the initial server render can still contain private labels.
-    for (const script of document.querySelectorAll("body script:not([src])")) script.remove();
-    if (recovery) return;
-    // Keep the reload limit on this history entry, even if the API still denies access.
-    if (history.state?.workspaceAccessReloaded) {
-      setRetry(true);
-      return;
-    }
-    history.replaceState({ ...history.state, workspaceAccessReloaded: true }, "");
-    location.reload();
+    if (clearPrivatePage(!recovery) === "retry") setRetry(true);
   }, []);
   if (notice && typeof notice !== "string") return notice;
   if (notice)

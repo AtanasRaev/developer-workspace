@@ -1,4 +1,5 @@
 "use client";
+import { apiFetch } from "@/lib/api/client";
 import type { InvoicePickerItem } from "@devws/contracts";
 import { useRouter } from "next/navigation";
 import { useMemo, useRef, useState, useTransition } from "react";
@@ -128,7 +129,7 @@ export function InvoicePickerForm({
     setNotice(null);
     try {
       // Creation accepts IDs only. Check the displayed values before submitting those IDs.
-      const response = await fetch(
+      const response = await apiFetch(
         endpoint + "/eligible-entries" + (after ? "?after=" + after : ""),
         {
           cache: "no-store",

@@ -992,3 +992,30 @@ for (const persistent of [false, true])
       expect(time).toEqual(["history", "daily", "history", "daily"]);
     },
   );
+
+test("Project timer keeps focus when Time stops the timer in another tab", async ({
+  page,
+  browser,
+}) => {
+  await signUp(page, owner);
+  const t = await team(browser);
+  const time = await page.context().newPage();
+  try {
+    await page.goto(t.path);
+    await ready(page);
+    await button(page, "Start timer").click();
+    const stop = button(page, "Stop timer");
+    await expect(stop).toBeEnabled();
+    await time.goto(t.root + "/time");
+    await expect(time.getByRole("timer")).not.toHaveText(/00:00:00/);
+    await stop.focus();
+    await button(time, "Stop").click();
+    await expect(button(time, "Start timer")).toBeVisible();
+    await resume(page);
+    await expect(button(page, "Start timer")).toBeEnabled();
+    await expect(page.getByRole("heading", { name: "Project timer" })).toBeFocused();
+  } finally {
+    await time.close();
+    await t.guest.close();
+  }
+});

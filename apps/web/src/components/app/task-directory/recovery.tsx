@@ -1,5 +1,6 @@
 "use client";
 
+import { apiFetch } from "@/lib/api/client";
 import {
   createContext,
   type ReactNode,
@@ -43,8 +44,11 @@ function captureDraft() {
 }
 
 async function canRecover(userId: string | undefined, signal: AbortSignal) {
-  const response = await fetch("/api/v1/me", { cache: "no-store", signal });
-  if (response.status === 401) return true;
+  const response = await apiFetch("/api/v1/me", { cache: "no-store", signal });
+  if (response.status === 401) {
+    const body = await response.json().catch(() => null);
+    return body?.error?.details?.[0]?.code !== "account_changed";
+  }
   if (!response.ok) throw new Error();
   const id = (await response.json()).data.user.id;
   if (!isId(id) || !userId) throw new Error();

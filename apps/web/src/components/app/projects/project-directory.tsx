@@ -1,4 +1,5 @@
 "use client";
+import { apiFetch } from "@/lib/api/client";
 import Link from "next/link";
 import type { ProjectSearch, SearchProjectsInput } from "@devws/contracts";
 import {
@@ -115,7 +116,7 @@ export function ProjectDirectory({ workspace: { id, team, owner, name }, initial
 
   async function findPage(signal: AbortSignal, previous?: Page): Promise<Page> {
     async function find(body: SearchProjectsInput): Promise<ProjectSearch> {
-      const response = await fetch(api + "projects/search", {
+      const response = await apiFetch(api + "projects/search", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -163,7 +164,7 @@ export function ProjectDirectory({ workspace: { id, team, owner, name }, initial
     async function report(key: keyof Reports, route: string) {
       const deadline = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
       try {
-        const response = await fetch(api + route, { signal: deadline, cache: "no-store" });
+        const response = await apiFetch(api + route, { signal: deadline, cache: "no-store" });
         if (!response.ok && (await workspaceDenied(response)) && !deadline.aborted) {
           accessDenied?.("Checking access…");
           return;
