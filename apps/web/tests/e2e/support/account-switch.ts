@@ -30,6 +30,11 @@ export async function prepareAccounts(browser: Browser) {
     await t.guest.close();
     const owner: string = (await (await page.request.get("/api/v1/me")).json()).data.user.id;
     for (const user of [first, next]) await setE2ePlatformRole("ADMIN", user.email);
+    const feedback = await page.request.post("/api/v1/feedback", {
+      headers: { origin: BASE_URL },
+      data: { category: "IDEA", message: "Show invoice totals", submissionId: randomUUID() },
+    });
+    expect(feedback.status()).toBe(201);
     const session = await seedLegacySession(p.workspaceId, p.id);
     const finance = await seed(p.workspaceId);
     const { draft, invoice, taskId, entry } = await withTestDatabase(async (db) => {
@@ -65,6 +70,7 @@ export async function prepareAccounts(browser: Browser) {
       cookies: await page.context().cookies(),
       owner,
       member: t.target.userId,
+      feedback: "/admin/feedback/" + (await feedback.json()).data.id,
       root: p.root,
       finance: project,
       project: p.path,
@@ -468,6 +474,15 @@ export const writes: Row[] = [
       await fill(p, "GitHub URL", "https://github.com/Synthetic/Retry");
       await press(p, "Add link");
       await press(p, "Retry add");
+    },
+  },
+  {
+    name: "admin feedback",
+    match: /^PATCH .*\/admin\/feedback\/[^/]+$/,
+    path: (d) => d.feedback,
+    start: async (p) => {
+      await fill(p, "Admin note", "Check totals");
+      await press(p, "Save feedback");
     },
   },
   {

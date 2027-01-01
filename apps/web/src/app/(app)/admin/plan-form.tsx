@@ -59,7 +59,7 @@ export function PlanForm({ userId, grantId, maxReasonLength }: PlanFormProps) {
         setMessage("The request failed. Refresh the page and try again.");
       }
     } catch {
-      setMessage("The request failed. Try again.");
+      setMessage("The server did not confirm the change. Check the plan before you try again.");
     } finally {
       setPending(false);
     }

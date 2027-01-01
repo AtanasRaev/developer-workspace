@@ -75,7 +75,7 @@ export function DismissOnboarding({ restore }: { restore: boolean }) {
         Hide checklist
       </Button>
       {restoreFailed && <p role="alert">Could not save your checklist preference.</p>}
-      {error && <p role="alert">Could not hide Get started. Try again.</p>}
+      {error && <p role="alert">Could not confirm the checklist change. Try again.</p>}
     </div>
   );
 }

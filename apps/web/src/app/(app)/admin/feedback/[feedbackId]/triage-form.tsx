@@ -60,7 +60,10 @@ export function TriageForm({ item }: { item: TriageValues & { id: string } }) {
         setResult({ ok: false, message: "The request failed. Refresh the page and try again." });
       }
     } catch {
-      setResult({ ok: false, message: "The request failed. Try again." });
+      setResult({
+        ok: false,
+        message: "The server did not confirm the change. Check the feedback before you try again.",
+      });
     } finally {
       setPending(false);
     }
