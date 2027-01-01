@@ -351,6 +351,17 @@ it("checks every permitted response for private Team data", async () => {
       body: { workspaceId: team.id },
       fields: { countsByStatus: { TODO: 3, IN_PROGRESS: 0, DONE: 0 } },
     },
+    getConnectionStatus: {
+      compare: true,
+      fields: {
+        github: {
+          total: 1,
+          problems: 0,
+          connections: [{ projectId: team.projectId, name: "Bridge" }],
+        },
+        herdr: { total: 0, online: 0, devices: [] },
+      },
+    },
     getGitHubRepositoryConnection: { contains: "TestOwner/TestRepo" },
     listGitHubPullRequests: {
       ...git,
@@ -551,6 +562,17 @@ it("checks every permitted response for private Team data", async () => {
       });
     }
     if (input.contains) expect(answer, op).toContain(input.contains);
+    if (op === "getConnectionStatus") {
+      expect(result.github.connections[0]).toEqual({
+        projectId: team.projectId,
+        name: "Bridge",
+        color: null,
+        icon: null,
+        state: "works",
+        reason: null,
+        verifiedAt: expect.any(String),
+      });
+    }
     if (op === "listWorkspaces") expect(answer).not.toContain(membershipVersion);
     if (
       [
