@@ -74,7 +74,7 @@ Send `PATCH /api/v1/me/preferences` with a web session and the exact Origin. Use
 - Send `{"appearance":"SYSTEM"}` to use the system setting. This is the default. Use `LIGHT` or `DARK` to select a theme. Other values and an empty object give `400 VALIDATION_ERROR`.
 - A successful appearance change sets or clears the [appearance cookie](security.md#appearance-cookie-implemented-p4b). Another device with an active session gets the change at the next sign-in.
 - The response gives all three saved fields in `data`. An omitted field stays unchanged. If two tabs change the same field, the last write sets its value.
-- Time summary, the monthly dashboard, work history and Herdr history use the new time zone on the next request. Finished agent days that the server already saved keep their original start and end instants.
+- Time summary, Personal Overview, work history and Herdr history use the new time zone on the next request. Finished agent days that the server already saved keep their original start and end instants.
 
 ## Team workspace creation (Implemented, v0.4)
 

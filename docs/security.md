@@ -342,6 +342,8 @@ Daily work uses the work history access checks. Only the current Owner with the 
 
 The server selects the signed-in user's Personal workspace. The page uses the shared `AccountMarker` check on return. Its `apiFetch` requests wait for a pending `returnCheck`. The workspace routes check access to the requested data. The page does not read Team reports or send requests to GitHub. The project search can return a saved repository name. On a document restore, the browser reloads the page.
 
+On Personal Overview and project Overview, a session message can arrive while another window has focus. Both pages use the result of the shared account check. A `401` response immediately clears the private content and shows the sign-out message before the reload. The pages make no second account request for the message.
+
 ## Project pages (Implemented)
 
 The server checks project membership before it opens a project or redirects a project task list. Only the current Owner can open project **Settings** or **All entries**. The server checks ownership before it loads client choices, rates, repository links or CLI token records for Settings. The Team project header and project response omit the client and budget for other members.
