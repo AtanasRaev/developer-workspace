@@ -201,6 +201,7 @@ const pathDenialCodes: Record<string, Record<string, ErrorCode>> = {
   deleteHerdrProfile: workspaceErrors("profileId"),
   listHerdrProfileSessions: workspaceErrors("profileId"),
   changeHerdrAssignments: workspaceErrors(),
+  getGitHubActivity: workspaceErrors(),
   listHerdrDevices: workspaceErrors(),
   enrollHerdrDevice: workspaceErrors(),
   renameHerdrDevice: workspaceErrors("deviceId"),
@@ -620,6 +621,16 @@ async function prepare(operation: Operation) {
       data: record({ id: owner.userId, name: displayName }),
       changes: ["User"],
       effects: [{ table: "User", fields: { id: owner.userId, name: displayName } }],
+    },
+    getConnectionStatus: {
+      data: record({
+        github: record({ connections: expect.any(Array) }),
+        herdr: record({ devices: expect.any(Array) }),
+      }),
+    },
+    getGitHubActivity: {
+      query: "?from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z",
+      data: record({ projects: expect.any(Array) }),
     },
     getMe: { data: record({ user: record({ id: owner.userId }) }) },
     listWorkspaces: { data: includes({ id: personal.id }) },
@@ -1683,7 +1694,7 @@ it("keeps the single-field and parent-field denial pairs", () => {
   expect(parentPairs.filter((items) => items.length > 0)).toHaveLength(64);
   expect(
     pairs.flat().filter((pair) => pair.foreignFields.length === 1 && !pair.relatedBody),
-  ).toHaveLength(221);
+  ).toHaveLength(222);
   expect(pairs.flat().filter((pair) => pair.relatedBody)).toHaveLength(8);
 });
 

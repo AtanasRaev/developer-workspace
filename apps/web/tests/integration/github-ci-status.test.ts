@@ -364,13 +364,24 @@ it.each([
     expect((await capabilities()).ci).toBe("available");
     grant(permissions);
     expect(await code(await read())).toBe("github_ci_permission");
-    expect(paths()).toEqual([lookup[0]]);
-    expect(await slot()).toEqual(before);
+    expect(paths()).toEqual([lookup[0], ...fullCheck]);
+    const checked = await slot();
+    // The automatic check records the new mask and keeps the connection and revision.
+    expect(checked).toEqual({
+      ...before,
+      listPermissions,
+      githubLogin: githubUser.login,
+      verifiedAt: expect.any(Date),
+    });
+    expect(checked.verifiedAt!.getTime()).toBeGreaterThanOrEqual(before.verifiedAt!.getTime());
     expect(logs.events()).toMatchObject([{ outcome: "permission_missing" }]);
-    // The next full check records it. The other lists keep their permissions.
+    server.calls.mockClear();
+    expect(await code(await read())).toBe("github_ci_permission");
+    expect(paths()).toEqual([lookup[0]]);
+    expect(await slot()).toEqual(checked);
+    // Expiry still requires a full check.
     await update({ verifiedAt: old() });
     expect(await code(await read())).toBe("github_ci_permission");
-    // docs/database.md gives the meaning of each saved bit.
     expect(await slot()).toMatchObject({ accessLost: false, revision: 1, listPermissions });
     expect(await capabilities()).toMatchObject({
       ci: "permission_missing",
@@ -383,6 +394,15 @@ it.each([
     expect((await data(await read())).status).toBe("available");
   },
 );
+
+it("skips the full check when Checks was never granted and only Statuses was added", async () => {
+  await update({ listPermissions: 7 });
+  const before = await slot();
+  grant({ ...issueInstallationPermissions, statuses: "read" });
+  expect(await code(await read())).toBe("github_ci_permission");
+  expect(paths()).toEqual([lookup[0]]);
+  expect(await slot()).toEqual(before);
+});
 
 it("does not repeat the claim of an old snapshot without the CI bits", async () => {
   // The previous version saved this mask. It cannot know the new permissions.
