@@ -22,6 +22,7 @@ const seconds = {
   "api-v1.test.ts": 41,
   "herdr-history.test.ts": 39, // Local run with 24 cases.
   "authorization-matrix.test.ts": 34,
+  "viewer-access.test.ts": 30, // Local run with the full Viewer matrix.
   "herdr-intake.test.ts": 26,
   "herdr-history-api.test.ts": 26, // Local run with 18 cases.
   "auth-client-ip.test.ts": 25,
