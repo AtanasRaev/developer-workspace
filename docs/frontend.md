@@ -30,7 +30,7 @@ If the latest check for a session message returns `401`, the guard sends `SESSIO
 
 If a view stays open after sign-out, the frame removes the account details, navigation, menus and badges. The same rule applies if the view detects expiry itself. **Security** keeps the results of your requests. **Tasks** can keep a draft or the result of a request. Focus moves to the notice. You can copy the text and select **Sign in**. Other views usually open **Sign in**.
 
-The frame removes **Send feedback** and any unsent message. If the server refused the message after a Security change, the control and dialog stay available for recovery. The dialog checks the account before it shows the message.
+The frame removes **Send feedback** and any unsent message. If the server refused the message after a Security change, the control and dialog stay available for recovery. The dialog checks the account before it shows the message. After a successful retry, focus moves to **Feedback sent.** When you close the dialog, the frame removes **Send feedback**. Focus returns to the session notice.
 
 Back and Forward can restore a page from the router cache in the same document. The session, time entry, task, invoice and print pages then check the account and workspace role. The session, time entry and task pages also check the project archive status. The previous content stays visible during the check and if the connection fails. If access changes, the frame removes its content and reloads the page. The server checks your current rights. If the router needs a server response, the guard discards a response for a different account.
 
@@ -246,7 +246,9 @@ Overview checks access and reads each section when you open the page. It repeats
 ## Project timers (Implemented, v0.1 fourth slice)
 
 - Open **Overview** or **All entries** in a Personal project. Select **Start timer** to start work on that project. Use **Pause timer** and **Resume timer** to record separate intervals. The timer shows its project and elapsed work.
-- If **Start timer** reports an archived project on **All entries**, you cannot save a new entry there. **Reload timer**, a retry and a return to the tab keep your draft. Copy your text before you select **Open archived project**. The browser asks before you leave with unsaved changes. If the form has no changes, the timer read refreshes the page.
+- If a timer action reports an archived project on **All entries**, the page keeps the entry form open. You can start or continue an entry. **Reload timer**, a retry and **Stop timer** update the timer panel. The page also keeps the form when you return to the tab.
+- Select **Create time entry** to save. If the project is still archived, the server refuses the entry. You can edit the text and try again after the Owner restores the project. A successful save opens the entry. A successful **Start timer** also clears the notice.
+- The lists on this page stay as they were when the timer reported the archive. Open the page again to see changes. To view the archived project, select **Open archived project**. The browser asks before you leave with unsaved changes.
 - Select **Stop timer** to finish. **All entries** shows each completed interval. Open an interval to correct it.
 - If another project's timer is unfinished, open its entry list from the timer panel or stop it from the current panel. A paused timer also blocks a new timer.
 - Closing the browser or signing out keeps a running timer active. Open **All entries** again to read the saved state. If the server does not confirm a change, select **Retry timer change** or **Reload timer**.

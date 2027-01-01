@@ -6,7 +6,7 @@ import { useWorkAccess, type WorkAccess } from "./work-access";
 import { reloadOnRestore } from "../session-keep-alive";
 import { useLeaveWarning } from "./use-leave-warning";
 
-export function useWorkPage(access: WorkAccess, edited: boolean) {
+export function useWorkPage(access: WorkAccess, edited: boolean, keepPage = false) {
   const request = useRef<AbortController | null>(null);
   const checkAccess = useWorkAccess(access);
   const reload = useLeaveWarning(edited);
@@ -17,6 +17,7 @@ export function useWorkPage(access: WorkAccess, edited: boolean) {
       // The workspace guard handles loss of access. A network error must keep the draft.
     }
   });
+  const preserve = useEffectEvent(() => keepPage);
   useLayoutEffect(() => {
     let check: AbortController | undefined;
     function focus() {
@@ -26,7 +27,8 @@ export function useWorkPage(access: WorkAccess, edited: boolean) {
       void verify(AbortSignal.any([check.signal, AbortSignal.timeout(30000)]));
     }
     function restore(event: PageTransitionEvent) {
-      reloadOnRestore(event, reload);
+      if (event.persisted && preserve()) focus();
+      else reloadOnRestore(event, reload);
     }
     function leave() {
       request.current?.abort();

@@ -125,6 +125,10 @@ function FeedbackDialog({
     }
     setOpen(false);
     dialog.current?.close();
+    if (result.kind === "sent" && refused) {
+      setRefused(false);
+      document.getElementById("session-expired-notice")?.focus();
+    }
     if (request) refreshFirstPage();
   }
 
@@ -183,7 +187,6 @@ function FeedbackDialog({
         } else {
           form.reset();
           setMessageText("");
-          setRefused(false);
           submissionId.current = null;
           setSendEditsAsNew(false);
           setResult({ kind: "sent" });

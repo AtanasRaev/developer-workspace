@@ -621,9 +621,8 @@ test("An expired frame check removes unsent feedback and focuses the Security no
   }
 });
 
-test("a feedback refusal after a password change keeps the confirmation and the draft", async ({
-  page,
-}) => {
+async function reopenRefusedFeedback(page: Page) {
+  await deleteE2eUsers([E2E_USERS.settingsFeedback.email]);
   await signUp(page, E2E_USERS.settingsFeedback);
   await openSecurity(page);
   await button(page, change).click();
@@ -657,6 +656,29 @@ test("a feedback refusal after a password change keeps the confirmation and the 
   await signIn(same, E2E_USERS.settingsFeedback.email, nextPassword);
   await expect(same).toHaveURL("/app");
   await same.close();
+  return { dialog, open, field, notice };
+}
+
+test("A successful feedback retry keeps focus on the confirmation until Close", async ({
+  page,
+}) => {
+  const { dialog, open, field, notice } = await reopenRefusedFeedback(page);
+  await expect(field).toHaveValue("Test feedback from Settings");
+  const sent = page.waitForResponse("/api/v1/feedback");
+  await dialog.getByRole("button", { name: "Send", exact: true }).click();
+  expect((await sent).status()).toBe(201);
+  await expect(dialog.getByText("Feedback sent.", { exact: true })).toBeFocused();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(page.locator("dialog[aria-labelledby=feedback-dialog-heading]")).toHaveCount(0);
+  await expect(open).toHaveCount(0);
+  await expect(notice).toBeFocused();
+  await expect(result(page)).toHaveText(confirmedText);
+});
+
+test("a feedback refusal after a password change keeps the confirmation and the draft", async ({
+  page,
+}) => {
+  const { dialog, open, field } = await reopenRefusedFeedback(page);
   const gate = await holdRequest(page, me, (route) => route.continue());
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await gate.started;

@@ -100,57 +100,57 @@ export default async function TimeEntriesPage({ params, searchParams }: TimeEntr
             />
           </section>
         ) : null}
-      </ProjectEntry>
-      {items.length > 0 ? (
-        <ul
-          aria-label="Time entries"
-          className="divide-y divide-border rounded-lg border border-border"
-        >
-          {items.map((entry) => (
-            <li key={entry.id}>
-              <a
-                href={`${pagePath}/${entry.id}`}
-                className="block rounded-lg px-4 py-3 hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring"
-              >
-                <TimeEntryDetails entry={entry} timeZone={timeZone} />
+        {items.length > 0 ? (
+          <ul
+            aria-label="Time entries"
+            className="divide-y divide-border rounded-lg border border-border"
+          >
+            {items.map((entry) => (
+              <li key={entry.id}>
+                <a
+                  href={`${pagePath}/${entry.id}`}
+                  className="block rounded-lg px-4 py-3 hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring"
+                >
+                  <TimeEntryDetails entry={entry} timeZone={timeZone} />
+                </a>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {query.data.cursor || pagination.nextCursor ? (
+          <nav aria-label="Time entry pages" className="flex flex-wrap gap-2">
+            {query.data.cursor ? (
+              <a href={pagePath} className={buttonVariants({ variant: "outline" })}>
+                First page
               </a>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {query.data.cursor || pagination.nextCursor ? (
-        <nav aria-label="Time entry pages" className="flex flex-wrap gap-2">
-          {query.data.cursor ? (
-            <a href={pagePath} className={buttonVariants({ variant: "outline" })}>
-              First page
-            </a>
-          ) : null}
-          {pagination.nextCursor ? (
-            <a
-              href={`${pagePath}?${new URLSearchParams({ cursor: pagination.nextCursor })}`}
-              className={buttonVariants({ variant: "outline" })}
-            >
-              Next page
-            </a>
-          ) : null}
-        </nav>
-      ) : null}
-      {sessions ? (
-        <CompletedTimerSessions
-          items={sessions.items}
-          timeZone={timeZone}
-          apiBase={apiBase}
-          pagePath={pagePath}
-          cursors={{
-            entries: query.data.cursor,
-            sessions: sessionQuery.data.cursor,
-            next: sessions.pagination.nextCursor,
-          }}
-          archived={project.archivedAt !== null}
-          attachments={sessions.attachments!}
-          rights={sessions.rights}
-        />
-      ) : null}
+            ) : null}
+            {pagination.nextCursor ? (
+              <a
+                href={`${pagePath}?${new URLSearchParams({ cursor: pagination.nextCursor })}`}
+                className={buttonVariants({ variant: "outline" })}
+              >
+                Next page
+              </a>
+            ) : null}
+          </nav>
+        ) : null}
+        {sessions ? (
+          <CompletedTimerSessions
+            items={sessions.items}
+            timeZone={timeZone}
+            apiBase={apiBase}
+            pagePath={pagePath}
+            cursors={{
+              entries: query.data.cursor,
+              sessions: sessionQuery.data.cursor,
+              next: sessions.pagination.nextCursor,
+            }}
+            archived={project.archivedAt !== null}
+            attachments={sessions.attachments!}
+            rights={sessions.rights}
+          />
+        ) : null}
+      </ProjectEntry>
     </main>
   );
 }

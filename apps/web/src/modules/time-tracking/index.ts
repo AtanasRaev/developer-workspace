@@ -248,7 +248,8 @@ export async function createTimeEntry(
         true,
       );
       const project = await lockTimeEntryScope(transaction, scope);
-      if (project.archivedAt !== null) throw new ApiError("CONFLICT");
+      if (project.archivedAt !== null)
+        throw new ApiError("CONFLICT", { details: [{ path: [], code: "project_archived" }] });
       const creationKey = input.creationKey;
       const existing = await transaction.timeEntry.findUnique({
         where: { workspaceId_projectId_creationKey: { ...scope, creationKey } },

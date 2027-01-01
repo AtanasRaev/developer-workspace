@@ -237,7 +237,7 @@ export function Security({ email }: { email: string }) {
   if (view.expired)
     return (
       <>
-        <p role="alert" tabIndex={-1} ref={alert}>
+        <p id="session-expired-notice" role="alert" tabIndex={-1} ref={alert}>
           Your session ended. Sign in again to continue.{" "}
           <a className="underline" href="/sign-in">
             Sign in
