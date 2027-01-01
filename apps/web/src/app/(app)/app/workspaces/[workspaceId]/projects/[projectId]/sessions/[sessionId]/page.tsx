@@ -79,7 +79,7 @@ export default async function SessionPage({
       key={principal.userId + session.id + workspace.role}
       id="main-content"
       tabIndex={-1}
-      className="mx-auto grid w-full max-w-5xl min-w-0 gap-5 wrap-anywhere"
+      className="grid w-full min-w-0 gap-5 wrap-anywhere"
     >
       <CheckOnHistory access={access} projectId={projectId} archived={archived} />
       <a href={back} className="w-fit text-sm font-medium text-accent-foreground hover:underline">

@@ -49,7 +49,7 @@ export default async function NewTimeEntryPage({
     <main
       id="main-content"
       tabIndex={-1}
-      className="mx-auto grid w-full max-w-3xl min-w-0 gap-5 wrap-anywhere"
+      className="grid w-full min-w-0 gap-5 wrap-anywhere"
     >
       {(!projects.length || !supported) && <WorkPageAccess access={access} />}
       <a href={back} className="w-fit text-sm font-medium text-accent-foreground hover:underline">

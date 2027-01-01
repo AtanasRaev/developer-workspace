@@ -62,7 +62,7 @@ export default async function TaskPage({ params }: TaskPageProps) {
       data-links
       id="main-content"
       tabIndex={-1}
-      className="mx-auto grid w-full max-w-5xl min-w-0 gap-5 wrap-anywhere"
+      className="grid w-full min-w-0 gap-5 wrap-anywhere"
     >
       <CheckOnHistory
         access={{

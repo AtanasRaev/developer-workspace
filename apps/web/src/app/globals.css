@@ -233,9 +233,7 @@ body:has(.workspace-menu[open]) > a[href="#main-content"] {
     }
     div[hidden]:has([data-project-directory]) {
       display: block !important;
-      padding: 1rem;
-      max-width: 64rem;
-      margin-inline: auto;
+      padding: 1rem var(--spacing-gutter);
     }
   }
 }
@@ -251,4 +249,10 @@ body:has(> #account-retry) > :not(#account-retry) {
 
 #account-retry button {
   @apply mt-4;
+}
+
+@media screen {
+  #main-content :where(p, form.grid:not(:is([method="get"], .grid-cols-2))) {
+    max-width: 45rem;
+  }
 }

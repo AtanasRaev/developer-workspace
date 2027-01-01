@@ -256,6 +256,7 @@ test("the frame follows current membership and preserves the page policy", async
       for (const [label, path] of routes) {
         await page.setViewportSize({ width: 1440, height: 960 });
         await expectPageCsp(page, await page.goto(path));
+        await expect(page.getByRole("main")).toHaveCSS("width", "1140px");
         await expect(page.getByRole("main")).toBeVisible();
         await expect(page).toHaveTitle(/ · DevAxis$/);
         await expect(page.locator("body")).toHaveCSS(
