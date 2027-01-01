@@ -1,4 +1,4 @@
-import { jsonHeaders } from "@/lib/api/expected-user";
+import { apiFetch } from "@/lib/api/client";
 import { workspaceDenied } from "./workspace-denied";
 
 export type Outcome<T> =
@@ -14,14 +14,13 @@ export async function sendChange<T>(
   body: object,
   unknownMessage: string,
   interpret: (response: Response, signal: AbortSignal) => Promise<Outcome<T> | undefined>,
-  expectedUserId?: string,
 ): Promise<Outcome<T>> {
   const unknown = { kind: "unknown", message: unknownMessage } as const;
   const signal = AbortSignal.timeout(30_000);
   try {
-    const response = await fetch(path, {
+    const response = await apiFetch(path, {
       method,
-      headers: jsonHeaders(expectedUserId),
+      headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
       signal,
     });

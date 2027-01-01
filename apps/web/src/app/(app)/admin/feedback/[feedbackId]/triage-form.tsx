@@ -1,5 +1,6 @@
 "use client";
 
+import { apiFetch } from "@/lib/api/client";
 import type { AdminFeedbackDetail } from "@devws/contracts";
 import {
   EXPECTED_FEEDBACK_UPDATED_AT_HEADER,
@@ -38,7 +39,7 @@ export function TriageForm({ item }: { item: TriageValues & { id: string } }) {
     setPending(true);
     setResult(undefined);
     try {
-      const response = await fetch(`/api/v1/admin/feedback/${item.id}`, {
+      const response = await apiFetch(`/api/v1/admin/feedback/${item.id}`, {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
@@ -46,6 +47,7 @@ export function TriageForm({ item }: { item: TriageValues & { id: string } }) {
         },
         body: JSON.stringify({ status: nextStatus, adminNote: nextNote }),
       });
+      if (response.status === 401) return location.replace("/sign-in");
       if (response.ok) {
         const { data }: { data: AdminFeedbackDetail } = await response.json();
         setSaved(data);
@@ -58,7 +60,10 @@ export function TriageForm({ item }: { item: TriageValues & { id: string } }) {
         setResult({ ok: false, message: "The request failed. Refresh the page and try again." });
       }
     } catch {
-      setResult({ ok: false, message: "The request failed. Try again." });
+      setResult({
+        ok: false,
+        message: "The server did not confirm the change. Check the feedback before you try again.",
+      });
     } finally {
       setPending(false);
     }

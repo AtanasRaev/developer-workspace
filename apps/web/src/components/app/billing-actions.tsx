@@ -1,5 +1,6 @@
 "use client";
 
+import { apiFetch } from "@/lib/api/client";
 import type { BillingSession } from "@devws/contracts";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
@@ -35,7 +36,8 @@ export function BillingActions({
     setPending(action);
     setMessage("");
     try {
-      const response = await fetch(`/api/v1/account/billing/${action}`, { method: "POST" });
+      const response = await apiFetch(`/api/v1/account/billing/${action}`, { method: "POST" });
+      if (response.status === 401) return location.replace("/sign-in");
       if (response.ok) {
         const { data } = (await response.json()) as { data?: Partial<BillingSession> };
         if (typeof data?.url === "string" && new URL(data.url).protocol === "https:") {

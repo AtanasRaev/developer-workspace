@@ -1,3 +1,4 @@
+import { cleanAccounts, prepareAccounts, switchDuringRequest } from "./support/account-switch";
 import { BASE_URL, E2E_USERS } from "./support/env";
 import { expect, signUp, test } from "./support/fixtures";
 import { seedE2eStripeBilling } from "./support/test-db";
@@ -100,4 +101,22 @@ test("billing controls open sessions, display errors, and leave the plan to Stri
   await expect(billing.getByText("Active", { exact: true })).toBeVisible();
   await expect(upgrade).toHaveCount(0);
   await expect(manage).toBeEnabled();
+});
+
+test("checkout stays with the account that opened billing", async ({ browser, page }) => {
+  test.skip(
+    process.env.DEVWS_E2E_BILLING_ENABLED !== "1",
+    "Run with the synthetic billing configuration.",
+  );
+  const data = await prepareAccounts(browser);
+  try {
+    await switchDuringRequest(page, data, {
+      name: "billing",
+      match: /^POST .*\/billing\/checkout$/,
+      path: () => "/app/settings?tab=billing",
+      start: (p) => p.getByRole("button", { name: "Upgrade to Pro" }).click(),
+    });
+  } finally {
+    await cleanAccounts();
+  }
 });

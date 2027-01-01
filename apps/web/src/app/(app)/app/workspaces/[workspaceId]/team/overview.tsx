@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/api/client";
 import { useContext, useEffect, useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import type { TeamOverviewItem as Member, Pagination } from "@devws/contracts";
@@ -65,7 +66,7 @@ export function useOverview(
       async function read(after: string | null): Promise<Pick<Snapshot, "data" | "pagination">> {
         const query = new URLSearchParams({ limit: "100" });
         if (after) query.set("cursor", after);
-        const response = await fetch(base + "/team-overview?" + query, {
+        const response = await apiFetch(base + "/team-overview?" + query, {
           signal,
           cache: "no-store",
           referrerPolicy: "no-referrer",

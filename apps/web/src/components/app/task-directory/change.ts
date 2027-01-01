@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/api/client";
 import type { CreateTaskInput, WorkspaceRole } from "@devws/contracts";
 import type { TaskStatus } from "@devws/contracts/task-values";
 import { sendChange, type Outcome } from "../projects/send-change";
@@ -35,7 +36,6 @@ export type Edit =
   | { kind: "take" | "release" | "assign"; task: Task; userId: string | null };
 export type Creation = {
   kind: "create";
-  expectedUserId: string;
   workspaceId: string;
   projectId: string;
   body: CreateTaskInput & TaskFields;
@@ -57,7 +57,7 @@ async function conflict(write: Write, path: string, signal: AbortSignal): Promis
   const project = path.slice(0, -"/tasks".length);
   try {
     for (const url of [project, ...(write.kind === "create" ? [] : [path + "/" + write.task.id])]) {
-      const response = await fetch(url, { signal, cache: "no-store" });
+      const response = await apiFetch(url, { signal, cache: "no-store" });
       if (response.status === 401) return { kind: "expired" };
       if (await workspaceDenied(response)) return { kind: "denied" };
       if (!response.ok) return refused(fallback);
@@ -73,7 +73,7 @@ async function conflict(write: Write, path: string, signal: AbortSignal): Promis
     if (assignment) {
       const params = new URLSearchParams({ limit: "50" });
       for (;;) {
-        const response = await fetch(
+        const response = await apiFetch(
           "/api/v1/workspaces/" + write.task.workspace.id + "/members?" + params,
           { signal, cache: "no-store" },
         );
@@ -202,6 +202,5 @@ export function writeTask(write: Write) {
         message: saved ? "Assigned to " + saved.name + "." : "Task is unassigned.",
       };
     },
-    write.kind === "create" ? write.expectedUserId : undefined,
   );
 }

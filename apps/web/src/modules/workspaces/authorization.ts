@@ -13,6 +13,8 @@ export interface SessionPrincipal {
   readonly userId: string;
   readonly authMethod: "session";
   readonly sessionId: string;
+  /** Better Auth supplies this flag on a deferred session read. */
+  readonly needsRefresh?: boolean;
 }
 
 export interface TerminalPrincipal {
@@ -39,6 +41,8 @@ export interface RequireAuthOptions {
   refresh?: boolean;
   /** Skip Personal setup repair, session refresh and expired-session deletion. Ignores `auth`. */
   readOnly?: true;
+  /** Ask the read-only instance to report when the session needs renewal. */
+  deferRefresh?: true;
 }
 
 /** The checked access of a principal to one workspace. Use its `workspaceId` for queries. */
@@ -89,11 +93,15 @@ export async function requireAuth(
   options: RequireAuthOptions = {},
 ): Promise<SessionPrincipal> {
   const auth = options.readOnly ? getReadOnlySessionAuth() : (options.auth ?? getAuth());
+  // The read-only instance defers all writes. Let Better Auth report when renewal is due.
+  const deferred = options.readOnly && options.deferRefresh;
   const result = await auth.api
     .getSession({
       headers,
       returnHeaders: true,
-      ...(options.readOnly || options.refresh === false ? { query: { disableRefresh: true } } : {}),
+      ...(!deferred && (options.readOnly || options.refresh === false)
+        ? { query: { disableRefresh: true } }
+        : {}),
     })
     .catch((error: unknown) => {
       if (isBetterCallApiError(error)) {
@@ -111,14 +119,19 @@ export async function requireAuth(
   }
 
   const userId = session.user.id;
-  if (!options.readOnly) {
-    const db = options.db ?? getDb();
-    if (!(await hasCompletePersonalSetup(userId, db))) {
-      await ensurePersonalWorkspace(userId, db);
-    }
-  }
+  if (!options.readOnly) await repairPersonalSetup(userId, options.db);
+  return {
+    userId,
+    authMethod: "session",
+    sessionId: session.session.id,
+    ...(deferred && "needsRefresh" in session && typeof session.needsRefresh === "boolean"
+      ? { needsRefresh: session.needsRefresh }
+      : {}),
+  };
+}
 
-  return { userId, authMethod: "session", sessionId: session.session.id };
+export async function repairPersonalSetup(userId: string, db = getDb()) {
+  if (!(await hasCompletePersonalSetup(userId, db))) await ensurePersonalWorkspace(userId, db);
 }
 
 const workspaceIdSchema = z.uuid();

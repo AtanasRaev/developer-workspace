@@ -1,5 +1,6 @@
 "use client";
 
+import { apiFetch } from "@/lib/api/client";
 import type { HerdrDeviceItem as Device } from "@devws/contracts/herdr-values";
 import { type ReactNode, useContext, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -105,7 +106,7 @@ export function HerdrDevices({ initial, workspaceId, userId, children }: Props) 
     const { method, name } = change;
     const enrolling = method === "POST";
     const id = enrolling ? "" : change.edit.device.id;
-    const response = await fetch(id ? path + "/" + id : path, {
+    const response = await apiFetch(id ? path + "/" + id : path, {
       method,
       signal,
       cache: "no-store",

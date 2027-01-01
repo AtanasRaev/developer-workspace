@@ -1,5 +1,6 @@
 "use client";
 
+import { apiFetch } from "@/lib/api/client";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -32,8 +33,8 @@ export function PlanForm({ userId, grantId, maxReasonLength }: PlanFormProps) {
     setMessage("");
     try {
       const result = grantId
-        ? await fetch(`${path}/${grantId}`, { method: "DELETE" })
-        : await fetch(path, {
+        ? await apiFetch(`${path}/${grantId}`, { method: "DELETE" })
+        : await apiFetch(path, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -42,6 +43,7 @@ export function PlanForm({ userId, grantId, maxReasonLength }: PlanFormProps) {
               ...(endsAt ? { endsAt: `${endsAt}:00Z` } : {}),
             }),
           });
+      if (result.status === 401) return location.replace("/sign-in");
       await result.text();
       if (result.ok) {
         form.reset();
@@ -57,7 +59,7 @@ export function PlanForm({ userId, grantId, maxReasonLength }: PlanFormProps) {
         setMessage("The request failed. Refresh the page and try again.");
       }
     } catch {
-      setMessage("The request failed. Try again.");
+      setMessage("The server did not confirm the change. Check the plan before you try again.");
     } finally {
       setPending(false);
     }

@@ -17,6 +17,7 @@ import {
   type SessionPrincipal,
   type TerminalPrincipal,
   requireAuth,
+  repairPersonalSetup,
 } from "@/modules/workspaces/authorization";
 
 /** The second argument of a Next.js route handler. `params` is a Promise in Next.js 16. */
@@ -117,6 +118,10 @@ function parseOrThrow<T>(schema: z.ZodType<T>, value: unknown): T {
   return result.data;
 }
 
+function accountChanged() {
+  return new ApiError("UNAUTHENTICATED", { details: [{ path: [], code: "account_changed" }] });
+}
+
 /** Makes a reader for a route's query parameters. */
 export function apiQuery<Q>(
   schema: z.ZodType<Q>,
@@ -153,34 +158,50 @@ export function apiHandler<P = undefined, Q = undefined, A extends boolean = fal
           const authorization = request.headers.get("authorization");
           // Check roles before the account, and the account before renewal or setup repair.
           if (expected !== null && (config.authenticateSession || authorization === null)) {
+            const renew =
+              !config.authenticateSession &&
+              !config.readOnlySession &&
+              config.refreshSession !== false;
             const initial = config.authenticateSession
               ? await config.authenticateSession(request, { readOnly: true })
-              : await requireAuth(request.headers, { readOnly: true });
+              : await requireAuth(
+                  request.headers,
+                  renew && request.headers.has("cookie")
+                    ? { readOnly: true, deferRefresh: true }
+                    : { readOnly: true },
+                );
             if (!initial) return unknownV1Route(request);
-            if (initial.userId !== expected) throw new ApiError("UNAUTHENTICATED");
-          }
-          if (config.authenticateSession) {
-            const session = await config.authenticateSession(request);
-            if (!session) return unknownV1Route(request);
-            principal = session;
-          } else if (authorization === null) {
-            principal = await requireAuth(request.headers, {
-              responseHeaders,
-              refresh: config.refreshSession,
-              readOnly: config.readOnlySession,
-            });
-          } else {
-            if (request.headers.has("cookie")) {
-              throw new ApiError("VALIDATION_ERROR", {
-                details: [{ path: [], code: "mixed_credentials" }],
-              });
+            if (initial.userId !== expected) throw accountChanged();
+            // Admin routes never renew. A normal renewal must go through Better Auth again.
+            if (!renew || initial.needsRefresh === false) {
+              if (!config.readOnlySession) await repairPersonalSetup(initial.userId);
+              principal = initial;
             }
-            if (!config.authenticateBearer) throw new ApiError("UNAUTHENTICATED");
-            principal = await config.authenticateBearer(authorization);
+          }
+          if (!principal) {
+            if (config.authenticateSession) {
+              const session = await config.authenticateSession(request);
+              if (!session) return unknownV1Route(request);
+              principal = session;
+            } else if (authorization === null) {
+              principal = await requireAuth(request.headers, {
+                responseHeaders,
+                refresh: config.refreshSession,
+                readOnly: config.readOnlySession,
+              });
+            } else {
+              if (request.headers.has("cookie")) {
+                throw new ApiError("VALIDATION_ERROR", {
+                  details: [{ path: [], code: "mixed_credentials" }],
+                });
+              }
+              if (!config.authenticateBearer) throw new ApiError("UNAUTHENTICATED");
+              principal = await config.authenticateBearer(authorization);
+            }
           }
           if (expected !== null && expected !== principal.userId) {
             responseHeaders.delete("set-cookie");
-            throw new ApiError("UNAUTHENTICATED");
+            throw accountChanged();
           }
           if (config.logRequest !== false) setRequestUserId(principal.userId);
         }

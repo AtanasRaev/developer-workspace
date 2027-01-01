@@ -1,5 +1,6 @@
 "use client";
 
+import { apiFetch } from "@/lib/api/client";
 import { type FormEvent, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -40,7 +41,8 @@ export function TimesheetCsvForm({ action }: { action: string }) {
     setError("");
 
     try {
-      const response = await fetch(`${action}?${query}`);
+      const response = await apiFetch(`${action}?${query}`);
+      if (response.status === 401) return location.replace("/sign-in");
       if (!response.ok) {
         const body = (await response.json()) as { error?: { code?: string; message?: string } };
         setError(

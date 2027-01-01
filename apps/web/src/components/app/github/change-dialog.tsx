@@ -1,6 +1,7 @@
 "use client";
 import { useRouter } from "next/navigation";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { AccessDenied } from "../workspace-access";
+import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Failure, changeMessage, request } from "./request";
@@ -27,6 +28,7 @@ export default function ChangeDialog({
   archived?: boolean;
   close: (failure?: Failure) => void;
 }) {
+  const deny = useContext(AccessDenied);
   const dialog = useRef<HTMLDialogElement>(null);
   const [result, show] = useState<Result>();
   const { path, body, method, description, validate } = change;
@@ -71,6 +73,11 @@ export default function ChangeDialog({
         show({ text: method === "POST" ? "Saved." : "Link removed." });
       } catch (e) {
         if (e instanceof Failure && e.status < 500) {
+          if (e.status === 401 && e.denial && deny && !restrict) {
+            outstanding.current = false;
+            deny(e.denial);
+            return;
+          }
           restrict?.(e);
           show({ failure: e, text: changeMessage(e, method, retry.current) });
         } else show({ retry: true, text: "Not confirmed. The server did not confirm the change." });
@@ -85,7 +92,7 @@ export default function ChangeDialog({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [saving, method, path, body, validate, restrict, itemProject]);
+  }, [saving, method, path, body, validate, restrict, itemProject, deny]);
   function dismiss() {
     if (!result) return;
     outstanding.current = false;

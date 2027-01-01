@@ -1,5 +1,6 @@
 "use client";
 
+import { apiFetch } from "@/lib/api/client";
 import type {
   CreateHerdrProfile,
   HerdrAssignmentInput,
@@ -366,7 +367,7 @@ function NameForm({
   async function post(input: CreateHerdrProfile | HerdrAssignmentInput, target = selected) {
     const creating = !("action" in input);
     const signal = AbortSignal.timeout(30000);
-    const response = await fetch(path + (creating ? "" : "/assignments"), {
+    const response = await apiFetch(path + (creating ? "" : "/assignments"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(input),

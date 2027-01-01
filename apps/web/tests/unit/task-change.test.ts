@@ -1,3 +1,4 @@
+import "../setup/page-account";
 import { randomUUID } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
 import { MAX_TASK_REVISION } from "@devws/contracts/task-values";

@@ -1,4 +1,5 @@
 "use client";
+import { apiFetch } from "@/lib/api/client";
 import type { WorkspaceListItem, Pagination } from "@devws/contracts";
 import { useRef, useState, useEffect, useLayoutEffect, type ReactNode } from "react";
 import { shouldRedirectOnExpiry } from "../session-keep-alive";
@@ -63,7 +64,7 @@ export function WorkspaceSwitch({
     try {
       const query = new URLSearchParams({ limit: "20" });
       if (after) query.set("cursor", after);
-      const response = await fetch("/api/v1/workspaces?" + query, {
+      const response = await apiFetch("/api/v1/workspaces?" + query, {
         cache: "no-store",
         signal: controller.signal,
       });
