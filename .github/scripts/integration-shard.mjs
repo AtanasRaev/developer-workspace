@@ -43,6 +43,7 @@ const seconds = {
   "time-entries.test.ts": 14,
   "project-timers.test.ts": 13,
   "work-status.test.ts": 12,
+  "viewer-access.test.ts": 12, // Local run with the full Viewer matrix.
   "workspace-switch-edges.spec.ts": 348,
   "workspace-switch.spec.ts": 168,
   "github-page.spec.ts": 377,

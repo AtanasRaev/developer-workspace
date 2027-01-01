@@ -81,6 +81,8 @@ Send `POST /api/v1/workspaces` with a signed-in browser session, the same origin
 
 If the result is unknown, send the same request again. Reusing the creation key for the same owner gives `409 CONFLICT`. Read the workspace list to see the result. Membership governs access to the Team workspace detail. Team creation does not grant access to Personal projects, rates, or time data.
 
+**Viewer (Implemented).** No screen or API route assigns this role. An invitation adds a Member. A Viewer can read Team projects, tasks, GitHub lists and the Team overview. The overview shows presence and work status only with the member's consent. A Viewer can run a timer, edit their own completed sessions and change their sharing settings. They can read only their own work. They cannot change projects or tasks, read Team financial data or export the Team workspace. A Viewer cannot leave the Team. The Owner cannot remove a Viewer. Both requests give `409 CONFLICT`.
+
 ## Team member overview (Implemented, T1)
 
 `GET /api/v1/workspaces/{id}/team-overview` requires a browser session. All current Team members can use this route. A Personal workspace or a Team without current membership gives `404 WORKSPACE_NOT_FOUND`. A bearer token alone gives `401 UNAUTHENTICATED`.
