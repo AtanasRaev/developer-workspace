@@ -33,7 +33,7 @@ export function ProjectTimer({
 }) {
   const {
     snapshot,
-    stopped,
+    stoppedProjectId,
     reloadAfterArchive,
     pending,
     issue,
@@ -91,17 +91,17 @@ export function ProjectTimer({
           ? snapshot.state === "running"
             ? "Timer running"
             : "Timer paused"
-          : stopped
+          : stoppedProjectId
             ? "Timer stopped"
             : "No unfinished timer"}
         {pending ? ". Checking timer…" : "."}
-        {stopped && (
+        {stoppedProjectId && (
           <>
-            {stopped.saved && " Work saved."}{" "}
-            {stopped.projectId === projectId ? (
+            {" "}
+            {stoppedProjectId === projectId ? (
               "Reload the page to check the list."
             ) : (
-              <a className="underline" href={`${projectsPath}/${stopped.projectId}/time-entries`}>
+              <a className="underline" href={`${projectsPath}/${stoppedProjectId}/time-entries`}>
                 Open All entries in the other project.
               </a>
             )}

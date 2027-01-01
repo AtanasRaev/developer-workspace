@@ -238,10 +238,12 @@ test("Stopping another project’s timer after archive keeps the time entry draf
       { times: 1 },
     );
     await timer.getByRole("button", { name: "Stop timer" }).click();
-    await expect(timer.getByRole("status")).not.toContainText("Work saved.");
-    await timer.getByRole("button", { name: "Retry timer change" }).click();
+    const retry = timer.getByRole("button", { name: "Retry timer change" });
+    await expect(retry).toBeEnabled();
+    await expect(timer.getByRole("status")).toHaveText("Timer running.");
+    await retry.click();
     await expect(timer.getByRole("status")).toHaveText(
-      "Timer stopped. Work saved. Open All entries in the other project.",
+      "Timer stopped. Open All entries in the other project.",
     );
     await expect(timer.getByRole("link")).toHaveAttribute("href", secondPath);
     await expect(button).toBeEnabled();
@@ -476,7 +478,7 @@ test("A restored project accepts a new timer after the draft survives a canceled
     await button("Stop timer").click();
     await expect(button("Start timer")).toBeEnabled();
     await expect(timer.getByRole("status")).toHaveText(
-      "Timer stopped. Work saved. Reload the page to check the list.",
+      "Timer stopped. Reload the page to check the list.",
     );
     await expect(
       page.getByText("No time entries. Use the timer to record your work."),
