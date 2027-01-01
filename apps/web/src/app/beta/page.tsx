@@ -1,15 +1,15 @@
 import type { Metadata } from "next";
+import { AuthPage } from "@/components/auth/auth-page";
 
-export const metadata: Metadata = { title: "Beta notice · Developer Workspace" };
+export const metadata: Metadata = { title: "Beta notice · DevAxis" };
 
 export default function BetaNoticePage() {
   return (
-    <main id="main-content" tabIndex={-1} className="mx-auto grid w-full max-w-3xl gap-4 px-4 py-8">
-      <h1 className="text-2xl font-semibold">Beta notice</h1>
-      <p>
-        Developer Workspace is available for beta testing. Features can change, and you can find
-        errors as you use the app.
-      </p>
+    <AuthPage
+      variant="article"
+      title="Beta notice"
+      description="DevAxis is in beta. Features can change. You might find errors."
+    >
       <p>
         Sign in and select <strong>Send feedback</strong> in the app header to report an error or
         share an idea. You can see the status in <strong>My feedback</strong> in Account settings.
@@ -24,9 +24,9 @@ export default function BetaNoticePage() {
         The app keeps feedback until the account is deleted. You can download your submissions in
         your personal export.
       </p>
-      <a href="/app" className="w-fit underline underline-offset-4">
-        Open Developer Workspace
+      <a href="/app" className="auth-link">
+        Open DevAxis
       </a>
-    </main>
+    </AuthPage>
   );
 }

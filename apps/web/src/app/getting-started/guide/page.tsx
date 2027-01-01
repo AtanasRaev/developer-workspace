@@ -1,43 +1,41 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { AuthPage } from "@/components/auth/auth-page";
 
-export const metadata: Metadata = { title: "Get started · Developer Workspace" };
+export const metadata: Metadata = { title: "Get started · DevAxis" };
 
 export default function GettingStartedGuide() {
   return (
-    <main
-      id="main-content"
-      tabIndex={-1}
-      className="mx-auto grid w-full max-w-2xl gap-6 px-4 py-10"
+    <AuthPage
+      variant="article"
+      title="Get started"
+      description="Set up your account and record time on your first project."
     >
-      <Link href="/" className="w-fit underline underline-offset-4">
-        Developer Workspace
+      <ol className="list-decimal space-y-3 pl-5 marker:font-semibold marker:text-primary">
+        <li>
+          <Link href="/sign-up" className="auth-link">
+            Create account
+          </Link>{" "}
+          with your name and email address.
+        </li>
+        <li>Open the link in your email. Enter your name and set a password.</li>
+        <li>Sign in. In your Personal workspace, create a project.</li>
+        <li>
+          Open <strong>Tasks</strong> in the project. Add a task.
+        </li>
+        <li>
+          Open <strong>Time</strong> in the project. Select <strong>Start timer</strong>.
+        </li>
+        <li>
+          Select <strong>Stop timer</strong> to save the time.
+        </li>
+      </ol>
+      <Link href="/app" className="auth-link">
+        Open overview
       </Link>
-      <h1 className="text-2xl font-semibold">Get started</h1>
-      <section className="grid gap-2">
-        <h2 className="text-xl font-semibold">Set up your account</h2>
-        <p>
-          Register with your name and email address. Open the link in your email to set a password.
-        </p>
-        <Link href="/sign-up" className="w-fit underline underline-offset-4">
-          Create account
-        </Link>
-      </section>
-      <section className="grid gap-2">
-        <h2 className="text-xl font-semibold">Start work</h2>
-        <ol className="list-decimal space-y-1 pl-6">
-          <li>Sign in and open your Personal workspace from the checklist.</li>
-          <li>Create a project and add a task.</li>
-          <li>Open Time in your project. Select Start timer.</li>
-          <li>Select Stop timer to save the time.</li>
-        </ol>
-        <Link href="/app" className="w-fit underline underline-offset-4">
-          Open overview
-        </Link>
-      </section>
-      <a href="/getting-started?format=text" className="w-fit underline underline-offset-4">
+      <a href="/getting-started?format=text" className="auth-link">
         Full guide for Docker Compose, the CLI, and connections (plain text)
       </a>
-    </main>
+    </AuthPage>
   );
 }

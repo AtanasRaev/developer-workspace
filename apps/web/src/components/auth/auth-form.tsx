@@ -103,12 +103,29 @@ export function AuthForm({
       action={pagePath}
       encType="application/x-www-form-urlencoded"
       onSubmit={onSubmit}
+      onInvalid={() => setError(null)}
+      onInput={() => {
+        setNotice("");
+        if (error?.fieldError) setError(null);
+      }}
       className="grid gap-4"
       aria-busy={pending}
     >
       <noscript>
         <Alert id="auth-form-no-script">{NO_SCRIPT_MESSAGE}</Alert>
       </noscript>
+      {notice ? (
+        <p role="status" className="text-sm">
+          {notice}
+        </p>
+      ) : null}
+      <fieldset disabled={pending} className="grid min-w-0 gap-4">
+        {/* Only errors about the field values mark the fields invalid. The alert is always linked. */}
+        {children({
+          invalid: error?.fieldError ?? false,
+          describedBy: error ? AUTH_ERROR_ID : undefined,
+        })}
+      </fieldset>
       {error ? (
         <Alert
           id={AUTH_ERROR_ID}
@@ -121,18 +138,6 @@ export function AuthForm({
           {error.message}
         </Alert>
       ) : null}
-      {notice ? (
-        <p role="status" className="text-sm">
-          {notice}
-        </p>
-      ) : null}
-      <fieldset disabled={pending} className="grid gap-4">
-        {/* Only errors about the field values mark the fields invalid. The alert is always linked. */}
-        {children({
-          invalid: error?.fieldError ?? false,
-          describedBy: error ? AUTH_ERROR_ID : undefined,
-        })}
-      </fieldset>
       <Button type="submit" size="lg" disabled={pending}>
         {pending ? pendingLabel : submitLabel}
       </Button>

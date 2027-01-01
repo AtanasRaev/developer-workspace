@@ -35,7 +35,7 @@ chmod 600 .env
 4. Above the list, select **Open project**.
 5. Open **Tasks** for the project. Select **New task**. Enter a title and select a type. Select **Create task**.
 6. Return to the project. Open **Time**. Select **Start timer**. When you finish, select **Stop timer** to save the time.
-7. Open **Developer Workspace** to return to the overview. **Get started** shows the completed steps. Select **Hide checklist** to hide it. Select **Help / Get started** to show it again.
+7. Open **DevAxis** to return to the overview. **Get started** shows the completed steps. Select **Hide checklist** to hide it. Select **Help / Get started** to show it again.
 
 ## Check finances (Implemented)
 
@@ -43,7 +43,7 @@ If you own the workspace, open **Finances**. **Overview** shows estimates for bi
 
 ## Use the CLI on Linux (Implemented, v0.2 to v0.8, optional)
 
-You need Node.js 24 and pnpm. Run these commands in your Developer Workspace source checkout. Keep this checkout to use the installed command.
+You need Node.js 24 and pnpm. Run these commands in your DevAxis source checkout. Keep this checkout to use the installed command.
 
 ```sh
 corepack enable pnpm

@@ -23,7 +23,7 @@ export function SignUpForm() {
             type="text"
             autoComplete="name"
             maxLength={NAME_MAX}
-            invalid={invalid}
+            invalid={false}
             errorId={describedBy}
           />
           <FormField

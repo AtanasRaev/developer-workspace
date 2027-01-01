@@ -29,7 +29,7 @@ export function VerifyEmailForm() {
             type="text"
             autoComplete="name"
             maxLength={200}
-            invalid={invalid}
+            invalid={false}
             errorId={describedBy}
           />
           <FormField

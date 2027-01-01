@@ -8,10 +8,10 @@ export type VerificationMailer = (message: { to: string; code: string }) => Prom
 const resendEndpoint = "https://api.resend.com/emails";
 type Mail = { to: string; kind: MailKind; subject: string; text: string; value: string };
 type Mailer = (message: Mail) => Promise<void>;
-const subject = "Verify your Developer Workspace email";
+const subject = "Verify your DevAxis email";
 
 function messageText(code: string): string {
-  return "Enter this code on the Team invitations page. It expires in 15 minutes.\n\n" + code;
+  return `Enter this code on the DevAxis Team invitations page. It expires in 15 minutes.\n\n${code}\n\nIf you did not request this code, ignore this email.`;
 }
 
 function transportUnavailable(): ApiError {
@@ -80,13 +80,13 @@ export function getVerificationMailer(): VerificationMailer {
 export function sendAuthLink(to: string, kind: "verify" | "reset", link: string): Promise<void> {
   const reset = kind === "reset";
   const instruction = reset
-    ? "Use this link to reset your Developer Workspace password. It expires in 30 minutes."
-    : "Use this link to verify your Developer Workspace email and set your password. It expires in 24 hours.";
+    ? "Use this link to reset your DevAxis password. It expires in 30 minutes."
+    : "Use this link to verify your DevAxis email and set your password. It expires in 24 hours.";
   return getMailer()({
     to,
     kind,
-    subject: reset ? "Reset your Developer Workspace password" : subject,
-    text: `${instruction}\n\n${link}`,
+    subject: reset ? "Reset your DevAxis password" : subject,
+    text: `${instruction}\n\n${link}\n\nIf you did not request this link, ignore this email.`,
     value: link,
   });
 }

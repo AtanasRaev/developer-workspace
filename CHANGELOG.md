@@ -17,6 +17,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Account
 
+- The public pages and account emails use the DevAxis name. The start page links to the guide and beta notice. The account forms show input errors beside each field. Verification and password reset emails give the link expiry time and instructions for an unexpected email.
+
 - A reopened feedback message keeps focus after the account check if you did not move focus.
 
 - The app checks the account when you return to a tab or another tab reports a session change. A different account clears the page and its drafts. When the browser restores a document, its content stays hidden until the account check succeeds. If the check fails, select **Try again**. Back and Forward in the same document have no new check. K14 remains open for pages in memory after a loss of access.

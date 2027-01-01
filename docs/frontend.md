@@ -12,7 +12,7 @@ In **Account settings**, open **Preferences**. Select **System** (default), **Li
 
 | Path         | File                                    | Access          | Content                                                                                    |
 | ------------ | --------------------------------------- | --------------- | ------------------------------------------------------------------------------------------ |
-| `/`          | `src/app/page.tsx`                      | All             | Product name and links to sign-in and sign-up. With a valid session: a link to `/app`.     |
+| `/`          | `src/app/page.tsx`                      | All             | DevAxis, the guide and the beta notice. Sign in, create an account or go to the app.       |
 | `/sign-up`   | `src/app/sign-up/page.tsx`              | All             | Registration form for your name and email address. With a valid session: a link to `/app`. |
 | `/sign-in`   | `src/app/sign-in/page.tsx`              | All             | Sign-in form (email, password). With a valid session: a link to `/app`.                    |
 | `/app`       | `src/app/(app)/app/(overview)/page.tsx` | Signed-in users | Personal workspace Overview, timer, time, earnings, projects and AI agents                 |
@@ -21,6 +21,15 @@ In **Account settings**, open **Preferences**. Select **System** (default), **Li
 
 - The layout for `/app` (`src/app/(app)/app/layout.tsx`) checks the session on the server. Without a valid session, it redirects to `/sign-in`. The admin layout checks platform access.
 - The overview, tasks, workspace, settings, Teams and admin layouts show the application frame. The app pages show a loading message. The server sends the admin content in the first response so that you can read it without JavaScript. Each segment has a page error and a page for missing records. The frame stays available in each state. A frame error shows **Try again**, **Overview** and **Sign out**. Error pages do not show internal error details.
+
+### Public pages and account mail (Implemented)
+
+The start page, account forms, [guide](getting-started.md) and beta notice use `AuthPage`. Each page has one heading. The DevAxis logo links to the start page from each other page. The pages use the same controls and appearance as the app. A valid session replaces the sign-in and registration forms with **Go to app**.
+
+- Open `/sign-up` to register. On `/check-your-email`, you can request a new verification link. Open the latest link within 24 hours. On `/verify-email`, set your name and password.
+- Open `/forgot-password` to request a reset link. Open the latest link within 30 minutes. On `/reset-password`, set a new password.
+- Each email gives the time limit. Ignore the email if you did not request it. A new link replaces the previous link for the same operation. Use each link only once. See [Account security](security.md) for the controls on these links.
+- Open `/getting-started` for the first steps. Use the plain text link for the full guide. Open `/beta` for information about feedback.
 
 ### Account checks and browser history (Implemented)
 
@@ -510,7 +519,8 @@ The platform admin user page shows the source of each grant and labels the reser
 - The **Set password** form takes the account name and a password with 15 to 128 characters. The server checks the password length.
 - The registration and activation forms accept names with a maximum of 200 characters. The server checks the name length.
 - During a request, the submit button shows a pending text and is disabled. A second submit cannot occur.
-- An error shows in an alert (`role="alert"`) and gets the focus. The fields get `aria-describedby`, which links them to the alert.
+- The browser checks the fields before submission. Each invalid field shows its message in an alert. The first invalid field gets focus.
+- If the server refuses a request or the connection fails, an alert below the fields gets focus. Each field uses `aria-describedby` to identify its message and the form alert.
 - The fields get `aria-invalid` only for an error about the field values: `SIGNUP_NOT_ALLOWED`, `PASSWORD_TOO_SHORT`, `PASSWORD_TOO_LONG`, `INVALID_EMAIL` and `INVALID_EMAIL_OR_PASSWORD` (`isFieldError` in `src/modules/identity/auth-errors.ts`). Network, rate-limit (`429`), origin, server (`5xx`), `VALIDATION_ERROR` and unknown errors do not mark the fields as not valid.
 - After registration, the browser opens **Check your email**. The verification link opens **Set password**. After sign-in, the browser goes to `/app`. After sign-out, it goes to `/sign-in`.
 - (From v0.0.6) Each form has `method="post"` and the path of its page as `action`. Without JavaScript, a submission thus fails safely: the page shows again with empty fields, and the credentials are not in the URL. The form shows a `<noscript>` notice that JavaScript is necessary. Refer to "Forms without JavaScript" in [docs/security.md](security.md).

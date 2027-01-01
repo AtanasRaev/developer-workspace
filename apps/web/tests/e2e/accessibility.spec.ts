@@ -65,7 +65,7 @@ test("the accessibility scan reports a missing title after the wait", async ({ p
 
 test("the keyboard check detects a first field outside the tab order", async ({ page }) => {
   await page.goto("/sign-in");
-  const home = page.getByRole("main").getByRole("link", { name: "Developer Workspace" });
+  const home = page.getByRole("main").getByRole("link", { name: "DevAxis" });
   const email = page.getByLabel("Email", { exact: true });
   const password = page.getByLabel("Password", { exact: true });
   await email.evaluate((element) => element.setAttribute("tabindex", "-1"));
@@ -183,11 +183,26 @@ test("authentication states have accessible controls and keyboard order", async 
   test.setTimeout(150_000);
   async function check(path: string, heading: string, fields: string[]) {
     await visit(page, path, heading, info);
+    await expect(page).toHaveTitle(heading + " · DevAxis");
+    for (const name of fields) {
+      const field = page.getByLabel(name, { exact: true });
+      const autocomplete =
+        name === "Password"
+          ? "current-password"
+          : name === "New password"
+            ? "new-password"
+            : name.toLowerCase();
+      await expect(field).toHaveAttribute("autocomplete", autocomplete);
+      if (name.includes("assword")) await expect(field).toHaveAttribute("type", "password");
+    }
+    if (path !== "/sign-in") {
+      await expect(page.locator('main a[href="/sign-in"]')).toBeVisible();
+    }
     const controls = fields.map((name) => page.getByLabel(name, { exact: true }));
     const [first, ...following] = controls;
     const submit = page.locator("form button[type=submit]");
     if (first) {
-      const home = page.getByRole("main").getByRole("link", { name: "Developer Workspace" });
+      const home = page.getByRole("main").getByRole("link", { name: "DevAxis" });
       await expectTabOrder(page, [first, ...following, submit], home);
     }
     await scan(page, heading + " blank");
@@ -201,6 +216,20 @@ test("authentication states have accessible controls and keyboard order", async 
 
   for (const colorScheme of colorSchemes) {
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await visit(page, "/", "DevAxis", info);
+    await expect(page).toHaveTitle("DevAxis");
+    const links = page.getByRole("main").getByRole("link");
+    await expect(links).toHaveText(["Sign in", "Create account", "Get started", "Beta notice"]);
+    await expect(links.first()).toHaveAttribute("href", "/sign-in");
+    await expect(links.last()).toHaveAttribute("href", "/beta");
+    await expectTabOrder(page, [links.nth(1), links.nth(2), links.nth(3)], links.first());
+    await scan(page, "Start page");
+    await links.nth(2).press("Enter");
+    await expect(page.getByRole("heading", { name: "Get started" })).toBeVisible();
+    await visit(page, "/beta", "Beta notice", info);
+    await expect(page).toHaveTitle("Beta notice · DevAxis");
+    await expect(page.locator('main a[href="/sign-in"]')).toBeVisible();
+    await scan(page, "Beta notice");
     await check("/sign-in", "Sign in", ["Email", "Password"]);
     await check("/sign-up", "Create account", ["Name", "Email"]);
     await check("/check-your-email", "Check your email", ["Email"]);
@@ -208,6 +237,8 @@ test("authentication states have accessible controls and keyboard order", async 
     await check("/forgot-password", "Forgot password", ["Email"]);
     await check("/reset-password", "Reset password", []);
     await visit(page, "/getting-started", "Get started", info);
+    await expect(page).toHaveTitle("Get started · DevAxis");
+    await expect(page.locator('main a[href="/sign-in"]')).toBeVisible();
     await scan(page, "Public getting-started guide");
   }
 
@@ -225,7 +256,7 @@ test("authentication states have accessible controls and keyboard order", async 
   await expect(page.getByRole("heading", { name: "Email verified" })).toBeVisible();
   await expect(page).toHaveURL("/verify-email?result=success");
   // The success heading can render before the streamed page metadata arrives.
-  await expect(page).toHaveTitle("Set password · Developer Workspace");
+  await expect(page).toHaveTitle("Set password · DevAxis");
   await scan(page, "Email verified");
 
   await page.goto("/forgot-password");
