@@ -38,7 +38,7 @@ export async function readSettings(
     path: string,
   ): Promise<{ data: T; pagination: Saved["rates"]["pagination"] }> {
     const response = await apiFetch(path, options);
-    if (!response.ok) throw response.status;
+    if (!response.ok) throw response;
     return response.json();
   }
   try {
@@ -80,8 +80,11 @@ export async function readSettings(
       repositoryLinks: links?.data,
       terminalTokens: tokens?.data,
     } satisfies Saved;
-  } catch (status) {
-    return status === 401 ? "expired" : status === 403 || status === 404 ? "lost" : "unknown";
+  } catch (error) {
+    if (!(error instanceof Response)) return "unknown";
+    if (error.status === 401)
+      return (await readIssueCode(error)) === "account_changed" ? "lost" : "expired";
+    return error.status === 403 || error.status === 404 ? "lost" : "unknown";
   }
 }
 

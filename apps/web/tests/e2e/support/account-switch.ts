@@ -126,6 +126,7 @@ type Row = {
   path: (data: Accounts) => string;
   match?: RegExp;
   loseFirstReply?: boolean;
+  checkPage?: (page: Page) => Promise<void>;
   start?: (page: Page, data: Accounts) => Promise<void>;
 };
 
@@ -221,6 +222,7 @@ export async function switchDuringRequest(page: Page, data: Accounts, row: Row) 
   await row.start?.(page, data);
   await expect.poll(() => done, { timeout: 12000, message: row.name }).toBe(true);
   if (failure) throw failure;
+  if (row.checkPage) return row.checkPage(page);
   await expect
     .poll(
       () =>
@@ -587,6 +589,17 @@ export const reads: Row[] = [
   {
     name: "project settings",
     path: settings,
+    checkPage: async (p) => {
+      const main = p.getByRole("main");
+      await expect(main.getByRole("alert")).toHaveText(
+        "You no longer have access to project settings.",
+      );
+      await expect(main.getByRole("link", { name: "Back to overview" })).toHaveAttribute(
+        "href",
+        "/app",
+      );
+      await expect(p.getByLabel("Budget amount")).toHaveCount(0);
+    },
     match: /GET .*\/projects\/[^/]+$/,
     start: (p) => press(p, "Edit project"),
   },
