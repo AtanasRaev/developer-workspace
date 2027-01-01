@@ -217,7 +217,7 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
     return readSnapshot(await response.json(), team && !time, !!time);
   }
 
-  function publish(updated: TimerSnapshot | TeamState, input?: Change) {
+  function publish(updated: TimerSnapshot | TeamState, input?: Change, refresh = true) {
     setLocal(updated);
     setNeedsReload(false);
     const sameTimer =
@@ -230,7 +230,7 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
       setBillableRevision(sameTimer && billable ? updated.revision : undefined);
     const before = input && unconfirmed ? unconfirmed.before : snapshot;
     if (time && hasElapsed(before) && hasElapsed(updated)) time.updated(before, updated, input);
-    else if (!input || input.action === "stop") {
+    else if (refresh && (!input || input.action === "stop")) {
       // Stop can finish after Back has already opened the project directory.
       if (!overview || location.pathname === `/app/workspaces/${workspaceId}/projects`)
         router.refresh();
@@ -338,7 +338,9 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
       });
       if (response.status === 409 || time) {
         try {
-          publish(await read(signal));
+          // A project refresh after archive would remove the unsaved entry form.
+          const keepEntry = !time && !overview && code === "timer_project_archived";
+          publish(await read(signal), undefined, !keepEntry);
           if (time && (code === "timer_project_archived" || response.status === 404))
             (time.managed ?? router.refresh)();
         } catch {

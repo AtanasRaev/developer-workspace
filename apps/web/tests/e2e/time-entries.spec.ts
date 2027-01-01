@@ -4,7 +4,8 @@ import { newProject, openCreatedProject } from "./support/new-project";
 import type { Page } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
-import { setE2eTimeZone } from "./support/test-db";
+import { personal } from "./support/project-pages";
+import { deleteE2eUsers, setE2eTimeZone } from "./support/test-db";
 
 test.use({ viewport: { width: 320, height: 640 }, timezoneId: "America/Los_Angeles" });
 
@@ -172,4 +173,36 @@ test("keeps one Kathmandu entry after a lost response and reloads a stale correc
   await page.getByRole("button", { name: "Reload time entry", exact: true }).press("Enter");
   await expect(end).toHaveValue("2024-01-06 00:02:00");
   await expect(page.getByRole("definition").filter({ hasText: /^2 min 2 s$/ })).toBeVisible();
+});
+
+test("A timer refusal after archive keeps the time entry draft", async ({ page, context }) => {
+  const users = [E2E_USERS.teamPageOwner.email];
+  await deleteE2eUsers(users);
+  try {
+    const p = await personal(page);
+    const other = await context.newPage();
+    await other.goto(p.settings);
+    await page.goto(p.path + "/time-entries");
+    const description = page.getByLabel("Description · Optional");
+    const start = page.getByLabel("Start", { exact: true });
+    await start.fill("2024-10-27 04:15:17");
+    await description.fill("Draft for the survey");
+    await changeProjectState(other);
+    await expect(other.getByText("Archived", { exact: true })).toBeVisible();
+    const button = page.getByRole("button", { name: "Start timer" });
+    const refreshes: string[] = [];
+    page.on("request", (request) => {
+      if (request.headers().rsc === "1") refreshes.push(request.url());
+    });
+    await button.click();
+    await expect(page.getByRole("main").getByRole("alert")).toContainText(
+      "This project is archived. You cannot start a timer for it.",
+    );
+    await expect(button).toBeEnabled();
+    expect(refreshes).toEqual([]);
+    await expect(description).toHaveValue("Draft for the survey");
+    await expect(start).toHaveValue("2024-10-27 04:15:17");
+  } finally {
+    await deleteE2eUsers(users);
+  }
 });
