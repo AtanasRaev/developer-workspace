@@ -416,6 +416,59 @@ Invalid input or mixed Authorization and cookie credentials give `400 VALIDATION
 
 Duplicates, the 20-item limit, stale state, unavailable targets and new writes on archived projects give `409 CONFLICT`. A user can start 20 verifications per UTC minute across both collections and both create and open. Further attempts give `429 RATE_LIMITED`. GitHub throttling, timeouts and inconclusive results give `503 SERVICE_UNAVAILABLE`. See [verification and retry rules](github-attachments.md).
 
+## GitHub activity (Implemented)
+
+Use `GET /api/v1/workspaces/{id}/github-activity?from=<UTC>&to=<UTC>` with the Personal Owner's browser session. Convert the two local midnights to UTC separately. Use timestamps with the suffix `Z`. The start is inclusive. The end is exclusive. The interval must be positive and cannot exceed 25 hours. Each user can make three requests per UTC minute. Excess requests give 429. Request this data when the page opens, when the day changes or when the user requests it.
+
+`data.projects` lists active projects with saved GitHub App connections. The server orders projects by the last project update (`Project.updatedAt`, newest first), then by project ID. This is the local activity indicator. The server has no saved GitHub activity time. It selects up to 20 connections without a recorded loss. Each result includes `projectId` and `status`.
+
+- `read` includes `openPullRequests`, `events` and `incomplete`. The count includes all open pull requests in the repository at the time of the query. The day and author filters apply only to events.
+- `not_read` indicates a project outside the limit, an installation pause, a low budget, a closed request or an expired request budget.
+- `no_permission` indicates a missing Contents or Pull requests grant. `needs_attention` indicates a lost or changed connection. `unavailable` indicates a temporary failure or an invalid result. Only a successful read can give a count of zero.
+
+Events use the GitHub user ID of the connector. A change to the login has no effect. Commits use the linked author and the history time (`committedDate`, the committer time). The server uses the full commit ID to remove duplicates across branches. Each commit has `type: commit`, a seven-character `shortId` and the first line of the message in `subject`. A pull request by this author can have an `opened` event at creation and a `merged` event at merge, regardless of who performed the merge. Each has `number` and `title`. All events have a UTC `time` and a GitHub `url`. Events start with the earliest time. Subjects and titles have a limit of 256 characters.
+
+The server reads the default branch and the first 20 branch names in alphabetical order. Only current branch histories in this repository can supply commits. This excludes commits reachable only from deleted branches, tags or forks. Bots, other accounts and co-author trailers do not qualify. The server makes no requests for additional pages. The `incomplete` array identifies possible omissions in the returned histories and pull requests.
+
+| Value           | Limit                                                                                                                         |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `branches`      | GitHub reported more branch names.                                                                                            |
+| `history`       | A branch target is absent or GitHub reported more than the first 20 commits in a branch history for the interval.             |
+| `unlinked`      | GitHub could not link a commit author to a user ID. This can occur with an unlinked email address.                            |
+| `pull_requests` | GitHub reported more than 100 pull requests. The query selects the 100 most recently updated pull requests across all states. |
+
+If the installation lacks a required grant from the last successful check, the server runs one full access check. If the check confirms the missing grant, activity gives `no_permission` and connection status gives `problem` immediately. The next activity read uses the recent check without a GitHub call. A GitHub permission event requires a new check immediately. Without an event, activity can report a restored grant as missing for up to ten minutes.
+
+The server runs up to three reads at a time. The server stops new work after eight seconds. Each provider operation has a six-second limit. A GraphQL error or an answer above 512 KiB withholds that repository's result. The server never repeats its activity query.
+
+With recent checks, each repository costs four REST calls and one GraphQL query. REST checks the installation, issues a token for that repository, checks the scope and revokes the token. **20 repositories cost 100 calls** (80 REST and 20 GraphQL). Each full access check adds six REST calls. With one check per repository, the total is 220. A denial or a concurrent change can require another check. The [saved list checks](#saved-repository-lists-implemented-g3-part-1) and installation pauses apply.
+
+If a response during activity shows 20 or fewer remaining requests or points, the server stops new activity calls for that installation until reset. It uses one minute without a valid reset time and a maximum of one hour. Immediately before each token request and each activity query, the server checks the shared stop and the GraphQL budget for the installation. A stop or an exhausted budget gives `not_read`, even if another request set the limit. A client disconnect or the eight-second limit stops new projects, token requests, scope checks and queries. A token request already in progress keeps the original six-second operation limit, including the response body. If the token arrives after the stop, the server skips the scope check and immediately tries to revoke the token. Revocation has a separate one-second limit. Cleanup can extend the response time beyond eight seconds.
+
+## Connection status (Implemented)
+
+Use `GET /api/v1/connection-status` with a browser session. Add `?workspaceId=<UUID>` to select one accessible workspace. Omit it for all accessible workspaces. This read makes no GitHub request. It does not update the session, repair membership or write data. Both reads in this section and the activity section use `Cache-Control: no-store`.
+
+### GitHub (Implemented)
+
+`data.github.connections` lists up to 50 saved connections on active projects. The most recently updated project comes first. Each row gives the project ID, name, color, icon, state, reason, `verifiedAt` and `canCheck`. The time in `verifiedAt` is the start of the **last successful check** of access. The field is null if no time is available. The response gives no synchronization time.
+
+If a full access check fails temporarily, the saved check stays unchanged. Status can still give `works` until the next successful check or access event. This can last at most 24 hours from the last successful check. A status request alone cannot correct the result.
+
+Only this status read uses a 24-hour limit. The repository pages, lists and activity keep their ten-minute access rule. A check applies to the status only if it is at most 24 hours old and its saved permissions match the connection revision. A request for a new check at or after the check time invalidates it. This includes `recheckAt` and a Team ownership change.
+
+- `works` requires a valid check with Contents and Pull requests read access.
+- `problem` indicates confirmed access loss, a changed binding or a valid check with a missing grant. Confirmed loss and a changed binding apply regardless of the check time. Loss reasons follow the repository state rules.
+- `unknown` applies in all other cases. This includes an expired or invalidated check with a missing grant. The reason is null.
+
+`canCheck` indicates that this user can use **Check access** on the repository page. The same action checks access again when the user starts it. A Team Member or Viewer always gets `false`.
+
+The totals include connections beyond the list limit. `total`, `problems` and `unknown` count all connections, problems and unknown states. `checkableUnknown` counts only unknown connections with `canCheck` set to `true`. `oldestCheckAt` gives the earliest check time among working connections. It is null if none qualify.
+
+### Herdr (Implemented)
+
+`data.herdr.devices` lists up to 50 of the user's own Personal devices, newest first. A Team selection gives no devices. The list and both totals exclude revoked devices. The device page still shows them. Each row has `id`, `name`, `online` and `lastHeartbeatAt`. The last heartbeat can be null. As in monitoring, a device is online only if its saved heartbeat is less than 90 seconds old. The counts `total` and `online` include devices outside the list. A recent heartbeat does not prove a continuous connection. The server has no live socket state for `Connected`.
+
 ## GitHub repository connection (Implemented, v0.3 first slice)
 
 Use `/api/v1/workspaces/{id}/projects/{projectId}/github-repository` with a browser session for the Personal workspace owner. For the pilot, only the configured workspace can verify a repository. The pilot uses the configured installation and repository. For saved App connections, see [Personal connections](#personal-github-app-connections-implemented-g2) and [Team connections](#team-github-app-connections-implemented-g5-part-1).
@@ -1315,7 +1368,13 @@ The state request for the pilot or a saved connection uses one SQL statement. A 
 
 A list can use a successful check of the same connection that finishes during the request. This includes a manual check. If another check saves a visibility loss on the same connection, each list returns its access loss code. A disconnect and a new choice invalidate the old request even for the same repository and revision.
 
-One list request can make at most four full access checks and two attempts to read the page. Each attempt makes one REST list request at most. A nonempty pull request or branch page can also use one GraphQL query within the same six seconds. The server can check at entry, after expiry and after a data denial. If an earlier or simultaneous denial conflicts with a saved success, the server can make one additional check per request. A second unresolved conflict gives 503.
+If a read fails because a required grant is missing, the server compares all saved grants with the installation response. If any saved grant is missing, the server runs one full access check. This includes grants that the read does not need. The check adds six REST calls to the installation lookup. A successful check saves the current grants and keeps the revision. If the required grant is still missing, the list gives the permission error.
+
+This rule applies to lists, CI status, saved items and activity. With a recent check and no further loss, the next list or CI read for the missing grant costs one installation lookup. Activity uses the saved result if a required grant is missing. Each item create or open request repeats the full check while the required grant is missing.
+
+If GitHub restores the grant during the check, the server saves the successful result. Activity gives `unavailable`. A list gives 503 if the previous access check was still valid. If that check expired during the installation lookup, the list can use its usual single retry. A temporary check failure gives 503 for a list or `unavailable` for activity. It leaves the saved check unchanged. See [connection status](#connection-status-implemented).
+
+One list request can make at most four full access checks and two attempts to read the page. Each attempt makes one REST list request at most. A nonempty pull request or branch page can also use one GraphQL query within the same six seconds. The server can check at entry, after expiry and after a data denial or a newly missing grant. If an earlier or simultaneous denial conflicts with a saved success, the server can make one additional check per request. A second unresolved conflict gives 503.
 
 A [CI status](#github-ci-status-implemented-g6d) request uses the same checks. Each attempt sends one GraphQL query and no REST list request.
 

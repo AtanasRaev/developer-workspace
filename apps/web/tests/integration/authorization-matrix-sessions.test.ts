@@ -632,6 +632,7 @@ async function prepare(operation: Operation, principal: Principal, allowed: bool
     changeGitHubRepositoryConnection: {
       body: { action: "disconnect", revision: target === "team" ? 0 : 1 },
     },
+    getGitHubActivity: { query: "?from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z" },
     listGitHubPullRequests: { query: "?revision=1" },
     listGitHubBranches: { query: "?revision=1" },
     listGitHubCommits: { query: "?revision=1" },
@@ -772,9 +773,9 @@ async function validateSuccess(operation: Operation, response: Response, status:
 }
 
 it("has one case per published operation and session principal", () => {
-  expect(operations).toHaveLength(150);
+  expect(operations).toHaveLength(152);
   expect(principals).toHaveLength(10);
-  expect(cases).toHaveLength(1500);
+  expect(cases).toHaveLength(1520);
   expect(
     new Set(cases.map(({ operationId, principal }) => `${operationId}:${principal}`)).size,
   ).toBe(cases.length);

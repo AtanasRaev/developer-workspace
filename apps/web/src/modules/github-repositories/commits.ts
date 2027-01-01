@@ -10,7 +10,7 @@ import { z } from "zod";
 import { person, slots, slotVariables } from "./pull-requests";
 import type { VerifiedRepository } from "./provider";
 
-function commitSubject(message: string): string {
+export function commitSubject(message: string): string {
   const firstLineEnd = message.search(/[\n\r\u0085\u2028\u2029]/);
   const firstLine = firstLineEnd < 0 ? message : message.slice(0, firstLineEnd);
   const characters = Array.from(

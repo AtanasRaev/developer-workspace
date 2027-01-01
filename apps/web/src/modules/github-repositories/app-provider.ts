@@ -13,6 +13,7 @@ import { z } from "zod";
 import { ApiError } from "@/lib/api/errors";
 import { getLogger } from "@/lib/logger";
 import {
+  type ActivityBudget,
   limitedRequest,
   Paused,
   ProviderLimit,
@@ -336,10 +337,11 @@ const collaborator = z.object({
 
 const permissionBits = { pull_requests: 1, contents: 2, issues: 4, checks: 8, statuses: 16 };
 type Grant = keyof typeof permissionBits;
-export type Permission = "pull_requests" | "contents" | "issues" | "ci";
+export type Permission = "pull_requests" | "contents" | "issues" | "ci" | "activity";
 
-// The CI query needs three grants. Each other request needs one.
+// Activity needs both Contents and Pull requests. CI needs three grants.
 function grants(permission: Permission): Grant[] {
+  if (permission === "activity") return ["contents", "pull_requests"];
   return permission === "ci" ? ["contents", "checks", "statuses"] : [permission];
 }
 
@@ -348,13 +350,24 @@ export function hasPermission(mask: number, permission: Permission) {
 }
 
 export class Expired extends Error {}
-class MissingPermission extends Error {}
+class MissingPermission extends Error {
+  constructor(readonly mask: number) {
+    super();
+  }
+}
 class Recheck extends Error {}
 
 type Stage =
-  Exclude<Endpoint, "discovery"> | "signing" | "item" | "reviews" | "branch_details" | "ci_status";
+  | Exclude<Endpoint, "discovery">
+  | "signing"
+  | "item"
+  | "reviews"
+  | "branch_details"
+  | "ci_status"
+  | "activity";
 export class SavedOperation {
   constructor(readonly dataStage: "list" | "item" = "list") {}
+  activity?: ActivityBudget;
   confirmationUsed = false;
   // The optional query or a token cleanup of this request set an installation pause.
   ownPause = false;
@@ -425,9 +438,17 @@ async function withRepository<T>(
   beforeData?: () => Promise<void>,
 ) {
   const key = `${app.appId}|${target.installationId}`;
-  const send = limitedRequest(key);
+  const budget = operation.activity;
+  const limited = limitedRequest(key, undefined, budget);
+  const send: typeof request = async (...args) => {
+    if (args[3] !== "DELETE" && budget?.blocked(key)) throw new Paused();
+    const response = await limited(...args);
+    budget?.observe(key, response.headers);
+    return response;
+  };
   const data = limitedRequest(key, beforeData);
-  const signal = AbortSignal.timeout(6000);
+  const timeout = AbortSignal.timeout(6000);
+  const signal = budget ? AbortSignal.any([budget.deadline, timeout]) : timeout;
   let token: string | undefined;
   try {
     const jwt = appToken(Number(app.appId), app.key);
@@ -441,16 +462,30 @@ async function withRepository<T>(
     if (install.suspended_at !== null) throw new Denied("installation_suspended");
     if (install.account.id !== target.accountId || install.account.type !== target.accountType)
       throw new Denied("owner_changed");
+    const mask = Object.entries(permissionBits).reduce(
+      (bits, [key, bit]) => (install.permissions[key] === "read" ? bits | bit : bits),
+      0,
+    );
     const required = permission ? grants(permission) : [];
-    if (required.some((grant) => !install.permissions[grant])) throw new MissingPermission();
+    if (required.some((grant) => !install.permissions[grant])) throw new MissingPermission(mask);
     const permissions = {
       metadata: "read",
       ...Object.fromEntries(required.map((grant) => [grant, "read"])),
     };
-    const mint = await operation.send("token", send, path + "/access_tokens", jwt, signal, "POST", {
-      repository_ids: [target.repositoryId],
-      permissions,
-    });
+    // The activity budget gates the POST. Once sent, keep its response readable
+    // until the operation timeout so the finally block can revoke the token.
+    const mint = await operation.send(
+      "token",
+      send,
+      path + "/access_tokens",
+      jwt,
+      timeout,
+      "POST",
+      {
+        repository_ids: [target.repositoryId],
+        permissions,
+      },
+    );
     const issued = mint.ok ? await readJson(mint) : await json(mint, "token");
     token = tokenCredential.parse(issued).token;
     if (mint.status !== 201) throw new Error("Unexpected token status");
@@ -484,10 +519,6 @@ async function withRepository<T>(
     if (repo.visibility !== target.visibility && (!target.team || permission))
       throw new Denied("visibility_changed", repo.visibility);
 
-    const mask = Object.entries(permissionBits).reduce(
-      (bits, [key, bit]) => (install.permissions[key] === "read" ? bits | bit : bits),
-      0,
-    );
     return await read(
       {
         name: repo.full_name,
@@ -496,7 +527,7 @@ async function withRepository<T>(
           beforeData &&
           (async (stage, body, parse) => {
             // Keep the local gate outside the optional provider failure path.
-            if (await graphqlBudgetUsed(key)) return null;
+            if (!budget && (await graphqlBudgetUsed(key))) return null;
             await beforeData();
             // This failure has its own diagnostic. It does not change the list operation.
             const query = new SavedOperation();
@@ -506,8 +537,11 @@ async function withRepository<T>(
                 query.send(
                   stage,
                   async (...args) => {
+                    if (budget) await budget.requireCapacity(key);
                     signal.throwIfAborted();
-                    return request(...args);
+                    const response = await request(...args);
+                    budget?.observe(key, response.headers);
+                    return response;
                   },
                   "/graphql",
                   token!,
@@ -542,6 +576,7 @@ async function withRepository<T>(
     );
   } finally {
     if (token && (await revoke(token, undefined, send))) operation.ownPause = true;
+    await budget?.save(key);
   }
 }
 
@@ -615,7 +650,8 @@ export async function readWithApp<T extends { status: string }>(
     );
   } catch (error) {
     if (error instanceof ApiError || error instanceof Expired) throw error;
-    if (error instanceof MissingPermission) return { status: "permission_missing" } as const;
+    if (error instanceof MissingPermission)
+      return { status: "permission_missing", mask: error.mask } as const;
     if (error instanceof Denied || error instanceof Recheck)
       return {
         status: "recheck",

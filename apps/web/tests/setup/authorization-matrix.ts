@@ -317,6 +317,8 @@ export const apiAuthorizationMatrix: Record<string, AccessRule> = {
   deleteHerdrProfile: session("profileOwner"),
   listHerdrProfileSessions: session("profileOwner"),
   changeHerdrAssignments: session("profileOwner"),
+  getGitHubActivity: session("personalOwner"),
+  getConnectionStatus: session("account"),
   listHerdrDevices: session("personalOwner"),
   enrollHerdrDevice: session("personalOwner"),
   renameHerdrDevice: session("personalOwner"),

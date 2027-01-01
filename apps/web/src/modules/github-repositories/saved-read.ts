@@ -57,6 +57,8 @@ export async function readSaved<
   for (let attempt = 0; ; attempt++) {
     try {
       requireFresh(before);
+      if (permission === "activity" && !hasPermission(before.slot.listPermissions!, permission))
+        return finish({ status: "permission_missing" }, null);
       const result = await readWithApp(
         before.app,
         access.target,
@@ -77,21 +79,34 @@ export async function readSaved<
         await access.current();
         throw new ApiError("SERVICE_UNAVAILABLE");
       }
-      if (result.status === "recheck") {
-        operation.pending = result.diagnostic;
-        const checked = await refresh(await access.current("check"));
+      if (result.status === "permission_missing" || result.status === "unavailable")
+        operation.failure(result.status);
+      // A missing grant can hide the loss of another grant since the last check.
+      if (
+        result.status === "recheck" ||
+        (result.status === "permission_missing" &&
+          "mask" in result &&
+          (before.slot.listPermissions! & ~result.mask) !== 0)
+      ) {
+        if (result.status === "recheck") operation.pending = result.diagnostic;
+        const current = await access.current("check");
+        // Preserve the single retry if access expired during the installation lookup.
+        // Activity never retries a read, but still needs to confirm the missing grant.
+        if (result.status === "permission_missing" && permission !== "activity" && !fresh(current))
+          throw new Expired();
+        const checked = await refresh(current);
         if (!fresh(checked)) throw new ApiError("SERVICE_UNAVAILABLE");
         if (!hasPermission(checked.slot.listPermissions!, permission)) {
           operation.failure("permission_missing");
           return finish({ status: "permission_missing" }, null);
         }
-        if (item && result.itemDenied) throw conflict(item.unavailable);
+        if (item && result.status === "recheck" && result.itemDenied)
+          throw conflict(item.unavailable);
         throw new ApiError("SERVICE_UNAVAILABLE");
       }
-      if (result.status === "permission_missing" || result.status === "unavailable")
-        operation.failure(result.status);
       // An answer that can contain a GraphQL result also checks the pause at the end.
-      const page = "reviews" in result || "details" in result || "ci" in result;
+      const page =
+        permission === "activity" || "reviews" in result || "details" in result || "ci" in result;
       const final = await access.current(
         page ? "data" : "result",
         workPage("items" in result ? result.items : undefined, access.target.accountId),
@@ -102,7 +117,7 @@ export async function readSaved<
       return finish(result, final.work);
     } catch (error) {
       if (!(error instanceof Expired)) throw error;
-      if (attempt) {
+      if (attempt || permission === "activity") {
         operation.failure(error);
         throw new ApiError("SERVICE_UNAVAILABLE");
       }
