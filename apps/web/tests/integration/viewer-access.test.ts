@@ -1,5 +1,5 @@
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { sessionCookie } from "../setup/auth-request";
+import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
+import { BASE_URL, sessionCookie } from "../setup/auth-request";
 import { getDb } from "@/lib/db";
 import { uuidv7 } from "@/lib/uuidv7";
 import {
@@ -11,8 +11,11 @@ import {
 } from "../setup/authorization-fixtures";
 import { publishedOperations, sessionDenialCode } from "../setup/authorization-matrix";
 import { commitSha, configureRepositoryProvider, prepareApp } from "../setup/authorization-github";
-import { configureBillingTest } from "../setup/billing";
+import { checkoutUrl, configureBillingTest, portalUrl } from "../setup/billing";
 import { exportFiles } from "../setup/export-zip";
+import { code, detailsAnswer, fakeApp } from "../setup/github-app";
+import { ciAnswer, ciCommit, rollup } from "../setup/github-ci";
+import { repositoryUrl } from "../setup/github-pilot";
 import { completed, teamConnection, teamProvider } from "../setup/github-team-items";
 import { resetTestDatabase } from "../setup/reset-db";
 import { createSignedInUser, createTeamWorkspace, PASSWORD, type TestUser } from "../setup/users";
@@ -24,7 +27,7 @@ let team: WorkspaceFixture;
 let sessionId: string, otherSession: string, freeTask: string, membershipVersion: string;
 let attachmentId: string, associationId: string, linkId: string;
 let otherAttachment: string, otherAssociation: string;
-const forbidden = ["Private client", "74291.35", "85326.47"];
+let forbidden: string[];
 const range = { from: date, to: date };
 const selection = () => ({ creationKey: uuidv7(), connectionRevision: 1, number: 31 });
 const attachment = () => ({ ...selection(), kind: "ISSUE", number: 42 });
@@ -57,7 +60,8 @@ async function data(
   return (await response.json()).data;
 }
 
-beforeAll(async () => {
+beforeEach(async () => {
+  forbidden = ["Private client", "74291.35", "85326.47"];
   await resetTestDatabase(db);
   owner = await person("Owner");
   admin = await person("Admin");
@@ -141,6 +145,20 @@ beforeAll(async () => {
         ...scope,
         timerUserId: user.userId,
         completedSessionId: sid,
+        ...(user === viewer
+          ? {
+              billable: true,
+              priceSegments: {
+                create: {
+                  startsAt,
+                  endsAt,
+                  rateAmount: "85326.47",
+                  currency: "EUR",
+                  rateRevision: 1,
+                },
+              },
+            }
+          : {}),
         creationKey: uuidv7(),
         startsAt,
         endsAt,
@@ -148,6 +166,16 @@ beforeAll(async () => {
     });
     if (user === viewer) {
       sessionId = sid;
+      const draft = await data("createInvoice", owner, { clientId, entryIds: [entry.id] });
+      const invoice = await data(
+        "finalizeInvoice",
+        owner,
+        { action: "finalize" },
+        { invoiceId: draft.id },
+        200,
+      );
+      expect(invoice.number).toBe("1");
+      forbidden.push(draft.id, '"number":' + JSON.stringify(invoice.number));
       continue;
     }
     otherSession = sid;
@@ -171,8 +199,10 @@ beforeAll(async () => {
       runningSince.toISOString().slice(0, 19),
     );
   }
-  await db.projectGitHubRepository.create({ data: teamConnection(id, projectId, owner.userId) });
-  configureRepositoryProvider(id);
+  await db.projectGitHubRepository.create({
+    data: { ...teamConnection(id, projectId, owner.userId), listPermissions: 31 },
+  });
+
   teamProvider();
   configureBillingTest();
   linkId = (await data("createConnectedPullRequestLink", owner, selection())).id;
@@ -187,11 +217,11 @@ beforeAll(async () => {
   forbidden.push(otherAttachment, otherAssociation);
 }, 60_000);
 
-afterAll(async () => {
+afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
-  await db.$disconnect();
 });
+afterAll(() => db.$disconnect());
 
 function check(op: string, answer: unknown) {
   const text = JSON.stringify(answer);
@@ -219,14 +249,7 @@ it("shows only the Team roster until a member shares presence and work status", 
   expect(await overview()).toEqual(roster);
   expect(await data("listSharedWorkStatuses", viewer)).toEqual([]);
   expect(await data("listOnlineTeamMembers", viewer)).toEqual([]);
-  await db.workspaceMember.update({
-    where: { workspaceId_userId: { workspaceId: team.id, userId: member.userId } },
-    data: {
-      shareOnlinePresence: true,
-      onlineUntil: new Date(Date.now() + 60000),
-      shareWorkStatus: true,
-    },
-  });
+  await sharePresence();
   expect(await overview()).toEqual(
     roster.map((item) =>
       item.userId === member.userId ? { ...item, online: true, workStatus: "Working" } : item,
@@ -240,13 +263,36 @@ it("shows only the Team roster until a member shares presence and work status", 
   ]);
 });
 
+async function sharePresence() {
+  await db.workspaceMember.update({
+    where: { workspaceId_userId: { workspaceId: team.id, userId: member.userId } },
+    data: {
+      shareOnlinePresence: true,
+      onlineUntil: new Date(Date.now() + 3600000),
+      shareWorkStatus: true,
+    },
+  });
+}
+
 it("checks every permitted response for private Team data", async () => {
+  await sharePresence();
   const self = { membershipVersion };
   const git = { query: "?revision=1" };
   const project = { contains: team.projectId, compare: true };
   const task = { contains: team.taskId, compare: true };
   const session = { contains: "Viewer session 42X" };
   const preference = { contains: membershipVersion };
+  const otherTeam = await createTeamWorkspace(db, owner.userId, [
+    { userId: member.userId, role: "MEMBER" },
+  ]);
+  const { invitationId } = await createTeamResources(
+    { ...team, id: otherTeam },
+    owner,
+    member,
+    viewer,
+  );
+  const issues = repositoryUrl + "/issues/42";
+  const pulls = repositoryUrl + "/pull/31";
   const cases: Record<
     string,
     {
@@ -256,70 +302,116 @@ it("checks every permitted response for private Team data", async () => {
       status?: number;
       contains?: string;
       compare?: boolean;
+      location?: string;
+      empty?: boolean;
+      fields?: object;
     }
   > = {
-    getHealth: {},
-    getReady: {},
-    getOpenApiDocument: {},
-    getMe: {},
-    listWorkspaces: {},
+    getHealth: { fields: { status: "ok" } },
+    getReady: { fields: { status: "ready" } },
+    getOpenApiDocument: { contains: '"openapi"' },
+    getMe: { contains: viewer.email },
+    listWorkspaces: { contains: team.id },
     getWorkspace: { contains: "VIEWER" },
-    listTeamOverview: { compare: true },
+    listTeamOverview: { contains: member.userId, compare: true },
     getWorkStatusSharing: preference,
     getTeamPresencePreference: preference,
     getTeamLastActivePreference: preference,
-    listSharedWorkStatuses: { compare: true },
-    listOnlineTeamMembers: { compare: true },
-    setWorkStatusSharing: { body: { ...self, shareWorkStatus: false } },
-    setTeamLastActivePreference: { body: { ...self, shareLastActive: false } },
-    setTeamPresencePreference: { body: { ...self, shareOnlinePresence: false } },
-    recordTeamPresence: { body: self, status: 204 },
-    searchProjects: { ...project, body: {} },
+    listSharedWorkStatuses: { contains: member.userId, compare: true },
+    listOnlineTeamMembers: { contains: member.userId, compare: true },
+    setWorkStatusSharing: {
+      body: { ...self, shareWorkStatus: false },
+      fields: { shareWorkStatus: false },
+    },
+    setTeamLastActivePreference: {
+      body: { ...self, shareLastActive: false },
+      fields: { shareLastActive: false },
+    },
+    setTeamPresencePreference: {
+      body: { ...self, shareOnlinePresence: false },
+      fields: { shareOnlinePresence: false },
+    },
+    recordTeamPresence: { body: self, status: 204, empty: true },
+    searchProjects: { ...project, body: {}, fields: { total: 1 } },
     listProjects: project,
     getProject: project,
     listTasks: task,
     getTask: task,
-    searchTasks: { ...task, body: { workspaceId: team.id } },
+    searchTasks: {
+      ...task,
+      body: { workspaceId: team.id },
+      fields: { countsByStatus: { TODO: 3, IN_PROGRESS: 0, DONE: 0 } },
+    },
     getGitHubRepositoryConnection: { contains: "TestOwner/TestRepo" },
-    listGitHubPullRequests: git,
-    listGitHubBranches: git,
-    listGitHubCommits: git,
-    listGitHubIssues: git,
-    getGitHubCiStatus: { query: git.query + "&sha=" + commitSha },
+    listGitHubPullRequests: {
+      ...git,
+      fields: {
+        items: [
+          { number: 31, linkedWork: { sessions: [{ id: sessionId }], hasMoreSessions: false } },
+        ],
+      },
+    },
+    listGitHubBranches: {
+      ...git,
+      fields: { items: [{ name: "main", linkedWork: { sessions: [], hasMoreSessions: false } }] },
+    },
+    listGitHubCommits: {
+      ...git,
+      fields: { items: [{ sha: commitSha, linkedWork: { sessions: [], hasMoreSessions: false } }] },
+    },
+    listGitHubIssues: {
+      ...git,
+      fields: { items: [{ number: 42, linkedWork: { sessions: [], hasMoreSessions: false } }] },
+    },
+    getGitHubCiStatus: {
+      query: git.query + "&sha=" + commitSha,
+      fields: {
+        status: "available",
+        items: [{ sha: commitSha, ci: { state: "success", counts: { passed: 2, total: 2 } } }],
+      },
+    },
     listPullRequestLinks: { contains: linkId },
-    listTaskGitHubAttachments: {},
-    openTaskGitHubAttachment: { params: { attachmentId }, status: 303 },
+    listTaskGitHubAttachments: { contains: attachmentId },
+    openTaskGitHubAttachment: { params: { attachmentId }, status: 303, location: issues },
     getCompletedTimerSession: session,
     listCompletedTimerSessions: { contains: sessionId },
     searchWorkHistory: { ...session, body: range },
     getDailyWork: { contains: team.projectId, query: "?" + new URLSearchParams(range) },
     updateCompletedTimerSession: { body: { revision: 0, description: "My edit" } },
-    getProjectTimer: { contains: "idle" },
-    updateProjectTimer: { body: start() },
+    getProjectTimer: { fields: { state: "idle", recordedSeconds: 0 } },
+    updateProjectTimer: { body: start(), fields: { state: "running", recordedSeconds: 0 } },
     setTimerDetails: { body: { taskId: team.taskId, revision: 1, description: "My timer" } },
-    createCompletedSessionGitHubAttachment: { body: attachment(), status: 201 },
-    listCompletedSessionGitHubAttachments: {},
-    openCompletedSessionGitHubAttachment: { status: 303 },
-    removeCompletedSessionGitHubAttachment: {},
-    resolveCompletedSessionPullRequest: { params: { associationId }, status: 303 },
-    removeCompletedSessionAssociation: { body: { associationId } },
-    createCompletedSessionAssociation: { body: selection(), status: 201 },
+    createCompletedSessionGitHubAttachment: { body: attachment(), status: 201, contains: "id" },
+    listCompletedSessionGitHubAttachments: { contains: "ISSUE" },
+    openCompletedSessionGitHubAttachment: { status: 303, location: issues },
+    removeCompletedSessionGitHubAttachment: { contains: "id" },
+    resolveCompletedSessionPullRequest: { params: { associationId }, status: 303, location: pulls },
+    removeCompletedSessionAssociation: { body: { associationId }, contains: associationId },
+    createCompletedSessionAssociation: { body: selection(), status: 201, contains: "id" },
     exportPersonalData: {},
-    getHerdrAlertPreferences: {},
-    changeHerdrAlertPreferences: { body: { finished: true } },
-    setOnboardingPreference: { body: { hidden: true } },
-    changePreferences: { body: { currency: "USD" } },
-    changeDisplayName: { body: { name: "Viewer" } },
-    submitFeedback: { body: { category: "BUG", message: "Example" }, status: 201 },
-    createBillingCheckoutSession: { body: {} },
-    createBillingPortalSession: { body: {} },
-    listIncomingTeamInvitations: {},
-    acceptTeamInvitation: { body: {} },
-    createTeamWorkspace: { body: { name: "New Team", creationKey: uuidv7() }, status: 201 },
+    getHerdrAlertPreferences: { fields: { finished: false } },
+    changeHerdrAlertPreferences: { body: { finished: true }, fields: { finished: true } },
+    setOnboardingPreference: { body: { hidden: true }, fields: { hidden: true } },
+    changePreferences: { body: { currency: "USD" }, fields: { currency: "USD" } },
+    changeDisplayName: { body: { name: "Viewer" }, contains: viewer.userId },
+    submitFeedback: {
+      body: { category: "BUG", message: "Example" },
+      status: 201,
+      contains: "Example",
+    },
+    createBillingCheckoutSession: { body: {}, fields: { url: checkoutUrl } },
+    createBillingPortalSession: { body: {}, fields: { url: portalUrl } },
+    listIncomingTeamInvitations: { contains: invitationId },
+    acceptTeamInvitation: { body: { invitationId }, fields: { id: invitationId } },
+    createTeamWorkspace: {
+      body: { name: "New Team", creationKey: uuidv7() },
+      status: 201,
+      contains: "New Team",
+    },
     finishGitHubAuthorization: { status: 303 },
-    returnFromGitHubSetup: { status: 303 },
-    verifyAccountEmail: { body: { action: "request" } },
-    revokeOtherSessions: {},
+    returnFromGitHubSetup: { status: 303, location: BASE_URL + "/app" },
+    verifyAccountEmail: { body: { action: "request" }, fields: { status: "sent" } },
+    revokeOtherSessions: { fields: { sessions: 0 } },
     changePassword: {
       body: { currentPassword: PASSWORD, newPassword: PASSWORD + "new", revokeDevices: false },
     },
@@ -330,26 +422,53 @@ it("checks every permitted response for private Team data", async () => {
       .map((op) => op.operationId)
       .sort(),
   );
-  const otherTeam = await createTeamWorkspace(db, owner.userId, [
-    { userId: member.userId, role: "MEMBER" },
-  ]);
-  const { invitationId } = await createTeamResources(
-    { ...team, id: otherTeam },
-    owner,
-    member,
-    viewer,
-  );
-  cases.acceptTeamInvitation!.body = { invitationId };
   let ownAttachment: string;
   for (const [op, input] of Object.entries(cases)) {
-    if (op.startsWith("listGitHub")) configureRepositoryProvider(team.id);
-    if (op === "getGitHubCiStatus") teamProvider();
-    if (op.startsWith("openCompleted") || op.startsWith("removeCompletedSessionGitHub"))
+    if (op.startsWith("listGitHub")) {
+      configureRepositoryProvider(team.id);
+      const provider = fetch;
+      vi.stubGlobal("fetch", (url: string, init: RequestInit) =>
+        new URL(url).pathname === "/graphql"
+          ? Response.json(detailsAnswer(init))
+          : provider(url, init),
+      );
+    }
+    if (op === "getGitHubCiStatus") {
+      teamProvider().handlers["/graphql"] = () =>
+        Response.json(ciAnswer([ciCommit(commitSha, rollup("SUCCESS", { SUCCESS: 2 }))]));
+    }
+    if (
+      op === "openCompletedSessionGitHubAttachment" ||
+      op === "removeCompletedSessionGitHubAttachment"
+    )
       input.params = { attachmentId: ownAttachment! };
+    if (
+      op === "listCompletedSessionGitHubAttachments" ||
+      op === "removeCompletedSessionGitHubAttachment"
+    )
+      input.contains = ownAttachment!;
     if (op === "verifyAccountEmail")
       await db.accountEmailVerification.deleteMany({ where: { userId: viewer.userId } });
-    if (op === "finishGitHubAuthorization" || op === "returnFromGitHubSetup")
-      input.query = await prepareApp(op, viewer);
+    if (op === "returnFromGitHubSetup") input.query = await prepareApp(op, viewer);
+    if (op === "finishGitHubAuthorization") {
+      fakeApp();
+      const personal = await db.workspace.findFirstOrThrow({
+        where: { ownerId: viewer.userId, type: "PERSONAL" },
+      });
+      const project = await db.project.create({
+        data: { workspaceId: personal.id, name: "Authorization", creationKey: uuidv7() },
+      });
+      const { authorizeUrl } = await data(
+        "changeGitHubFlow",
+        viewer,
+        { action: "start" },
+        { id: personal.id, projectId: project.id },
+        200,
+      );
+      const state = new URL(authorizeUrl).searchParams.get("state");
+      input.query = "?" + new URLSearchParams({ code, state: state! });
+      input.location = `${BASE_URL}/app/workspaces/${personal.id}/projects/${project.id}/github?github=choose`;
+    }
     const response = await call(op, viewer, input.body, input.params, input.query);
     expect(response.status, op).toBe(input.status ?? 200);
     const answer =
@@ -362,12 +481,56 @@ it("checks every permitted response for private Team data", async () => {
       expect(joined.role).toBe("MEMBER");
     }
     check(op, [answer, response.headers.get("location")]);
-    if (op === "createCompletedSessionGitHubAttachment")
-      ownAttachment = JSON.parse(String(answer)).data.id;
+    if (input.location) expect(response.headers.get("location"), op).toBe(input.location);
+    const result =
+      typeof answer === "string" && answer.startsWith("{") ? JSON.parse(answer).data : answer;
+
+    if (input.empty || input.location) expect(answer, op).toBe("");
+    else expect(answer, op).not.toBe("");
+    if (input.fields) expect(result, op).toMatchObject(input.fields);
+    if (op === "exportPersonalData") {
+      const files = answer as Record<string, string>;
+      expect(JSON.parse(files["completedTimerSessions.json"]!)).toMatchObject([{ id: sessionId }]);
+      expect(JSON.parse(files["teamTimers.json"]!)).toMatchObject([{ userId: viewer.userId }]);
+      expect(JSON.parse(files["teamTimerSegments.json"]!)).toEqual([]);
+    }
+    if (op === "setTimerDetails") expect(result.recordedSeconds).toBe(0);
+    if (op === "changePassword") expect(result).toEqual({ sessions: 0, tokens: 0, devices: 0 });
+    if (op === "getDailyWork") {
+      const days = [{ date, seconds: 3600 }];
+      expect(result.totals).toEqual(days);
+      expect(result.projects).toMatchObject([{ id: team.projectId }]);
+      expect(result.projects[0].days).toEqual(days);
+      expect(result.otherProjects).toEqual([]);
+    }
+    if (op === "searchWorkHistory") {
+      expect(result.totals).toEqual({ rows: 1, inRangeSeconds: 3600 });
+      expect(result.items).toMatchObject([
+        {
+          id: sessionId,
+          workedSeconds: 3600,
+          pausedSeconds: 0,
+          inRangeSeconds: 3600,
+          intervalCount: 1,
+        },
+      ]);
+    }
+    if (op === "listCompletedTimerSessions")
+      expect(result).toMatchObject([{ id: sessionId, workedSeconds: 3600, pausedSeconds: 0 }]);
+    if (op === "getCompletedTimerSession" || op === "updateCompletedTimerSession") {
+      expect(result).toMatchObject({ workedSeconds: 3600, pausedSeconds: 0, pauses: [] });
+      expect(result.intervals).toMatchObject([{ durationSeconds: 3600 }]);
+      for (const interval of result.intervals) expect(interval).not.toHaveProperty("invoice");
+    }
+    if (op === "createCompletedSessionGitHubAttachment") {
+      ownAttachment = result.id;
+      expect(ownAttachment).toBeTruthy();
+    }
     if (op === "updateCompletedTimerSession") {
       expect(answer).toContain("My edit");
       expect(await data("getCompletedTimerSession", viewer)).toMatchObject({
         description: "My edit",
+        workedSeconds: 3600,
       });
     }
     if (op === "setTimerDetails") {
@@ -375,6 +538,7 @@ it("checks every permitted response for private Team data", async () => {
       expect(await data("getProjectTimer", viewer)).toMatchObject({
         state: "running",
         description: "My timer",
+        recordedSeconds: 0,
       });
     }
     if (input.contains) expect(answer, op).toContain(input.contains);
@@ -421,6 +585,8 @@ it("denies Team changes and checks the database after every refusal", async () =
   const revision = 0;
   const userId = viewer.userId;
   const self = { membershipVersion };
+  const assigned = await data("setTeamTaskAssignee", owner, { userId }, {}, 200);
+  expect(assigned.assignee.userId).toBe(userId);
   const writes: [string, object | undefined, Record<string, string>?][] = [
     ["renameTeamWorkspace", { name }],
     ["createProject", { name, creationKey: uuidv7() }],
@@ -467,10 +633,12 @@ it("hides another member's session and its links even with the saved IDs", async
     ["createCompletedSessionAssociation", selection()],
     ["removeCompletedSessionAssociation", { associationId: otherAssociation }],
     ["openCompletedSessionGitHubAttachment"],
+    ["resolveCompletedSessionPullRequest"],
     ["removeCompletedSessionGitHubAttachment"],
   ] as const) {
     const response = await call(op, viewer, body, params);
     expect(response.status, op).toBe(404);
+    expect(response.headers.get("location"), op).toBeNull();
     check(op, await response.text());
   }
 });
@@ -486,7 +654,8 @@ it("uses the current role on the next request and rejects a former member", asyn
     check(role, await project());
     const history = await data("searchWorkHistory", viewer, range, {}, 200);
     check(role, history);
-    expect(history.items).toMatchObject([{ id: sessionId }]);
+    expect(history.items).toMatchObject([{ id: sessionId, workedSeconds: 3600, intervalCount: 1 }]);
+    expect(history.totals).toEqual({ rows: 1, inRangeSeconds: 3600 });
   };
   await change("MEMBER");
   const created = await data("createTask", viewer, {
