@@ -145,6 +145,8 @@ test("forms keep early input and ask before leaving only while a draft differs",
       await leaveClean(page);
     });
   }
+  // Stop the Settings session check before it can redirect the signed-out page.
+  await page.goto("about:blank");
   await page.context().clearCookies();
   await beforeReady(page, "/sign-in", async () => {
     await field("Email").fill(user.email);
