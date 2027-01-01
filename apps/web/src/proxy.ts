@@ -1,4 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
+import { EXPECTED_USER_ID_HEADER } from "@/lib/api/expected-user";
 import { getAuthEnv } from "@/lib/env/server";
 import { ADMIN_DENIAL_HEADER } from "@/lib/security/admin-routing";
 import { buildCsp, createNonce, RESTRICTIVE_CSP } from "@/lib/security/csp";
@@ -50,7 +51,6 @@ async function routeRequest(request: NextRequest): Promise<NextResponse> {
     if (!(await hasPlatformAccess(request))) {
       // The internal rewrite runs after the proxy. The marker stays in the request.
       requestHeaders.set(ADMIN_DENIAL_HEADER, "1");
-      return htmlResponse(requestHeaders);
     }
   }
 
@@ -67,7 +67,14 @@ async function routeRequest(request: NextRequest): Promise<NextResponse> {
     return NextResponse.next();
   }
 
-  return htmlResponse(requestHeaders ?? new Headers(request.headers));
+  const response = htmlResponse(requestHeaders ?? new Headers(request.headers));
+  const expected = request.headers.get(EXPECTED_USER_ID_HEADER);
+  if (expected && (isAppPath(pathname) || requestHeaders)) {
+    const { readPageSession } = await import("@/lib/page-session");
+    const account = await readPageSession(request.headers, { readOnly: true });
+    if (account && account.userId !== expected) response.headers.set("x-account-changed", "1");
+  }
+  return response;
 }
 
 async function hasPlatformAccess(request: NextRequest) {

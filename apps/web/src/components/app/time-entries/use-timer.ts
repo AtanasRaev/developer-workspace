@@ -1,4 +1,4 @@
-import { apiFetch } from "@/lib/api/client";
+import { apiFetch, returnCheck, withReturnCheck } from "@/lib/api/client";
 import type {
   SetTimerDetailsInput,
   TeamTimerSnapshot,
@@ -364,7 +364,11 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
     }
   }
 
-  const restore = useEffectEvent(() => void execute(undefined, true));
+  const account = useRef<Promise<Response> | undefined>(undefined);
+  const restore = useEffectEvent(() => {
+    void withReturnCheck(account.current, () => execute(undefined, true));
+    account.current = undefined;
+  });
   // Wait for the action result to render before comparing the next sample.
   useEffect(() => {
     if (!pending && restorePending.current) restore();
@@ -377,6 +381,7 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
     function visible() {
       cancelAnimationFrame(frame);
       if (document.visibilityState !== "visible") return;
+      account.current = returnCheck();
       if (busy.current) restorePending.current = true;
       else frame = requestAnimationFrame(() => restore());
     }

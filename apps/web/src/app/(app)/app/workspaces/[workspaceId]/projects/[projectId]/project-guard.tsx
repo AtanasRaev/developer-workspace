@@ -2,7 +2,7 @@
 
 import { useContext, useEffectEvent, useLayoutEffect, useRef } from "react";
 import { AccessDenied } from "@/components/app/workspace-access";
-import { SESSION_EXPIRED } from "@/components/app/session-keep-alive";
+import { reloadOnRestore, SESSION_EXPIRED } from "@/components/app/session-keep-alive";
 import { useWorkAccess, type WorkAccess } from "@/components/app/work-history/work-access";
 
 // Render each SVG as one client component. A streamed SVG fragment needs an inline style.
@@ -53,13 +53,7 @@ export function useProjectVisibility(
       },
       options,
     );
-    window.addEventListener(
-      "pageshow",
-      (event) => {
-        if (event.persisted) location.reload();
-      },
-      options,
-    );
+    window.addEventListener("pageshow", reloadOnRestore, options);
     window.addEventListener(
       SESSION_EXPIRED,
       (event) => {

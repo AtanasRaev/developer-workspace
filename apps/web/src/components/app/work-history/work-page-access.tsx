@@ -1,6 +1,7 @@
 "use client";
 import { useEffectEvent, useLayoutEffect, useRef } from "react";
 import { useWorkAccess, type WorkAccess } from "./work-access";
+import { reloadOnRestore } from "../session-keep-alive";
 import { useLeaveWarning } from "./use-leave-warning";
 
 export function useWorkPage(access: WorkAccess, edited: boolean) {
@@ -23,9 +24,7 @@ export function useWorkPage(access: WorkAccess, edited: boolean) {
       void verify(AbortSignal.any([check.signal, AbortSignal.timeout(30000)]));
     }
     function restore(event: PageTransitionEvent) {
-      if (!event.persisted) return;
-      document.body.hidden = true;
-      reload();
+      reloadOnRestore(event, reload);
     }
     function leave() {
       request.current?.abort();

@@ -9,7 +9,7 @@ import {
   useState,
 } from "react";
 import { useHydrated } from "../use-hydrated";
-import { SESSION_EXPIRED } from "../session-keep-alive";
+import { SESSION_EXPIRED, PAGE_READY } from "../session-keep-alive";
 import { Tooltip } from "@/components/ui/tooltip";
 
 const titles: Record<string, string> = {
@@ -194,7 +194,10 @@ export function Sidebar({
       modal(open);
       if (!open) {
         menu.querySelector("details")?.removeAttribute("open");
-        trigger.focus({ preventScroll: true });
+        const focus = () => trigger.focus({ preventScroll: true });
+        if (document.body.hidden)
+          window.addEventListener(PAGE_READY, focus, { ...options, once: true });
+        else focus();
       }
     }
     function containFocus(event: KeyboardEvent) {

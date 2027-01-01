@@ -1,6 +1,6 @@
 "use client";
 
-import { apiFetch } from "@/lib/api/client";
+import { useRecovery } from "../use-recovery";
 import {
   createContext,
   type ReactNode,
@@ -11,8 +11,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { flushSync } from "react-dom";
-import { isId } from "../directory-read";
+
 import { Button } from "@/components/ui/button";
 import { AccessDenied } from "../workspace-access";
 import { SESSION_EXPIRED } from "../session-keep-alive";
@@ -32,29 +31,6 @@ function draft() {
   };
 }
 
-function captureDraft() {
-  let text = draft();
-  if (!text?.title && !text?.description) return;
-  return {
-    read: () => text,
-    discard() {
-      text = undefined;
-    },
-  };
-}
-
-async function canRecover(userId: string | undefined, signal: AbortSignal) {
-  const response = await apiFetch("/api/v1/me", { cache: "no-store", signal });
-  if (response.status === 401) {
-    const body = await response.json().catch(() => null);
-    return body?.error?.details?.[0]?.code !== "account_changed";
-  }
-  if (!response.ok) throw new Error();
-  const id = (await response.json()).data.user.id;
-  if (!isId(id) || !userId) throw new Error();
-  return id === userId;
-}
-
 function stayOnPanel(event: Event) {
   event.preventDefault();
 }
@@ -62,67 +38,14 @@ function stayOnPanel(event: Event) {
 function Recovery({
   signedOut,
   saved,
-  userId,
   outcome,
 }: {
   signedOut: boolean;
-  saved: ReturnType<typeof captureDraft>;
-  userId: string | undefined;
+  saved: ReturnType<typeof draft>;
   outcome?: Promise<string>;
 }) {
-  const [text, setText] = useState<ReturnType<typeof draft>>();
-  const [failed, setFailed] = useState(false);
-  const [changed, setChanged] = useState(false);
-  const { title, description } = text ?? {};
-  const request = useRef<AbortController | null>(null);
-  const check = useCallback(() => {
-    request.current?.abort();
-    if (!saved?.read()) return;
-    const controller = new AbortController();
-    request.current = controller;
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
-    void canRecover(userId, signal)
-      .then((allowed) => {
-        signal.throwIfAborted();
-        if (allowed) setText(saved.read());
-        else {
-          saved.discard();
-          setChanged(true);
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setFailed(true);
-      });
-  }, [saved, userId]);
-
-  useLayoutEffect(() => {
-    function hide() {
-      request.current?.abort();
-      flushSync(() => {
-        setText(undefined);
-        setFailed(false);
-      });
-    }
-    function refresh() {
-      hide();
-      if (!document.hidden) check();
-    }
-    function restore(event: PageTransitionEvent) {
-      if (event.persisted) refresh();
-    }
-    check();
-    window.addEventListener("focus", refresh);
-    window.addEventListener("pagehide", hide);
-    window.addEventListener("pageshow", restore);
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      request.current?.abort();
-      window.removeEventListener("focus", refresh);
-      window.removeEventListener("pagehide", hide);
-      window.removeEventListener("pageshow", restore);
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  }, [check]);
+  const { show, retry } = useRecovery(!!saved);
+  const { title, description } = (show && saved) || {};
   // The panel replaces TaskAccess and its session listener.
   useLayoutEffect(() => {
     window.addEventListener(SESSION_EXPIRED, stayOnPanel);
@@ -138,26 +61,10 @@ function Recovery({
       className="mx-auto mt-8 grid max-w-lg gap-4 rounded-xl border bg-card p-5 wrap-anywhere shadow-sm"
     >
       <h1 className="text-lg font-semibold" tabIndex={-1} ref={focusHeading}>
-        {changed
-          ? "Your account changed."
-          : signedOut
-            ? "You are signed out. Sign in again."
-            : "Your workspace access changed."}
+        {signedOut ? "You are signed out. Sign in again." : "Your workspace access changed."}
       </h1>
-      {!changed && outcome && <p role="status">{message}</p>}
-      {failed && (
-        <div>
-          <p role="alert">Could not check the account.</p>
-          <Button
-            onClick={() => {
-              setFailed(false);
-              check();
-            }}
-          >
-            Try again
-          </Button>
-        </div>
-      )}
+      {outcome && <p role="status">{message}</p>}
+      {retry}
       {(title || description) && (
         <>
           <p>Copy your text before you leave this page.</p>
@@ -190,11 +97,12 @@ function useTaskAccess() {
   const clear = useContext(AccessDenied);
   const attempt = useRef<Promise<string> | undefined>(undefined);
   const denied = useRef(false);
-  const draftOwner = useRef<string>(undefined);
+
   const deny = useCallback(
     (source: string | Event) => {
       if (denied.current) return;
-      const saved = captureDraft();
+      const fields = draft();
+      const saved = fields?.title || fields?.description ? fields : undefined;
       const outcome = attempt.current;
       const recover = saved || outcome;
       if (typeof source !== "string") {
@@ -208,7 +116,6 @@ function useTaskAccess() {
         recover ? (
           <Recovery
             saved={saved}
-            userId={draftOwner.current}
             outcome={outcome}
             signedOut={notice.startsWith("You are signed out")}
           />
@@ -233,11 +140,7 @@ function useTaskAccess() {
   const shown = useCallback(() => {
     attempt.current = undefined;
   }, []);
-  function opened(userId: string) {
-    shown();
-    draftOwner.current = userId;
-  }
-  return { deny, track, denied, shown, opened };
+  return { deny, track, denied, shown };
 }
 
 export const TaskRecovery = createContext<ReturnType<typeof useTaskAccess> | null>(null);

@@ -1,7 +1,8 @@
 import type { LastActivePreference, PresencePreference } from "@devws/contracts";
 
 export type ActivitySettings = LastActivePreference & PresencePreference;
-export const channelName = (workspaceId: string) => "team-sharing-" + workspaceId;
+export const channelName = (workspaceId: string, userId: string) =>
+  "team-sharing-" + userId + "-" + workspaceId;
 
 export async function readActivity(read: (path: string) => Promise<Response>, base: string) {
   const [online, last] = await Promise.all(

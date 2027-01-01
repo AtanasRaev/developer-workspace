@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
-import { apiFetch } from "@/lib/api/client";
+import { apiFetch, guardNavigation, leaveAccount } from "@/lib/api/client";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -49,4 +49,43 @@ it("keeps browser requests to the application API in apiFetch", () => {
     if (/\bfetch\b(?!:)|\bXMLHttpRequest\b|\bsendBeacon\b/.test(source)) direct.push(file);
   }
   expect(direct).toEqual([]);
+});
+
+it("keeps a submitted write alive on account change and respects explicit cancellation", async () => {
+  const send = vi.fn<typeof fetch>().mockResolvedValue(new Response());
+  vi.stubGlobal("fetch", send);
+  vi.stubGlobal("document", { getElementById: () => ({ dataset: { userId: "page" } }) });
+  for (const changed of [false, true]) {
+    const controller = new AbortController();
+    const submitted = apiFetch("/api/v1/feedback", {
+      method: "POST",
+      body: "{}",
+      signal: controller.signal,
+    });
+    if (changed) leaveAccount();
+    controller.abort();
+    const options = send.mock.lastCall![1]!;
+    expect(options.keepalive).toBe(true);
+    expect(options.signal?.aborted).toBe(!changed);
+    await submitted;
+  }
+});
+
+it("prevents a prefetched response for another account from entering the router", async () => {
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(new Response("Private", { headers: { "x-account-changed": "1" } }));
+  const deny = vi.fn();
+  const router = vi.fn();
+  vi.stubGlobal("window", { fetch: send });
+  vi.stubGlobal("location", new URL("https://app.example.test/app"));
+  const restore = guardNavigation("original", deny);
+  void window
+    .fetch("/app/tasks", { headers: { rsc: "1", "next-router-prefetch": "1" } })
+    .then(router);
+  await vi.waitFor(() => expect(deny).toHaveBeenCalledOnce());
+  expect(new Headers(send.mock.lastCall![1]?.headers).get("x-expected-user-id")).toBe("original");
+  expect(router).not.toHaveBeenCalled();
+  restore();
+  expect(window.fetch).toBe(send);
 });

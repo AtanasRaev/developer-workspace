@@ -1,5 +1,6 @@
 "use client";
 
+import { useRecovery } from "./use-recovery";
 import { apiFetch } from "@/lib/api/client";
 import {
   MAX_FEEDBACK_MESSAGE_LENGTH,
@@ -25,7 +26,7 @@ type FeedbackResult =
   | { kind: "sent" }
   | { kind: "mismatch" }
   | { kind: "unknown" }
-  | { kind: "error"; message: string };
+  | { kind: "error"; message: string; expired?: boolean };
 
 const myFeedbackNewTab = (
   <a
@@ -61,6 +62,7 @@ export function SendFeedback({ icon }: { icon: React.ReactNode }) {
   const [sendEditsAsNew, setSendEditsAsNew] = useState(false);
   const [messageTooLong, setMessageTooLong] = useState(false);
   const [closedWithUnknownResult, setClosedWithUnknownResult] = useState(false);
+  const recovery = useRecovery(result.kind === "error" && !!result.expired);
   const pending = result.kind === "pending";
 
   useEffect(() => {
@@ -162,6 +164,7 @@ export function SendFeedback({ icon }: { icon: React.ReactNode }) {
         if (shouldRedirectOnExpiry()) return location.replace("/sign-in");
         setResult({
           kind: "error",
+          expired: true,
           message:
             "Your session ended. Copy your message before you close this dialog and sign in again.",
         });
@@ -253,7 +256,9 @@ export function SendFeedback({ icon }: { icon: React.ReactNode }) {
             </div>
             <div className="grid gap-2">
               <Label htmlFor="feedback-message">Message</Label>
+              {recovery.retry}
               <textarea
+                hidden={!recovery.show}
                 id="feedback-message"
                 name="message"
                 onChange={(event) => {

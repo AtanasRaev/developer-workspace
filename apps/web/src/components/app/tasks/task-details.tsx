@@ -95,8 +95,7 @@ export function TaskDetails({
 
   const restore = useEffectEvent((event: PageTransitionEvent) => {
     if (!event.persisted) return;
-    // The link controls refresh their own interrupted writes.
-    if (request.current?.signal.aborted || draft || issue) refresh();
+    // The account frame refreshes the restored page.
     request.current = null;
     setDraft(undefined);
     setInvalid(undefined);

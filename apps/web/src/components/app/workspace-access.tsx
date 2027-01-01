@@ -26,10 +26,18 @@ export function useWorkspaceDenial() {
   );
 }
 
-export function clearPrivatePage(reload: boolean) {
+export function clearPrivatePage(reload: boolean, changed = false) {
   // Inline scripts from the initial server render can still contain private labels.
   for (const script of document.querySelectorAll("body script:not([src])")) script.remove();
   if (!reload) return;
+  if (changed) {
+    // A streamed page can leave server fragments outside the React tree.
+    document.body.replaceChildren();
+    // Drop filters, fragments and one-use notices with the previous account.
+    history.replaceState({ workspaceAccessReloaded: true }, "", location.pathname);
+    location.reload();
+    return;
+  }
   // Keep the reload limit on this history entry, even if the API still denies access.
   if (history.state?.workspaceAccessReloaded) return "retry";
   history.replaceState({ ...history.state, workspaceAccessReloaded: true }, "");

@@ -33,6 +33,7 @@ export async function prepareAccounts(browser: Browser) {
       data: { category: "IDEA", message: privateFeedback, submissionId: randomUUID() },
     });
     expect(saved.status()).toBe(201);
+    const memberCookies = await t.guest.context().cookies();
     await t.guest.close();
     const owner: string = (await (await page.request.get("/api/v1/me")).json()).data.user.id;
     for (const user of [first, next]) await setE2ePlatformRole("ADMIN", user.email);
@@ -74,6 +75,8 @@ export async function prepareAccounts(browser: Browser) {
     const project = p.root + "/projects/" + finance.project;
     return {
       cookies: await page.context().cookies(),
+      name: first.name,
+      memberCookies,
       owner,
       member: t.target.userId,
       feedback: "/admin/feedback/" + (await feedback.json()).data.id,
@@ -138,7 +141,7 @@ type Row = {
   path: (data: Accounts) => string;
   match?: RegExp;
   loseFirstReply?: boolean;
-  checkPage?: (page: Page) => Promise<void>;
+
   start?: (page: Page, data: Accounts) => Promise<void>;
 };
 
@@ -153,6 +156,7 @@ export async function switchDuringRequest(page: Page, data: Accounts, row: Row) 
   await page.exposeFunction("switchBeforeSend", async (account: string | null) => {
     try {
       expect(account).toBe(data.owner);
+      await watchDocument(page);
       expect(await changeAccount(tab, next.email)).toBe(data.member);
       await withTestDatabase(async (db) => {
         const result = await db.query(
@@ -234,7 +238,7 @@ export async function switchDuringRequest(page: Page, data: Accounts, row: Row) 
   await row.start?.(page, data);
   await expect.poll(() => done, { timeout: 12000, message: row.name }).toBe(true);
   if (failure) throw failure;
-  if (row.checkPage) return row.checkPage(page);
+
   await expect
     .poll(
       () =>
@@ -250,6 +254,10 @@ export async function switchDuringRequest(page: Page, data: Accounts, row: Row) 
       { message: row.name },
     )
     .toBe(true);
+  await expectCleared(page, data.owner);
+  if (row.name === "project settings") {
+    await expect(page.getByLabel("Budget amount")).toHaveCount(0);
+  }
 }
 
 const press = (p: Page, name: string) => p.getByRole("button", { name, exact: true }).click();
@@ -610,17 +618,6 @@ export const reads: Row[] = [
   {
     name: "project settings",
     path: settings,
-    checkPage: async (p) => {
-      const main = p.getByRole("main");
-      await expect(main.getByRole("alert")).toHaveText(
-        "You no longer have access to project settings.",
-      );
-      await expect(main.getByRole("link", { name: "Back to overview" })).toHaveAttribute(
-        "href",
-        "/app",
-      );
-      await expect(p.getByLabel("Budget amount")).toHaveCount(0);
-    },
     match: /GET .*\/projects\/[^/]+$/,
     start: (p) => press(p, "Edit project"),
   },
@@ -905,4 +902,138 @@ export async function sameAccount(page: Page, data: Accounts) {
   const response = await results;
   expect(response.request().headers()["x-expected-user-id"]).toBe(data.owner);
   expect(response.status()).toBe(200);
+}
+
+// One copy of each address from the request table, including read-only pages.
+export function privatePages(data: Accounts) {
+  return new Set([
+    ...[...reads, ...writes, ...refreshes].map((row) => row.path(data)),
+    "/app/settings?tab=security",
+    "/admin?emailPrefix=private-prefix",
+    "/admin/feedback",
+    data.project + "/tasks",
+    data.shared + "/github?view=commits&branch=private-topic",
+    data.finance + "/invoices",
+  ]);
+}
+
+export async function watchDocument(page: Page) {
+  await page.evaluate((nextName) => {
+    sessionStorage.removeItem("mixed");
+    sessionStorage.removeItem("oldFrame");
+    new MutationObserver((records) => {
+      if (
+        document.querySelector(".sidebar-profile")?.textContent?.includes(nextName) ||
+        records.some(
+          (record) =>
+            record.target.parentElement?.closest(".sidebar-profile") &&
+            record.oldValue?.includes(nextName),
+        )
+      )
+        sessionStorage.setItem("mixed", "yes");
+    }).observe(document.body, { subtree: true, childList: true, characterDataOldValue: true });
+    window.addEventListener(
+      "beforeunload",
+      () => {
+        const privateNodes = document.querySelector(
+          "#page-account,main,aside,dialog,body script:not([src])",
+        );
+        sessionStorage.setItem("oldFrame", privateNodes?.tagName ?? "clear");
+      },
+      { once: true },
+    );
+  }, next.name);
+}
+
+export async function expectCleared(page: Page, owner: string) {
+  await expect(page.locator('#page-account[data-user-id="' + owner + '"]')).toHaveCount(0);
+  expect(await page.evaluate(() => sessionStorage.getItem("mixed"))).toBeNull();
+  expect(await page.evaluate(() => sessionStorage.getItem("oldFrame"))).toBe("clear");
+  await expectNoDraft(page);
+}
+
+export async function expectNoDraft(page: Page) {
+  expect(
+    await page.evaluate(() =>
+      JSON.stringify([
+        document.documentElement.outerHTML,
+        [...document.querySelectorAll("input,textarea")].map(
+          (node) => (node as HTMLInputElement).value,
+        ),
+        sessionStorage,
+        history.state,
+        location.href,
+      ]),
+    ),
+  ).not.toContain(draft);
+}
+
+export async function exerciseDraft(page: Page) {
+  const path = new URL(page.url());
+  if (path.pathname === "/app/settings" && !path.search)
+    await page.getByLabel("Display name").fill(draft);
+  if (path.pathname === "/admin") await page.getByLabel("Email prefix").fill(draft);
+  if (path.pathname.startsWith("/admin/users/")) await fill(page, "Reason", draft);
+  if (path.pathname.startsWith("/admin/feedback/")) await fill(page, "Admin note", draft);
+  if (path.pathname === "/app/teams") await fill(page, "Team workspace name", draft);
+  if (path.pathname.endsWith("/clients")) {
+    await page.locator("summary").filter({ hasText: "New client" }).click();
+    await fill(page, "New client name", draft);
+  }
+  if (/\/tasks\/[^/]+$/.test(path.pathname)) await fill(page, "Title", draft);
+  if (path.pathname.endsWith("/time-entries"))
+    await page.getByLabel("Description · Optional").fill(draft);
+  // Leave the actual edit dialog open where it is modal. On the other
+  // pages exercise a frame dialog over the page's own draft.
+  if (path.pathname === "/app/settings" && path.search.includes("security")) {
+    await press(page, "Change password");
+    return fill(page, "Current password", draft);
+  }
+  if (path.pathname === "/app/tasks") {
+    await press(page, "New task");
+    await page.getByRole("dialog").getByLabel("Title").fill(draft);
+    return page.getByRole("dialog").getByLabel("Description").fill(draft);
+  }
+  if (path.pathname.endsWith("/projects")) {
+    await newProject(page);
+    return fill(page, "Project name", draft);
+  }
+  if (path.pathname.includes("/projects/") && path.pathname.endsWith("/settings")) {
+    await editProject(page);
+    return fill(page, "Project name", draft);
+  }
+  if (path.pathname.endsWith("/team/invitations")) {
+    await press(page, "Invite member");
+    return fill(page, "Invitee email", draft);
+  }
+  if (path.pathname.endsWith("/team/management")) {
+    await press(page, "Rename Team");
+    return fill(page, "Team name", draft);
+  }
+  if (path.pathname.endsWith("/names")) {
+    await press(page, "New name");
+    return fill(page, "Name", draft);
+  }
+  const button = page.getByRole("button", { name: "Send feedback", exact: true });
+  if (await button.count()) {
+    await expect(button).toBeEnabled();
+    await openFeedback(page);
+  }
+}
+
+export async function checkFeedback(owner: string) {
+  await withTestDatabase(async (db) => {
+    const saved = await db.query('SELECT "userId" FROM "Feedback" WHERE message=$1', [draft]);
+    expect(saved.rows).toEqual([{ userId: owner }]);
+  });
+}
+
+export async function removeMembership(data: Accounts) {
+  await withTestDatabase(async (db) => {
+    const result = await db.query(
+      'DELETE FROM "WorkspaceMember" WHERE "workspaceId"=$1 AND "userId"=$2',
+      [data.team.split("/").at(-1), data.member],
+    );
+    expect(result.rowCount).toBe(1);
+  });
 }

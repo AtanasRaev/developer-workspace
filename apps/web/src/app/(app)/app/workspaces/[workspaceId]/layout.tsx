@@ -31,6 +31,7 @@ export default async function WorkspaceLayout({
       <AppFrame workspaceId={workspaceId}>
         {preference ? (
           <TeamPresenceActivity
+            userId={principal.userId}
             workspaceId={preference.workspaceId}
             membershipVersion={preference.membershipVersion}
             shareOnlinePresence={preference.shareOnlinePresence}

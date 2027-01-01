@@ -1,7 +1,7 @@
 import { useContext, useEffectEvent, useLayoutEffect } from "react";
 import { AccessDenied } from "./workspace-access";
 import { directoryReader } from "./directory-read";
-import { SESSION_EXPIRED } from "./session-keep-alive";
+import { reloadOnRestore, SESSION_EXPIRED } from "./session-keep-alive";
 
 const minute = 60_000;
 
@@ -51,13 +51,7 @@ export function useHerdrVisibility(
       },
       options,
     );
-    window.addEventListener(
-      "pageshow",
-      (event) => {
-        if (event.persisted) location.reload();
-      },
-      options,
-    );
+    window.addEventListener("pageshow", reloadOnRestore, options);
     window.addEventListener(
       SESSION_EXPIRED,
       (event) => {

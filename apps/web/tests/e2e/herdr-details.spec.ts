@@ -629,14 +629,14 @@ test("updates only the head while visible and online and keeps the last observat
   await hide(false);
   await expect(page.getByText("Unknown", { exact: true })).toBeVisible();
   await expect(observed).toHaveAttribute("datetime", now);
-  expect(calls).toEqual([get, get]);
+  expect(calls).toEqual([get, "GET /api/v1/me", get]);
   await setDeviceOffline(device.id);
   await minute();
   await expect(page.getByText(/North station.*Offline/)).toBeVisible();
   await minute();
   await hide(true);
   await hide(false);
-  expect(calls).toEqual([get, get, get]);
+  await expect.poll(() => calls).toEqual([get, "GET /api/v1/me", get, get, "GET /api/v1/me"]);
   await expect(draft(page)).toBeFocused();
   await expect(draft(page)).toHaveValue("Nova");
 });

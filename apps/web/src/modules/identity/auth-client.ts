@@ -5,6 +5,7 @@
  *
  * This module is client-safe: it has no server-only imports.
  */
+import { sessionChanged } from "@/lib/account-events";
 import { NETWORK_AUTH_ERROR, readAuthError } from "@/modules/identity/auth-errors";
 
 export type AuthPostPath =
@@ -36,6 +37,12 @@ export async function postAuth(
     return { ok: false, message: NETWORK_AUTH_ERROR, fieldError: false };
   }
   if (response.ok) {
+    if (
+      path === "/api/auth/sign-in/email" ||
+      path === "/api/auth/sign-out" ||
+      path === "/api/auth/reset-password"
+    )
+      sessionChanged();
     return { ok: true };
   }
   return { ok: false, ...(await readAuthError(response)) };

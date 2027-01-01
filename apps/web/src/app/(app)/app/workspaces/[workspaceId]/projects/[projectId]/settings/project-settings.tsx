@@ -81,8 +81,9 @@ function Feedback({ notice }: { notice: Notice }) {
   );
 }
 
-function statusNotice(archived: boolean): Notice | undefined {
-  const word = typeof window !== "undefined" && history.state?.projectChange;
+function statusNotice(archived: boolean, userId: string): Notice | undefined {
+  const change = typeof window !== "undefined" && history.state?.projectChange;
+  const word = change?.userId === userId && change.word;
   const state = archived ? "archived" : "restored";
   if (word === state) return { part: "archive", text: "Project " + state + "." };
   if (word === "external-" + state)
@@ -145,7 +146,7 @@ export function ProjectSettings({
   const ready = useHydrated();
   const busy = !ready || !!pending || !!question;
   const modal = useRef<HTMLDialogElement>(null);
-  const [notice, setNotice] = useState(() => statusNotice(archived));
+  const [notice, setNotice] = useState(() => statusNotice(archived, userId));
   const focus = useRef<{ key: string; part: Change } | null>(null);
   useEffect(() => {
     if (!pending && focus.current) {
@@ -189,9 +190,14 @@ export function ProjectSettings({
   function reloadStatus(external = false) {
     const change = archived ? "restored" : "archived";
     // A deferred read can see our confirmed change before the new document loads.
-    if (external && history.state?.projectChange === change) return;
+    if (
+      external &&
+      history.state?.projectChange?.userId === userId &&
+      history.state.projectChange.word === change
+    )
+      return;
     history.replaceState(
-      { ...history.state, projectChange: (external ? "external-" : "") + change },
+      { ...history.state, projectChange: { userId, word: (external ? "external-" : "") + change } },
       "",
     );
     reload();

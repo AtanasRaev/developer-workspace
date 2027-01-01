@@ -1,3 +1,4 @@
+import { returnCheck, withReturnCheck } from "@/lib/api/client";
 import { useEffect, useRef, useState } from "react";
 
 import { readSettings, type Saved } from "./change";
@@ -14,6 +15,7 @@ export function useSettings(
   const operation = useRef<AbortController | null>(null);
   const background = useRef<AbortController | null>(null);
   const deferred = useRef(false);
+  const account = useRef<Promise<Response> | undefined>(undefined);
   const incomplete = useRef(false);
   const [failed, setFailed] = useState(false);
   function replace(next: Saved) {
@@ -37,7 +39,10 @@ export function useSettings(
   }
   async function automatic(signal: AbortSignal, returning: boolean) {
     if (operation.current) {
-      if (returning) deferred.current = true;
+      if (returning) {
+        deferred.current = true;
+        account.current = returnCheck();
+      }
       return;
     }
     if (!returning && background.current) return;
@@ -69,7 +74,10 @@ export function useSettings(
   function finish() {
     operation.current?.abort();
     operation.current = null;
-    if (deferred.current) startRead();
+    if (deferred.current) {
+      withReturnCheck(account.current, startRead);
+      account.current = undefined;
+    }
   }
   function check() {
     background.current?.abort();

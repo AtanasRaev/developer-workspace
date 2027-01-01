@@ -1,4 +1,5 @@
 "use client";
+import { sessionChanged } from "@/lib/account-events";
 import { apiFetch } from "@/lib/api/client";
 import { type FormEvent, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -179,6 +180,7 @@ export function Security({ email }: { email: string }) {
       record(action, { kind: "confirmed", message: actions[action].success });
       close();
       if (action === "password") void checkSession();
+      if (action === "here") sessionChanged();
       if (action === "here" && !latest.current.expired) window.location.replace("/sign-in");
       return;
     }
