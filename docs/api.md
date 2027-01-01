@@ -423,7 +423,7 @@ Use `GET /api/v1/workspaces/{id}/github-activity?from=<UTC>&to=<UTC>` with the P
 `data.projects` lists active projects with saved GitHub App connections. The server orders projects by the last project update (`Project.updatedAt`, newest first), then by project ID. This is the local activity indicator. The server has no saved GitHub activity time. It selects up to 20 connections without a recorded loss. Each result includes `projectId` and `status`.
 
 - `read` includes `openPullRequests`, `events` and `incomplete`. The count includes all open pull requests in the repository at the time of the query. The day and author filters apply only to events.
-- `not_read` indicates a project outside the limit, an installation pause, a low budget or an expired request budget.
+- `not_read` indicates a project outside the limit, an installation pause, a low budget, a closed request or an expired request budget.
 - `no_permission` indicates a missing Contents or Pull requests grant. `needs_attention` indicates a lost or changed connection. `unavailable` indicates a temporary failure or an invalid result. Only a successful read can give a count of zero.
 
 Events use the GitHub user ID of the connector. A change to the login has no effect. Commits use the linked author and the history time (`committedDate`, the committer time). The server uses the full commit ID to remove duplicates across branches. Each commit has `type: commit`, a seven-character `shortId` and the first line of the message in `subject`. A pull request by this author can have an `opened` event at creation and a `merged` event at merge, regardless of who performed the merge. Each has `number` and `title`. All events have a UTC `time` and a GitHub `url`. Events start with the earliest time. Subjects and titles have a limit of 256 characters.
@@ -437,17 +437,35 @@ The server reads the default branch and the first 20 branch names in alphabetica
 | `unlinked`      | GitHub could not link a commit author to a user ID. This can occur with an unlinked email address.                            |
 | `pull_requests` | GitHub reported more than 100 pull requests. The query selects the 100 most recently updated pull requests across all states. |
 
+A GitHub permission event marks the connection for a new check immediately, but without an event the activity read can report a restored grant as missing for up to ten minutes.
+
 The server runs up to three reads at a time. All reads share an eight-second GitHub deadline. The existing six-second limit per provider operation also applies. Token cleanup has its separate one-second limit. A GraphQL error or an answer above 512 KiB withholds that repository's result. The server never repeats its activity query.
 
-With recent checks, each repository costs four REST calls and one GraphQL query. REST checks the installation, issues a token for that repository, checks the scope and revokes the token. **20 repositories cost 100 calls** (80 REST and 20 GraphQL). Each full access check adds six REST calls. With one check per repository, the total is 220. A denial or a concurrent change can require another check. The [saved list checks](#saved-repository-lists-implemented-g3-part-1) and installation pauses apply. The server skips activity when it knows that the GraphQL budget is exhausted. If a response during activity shows 20 or fewer remaining requests or points, the server stops new activity calls for that installation until reset. It uses one minute without a valid reset time and a maximum of one hour. Cleanup still runs.
+With recent checks, each repository costs four REST calls and one GraphQL query. REST checks the installation, issues a token for that repository, checks the scope and revokes the token. **20 repositories cost 100 calls** (80 REST and 20 GraphQL). Each full access check adds six REST calls. With one check per repository, the total is 220. A denial or a concurrent change can require another check. The [saved list checks](#saved-repository-lists-implemented-g3-part-1) and installation pauses apply.
+
+If a response during activity shows 20 or fewer remaining requests or points, the server stops new activity calls for that installation until reset. It uses one minute without a valid reset time and a maximum of one hour. Immediately before each token request and each activity query, the server checks the shared stop and the GraphQL budget for the installation. A stop or an exhausted budget gives `not_read`, even if another request set the limit. When the request signal indicates that the client closed the request, the server starts no more repository reads or token requests. The server still tries to revoke each issued token within its separate deadline.
 
 ## Connection status (Implemented)
 
 Use `GET /api/v1/connection-status` with a browser session. Add `?workspaceId=<UUID>` to select one accessible workspace. Omit it for all accessible workspaces. This read makes no GitHub request. It does not update the session, repair membership or write data. Both reads in this section and the activity section use `Cache-Control: no-store`.
 
-- `data.github.connections` lists up to 50 saved connections on active projects, most recently updated project first. Each row has the project ID, name, color, icon, state, reason and `verifiedAt`. Totals include all connections. `total`, `problems` and `unknown` count connections, problems and unknown states. `oldestCheckAt` is the earliest successful check among working connections. It is null if none qualify.
-- `works` requires a current successful App check and the two read grants. `problem` indicates a changed binding, lost access or a missing grant. Loss reasons follow the repository state rules. A stale or absent check or a pilot without a current grant snapshot gives `unknown`. A saved check time is the start of the last successful access check. The server has no synchronization time. Treat `Synced` as unknown.
-- `data.herdr.devices` lists up to 50 of the user's own Personal devices, newest first. A Team selection gives no devices. The list includes revoked devices. Each row has `id`, `name`, `online` and `lastHeartbeatAt`. The last heartbeat can be null. As in monitoring, a device is online only if it has no revocation and its saved heartbeat is less than 90 seconds old. The counts `total` and `online` include devices outside the list. A recent heartbeat does not prove a continuous connection. The server has no live socket state for `Connected`.
+### GitHub (Implemented)
+
+`data.github.connections` lists up to 50 saved connections on active projects. The most recently updated project comes first. Each row gives the project ID, name, color, icon, state, reason, `verifiedAt` and `canCheck`. The time in `verifiedAt` is the start of the **last successful check** of access. The field is null if no time is available. The response gives no synchronization time.
+
+Only this status read uses a 24-hour limit. The repository pages, lists and activity keep their ten-minute access rule. A check applies to the status only if it is at most 24 hours old and its saved permissions match the connection revision. A request for a new check at or after the check time invalidates it. This includes `recheckAt` and a Team ownership change.
+
+- `works` requires a valid check with Contents and Pull requests read access.
+- `problem` indicates confirmed access loss, a changed binding or a valid check with a missing grant. Confirmed loss and a changed binding apply regardless of the check time. Loss reasons follow the repository state rules.
+- `unknown` applies in all other cases. This includes an expired or invalidated check with a missing grant. The reason is null.
+
+`canCheck` indicates that this user can use **Check access** on the repository page. The same action checks access again when the user starts it. A Team Member or Viewer always gets `false`.
+
+The totals include connections beyond the list limit. `total`, `problems` and `unknown` count all connections, problems and unknown states. `checkableUnknown` counts only unknown connections with `canCheck` set to `true`. `oldestCheckAt` gives the earliest check time among working connections. It is null if none qualify.
+
+### Herdr (Implemented)
+
+`data.herdr.devices` lists up to 50 of the user's own Personal devices, newest first. A Team selection gives no devices. The list and both totals exclude revoked devices. The device page still shows them. Each row has `id`, `name`, `online` and `lastHeartbeatAt`. The last heartbeat can be null. As in monitoring, a device is online only if its saved heartbeat is less than 90 seconds old. The counts `total` and `online` include devices outside the list. A recent heartbeat does not prove a continuous connection. The server has no live socket state for `Connected`.
 
 ## GitHub repository connection (Implemented, v0.3 first slice)
 

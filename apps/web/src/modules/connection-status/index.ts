@@ -5,7 +5,7 @@ import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 import { repositoryState } from "@/modules/github-repositories";
 import { configuredApp } from "@/modules/github-repositories/app";
-import { fresh } from "@/modules/github-repositories/flow";
+import { checkAge } from "@/modules/github-repositories/flow";
 import { savedColumns, savedJoins, type Saved } from "@/modules/github-repositories/read-context";
 import { requireWorkspaceMember, type Principal } from "@/modules/workspaces/authorization";
 
@@ -40,12 +40,12 @@ export async function readConnectionStatus(
         AND (w.type='TEAM' OR (w."ownerId"=m."userId" AND m.role='OWNER'))
     ), devices AS (
       SELECT d.id, d.name, d."freshAt" AS "lastHeartbeatAt",
-        d."revokedAt" IS NULL AND d."freshAt" IS NOT NULL
+        d."freshAt" IS NOT NULL
           AND d."freshAt">statement_timestamp()-interval '90 seconds' AS online,
         row_number() OVER (ORDER BY d."createdAt" DESC,d.id) AS position
       FROM memberships m JOIN "HerdrDevice" d
         ON d."workspaceId"=m."workspaceId" AND d."userId"=m."userId"
-      WHERE m.type='PERSONAL'
+      WHERE m.type='PERSONAL' AND d."revokedAt" IS NULL
     ), summary AS (
       SELECT count(*)::int AS total, count(*) FILTER (WHERE online)::int AS online,
         coalesce(jsonb_agg(to_jsonb(d)-'position' ORDER BY position)
@@ -74,6 +74,7 @@ export async function readConnectionStatus(
     total: 0,
     problems: 0,
     unknown: 0,
+    checkableUnknown: 0,
     oldestCheckAt: null,
     connections: [],
   };
@@ -82,6 +83,9 @@ export async function readConnectionStatus(
     if (!row.projectId) continue;
     const context = { ...row, project: { archivedAt: null }, slot: row, sent };
     const saved = repositoryState(userId, context, appId);
+    const canCheck = saved.canVerify || saved.capabilities?.canCheck === true;
+    const age = checkAge(row, row.started);
+    const current = age !== null && age <= 24 * 60 * 60 * 1000;
     const missing =
       saved.capabilities?.commits === "permission_missing" ||
       saved.capabilities?.pullRequests === "permission_missing";
@@ -90,17 +94,22 @@ export async function readConnectionStatus(
         ? "binding_changed"
         : saved.status === "access_lost"
           ? (saved.lossReason ?? "access_lost")
-          : missing
+          : current && missing
             ? "permission_missing"
             : null;
     const state: Connection["state"] = reason
       ? "problem"
-      : saved.capabilities?.commits === "available" && fresh(context)
+      : current &&
+          saved.capabilities?.commits === "available" &&
+          saved.capabilities.pullRequests === "available"
         ? "works"
         : "unknown";
     github.total++;
     if (state === "problem") github.problems++;
-    if (state === "unknown") github.unknown++;
+    if (state === "unknown") {
+      github.unknown++;
+      if (canCheck) github.checkableUnknown++;
+    }
     if (
       state === "works" &&
       saved.verifiedAt &&
@@ -112,6 +121,7 @@ export async function readConnectionStatus(
         projectId: row.projectId,
         ...projectDisplay({ name: row.projectName, color: row.color, icon: row.icon }),
         state,
+        canCheck,
         reason,
         verifiedAt: saved.verifiedAt,
       });

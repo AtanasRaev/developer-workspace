@@ -646,7 +646,11 @@ The application log records `data_export.prepared` after the archive is ready. T
 
 Both reads require a browser session. They use the read-only session check and accept the expected account header. The activity read requires the current Personal Owner. Each repository uses the saved list checks and a separate installation token with Metadata, Contents and Pull requests read access. The server checks the session, Owner, active project, connector, connection ID, revision, pause and check age again after the last read. A changed connection cannot return events or counts. The server saves no activity data. It can update the existing access checks, pauses and rate limits. Logs exclude provider text and identifiers.
 
-The status read checks current membership and session expiry with the saved data. A workspace filter also requires membership before the query. The server uses the repository state rules for each role. A Team member without ownership can see only the loss reasons `owner_changed` and `access_denied`. The response excludes repository names, GitHub identities, roles, installation IDs and credentials. Only the Personal Owner can read their devices. The status read makes no external request or database change.
+Before each activity token request and query, the server checks the shared installation reserve and the GraphQL budget. A closed request stops new reads and token requests. Token revocation has its own one-second deadline.
+
+The status read checks current membership and session expiry with the saved data. A workspace filter also requires membership before the query. The server uses the repository state rules for each role. A Team member without ownership can see only the loss reasons `owner_changed` and `access_denied`. The response excludes repository names, GitHub identities, roles, installation IDs and credentials. The status read excludes revoked devices from the Personal Owner's list and totals. It makes no external request or database change.
+
+The status read uses the last successful check for up to 24 hours. An event that requires a new check invalidates the saved grants. Confirmed loss and binding changes still give a problem. The status does not authorize a repository read. The ten-minute access rule still applies to reads. The server gets `canCheck` from the repository state for the caller. The count of unknown connections that the caller can check uses the same value. The existing **Check access** action still checks authorization.
 
 ## GitHub attachment access (Implemented in the repository)
 

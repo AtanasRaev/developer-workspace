@@ -569,6 +569,7 @@ it("checks every permitted response for private Team data", async () => {
         color: null,
         icon: null,
         state: "works",
+        canCheck: false,
         reason: null,
         verifiedAt: expect.any(String),
       });

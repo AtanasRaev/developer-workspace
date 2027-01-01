@@ -48,7 +48,11 @@ async function pause(key: string, headers: Headers) {
     )`;
 }
 
-export function limitedRequest(key: string, beforeData?: () => Promise<void>) {
+export function limitedRequest(
+  key: string,
+  beforeData?: () => Promise<void>,
+  activity?: ActivityBudget,
+) {
   return async (...args: Parameters<typeof request>) => {
     // The data gate includes the pause in its authorization statement.
     if (beforeData) await beforeData();
@@ -56,6 +60,7 @@ export function limitedRequest(key: string, beforeData?: () => Promise<void>) {
       const [paused] = await getDb().$queryRaw<unknown[]>`
         SELECT 1 FROM "GitHubPause" WHERE key = ${key} AND deadline > statement_timestamp()`;
       if (paused) throw new Paused();
+      if (activity) await activity.requireCapacity(key);
     }
     const response = await request(...args);
     const { headers, status } = response;
@@ -133,10 +138,24 @@ export async function graphqlRequest(key: string, send: () => Promise<Response>)
 // Reserve capacity for interactive reads. Only the activity fan-out observes this
 // extra stop. Token cleanup must run even after a stop or a timeout.
 export class ActivityBudget {
-  readonly deadline = AbortSignal.timeout(8000);
+  readonly deadline: AbortSignal;
+  constructor(signal: AbortSignal) {
+    this.deadline = AbortSignal.any([signal, AbortSignal.timeout(8000)]);
+  }
+  private readonly reserved = new Set<string>();
   private readonly stopped = new Map<string, number>();
   blocked(key: string) {
-    return this.deadline.aborted || this.stopped.has(key);
+    return this.deadline.aborted || this.stopped.has(key) || this.reserved.has(key);
+  }
+  async requireCapacity(key: string) {
+    if (this.blocked(key)) throw new Paused();
+    const [reserved] = await getDb().$queryRaw<unknown[]>`
+      SELECT 1 FROM "RateLimit"
+      WHERE key IN (${"github|reserve|" + key}, ${"github|graphql|" + key})
+        AND "lastRequest" > extract(epoch FROM statement_timestamp())*1000`;
+    // A stop from another request must not extend its deadline on cleanup.
+    if (reserved) this.reserved.add(key);
+    if (this.blocked(key)) throw new Paused();
   }
   observe(key: string, headers: Headers) {
     const remaining = headers.get("x-ratelimit-remaining");

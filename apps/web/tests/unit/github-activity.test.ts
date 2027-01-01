@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, it } from "vitest";
 import {
+  ConnectionStatus,
   ConnectionStatusQuery,
   GitHubActivity,
   GitHubActivityQuery,
@@ -107,4 +108,55 @@ it("publishes session GETs and rejects invalid intervals, extra parameters and f
       GitHubActivity.safeParse({ projects: [{ projectId, status, openPullRequests: 0 }] }).success,
     ).toBe(false);
   }
+});
+
+it("requires the check action and the count of checkable unknown connections in both contracts", () => {
+  const connection = {
+    projectId,
+    name: "Example",
+    color: null,
+    icon: null,
+    state: "unknown",
+    reason: null,
+    verifiedAt: null,
+    canCheck: false,
+  };
+  const github = {
+    total: 1,
+    unknown: 1,
+    checkableUnknown: 0,
+    problems: 0,
+    oldestCheckAt: null,
+    connections: [connection],
+  };
+  const herdr = { total: 0, online: 0, devices: [] };
+  expect(ConnectionStatus.parse({ github, herdr })).toEqual({ github, herdr });
+  for (const invalid of [
+    { ...github, checkableUnknown: -1 },
+    { ...github, checkableUnknown: undefined },
+    { ...github, connections: [{ ...connection, canCheck: undefined }] },
+    { ...github, connections: [{ ...connection, canCheck: "false" }] },
+  ])
+    expect(ConnectionStatus.safeParse({ github: invalid, herdr }).success).toBe(false);
+  const { schemas } = buildOpenApiDocument("session").components;
+  expect(schemas.ConnectionStatusEnvelope).toMatchObject({
+    properties: {
+      data: {
+        properties: {
+          github: {
+            required: expect.arrayContaining(["checkableUnknown"]),
+            properties: {
+              checkableUnknown: { type: "integer", minimum: 0 },
+              connections: {
+                items: {
+                  required: expect.arrayContaining(["canCheck"]),
+                  properties: { canCheck: { type: "boolean" } },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
 });

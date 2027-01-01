@@ -435,7 +435,7 @@ async function withRepository<T>(
 ) {
   const key = `${app.appId}|${target.installationId}`;
   const budget = operation.activity;
-  const limited = limitedRequest(key);
+  const limited = limitedRequest(key, undefined, budget);
   const send: typeof request = async (...args) => {
     if (args[3] !== "DELETE" && budget?.blocked(key)) throw new Paused();
     const response = await limited(...args);
@@ -513,7 +513,7 @@ async function withRepository<T>(
           beforeData &&
           (async (stage, body, parse) => {
             // Keep the local gate outside the optional provider failure path.
-            if (await graphqlBudgetUsed(key)) return null;
+            if (!budget && (await graphqlBudgetUsed(key))) return null;
             await beforeData();
             // This failure has its own diagnostic. It does not change the list operation.
             const query = new SavedOperation();
@@ -523,8 +523,8 @@ async function withRepository<T>(
                 query.send(
                   stage,
                   async (...args) => {
+                    if (budget) await budget.requireCapacity(key);
                     signal.throwIfAborted();
-                    if (budget?.blocked(key)) throw new Paused();
                     const response = await request(...args);
                     budget?.observe(key, response.headers);
                     return response;

@@ -13,8 +13,8 @@ export const GET = apiHandler({
   params: z.object({ id: z.string() }),
   query: GitHubActivityQuery,
   response: GitHubActivity,
-  async handle({ principal, params, query }) {
-    return { data: await readGitHubActivity(principal, params.id, query) };
+  async handle({ principal, params, query, request }) {
+    return { data: await readGitHubActivity(principal, params.id, query, request.signal) };
   },
 });
 export const { OPTIONS, POST, PUT, PATCH, DELETE } = getOnlyRouteHandlers(route);

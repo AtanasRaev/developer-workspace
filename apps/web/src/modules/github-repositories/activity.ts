@@ -93,11 +93,12 @@ export async function readGitHubActivity(
   principal: Principal,
   id: string,
   range: GitHubActivityQuery,
+  signal: AbortSignal,
 ): Promise<GitHubActivity> {
   if (principal.authMethod !== "session") throw new ApiError("UNAUTHENTICATED");
   const { workspaceId } = await requirePersonalWorkspaceOwner(principal, id);
   await limitRequestsPerMinute("github|activity|" + principal.userId, 3);
-  const budget = new ActivityBudget();
+  const budget = new ActivityBudget(signal);
   const { rows } = await snapshot(principal, workspaceId);
   const queue = rows.filter((r) => !r.accessLost).slice(0, 20);
   const results = new Map<string, Project>();

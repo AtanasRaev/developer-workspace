@@ -521,12 +521,17 @@ function identity(slot: Saved): Target {
   };
 }
 
+export function checkAge(slot: Saved, started: Date) {
+  if (!hasSnapshot(slot) || (slot.recheckAt !== null && slot.verifiedAt <= slot.recheckAt))
+    return null;
+  const age = started.getTime() - slot.verifiedAt.getTime();
+  return age >= 0 ? age : null;
+}
+
 const margin = 10_000;
 export function fresh({ slot, started, sent }: { slot: Saved; started: Date; sent: number }) {
-  if (!hasSnapshot(slot) || (slot.recheckAt !== null && slot.verifiedAt <= slot.recheckAt))
-    return false;
-  const age = started.getTime() - slot.verifiedAt.getTime();
-  return age >= 0 && age < 600_000 - margin && performance.now() - sent < margin;
+  const age = checkAge(slot, started);
+  return age !== null && age < 600_000 - margin && performance.now() - sent < margin;
 }
 
 export function requireConnector(current: Context, previous?: Context) {

@@ -324,9 +324,11 @@ The database checks the project and membership in the same workspace. Only the c
 
 ### Activity and status reads (Implemented)
 
-A slow repository can delay the answer after another repository loses access. The activity read checks all results again in one database snapshot after the last worker finishes. It discards stale results. A single day can use many GitHub requests. The server limits the rate per user, project count, concurrent requests, time and response size. It reserves installation capacity for other reads. Only token cleanup can continue after a pause.
+A slow repository can delay the answer after another repository loses access. The activity read checks all results again in one database snapshot after the last worker finishes. It discards stale results. A single day can use many GitHub requests. The server limits the rate per user, project count, concurrent requests, time and response size. Two tabs can start a read before one of them uses the remaining capacity. Before each token request and activity query, the server checks the installation's shared stop and GraphQL budget again. A pause or a closed request stops new reads and token requests. The server still tries to revoke issued tokens within a separate deadline.
 
-A status count can reveal a hidden connection or device even when the list omits it. The status read applies the same membership, project and device filters before it calculates totals. It uses the repository state rules to limit loss details. Neither read accepts a caller-selected GitHub account or device owner.
+A status count can reveal a hidden connection or device even when the list omits it. The status read applies the same membership, project and device filters before it calculates totals. It excludes revoked devices before it limits the list or counts devices. It uses the repository state rules to limit loss details and to set `canCheck`. Only unknown connections that the caller can check contribute to `checkableUnknown`. Neither read accepts a caller-selected GitHub account or device owner.
+
+An old access check can give a false indication of access or a missing grant. Status uses the last successful check for up to 24 hours. A signal to check again invalidates both results. Confirmed loss and binding changes still indicate problems. The status and `canCheck` give no authorization. Repository reads and the check action enforce their existing access rules.
 
 ### Access checks for lists (Implemented, G3 part 1)
 

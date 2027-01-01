@@ -3328,7 +3328,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           security: SESSION_SECURITY,
           summary: "Read saved repository checks and personal device status.",
           description:
-            "Omit workspaceId for all accessible workspaces. Lists have at most 50 entries each. Totals include all entries.",
+            "Omit workspaceId for all accessible workspaces. Each list has at most 50 entries. Totals exclude revoked devices and include entries beyond the list limit. GitHub grants apply for up to 24 hours unless a new check is necessary. verifiedAt gives the time of the last successful check. checkableUnknown counts unknown connections with canCheck set to true.",
           parameters: [
             {
               name: "workspaceId",

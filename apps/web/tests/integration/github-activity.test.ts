@@ -1,10 +1,18 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { ConnectionStatus, GitHubActivity } from "@devws/contracts";
+import { GET } from "@/app/api/v1/workspaces/[id]/github-activity/route";
+import { getGitHubPilot } from "@/modules/github-repositories/provider";
+import { transferTeamOwnership } from "@/modules/workspaces/members";
+import { API_BASE_URL } from "../setup/api-request";
 import { getDb } from "@/lib/db";
 import { operationRequest } from "../setup/authorization-fixtures";
 import { githubUser, issued, lookup, installation, role } from "../setup/github-app";
-import { repository, branchInstallationPermissions } from "../setup/github-pilot";
+import {
+  repository,
+  branchInstallationPermissions,
+  configureGitHubPilot,
+} from "../setup/github-pilot";
 import { collaborator, teamConnection, teamProvider } from "../setup/github-team-items";
 import { resetTestDatabase } from "../setup/reset-db";
 import { captureLogs } from "../setup/logs";
@@ -354,6 +362,83 @@ it("respects installation pauses, GraphQL exhaustion and low remaining capacity"
   expect(await projects()).toEqual(skipped);
   expect(paths()).toEqual([lookup[0]]);
 });
+it.each([
+  [lookup[0]!, "token", 0],
+  [lookup[2]!, "query", 1],
+] as const)(
+  "checks both shared stops after %s before the next %s",
+  async (path, _, issuedBeforeStop) => {
+    const projectId = await project();
+    const original = server.handlers[path]!;
+    const query = server.handlers["/graphql"]!;
+    for (const stop of ["reserve", "graphql"]) {
+      await db.rateLimit.deleteMany();
+      server.calls.mockClear();
+      let secondTab: GitHubActivity["projects"] | undefined;
+      server.handlers[path] = async (url, init) => {
+        server.handlers[path] = original;
+        const response = await original(url, init);
+        if (stop === "reserve") {
+          server.handlers["/graphql"] = () =>
+            Response.json(answer(), { headers: { "x-ratelimit-remaining": "1" } });
+          secondTab = await projects();
+          server.handlers["/graphql"] = query;
+        } else {
+          await db.rateLimit.create({
+            data: {
+              key: "github|graphql|11|22",
+              lastRequest: BigInt(Date.now() + 120000),
+              count: 1,
+            },
+          });
+        }
+        return response;
+      };
+      expect(await projects()).toEqual([{ projectId, status: "not_read" }]);
+      if (stop === "reserve") expect(secondTab).toMatchObject([{ status: "read" }]);
+      const completed = stop === "reserve" ? 1 : 0;
+      expect(paths().filter((p) => p === lookup[1])).toHaveLength(completed + issuedBeforeStop);
+      expect(paths().filter((p) => p === "/graphql")).toHaveLength(completed);
+      expect(paths().filter((p) => p === "/installation/token")).toHaveLength(
+        completed + issuedBeforeStop,
+      );
+    }
+  },
+);
+
+it("stops new calls when the client closes and still revokes every issued token", async () => {
+  for (let i = 0; i < 6; i++) await project(personal, 44 + i);
+  const client = new AbortController();
+  const request = new Request(API_BASE_URL + "/workspaces/" + personal + "/github-activity" + day, {
+    headers: { cookie: owner.cookie },
+    signal: client.signal,
+  });
+  let callsAtClose = 0;
+  let cancelled = false;
+  server.handlers["/graphql"] = (_, init) => {
+    callsAtClose = paths().length;
+    client.abort();
+    cancelled = init.signal!.aborted;
+    init.signal!.throwIfAborted();
+    return Response.json(answer());
+  };
+  const cleanups: AbortSignal[] = [];
+  server.handlers["/installation/token"] = (_, init) => {
+    cleanups.push(init.signal!);
+    return new Response(null, { status: 204 });
+  };
+  const result = GitHubActivity.parse(
+    await data(await GET(request, { params: Promise.resolve({ id: personal }) })),
+  );
+  expect(cancelled).toBe(true);
+  expect(result.projects.map((row) => row.status)).toEqual(Array(6).fill("not_read"));
+  const issued = paths().filter((p) => p === lookup[1]).length;
+  expect(issued).toBeGreaterThan(0);
+  expect(paths().slice(callsAtClose)).toEqual(Array(issued).fill("/installation/token"));
+  expect(cleanups).toHaveLength(issued);
+  expect(cleanups.every((signal) => !signal.aborted)).toBe(true);
+});
+
 it("keeps fast results and revokes tokens when a slow query times out", async () => {
   const slow = await project(),
     fast = await project(personal, 45);
@@ -376,7 +461,14 @@ it("keeps fast results and revokes tokens when a slow query times out", async ()
 }, 15000);
 it("reports empty status, recent checks, stale checks and only the caller's devices without GitHub", async () => {
   expect(await summary()).toEqual({
-    github: { total: 0, problems: 0, unknown: 0, oldestCheckAt: null, connections: [] },
+    github: {
+      total: 0,
+      problems: 0,
+      unknown: 0,
+      checkableUnknown: 0,
+      oldestCheckAt: null,
+      connections: [],
+    },
     herdr: { total: 0, online: 0, devices: [] },
   });
   const first = await project(),
@@ -386,8 +478,8 @@ it("reports empty status, recent checks, stale checks and only the caller's devi
   const archived = await project(personal, 46);
   await db.project.update({ where: { id: archived }, data: { archivedAt: new Date() } });
   const online = await device(),
-    offline = await device(owner, personal, 91),
-    revoked = await device(owner, personal, 0, true);
+    offline = await device(owner, personal, 91);
+  const revoked = await device(owner, personal, 0, true);
   await device(member, other);
   const saved = await summary();
   expect(saved.github).toMatchObject({
@@ -397,8 +489,10 @@ it("reports empty status, recent checks, stale checks and only the caller's devi
     oldestCheckAt: before.toISOString(),
   });
   expect(saved.github.connections.map((c) => c.state)).toEqual(["works", "works"]);
+  expect(saved.herdr.devices.map((d) => d.id)).not.toContain(revoked.id);
+  expect(saved.herdr.devices).toHaveLength(2);
   expect(saved.herdr).toEqual({
-    total: 3,
+    total: 2,
     online: 1,
     devices: expect.arrayContaining([
       {
@@ -413,11 +507,10 @@ it("reports empty status, recent checks, stale checks and only the caller's devi
         lastHeartbeatAt: offline.freshAt!.toISOString(),
         online: false,
       },
-      { id: revoked.id, name: revoked.name, lastHeartbeatAt: null, online: false },
     ]),
   });
-  await change(first, lost);
-  await change(second, { verifiedAt: ago(601) });
+  await change(first, { ...lost, recheckAt: new Date() });
+  await change(second, { verifiedAt: ago(25 * 3600) });
   expect((await summary(owner, personal)).github).toMatchObject({
     total: 2,
     problems: 1,
@@ -435,6 +528,104 @@ it("reports empty status, recent checks, stale checks and only the caller's devi
   });
   expect(paths()).toEqual([]);
 });
+it.each([9 * 60, 23 * 3600, 25 * 3600])(
+  "uses the last successful check from %i seconds ago unless invalidated",
+  async (age) => {
+    const verifiedAt = ago(age);
+    for (const listPermissions of [3, 1, 2]) {
+      const projectId = await project(personal, 44 + listPermissions);
+      for (const invalidated of [false, true]) {
+        await change(projectId, {
+          listPermissions,
+          verifiedAt,
+          recheckAt: invalidated ? ago(1) : new Date(verifiedAt.getTime() - 1000),
+        });
+        const current = !invalidated && age <= 24 * 3600;
+        const missing = listPermissions !== 3;
+        const { github } = await summary();
+        expect(github.connections).toMatchObject([
+          {
+            projectId,
+            verifiedAt: verifiedAt.toISOString(),
+            canCheck: true,
+            state: !current ? "unknown" : missing ? "problem" : "works",
+            reason: current && missing ? "permission_missing" : null,
+          },
+        ]);
+        expect(github).toMatchObject({
+          problems: current && missing ? 1 : 0,
+          unknown: current ? 0 : 1,
+          checkableUnknown: current ? 0 : 1,
+          oldestCheckAt: current && !missing ? verifiedAt.toISOString() : null,
+        });
+      }
+      await db.project.delete({ where: { id: projectId } });
+    }
+    expect(paths()).toEqual([]);
+  },
+);
+
+it("uses the repository check action for the Team connector and after ownership changes", async () => {
+  const projectId = await project(team);
+  await change(projectId, { verifiedAt: ago(25 * 3600) });
+  for (const user of [owner, member, viewer]) {
+    const { github } = await summary(user, team);
+    expect(github).toMatchObject({
+      unknown: 1,
+      checkableUnknown: user === owner ? 1 : 0,
+      connections: [{ projectId, state: "unknown", canCheck: user === owner }],
+    });
+  }
+  const transfer = async (from: TestUser, to: TestUser) => {
+    const { id: sessionId } = await db.session.findFirstOrThrow({ where: { userId: from.userId } });
+    const { membershipVersion } = await db.workspaceMember.findFirstOrThrow({
+      where: { workspaceId: team, userId: to.userId },
+    });
+    await transferTeamOwnership({ userId: from.userId, authMethod: "session", sessionId }, team, {
+      userId: to.userId,
+      membershipVersion,
+    });
+  };
+  await transfer(owner, member);
+  try {
+    for (const user of [member, owner]) {
+      expect((await summary(user, team)).github.connections).toMatchObject([
+        { projectId, state: "problem", reason: "owner_changed", canCheck: false },
+      ]);
+    }
+    await change(projectId, { verifiedAt: ago(10), listPermissions: 1 });
+  } finally {
+    await transfer(member, owner);
+  }
+  expect((await summary(owner, team)).github.connections).toMatchObject([
+    { projectId, state: "unknown", reason: null, canCheck: true },
+  ]);
+  expect(paths()).toEqual([]);
+});
+
+it("includes a checkable Personal pilot without a grant snapshot in unknown", async () => {
+  configureGitHubPilot(personal);
+  const projectId = await project(personal, 0);
+  await slots.create({
+    data: {
+      workspaceId: personal,
+      projectId,
+      revision: 1,
+      binding: getGitHubPilot(personal)!.fingerprint,
+      repositoryId: "44",
+      name: "TestOwner/Repo",
+      url: "https://github.com/TestOwner/Repo",
+      verifiedAt: ago(60),
+    },
+  });
+  expect((await summary()).github).toMatchObject({
+    unknown: 1,
+    checkableUnknown: 1,
+    connections: [{ projectId, state: "unknown", canCheck: true }],
+  });
+  expect(paths()).toEqual([]);
+});
+
 it("applies Team redaction to Members and Viewers across workspaces", async () => {
   const projectId = await project(team);
   await change(projectId, lost);
@@ -451,6 +642,7 @@ it("applies Team redaction to Members and Viewers across workspaces", async () =
           color: null,
           state: "problem",
           reason: "access_denied",
+          canCheck: false,
           verifiedAt: expect.any(String),
         },
       ]);
@@ -467,19 +659,23 @@ it("counts problems, online devices and the oldest working check outside the lis
   const before = ago(200);
   await change(hidden, { verifiedAt: before });
   await change(await project(personal, 121, 601), lost);
+  await change(await project(personal, 122, 602), { verifiedAt: ago(25 * 3600) });
   const hiddenDevice = await device();
+  await device(owner, personal, 1, true);
   for (let i = 0; i < 50; i++) {
     await project(personal, 44 + i, i);
     await device(owner, personal, 91);
   }
   const result = await summary();
   expect(result.github).toMatchObject({
-    total: 52,
-    unknown: 0,
+    total: 53,
+    unknown: 1,
+    checkableUnknown: 1,
     problems: 1,
     oldestCheckAt: before.toISOString(),
   });
   expect(result.github.connections).toHaveLength(50);
+  expect(result.github.connections.every((c) => c.state === "works")).toBe(true);
   expect(result.herdr).toMatchObject({ total: 51, online: 1 });
   expect(result.herdr.devices).toHaveLength(50);
   expect(result.herdr.devices.map((item) => item.id)).not.toContain(hiddenDevice.id);
@@ -526,10 +722,12 @@ it("uses the current saved permission snapshot and reports a changed binding", a
     state: "problem",
     reason: "permission_missing",
   });
+  await change(projectId, { verifiedAt: ago(25 * 3600) });
   vi.stubEnv("GITHUB_APP_ID", "");
   expect((await summary()).github.connections[0]).toMatchObject({
     state: "problem",
     reason: "binding_changed",
+    canCheck: false,
   });
   expect(paths()).toEqual([]);
 });

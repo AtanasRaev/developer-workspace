@@ -52,6 +52,7 @@ export const ConnectionStatus = z.object({
     total: count,
     problems: count,
     unknown: count,
+    checkableUnknown: count,
     oldestCheckAt: instant.nullable(),
     connections: z
       .array(
@@ -59,6 +60,7 @@ export const ConnectionStatus = z.object({
           projectId: z.uuid(),
           name: ProjectResponseName,
           ...ProjectDisplay.shape,
+          canCheck: z.boolean(),
           state: z.enum(["works", "problem", "unknown"]),
           reason: z
             .union([
