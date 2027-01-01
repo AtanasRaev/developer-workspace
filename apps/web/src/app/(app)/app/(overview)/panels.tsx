@@ -1,7 +1,13 @@
 import { Temporal } from "@js-temporal/polyfill";
 import { Agents } from "@/components/app/overview/agents";
 import { liveRows } from "@/components/app/herdr-live-rows";
-import { Metric, Amounts, Missing, Placeholder } from "@/components/app/overview/metrics";
+import {
+  MonthLabel,
+  Metric,
+  Amounts,
+  Missing,
+  Placeholder,
+} from "@/components/app/overview/metrics";
 import { Share } from "@/components/app/budget-share";
 import { duration } from "@/components/app/time-entries/duration";
 import { ProjectMark } from "@/components/ui/project-mark";
@@ -39,15 +45,7 @@ export function Figures({
           loading={loadingWork}
           icon="time"
           label="This month"
-          note={
-            <time dateTime={period.from.slice(0, 7)}>
-              {new Date(period.from).toLocaleDateString("en-US", {
-                month: "long",
-                year: "numeric",
-                timeZone: "UTC",
-              })}
-            </time>
-          }
+          note={<MonthLabel from={period.from} />}
         >
           {format(totals?.seconds)}
         </Metric>
@@ -79,13 +77,15 @@ export function Figures({
           note={
             <>
               <span className="block">Received this month</span>
-              {loadingMoney ? (
-                <Placeholder />
-              ) : finance ? (
-                <Amounts finance={finance} field="received" />
-              ) : (
-                "Unknown"
-              )}
+              <span className="block max-sm:min-h-10">
+                {loadingMoney ? (
+                  <Placeholder />
+                ) : finance ? (
+                  <Amounts finance={finance} field="received" />
+                ) : (
+                  "Unknown"
+                )}
+              </span>
             </>
           }
         >

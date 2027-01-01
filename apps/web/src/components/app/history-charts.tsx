@@ -20,7 +20,13 @@ export function Bars({ parts }: { parts: ReturnType<typeof barParts> }) {
   );
 }
 
-export function LaneChart({ paths }: { paths: ReturnType<typeof strip>["paths"] }) {
+export function LaneChart({
+  paths,
+  grid,
+}: {
+  grid?: string;
+  paths: ReturnType<typeof strip>["paths"];
+}) {
   return (
     <svg
       aria-hidden="true"
@@ -29,14 +35,23 @@ export function LaneChart({ paths }: { paths: ReturnType<typeof strip>["paths"] 
       className="h-6 w-full overflow-visible rounded bg-muted"
     >
       <path
-        d="M2500 0v24M5000 0v24M7500 0v24"
+        d={grid ?? "M2500 0v24M5000 0v24M7500 0v24"}
         stroke="currentColor"
-        opacity=".3"
+        className={grid ? "stroke-border" : undefined}
+        strokeDasharray={grid ? "3 3" : undefined}
+        opacity={grid ? 1 : ".3"}
         vectorEffect="non-scaling-stroke"
       />
       {durations.map(
         ([key, , tone]) =>
-          paths[key] && <path key={key} className={tone} d={paths[key]} fill="currentColor" />,
+          paths[key] && (
+            <path
+              key={key}
+              className={grid && key === "noData" ? "text-muted-foreground" : tone}
+              d={paths[key]}
+              fill="currentColor"
+            />
+          ),
       )}
       {/* Draw Working last if several short intervals share a pixel. */}
       {[...durations]
@@ -46,7 +61,7 @@ export function LaneChart({ paths }: { paths: ReturnType<typeof strip>["paths"] 
             paths.short[key] && (
               <path
                 key={key}
-                className={tone}
+                className={grid && key === "noData" ? "text-muted-foreground" : tone}
                 d={paths.short[key]}
                 fill="none"
                 stroke="currentColor"

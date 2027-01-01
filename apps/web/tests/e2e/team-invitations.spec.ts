@@ -1,4 +1,4 @@
-import { openTeamProjects } from "./support/overview";
+import { navigation, openTeamProjects } from "./support/overview";
 import { projectSettings, projectTab, changeProjectState } from "./support/new-project";
 import { newProject, openCreatedProject } from "./support/new-project";
 import { randomUUID } from "node:crypto";
@@ -18,9 +18,10 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     const guest = await guestContext.newPage();
     await signUp(guest, E2E_USERS.invitationGuest);
     await expect(guest).toHaveURL("/app");
-    await guest
-      .getByRole("main")
-      .getByRole("link", { name: "My teams", exact: true })
+    await (
+      await navigation(guest)
+    )
+      .getByRole("link", { name: "Teams", exact: true })
       .press("Enter");
     await guest.getByRole("link", { name: "Incoming invitations" }).press("Enter");
     await guest.getByRole("button", { name: "Send verification code" }).press("Enter");
@@ -369,16 +370,12 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await expect(guest.getByText(/No teams yet/)).toBeVisible();
     await expect(team).toHaveCount(0);
     await guest.goto("/app");
-    await expect(
-      guest.getByRole("main").getByRole("link", { name: "My teams", exact: true }),
-    ).toBeVisible();
+    const teamsLink = (await navigation(guest)).getByRole("link", { name: "Teams", exact: true });
+    await expect(teamsLink).toBeVisible();
 
     await page.goto(rosterPath);
     await issueInvitation();
-    await guest
-      .getByRole("main")
-      .getByRole("link", { name: "My teams", exact: true })
-      .press("Enter");
+    await teamsLink.press("Enter");
     await guest.getByRole("link", { name: "Incoming invitations" }).press("Enter");
     await guest.getByRole("button", { name: "Accept invitation" }).press("Enter");
     await expect(guest).toHaveURL(rosterPath);
