@@ -1,3 +1,4 @@
+import { checkDraftSignOut } from "./support/unsaved-sign-out";
 import { beforeReady } from "./support/before-ready";
 import { randomUUID } from "node:crypto";
 import type { Browser, Page, Route } from "@playwright/test";
@@ -1134,9 +1135,7 @@ test("Search survives refused navigation. Sign-out, Back, Forward and another ac
     await page.goto(team);
     const search = page.getByRole("searchbox");
     await search.fill(owner.name);
-    await page.getByRole("button", { name: "Sign out", exact: true }).click();
-    await expect(page.getByText("Your member search will be lost.")).toBeVisible();
-    await page.getByRole("button", { name: "Stay" }).click();
+    await checkDraftSignOut(page);
     for (const action of [
       () => page.getByRole("link", { name: "Sharing", exact: true }).press("Enter"),
       () => page.evaluate(() => history.back()),

@@ -16,7 +16,6 @@ import { InvoiceHeading, InvoiceLines } from "./invoice-document";
 import { InvoicePayments } from "./invoice-payments";
 
 type Props = { initial: Detail; endpoint: string; list: string; zone: string; today: string };
-const warning = "You will lose your unsaved invoice changes.";
 
 // A temporary selection change keeps Chromium from grouping insertText with adjacent typing.
 function endTypingGroup(input: HTMLInputElement) {
@@ -109,14 +108,12 @@ export function InvoiceEditor({ initial, endpoint, list, zone, today }: Props) {
   });
   const dateChanged = due !== (invoice.dueDate ?? "");
   const dirty = dateChanged || lines.length > 0;
-  const [unconfirmed, setUnconfirmed] = useState(false);
-  useLeaveWarning(dirty, warning, unconfirmed);
+  useLeaveWarning(dirty);
   const busy = useRef(false);
   function reset(saved: Detail) {
-    if (dirty && !confirmDiscard(unconfirmed, warning)) return;
+    if (dirty && !confirmDiscard()) return;
     setInvoice(saved);
     setDue(saved.dueDate ?? "");
-    setUnconfirmed(false);
     setEdits({});
     setRestore({});
     setOther(null);
@@ -170,7 +167,6 @@ export function InvoiceEditor({ initial, endpoint, list, zone, today }: Props) {
       const result = await change(endpoint, invoice, operation, body);
       if (result.kind === "denied" || result.kind === "expired") return deny(result.kind);
       if (result.kind !== "confirmed") {
-        if (result.kind === "unknown" && operation === "update") setUnconfirmed(true);
         setNotice({
           message: result.message,
           check: result.kind === "unknown" || result.conflict,
@@ -182,7 +178,6 @@ export function InvoiceEditor({ initial, endpoint, list, zone, today }: Props) {
         router.replace(list);
       } else if (result.draft) {
         setInvoice({ ...result.draft, payments: null });
-        setUnconfirmed(false);
         setEdits({});
         setRestore({});
         setDue(result.draft.dueDate ?? "");

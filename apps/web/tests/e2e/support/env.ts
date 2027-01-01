@@ -231,6 +231,7 @@ export const E2E_USERS = {
   shellPages: { name: "N".repeat(200), email: "e2e-shell-pages@example.test" },
   matrixOwner: { name: "Matrix Owner", email: "e2e-matrix-owner@example.test" },
   matrixOutsider: { name: "Matrix Outsider", email: "e2e-matrix-outsider@example.test" },
+  feedbackDraft: { name: "Feedback Draft", email: "e2e-feedback-draft@example.test" },
   feedbackAdmin: { name: "Feedback Admin", email: "e2e-feedback-admin@example.test" },
   feedbackUser: { name: "Feedback User", email: "e2e-feedback-user@example.test" },
   feedbackPending: { name: "Feedback Pending", email: "e2e-feedback-pending@example.test" },

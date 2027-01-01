@@ -82,12 +82,7 @@ export function SessionDetails({
     reload,
     checkAccess,
     request: requestRef,
-  } = useWorkPage(
-    access,
-    editable && issue?.kind !== "rejected" && edited,
-    false,
-    issue?.kind === "unknown",
-  );
+  } = useWorkPage(access, editable && issue?.kind !== "rejected" && edited);
   useLayoutEffect(() => {
     if (notice) message.current?.focus();
   }, [notice]);

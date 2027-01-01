@@ -1,4 +1,4 @@
-import { checkUnconfirmedSignOut } from "./support/unsaved-sign-out";
+import { checkDraftSignOut, leaveWarning } from "./support/unsaved-sign-out";
 import type { RecordInvoicePaymentInput } from "@devws/contracts";
 import { goBackAndSignOut } from "./support/go-back-and-sign-out";
 import { randomUUID } from "node:crypto";
@@ -159,7 +159,7 @@ test("unknown draft changes, date refusal, title reset, finalization and discard
   await page.route(api, lose, { times: 1 });
   await press(page, "Save changes");
   await expect(page.getByText(/result is unknown/)).toBeVisible();
-  await checkUnconfirmedSignOut(page);
+  await checkDraftSignOut(page);
   await press(page, "Check again");
   await expect(page.getByText("New text", { exact: true })).toBeVisible();
   await expect(line(page)).toHaveValue("New text");
@@ -297,9 +297,7 @@ test("unsaved line text survives Cancel, Sign out, tabs, Back and reload and acc
   const { path, api } = await make();
   await page.goto(path);
   await line(page).fill("Work in progress");
-  await button(page, "Sign out").click();
-  await expect(page.getByText(/lose your unsaved invoice/)).toBeVisible();
-  await press(page, "Stay");
+  await checkDraftSignOut(page);
   for (const act of [
     () => press(page, "Cancel"),
     () => page.getByRole("link", { name: "Budgets", exact: true }).click(),
@@ -902,6 +900,7 @@ test("Escape in Date received asks once and keeps the open payment usable", asyn
     await expect(amount).toHaveValue("10");
     await expect(date).toHaveValue("2025-03-10");
     expect(questions).toHaveLength(count);
+    expect(questions.at(-1)).toContain(leaveWarning);
   }
   await amount.fill("20");
   await page.route(api + "/payments", lose, { times: 1 });

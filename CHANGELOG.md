@@ -8,7 +8,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 - Forms that need JavaScript keep the submit button disabled until the handler is ready. Sign-in fields still accept input and browser autofill. Enter cannot send the form early.
 - The browser can ask before you leave a draft through a page link, Back or Forward. Project and task dialogs and account names ask before you discard changes. Restoring the original value clears the warning, including for repository links.
-- If the app cannot confirm a save, the discard and **Sign out** questions say that the change may already be saved. A confirmed sign-out needs no second question.
+- Discard questions say “Anything that is not saved yet will be lost.” Locked payment, Team and task forms give instructions if the server did not confirm the save.
+- Unsent feedback keeps the leave warning active after you close the dialog. Clear the message or send it successfully to remove that warning.
 - If you type a search during client creation, the search keeps the text and focus. If you stay after a keyboard selection in the workspace menu, focus returns to the menu button.
 - A short code distinguishes client names that look the same. The client link keeps focus when totals arrive. **Hide token** returns focus to the button that created the token.
 - Invoice lines scroll to the inserted text after a multiline paste. The caret can still be out of view when the text changes direction.
@@ -94,7 +95,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Sign-out
 
-- Forms that warn you before you leave also ask before you sign out with unsaved entries. The question shows each current warning once.
+- **Sign out** shows “Anything that is not saved yet will be lost.” once for all forms with unsaved changes. A confirmed sign-out needs no second question.
 
 ### AI agents
 

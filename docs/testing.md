@@ -10,6 +10,7 @@ This document describes the automated tests, the commands that run them, and the
 | Integration | Vitest 5.1.2      | `apps/web/tests/integration/` | Test database, behind the guard | `pnpm test:integration` |
 | End-to-end  | Playwright 1.66.1 | `apps/web/tests/e2e/`         | Test database, behind the guard | `pnpm test:e2e`         |
 
+- Cases that call the router directly check the cache guards and do not test what happens when you follow a link.
 - Unit tests do not connect to a database. The tests of `packages/contracts` are in `apps/web/tests/unit/contracts.test.ts`.
 - Set a 30-second timeout on each unit test that starts a child process or creates a temporary Git repository. This gives Git and Node.js time to start on slow CI runners. Keep the default timeout for the unit suite.
 - The webhook ledger runbook test checks the current revision in all clones. In a shallow clone, it skips a historical case only when the commit is absent. Run `git fetch --unshallow` to make the other revisions available.

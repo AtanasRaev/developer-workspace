@@ -1,3 +1,4 @@
+import { responseBeforeNavigation } from "./support/response-before-navigation";
 import { projectTab } from "./support/new-project";
 import {
   addGitHubMember,
@@ -2703,12 +2704,14 @@ for (const loss of ["membership", "project", "session"] as const) {
               ? "/tasks"
               : "/tasks/" + id + "/pull-request-links/from-github";
         const denied = page.waitForResponse((response) => response.url().includes(api + endpoint));
-        if (source === "CI") await pending.continue();
+        let captured;
+        if (source === "CI") captured = await responseBeforeNavigation(pending);
         else if (source === "picker") await manage.click();
         else await add.click();
         const response = await denied;
         expect(response.status()).toBe(loss === "session" ? 401 : 404);
-        expect((await response.json()).error.code).toBe(
+        const body = captured ? captured.body : await response.json();
+        expect(body.error.code).toBe(
           loss === "session"
             ? "UNAUTHENTICATED"
             : loss === "membership"

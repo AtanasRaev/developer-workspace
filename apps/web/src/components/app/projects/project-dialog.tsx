@@ -56,11 +56,9 @@ export function ProjectDialog({
     onClose(mode);
   }
 
-  const [uncertain, setUncertain] = useState(false);
-  const unconfirmed = uncertain || !!attempt;
-  useLeaveWarning(fields.dirty, "Unsaved project details will be lost.", unconfirmed);
+  useLeaveWarning(fields.dirty);
   function dismiss() {
-    if (fields.dirty && !confirmDiscard(unconfirmed, "Discard your project details?")) return;
+    if (fields.dirty && !confirmDiscard("Discard your project details?")) return;
     close(attempt ? "recent" : submission === "idle" ? "cancel" : "reload");
   }
 
@@ -121,7 +119,6 @@ export function ProjectDialog({
       return;
     }
     if (result.kind !== "confirmed") {
-      if (result.kind === "unknown") setUncertain(true);
       if (!project && (result.kind === "unknown" || result.saved)) saveKey({ key, data });
       if (kind === "edit" && result.kind === "refused" && result.conflict) await readCurrent();
       setIssue({ message: result.message });

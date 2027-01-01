@@ -16,7 +16,7 @@ import { roles, nameRefusal } from "./herdr-name-labels";
 import { AgentTabs, readSummary, type Summary } from "./herdr-navigation";
 import { useHerdrVisibility } from "./use-herdr-visibility";
 import { useHydrated } from "./use-hydrated";
-import { UNKNOWN_RESULT, useLeaveWarning } from "./work-history/use-leave-warning";
+import { LEAVE_WARNING, useLeaveWarning } from "./work-history/use-leave-warning";
 import { AccessDenied, useWorkspaceDenial } from "./workspace-access";
 
 type Snapshot = {
@@ -109,8 +109,7 @@ export function AgentNames({ initial, workspaceId, userId }: Props) {
     !!draft &&
     (draft.name !== (draft.entry?.name ?? "") ||
       draft.role !== (draft.entry?.role ?? "UNSPECIFIED"));
-  const [unconfirmed, setUnconfirmed] = useState(false);
-  useLeaveWarning(dirty, undefined, unconfirmed);
+  useLeaveWarning(dirty);
   useHerdrVisibility(userId, "", false, () => {});
   const api = "/api/v1/workspaces/" + workspaceId + "/";
   const path = api + "herdr-profiles";
@@ -244,7 +243,6 @@ export function AgentNames({ initial, workspaceId, userId }: Props) {
       try {
         await save(change);
       } catch {
-        if (change.action === "create" || change.action === "edit") setUnconfirmed(true);
         tell("The server did not confirm the change. Check the list before you try again.");
       }
     }
@@ -280,7 +278,6 @@ export function AgentNames({ initial, workspaceId, userId }: Props) {
   }
 
   function close() {
-    setUnconfirmed(false);
     edit(undefined);
     setDiscard(false);
     focusNames();
@@ -426,7 +423,7 @@ export function AgentNames({ initial, workspaceId, userId }: Props) {
             )}
             {discard ? (
               <div className={control}>
-                {unconfirmed && UNKNOWN_RESULT} Discard your changes?
+                {LEAVE_WARNING} Discard your changes?
                 <Button
                   variant="outline"
                   ref={focusInput}

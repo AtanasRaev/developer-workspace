@@ -109,10 +109,7 @@ export function InvoicePickerForm({
   const currencies = [...new Set(entries.map((entry) => entry.currency))];
   const path = project + "/invoices";
   const endpoint = path.replace(/^\/app/, "/api/v1");
-  useLeaveWarning(
-    !leaving && (!!selected.length || !!due),
-    "You will lose your invoice selection or draft due date.",
-  );
+  useLeaveWarning(!leaving && (!!selected.length || !!due));
 
   function navigate(url: string) {
     flushSync(() => setLeaving(true));

@@ -32,7 +32,7 @@ export function Members({
   const ready = useHydrated();
   const [search, setSearch] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
-  useLeaveWarning(!!search, "Your member search will be lost.");
+  useLeaveWarning(!!search);
   const data = snapshot?.data ?? [];
   const origin = useRef<HTMLButtonElement>(null);
   const { actions, confirmation, member, show, change } = useMembership({

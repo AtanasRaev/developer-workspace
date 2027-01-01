@@ -250,7 +250,11 @@ test("Back while sending feedback cancels the first send before a retry", async 
   await send();
   const request = await first;
   await expect(page.getByRole("button", { name: "Sending…" })).toBeVisible();
-  await page.goBack();
+  const question = page.waitForEvent("dialog").then(async (dialog) => {
+    await dialog.accept();
+    expect(dialog.type()).toBe("beforeunload");
+  });
+  await Promise.all([page.goBack(), question]);
   await expect(page.getByText("Show invoice totals", { exact: true })).toBeVisible();
   const saved = page.getByText(text, { exact: true });
   await expect(saved).toHaveCount(0);

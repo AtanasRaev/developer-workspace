@@ -1,3 +1,4 @@
+import { leaveWarning } from "./support/unsaved-sign-out";
 import { personalOverview, openPersonal } from "./support/overview";
 import { projectSettings, editProject, changeProjectState } from "./support/new-project";
 import { newProject, openCreatedProject } from "./support/new-project";
@@ -380,7 +381,7 @@ test("retries a create with the original key when the first response is lost", a
 
   const discard = page.waitForEvent("dialog").then(async (question) => {
     await question.accept();
-    expect(question.message()).toBe("The change may already be saved. Discard the local changes?");
+    expect(question.message()).toBe(leaveWarning + " Discard your project details?");
   });
   await page.getByRole("button", { name: "Reload projects" }).press("Enter");
   await discard;

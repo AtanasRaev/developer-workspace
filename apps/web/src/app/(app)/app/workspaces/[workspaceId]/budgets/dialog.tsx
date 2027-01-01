@@ -51,11 +51,10 @@ export function BudgetDialog({
   const [amount, setAmount] = useState(original);
   const [currency, setCurrency] = useState<string>(code);
   const dirty = amount !== original || currency !== code;
-  useLeaveWarning(dirty, "The unsaved budget will be lost.", issue?.reason === "unknown");
+  useLeaveWarning(dirty);
   const action = remove ? "Remove budget" : row.budget ? "Change budget" : "Set budget";
   function dismiss() {
-    if (dirty && !confirmDiscard(issue?.reason === "unknown", "Discard the unsaved budget?"))
-      return;
+    if (dirty && !confirmDiscard("Discard the unsaved budget?")) return;
     modal.current?.close();
     close(issue?.reason);
   }
