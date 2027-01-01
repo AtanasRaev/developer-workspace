@@ -91,7 +91,7 @@ async function snapshot() {
     const { rows } = await db.query<{
       name: string;
     }>(`SELECT quote_ident(tablename) AS name FROM pg_tables
-      WHERE schemaname='public' AND tablename NOT IN ('RateLimit','_prisma_migrations') ORDER BY tablename`);
+      WHERE schemaname='public' AND tablename NOT IN ('RateLimit','_prisma_migrations')`);
     return (
       await db.query(
         rows
@@ -99,7 +99,7 @@ async function snapshot() {
             ({ name }) =>
               `SELECT '${name}' AS name,md5(string_agg(md5(r::text),'' ORDER BY md5(r::text))) AS state FROM ${name} r`,
           )
-          .join(" UNION ALL "),
+          .join(" UNION ALL ") + " ORDER BY name",
       )
     ).rows;
   });
