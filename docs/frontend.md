@@ -23,6 +23,14 @@ In **Account settings**, open **Preferences**. Select **System** (default), **Li
 - The overview, tasks, workspace, settings, Teams and admin layouts show the application frame. The app pages show a loading message. The server sends the admin content in the first response so that you can read it without JavaScript. Each segment has a page error and a page for missing records. The frame stays available in each state. A frame error shows **Try again**, **Overview** and **Sign out**. Error pages do not show internal error details.
 - The first page of the overview lists the 20 newest workspaces. Select **Next workspace page** to see more workspaces. On a later page, select **First workspace page** to return to the start. Your Personal workspace appears first on each page.
 
+### Account checks and browser history (Implemented)
+
+The app and admin layouts use one `AccountMarker` per document. The guard adds no request on open or during an idle minute. On Account settings, the number of automatic `GET /api/v1/me` requests on open, in an idle minute and on return was 1, 0 and 0. It is now 1, 0 and 1. The frame shares the return request with automatic page checks. A focus event and a visibility event in the same frame use one request. A session message also starts a check. The check leaves the page and focus in place. If the account changes, the frame removes its content and loads a new document.
+
+Back and Forward can use pages that the router kept in memory. The frame hides the document and requests a fresh server render for the destination. The server checks the current rights again. The new layout has a new render ID. The browser waits for this render before it shows the page. A return from the browser document cache also checks the session. Some pages already require a full document load on restore. This costs a server round trip and render time on a cache hit. The browser cannot show the saved page immediately.
+
+The Team creation key uses a digest of the account ID and Team name. Team results and project change notices use the account ID. Sharing preferences and activity use a channel for the account and workspace. Member search text stays in memory. The address can contain filter values and record IDs. The browser controls its own list of previous addresses.
+
 ## Project GitHub page (Implemented, U2)
 
 Open a project. Select **GitHub** in the project header. The project shows the saved repository name and connection state. For manual links, open **Settings**. Go to **Repository links**.

@@ -6,6 +6,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Account
 
+- The app checks the account when you return to a tab or another tab reports a session change. A different account clears the page and its drafts. Back and Forward check access again before they show a saved page.
 - The signed-in web app checks the account on all API reads, writes and retries. If another account signs in, the server refuses the old page's API requests without renewing the new session or repairing its preferences.
 - When a refresh detects a different account, the app and admin pages clear the old content and reload the document. The new account's content appears only in the new document. If the same person signs in again, the refresh keeps the text they entered.
 
