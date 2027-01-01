@@ -1,6 +1,5 @@
 import { ProjectHead } from "../project-head";
 import type { Metadata } from "next";
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { buttonVariants } from "@/components/ui/button";
 import { requirePageSession } from "@/lib/page-session";
@@ -56,13 +55,13 @@ export default async function ReceivedReportsPage({
                     <dt>{report.hasTaskNotification ? "Notification" : "Task"}</dt>
                     <dd>
                       {report.hasTaskNotification && "BUG task created. "}
-                      <Link
+                      <a
                         href={`${projectPath}/tasks/${report.taskId}`}
                         className="underline underline-offset-4"
                       >
                         Open task
                         <span className="sr-only"> for {report.title}</span>
-                      </Link>
+                      </a>
                     </dd>
                   </>
                 ) : null}
@@ -76,17 +75,17 @@ export default async function ReceivedReportsPage({
       {cursor || nextCursor ? (
         <nav aria-label="Report pages" className="flex flex-wrap gap-2">
           {cursor ? (
-            <Link href={pagePath} className={buttonVariants({ variant: "outline" })}>
+            <a href={pagePath} className={buttonVariants({ variant: "outline" })}>
               First page
-            </Link>
+            </a>
           ) : null}
           {nextCursor ? (
-            <Link
+            <a
               href={`${pagePath}?${new URLSearchParams({ cursor: nextCursor })}`}
               className={buttonVariants({ variant: "outline" })}
             >
               Next page
-            </Link>
+            </a>
           ) : null}
         </nav>
       ) : null}

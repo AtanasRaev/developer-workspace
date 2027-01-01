@@ -5,14 +5,22 @@ import { seed } from "./support/finance";
 import { withTestDatabase } from "./support/test-db";
 
 import { beforeReady } from "./support/before-ready";
-async function keepDraft(page: Page, field: Locator) {
+async function keepDraft(page: Page, field: Locator, direction?: "back" | "forward") {
   await field.press("End");
   const typed = await field.inputValue();
   const question = page.waitForEvent("dialog", { timeout: 3000 }).then(async (dialog) => {
     await dialog.dismiss();
     expect(dialog.type()).toBe("beforeunload");
   });
-  await Promise.all([question, page.evaluate(() => location.reload())]);
+  const url = page.url();
+  await Promise.all([
+    question,
+    page.evaluate((step) => {
+      if (step) history[step]();
+      else location.reload();
+    }, direction),
+  ]);
+  await expect(page).toHaveURL(url);
   await expect(field).toHaveValue(typed);
 }
 
@@ -55,6 +63,32 @@ test("forms keep early input and ask before leaving only while a draft differs",
   const task = projectPath + "/tasks/" + (await result.json()).data.id;
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   const field = (name: string) => page.getByLabel(name, { exact: true });
+  await page.goto(path + "/projects");
+  await page
+    .locator('main a[href="' + projectPath + '"]')
+    .first()
+    .click();
+  await button("New task").click();
+  const title = page.getByRole("dialog").getByLabel("Title", { exact: true });
+  await title.fill("Draft task");
+  await keepDraft(page, title, "back");
+  await title.clear();
+  await page.keyboard.press("Escape");
+  await page.goBack();
+  await button("New project").click();
+  const name = page.getByRole("dialog").getByLabel("Project name");
+  await name.fill("Draft project");
+  await keepDraft(page, name, "forward");
+  await name.clear();
+  await page.keyboard.press("Escape");
+  await page.goto(task);
+  await page.getByRole("link", { name: "Back to tasks" }).click();
+  await expect(button("New task")).toBeEnabled();
+  await page.goBack();
+  await field("Title").fill("Draft title");
+  await keepDraft(page, field("Title"), "forward");
+  await field("Title").fill("Plan");
+
   const description = field("Description · Optional");
   const settings = projectPath + "/settings";
   const time = projectPath + "/time-entries";

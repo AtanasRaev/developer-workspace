@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { HistoryGuard } from "@/components/app/history-guard";
 import { Tabs } from "@/components/ui/surfaces";
 
@@ -9,7 +8,6 @@ export function WorkspaceTabs({
   workspaceId,
   userId,
   current,
-  clientLinks,
   guardedByWorkPage,
 }: {
   heading: React.ReactNode;
@@ -18,7 +16,6 @@ export function WorkspaceTabs({
   workspaceId?: string;
   userId: string;
   current: string;
-  clientLinks?: string[];
   guardedByWorkPage?: boolean;
 }) {
   return (
@@ -30,27 +27,21 @@ export function WorkspaceTabs({
         heading
       )}
       <Tabs label={label}>
-        {Object.entries(tabs).map(([key, title]) =>
-          clientLinks?.includes(key) ? (
-            <Link href={key} prefetch={false} key={key}>
-              {title}
-            </Link>
-          ) : (
-            <a
-              key={key}
-              href={
-                key.startsWith("/app/")
-                  ? key
-                  : workspaceId
-                    ? `/app/workspaces/${workspaceId}/${key}`
-                    : `/app/${key}`
-              }
-              aria-current={current === key ? "page" : undefined}
-            >
-              {title}
-            </a>
-          ),
-        )}
+        {Object.entries(tabs).map(([key, title]) => (
+          <a
+            key={key}
+            href={
+              key.startsWith("/app/")
+                ? key
+                : workspaceId
+                  ? `/app/workspaces/${workspaceId}/${key}`
+                  : `/app/${key}`
+            }
+            aria-current={current === key ? "page" : undefined}
+          >
+            {title}
+          </a>
+        ))}
       </Tabs>
     </div>
   );

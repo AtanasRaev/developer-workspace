@@ -18,7 +18,6 @@ import {
   TimeSummaryQueryDate,
 } from "@devws/contracts";
 import type { Metadata } from "next";
-import Link from "next/link";
 import { OverviewLink } from "@/components/app/overview-link";
 import { formatDuration } from "@/components/app/time-entries/duration";
 import { TimeEntryDetails, TimeEntryZone } from "@/components/app/time-entries/time-entry-details";
@@ -94,14 +93,14 @@ function PageLinks({
   return (
     <nav aria-label={label} className="flex flex-wrap gap-2">
       {firstHref ? (
-        <Link href={firstHref} prefetch={false} className={buttonVariants({ variant: "outline" })}>
+        <a href={firstHref} className={buttonVariants({ variant: "outline" })}>
           First page
-        </Link>
+        </a>
       ) : null}
       {nextHref ? (
-        <Link href={nextHref} prefetch={false} className={buttonVariants({ variant: "outline" })}>
+        <a href={nextHref} className={buttonVariants({ variant: "outline" })}>
           Next page
-        </Link>
+        </a>
       ) : null}
     </nav>
   );
@@ -310,38 +309,32 @@ async function Week({
         </div>
         <nav aria-label="Calendar navigation" className="flex flex-wrap gap-2">
           {week.previousDate ? (
-            <Link
+            <a
               href={summaryHref(path, week.previousDate)}
-              prefetch={false}
               className={buttonVariants({ variant: "outline" })}
             >
               Previous week
-            </Link>
+            </a>
           ) : (
             <Button disabled variant="outline">
               Previous week
             </Button>
           )}
           {week.nextDate ? (
-            <Link
+            <a
               href={summaryHref(path, week.nextDate)}
-              prefetch={false}
               className={buttonVariants({ variant: "outline" })}
             >
               Next week
-            </Link>
+            </a>
           ) : (
             <Button disabled variant="outline">
               Next week
             </Button>
           )}
-          <Link
-            href={path + "?view=week"}
-            prefetch={false}
-            className={buttonVariants({ variant: "outline" })}
-          >
+          <a href={path + "?view=week"} className={buttonVariants({ variant: "outline" })}>
             Today
-          </Link>
+          </a>
         </nav>
         <form action={path} method="get" className="flex flex-wrap items-end gap-2">
           <div className="grid min-w-0 gap-1">
@@ -385,14 +378,13 @@ async function Week({
               return (
                 <li key={day.date} className="min-w-0">
                   {TimeSummaryQueryDate.safeParse(day.date).success ? (
-                    <Link
+                    <a
                       href={summaryHref(path, day.date)}
-                      prefetch={false}
                       aria-current={day.date === selectedDate ? "date" : undefined}
                       className={`${className} hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring aria-[current=date]:border-primary aria-[current=date]:bg-muted`}
                     >
                       {content}
-                    </Link>
+                    </a>
                   ) : (
                     <span className={`${className} text-muted-foreground`}>{content}</span>
                   )}

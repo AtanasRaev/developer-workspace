@@ -27,6 +27,13 @@ const button = (page: Page, name: string) => page.getByRole("button", { name, ex
 const menu = (page: Page, label: string) =>
   main(page).locator('summary[aria-label^="' + label + '"]');
 const grid = (page: Page) => main(page).getByRole("list", { name: "Projects" });
+// Exercise cached returns independently of links that now load a new document.
+async function openInRouter(page: Page, name: string, href: string) {
+  await expect(link(page, name)).toHaveAttribute("href", href);
+  await page.evaluate((path) => Reflect.get(window, "next").router.push(path), href);
+  await expect(page).toHaveURL(href);
+}
+
 async function projects(page: Page, user: { name: string; email: string }, team = false) {
   await signUp(page, user);
   if (team) {
@@ -436,6 +443,10 @@ test("Owner creates with a mark, edits, handles a conflict, archives and restore
   await button(page, "Save changes").click();
   await link(page, "Archive demo").click();
   await expect(page).toHaveURL(path + "/" + result.id);
+  await page.goBack();
+  await expect(link(page, "Archive demo")).toBeVisible();
+  await expect(link(page, "Studio design")).toHaveCount(0);
+  await openInRouter(page, "Archive demo", path + "/" + result.id);
   const historyRead = gate();
   await page.route(
     api + "/search",
@@ -751,7 +762,7 @@ for (const scenario of ["without search", "with search", "after a newer rename"]
     const id = await addProject(page, path, "Canvas");
     await addProject(page, path, "Other");
     await page.goto(path);
-    await link(page, "Canvas").click();
+    await openInRouter(page, "Canvas", path + "/" + id);
     const timer = page.getByRole("region", { name: "Project timer" });
     await timer.getByRole("button", { name: "Start timer" }).click();
     await expect(timer.getByRole("status")).toHaveText("Timer running.");
