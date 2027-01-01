@@ -9,7 +9,7 @@ test("shares foreground Team activity and clears the indicator without reloading
   await signUp(page, E2E_USERS.presence);
   await expect(page).toHaveURL("/app");
   const personalProjects = await page
-    .getByRole("navigation", { name: "Personal workspace" })
+    .getByRole("navigation", { name: "Workspace navigation" })
     .getByRole("link", { name: "Projects" })
     .getAttribute("href");
   if (!personalProjects) throw new Error("Missing Personal projects link.");

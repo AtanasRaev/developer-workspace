@@ -1,3 +1,4 @@
+import { openPersonal } from "./support/overview";
 import { projectSettings } from "./support/new-project";
 import { newProject, openCreatedProject } from "./support/new-project";
 import { randomUUID } from "node:crypto";
@@ -13,7 +14,7 @@ test("issues a control token by keyboard, uses it to pause a timer, and issues a
 }) => {
   await signUp(page, E2E_USERS.terminalStart);
   await expect(page).toHaveURL("/app");
-  await page.getByRole("link", { name: "Projects", exact: true }).press("Enter");
+  await openPersonal(page, "Projects");
   await newProject(page);
   await page.getByLabel("Project name").fill("Synthetic terminal project");
   await page.getByRole("button", { name: "Create project" }).press("Enter");

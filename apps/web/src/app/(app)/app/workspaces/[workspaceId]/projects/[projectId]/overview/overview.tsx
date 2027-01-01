@@ -57,7 +57,15 @@ export function Overview({
       {children}
       <Blocks>
         {results.project?.error && status("project")}
-        <Figures {...{ tasks, time, github, finances, owner, archived }} />
+        <Figures
+          loading={{
+            tasks: !results.tasks,
+            time: !results.time,
+            github: !archived && !results.github,
+            finances: !results.finances,
+          }}
+          {...{ tasks, time, github, finances, owner, archived }}
+        />
         {(time?.fallback || finances?.history.timeZoneFallback) && (
           <p>Your time zone is unavailable. Dates use UTC.</p>
         )}

@@ -1,4 +1,4 @@
-import { openTeamProjects } from "./support/overview";
+import { openTeamProjects, openPersonal } from "./support/overview";
 import { editProject, projectTab, changeProjectState } from "./support/new-project";
 import { controlDeadline } from "./support/deadline";
 import { readFile } from "node:fs/promises";
@@ -35,7 +35,7 @@ async function projects(page: Page, user: { name: string; email: string }, team 
     await button(page, "Create team workspace").click();
     await expect(page).toHaveURL(/\/team$/);
     await openTeamProjects(page, "Atlas Studio");
-  } else await link(page, "Projects").click();
+  } else await openPersonal(page, "Projects");
   await expect(page).toHaveURL(/\/projects$/);
   await expect(button(page, "New project")).toBeEnabled();
   return new URL(page.url()).pathname;

@@ -1,3 +1,4 @@
+import { openPersonal } from "./support/overview";
 import { editProject, changeProjectState } from "./support/new-project";
 import { goBackAndSignOut } from "./support/go-back-and-sign-out";
 import { interceptEnrollment, enrollDevice, sendObservation } from "./support/enrollment";
@@ -141,7 +142,8 @@ test("monitors a private device and manages exact links with the keyboard", asyn
   expect(project.status()).toBe(201);
   const { id: projectId } = (await project.json()).data as ProjectItem;
 
-  await page.getByRole("link", { name: "Herdr devices" }).press("Enter");
+  await openPersonal(page, "AI agents");
+  await page.getByRole("link", { name: "Devices", exact: true }).press("Enter");
   const enrollment = await interceptEnrollment(page);
   const enrollButton = page.getByRole("button", { name: "Enroll device", exact: true });
   await expect(enrollButton).toBeEnabled();
@@ -154,6 +156,9 @@ test("monitors a private device and manages exact links with the keyboard", asyn
   const digest = createHash("sha256").update(secret!).digest("hex");
   await page.getByRole("button", { name: "Hide credential" }).press("Enter");
   await page.goBack();
+  await expect(page).toHaveURL(path);
+  await page.goBack();
+  await expect(page).toHaveURL("/app");
   await monitoring.press("Enter");
   await expect(page.getByRole("heading", { name: "AI agents" })).toBeVisible();
   await expect(page.getByText("Awaiting baseline", { exact: true })).toBeVisible();

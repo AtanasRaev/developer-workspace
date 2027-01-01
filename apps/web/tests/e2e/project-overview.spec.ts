@@ -484,6 +484,10 @@ for (const [part, path, loaded] of [
       await expect(main(page)).toContainText(part === "timer" ? "No open tasks" : "Start timer");
       await expect(main(page)).toContainText(part === "finances" ? "No saved work" : "No rate set");
       await expect(main(page)).toContainText("Loading…");
+      const figures = main(page).locator("dl").first();
+      await expect(figures).not.toContainText("Unknown");
+      if (["tasks", "time", "finances", "GitHub"].includes(part))
+        await expect(figures.locator('dd > span[aria-hidden="true"]').first()).toBeVisible();
     } finally {
       release();
     }
@@ -659,12 +663,30 @@ for (const switchAccount of [true, false])
       await ready(page);
       await button(page, "New task").click();
       await page.getByLabel("Title", { exact: true }).fill("Private draft");
+      // For account replacement, deliver the account check only after the new sign-in.
+      // A 401 would clear the document before the account changes.
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      if (switchAccount)
+        await page.route("/api/v1/me", async (route) => {
+          await gate;
+          await route.continue();
+        });
+      let checks = 0;
+      page.on("request", (r) => {
+        if (new URL(r.url()).pathname === "/api/v1/me") checks++;
+      });
       await button(second, "Sign out").click();
       await expect(second).toHaveURL("/sign-in");
       if (switchAccount) await signUp(second, member);
-      if (!switchAccount) await resume(page);
+      release();
       if (switchAccount) await expect(main(page)).toContainText("Page not found");
-      else await expect(page).toHaveURL("/sign-in");
+      else {
+        await expect(page).toHaveURL("/sign-in");
+        expect(checks).toBe(1);
+      }
       await page.goBack();
       await page.goForward();
       await expect(page.locator("body")).not.toContainText("Coastal survey");

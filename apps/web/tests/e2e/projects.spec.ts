@@ -1,4 +1,4 @@
-import { personalOverview } from "./support/overview";
+import { personalOverview, openPersonal } from "./support/overview";
 import { projectSettings, editProject, changeProjectState } from "./support/new-project";
 import { newProject, openCreatedProject } from "./support/new-project";
 import { defaultProjectMark } from "@devws/contracts/project-mark";
@@ -13,7 +13,7 @@ async function openProjects(page: Page, user: { name: string; email: string }) {
   await signUp(page, user);
   await expect(page).toHaveURL("/app");
   await personalOverview(page, user.name);
-  await page.getByRole("main").getByRole("link", { name: "Projects", exact: true }).press("Enter");
+  await openPersonal(page, "Projects");
   await expect(page.getByRole("heading", { name: "Projects", exact: true })).toBeVisible();
   return new URL(page.url()).pathname;
 }

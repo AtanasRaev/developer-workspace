@@ -101,6 +101,8 @@ export function useHome(workspaceId: string, zone: string) {
     const { work, projects } = values.current;
     if (!work || !projects) return;
     const ids = recent(work, current.current)
+      .filter((row) => !row.archived)
+      .slice(0, 5)
       .filter((row) => !projects.items.some((p) => p.id === row.id))
       .map((row) => row.id);
     if (active.current.details && !active.current.details.signal.aborted) return;

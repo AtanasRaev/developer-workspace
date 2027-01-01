@@ -1,6 +1,7 @@
 "use client";
 
 import { useContext, useEffectEvent, useLayoutEffect, useRef } from "react";
+import { CHECK_RECOVERY } from "../use-recovery";
 import { AccessDenied } from "@/components/app/workspace-access";
 import { reloadOnRestore, SESSION_EXPIRED } from "@/components/app/session-keep-alive";
 export function useProjectVisibility(
@@ -42,6 +43,24 @@ export function useProjectVisibility(
         pending = false;
         if (!events.signal.aborted) read(true);
       });
+    }
+    if (overview) {
+      let latest: Promise<Response>;
+      window.addEventListener(
+        CHECK_RECOVERY,
+        (event) => {
+          const request = (event as CustomEvent<Promise<Response>>).detail;
+          latest = request;
+          void request.then(
+            (response) => {
+              if (!events.signal.aborted && latest === request && response.status === 401)
+                deny?.("You are signed out. Sign in again.");
+            },
+            () => {},
+          );
+        },
+        options,
+      );
     }
     if (overview || (guard && history.state?.workspaceAccessReloaded)) resume();
     window.addEventListener("focus", resume, options);

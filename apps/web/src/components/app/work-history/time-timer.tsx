@@ -64,6 +64,7 @@ export function stoppedWithoutWork(before: TimerSnapshot, after: TimerSnapshot) 
   );
 }
 
+const changedElsewhere = "The timer changed elsewhere. Check the current timer.";
 export function TimeTimer({
   workspaceId,
   userId,
@@ -89,6 +90,11 @@ export function TimeTimer({
   const checkAccess = useWorkAccess({ workspaceId, userId, role, owner });
   const [draft, setDraft] = useState<Draft>();
   const [notice, setNotice] = useState("");
+  const [last, remember] = useState(initial);
+  if (home && (last.revision !== initial.revision || !sameDetails(last, initial))) {
+    remember(initial);
+    setNotice(changedElsewhere);
+  }
   const region = useRef<HTMLElement>(null);
   const reload = useRef<HTMLButtonElement>(null);
   const target = useRef<"edit" | "description" | null>(null);
@@ -113,7 +119,10 @@ export function TimeTimer({
       checkAccess,
       managed: home?.reload,
       updated(before, after, input) {
-        home?.publish(after);
+        if (home) {
+          remember(after);
+          home.publish(after);
+        }
         const changed = before.revision !== after.revision || !sameDetails(before, after);
         const refreshWork =
           input?.action === "stop" || (!input && before.revision !== after.revision);
@@ -131,7 +140,7 @@ export function TimeTimer({
               document.activeElement !== reload.current
             )
               focus.current = true;
-            setNotice("The timer changed elsewhere. Check the current timer.");
+            setNotice(changedElsewhere);
           } else if (focus.current) setNotice("Timer reloaded.");
           return;
         }
@@ -169,7 +178,7 @@ export function TimeTimer({
             );
           setNotice(
             !same || !sameDetails(before, after)
-              ? "The timer changed elsewhere. Check the current timer."
+              ? changedElsewhere
               : input.action === "pause"
                 ? "Timer paused."
                 : "Timer resumed.",
@@ -255,7 +264,7 @@ export function TimeTimer({
               </option>
             ))}
           </select>
-          {selected && <ProjectMark {...selected} />}
+          {selected && <ProjectMark {...selected} clamp={!!home} />}
         </label>
       )}
       <div className="min-w-0 flex-1 basis-40">
@@ -315,6 +324,7 @@ export function TimeTimer({
                     href={`/app/workspaces/${workspaceId}/projects/${snapshot.projectId}/time-entries`}
                   >
                     <ProjectMark
+                      clamp
                       id={snapshot.projectId}
                       name={currentProject(snapshot)?.name ?? snapshot.projectName}
                       color={snapshot.projectColor}

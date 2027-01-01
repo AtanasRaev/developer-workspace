@@ -1,5 +1,6 @@
 "use client";
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ComponentProps } from "react";
+import { OnboardingChecklist } from "@/components/app/onboarding-checklist";
 import { Blocks, link } from "@/components/app/overview/blocks";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { ProjectDialog, type Created } from "@/components/app/projects/project-dialog";
@@ -10,22 +11,26 @@ import { useHome } from "./use-home";
 import { Figures, Projects, Sessions } from "./panels";
 import { available, type Data } from "./read";
 
+function focusMessage(node: HTMLParagraphElement | null) {
+  node?.focus();
+}
+
 const panel = "min-w-0 rounded-xl border bg-card shadow-sm";
 const header = "flex flex-wrap items-center justify-between gap-2 border-b px-5 py-4";
 export function Home({
   workspaceId,
   zone,
-  children,
+  checklist,
 }: {
   workspaceId: string;
   zone: string;
-  children: ReactNode;
+  checklist?: Pick<ComponentProps<typeof OnboardingChecklist>, "steps" | "restore">;
 }) {
   const ready = useHydrated();
   const { period, results, refresh, publish, more } = useHome(workspaceId, zone);
   const base = "/app/workspaces/" + workspaceId;
   const [dialog, open] = useState(false);
-  const [created, confirm] = useState<Created>();
+  const [created, confirm] = useState<Created | "recent">();
   const trigger = useRef<HTMLButtonElement>(null);
   const timer = results.timer?.value;
   const projects = results.projects?.value;
@@ -84,7 +89,14 @@ export function Home({
           </Button>
         </div>
       </header>
-      {children}
+      {checklist && (
+        <OnboardingChecklist
+          {...checklist}
+          hasProject={!!projects?.items.length}
+          created={typeof created === "object" ? created.id : undefined}
+          timer={timer}
+        />
+      )}
       {dialog && (
         <ProjectDialog
           warnOnDiscard
@@ -93,19 +105,34 @@ export function Home({
           action={{ kind: "create" }}
           close={(mode) => {
             open(false);
-            trigger.current?.focus();
+            if (mode === "recent") confirm(mode);
+            else trigger.current?.focus();
             if (mode !== "cancel") void refresh(["projects"]);
             if (typeof mode === "object") confirm(mode);
           }}
         />
       )}
-      {created && (
-        <p role="status" className="text-sm wrap-anywhere">
-          {created.message}{" "}
-          <a className="underline" href={base + "/projects/" + created.id}>
-            {created.name}
+      {created === "recent" ? (
+        <p tabIndex={-1} ref={focusMessage} className="text-sm">
+          We could not confirm that the project was created. If it was saved, it is first in{" "}
+          <a className="underline" href={base + "/projects"}>
+            Projects
           </a>
+          .
         </p>
+      ) : (
+        created && (
+          <p role="status" className="text-sm wrap-anywhere">
+            {created.message}{" "}
+            <a
+              className="line-clamp-2 underline"
+              title={created.name}
+              href={base + "/projects/" + created.id}
+            >
+              {created.name}
+            </a>
+          </p>
+        )
       )}
       <Blocks>
         <div>
@@ -148,9 +175,21 @@ export function Home({
         </div>
         <section data-slot="card" className={panel + " py-3"} aria-label="Time and earnings">
           <h2 className="sr-only">Time and earnings</h2>
-          {status("work")}
-          {status("money")}
-          <Figures work={work} money={money} period={period} base={base} />
+          {results.work && status("work")}
+          {results.money && status("money")}
+          {(!results.work || !results.money) && (
+            <p className="sr-only" role="status">
+              Loading figures…
+            </p>
+          )}
+          <Figures
+            loadingWork={!results.work}
+            loadingMoney={!results.money}
+            work={work}
+            money={money}
+            period={period}
+            base={base}
+          />
           <div className="flex flex-wrap gap-x-4 px-4 pt-3 text-xs text-muted-foreground">
             <p>Time zone: {period.zone}</p>
             {(work?.timeZoneFallback || money?.timeZoneFallback) && (
@@ -170,7 +209,7 @@ export function Home({
             {status("projects")}
             {results.details?.error && status("details")}
             {projects && !results.projects?.error && (
-              <Projects {...{ projects, work, period, details, base }} />
+              <Projects loading={!results.work} {...{ projects, work, period, details, base }} />
             )}
           </section>
           <section data-slot="card" aria-labelledby="live-agents" className={panel}>
@@ -184,17 +223,9 @@ export function Home({
             {agents && <Sessions agents={agents} base={base} />}
           </section>
         </div>
-        <nav
-          aria-label="Personal workspace"
-          className="flex flex-wrap gap-x-5 gap-y-2 text-muted-foreground *:hover:underline"
-        >
-          <a href={base + "/projects"}>Projects</a>
-          <a href={base + "/time"}>Time overview</a>
-          <a href={base + "/development-cost-report"}>Development cost report</a>
-          <a href={base + "/settings"}>Workspace settings</a>
-          <a href={base + "/herdr-devices"}>Herdr devices</a>
-          <a href="/app/teams">My teams</a>
-        </nav>
+        <a className="w-fit text-muted-foreground hover:underline" href="/app/teams">
+          My teams
+        </a>
       </Blocks>
     </main>
   );

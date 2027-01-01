@@ -1,3 +1,4 @@
+import { openPersonal } from "./support/overview";
 import { changeProjectState } from "./support/new-project";
 import { newProject, openCreatedProject } from "./support/new-project";
 import { E2E_USERS } from "./support/env";
@@ -13,7 +14,7 @@ test("classifies saved time, excludes unfinished work, and shows historical Earn
   await signUp(page, E2E_USERS.earnings);
   await expect(page).toHaveURL("/app");
   await setE2eTimeZone(E2E_USERS.earnings.email, "UTC");
-  await page.getByRole("link", { name: "Projects", exact: true }).press("Enter");
+  await openPersonal(page, "Projects");
   await newProject(page);
   await page.getByLabel("Project name").fill(name);
   await page.getByRole("button", { name: "Create project" }).press("Enter");
@@ -54,7 +55,7 @@ test("classifies saved time, excludes unfinished work, and shows historical Earn
   await expect(page.getByRole("list", { name: "Time entries" }).getByRole("link")).toHaveCount(3);
 
   await page.goto("/app");
-  await page.getByRole("link", { name: "Time overview" }).press("Enter");
+  await openPersonal(page, "Time overview");
   await page.getByRole("link", { name: "Week", exact: true }).press("Enter");
   const date = page.getByLabel("Date", { exact: true });
   await date.fill("2024-12-30");

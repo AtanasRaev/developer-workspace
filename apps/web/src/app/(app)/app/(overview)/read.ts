@@ -45,11 +45,10 @@ export function available(projects?: ProjectSearch, details: ProjectDetailItem[]
 
 export function recent(work: DailyWork, period: Period) {
   return work.projects
-    .filter((p) => !p.archived)
-    .flatMap(({ id, name, days }) => {
+    .flatMap(({ id, name, days, archived }) => {
       const last = days.reduce((date, d) => (d.seconds > 0 && d.date > date ? d.date : date), "");
       const seconds = days.reduce((sum, d) => (d.date >= period.from ? sum + d.seconds : sum), 0);
-      return last ? [{ id, name, last, seconds }] : [];
+      return last ? [{ id, name, last, seconds, archived }] : [];
     })
     .sort(
       (a, b) =>
@@ -57,8 +56,7 @@ export function recent(work: DailyWork, period: Period) {
         b.seconds - a.seconds ||
         a.name.localeCompare(b.name) ||
         a.id.localeCompare(b.id),
-    )
-    .slice(0, 5);
+    );
 }
 
 export function readers(api: string, period: Period, data: ReturnType<typeof dataReader>) {

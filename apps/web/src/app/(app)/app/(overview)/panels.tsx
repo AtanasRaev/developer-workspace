@@ -1,7 +1,7 @@
 import { Temporal } from "@js-temporal/polyfill";
 import { Agents } from "@/components/app/overview/agents";
 import { liveRows } from "@/components/app/herdr-live-rows";
-import { Metric, Amounts, Missing } from "@/components/app/overview/metrics";
+import { Metric, Amounts, Missing, Placeholder } from "@/components/app/overview/metrics";
 import { Share } from "@/components/app/budget-share";
 import { duration } from "@/components/app/time-entries/duration";
 import { ProjectMark } from "@/components/ui/project-mark";
@@ -11,11 +11,15 @@ import { available, figures, recent, type Period, type Data } from "./read";
 export function Figures({
   work,
   money,
+  loadingWork,
+  loadingMoney,
   period,
   base,
 }: {
   work?: Data["work"];
   money?: Data["money"];
+  loadingWork: boolean;
+  loadingMoney: boolean;
   period: Period;
   base: string;
 }) {
@@ -25,20 +29,30 @@ export function Figures({
   return (
     <>
       <dl className="grid grid-cols-2 gap-y-3 tabular-nums sm:grid-cols-3 xl:grid-cols-5 xl:divide-x">
-        <Metric icon="time" label="Worked today">
+        <Metric loading={loadingWork} icon="time" label="Worked today">
           {format(totals?.today)}
         </Metric>
-        <Metric icon="time" label="This week" note="Monday to Sunday">
+        <Metric loading={loadingWork} icon="time" label="This week" note="Monday to Sunday">
           {format(totals?.week)}
         </Metric>
         <Metric
+          loading={loadingWork}
           icon="time"
           label="This month"
-          note={<time dateTime={period.from.slice(0, 7)}>{period.from.slice(0, 7)}</time>}
+          note={
+            <time dateTime={period.from.slice(0, 7)}>
+              {new Date(period.from).toLocaleDateString("en-US", {
+                month: "long",
+                year: "numeric",
+                timeZone: "UTC",
+              })}
+            </time>
+          }
         >
           {format(totals?.seconds)}
         </Metric>
         <Metric
+          loading={loadingWork}
           icon="time"
           label="Billable this month"
           note={
@@ -59,12 +73,19 @@ export function Figures({
           {format(totals?.billable)}
         </Metric>
         <Metric
+          loading={loadingMoney}
           icon="clients"
-          label="Estimated earnings"
+          label="Estimated earnings this month"
           note={
             <>
               <span className="block">Received this month</span>
-              {finance ? <Amounts finance={finance} field="received" /> : "Unknown"}
+              {loadingMoney ? (
+                <Placeholder />
+              ) : finance ? (
+                <Amounts finance={finance} field="received" />
+              ) : (
+                "Unknown"
+              )}
             </>
           }
         >
@@ -112,20 +133,27 @@ export function Projects({
   period,
   projects,
   details,
+  loading,
 }: {
   base: string;
   work?: Data["work"];
   period: Period;
   projects: Data["projects"];
   details?: Data["details"];
+  loading: boolean;
 }) {
   const rows = work ? recent(work, period) : [];
   const known = available(projects, details);
   const labels = historyLabels(known);
-  const first = rows.flatMap((row) => known.filter((p) => p.id === row.id));
+  const first = rows
+    .filter((row) => !row.archived)
+    .flatMap((row) => known.filter((p) => p.id === row.id));
   const list = [
     ...first,
-    ...projects.items.filter((p) => !first.includes(p) && !p.archivedAt),
+    ...projects.items.filter(
+      (p) =>
+        !first.includes(p) && !p.archivedAt && !rows.some((row) => row.id === p.id && row.archived),
+    ),
   ].slice(0, 5);
   const yesterday = Temporal.PlainDate.from(period.today).subtract({ days: 1 }).toString();
   if (!list.length) return <p className="px-5 py-4">No active projects.</p>;
@@ -143,6 +171,7 @@ export function Projects({
         {list.map((p) => {
           const row = rows.find((r) => r.id === p.id);
           const counts = "taskStatusCounts" in p ? p.taskStatusCounts : null;
+          const total = counts && Object.values(counts).reduce((a, b) => a + b, 0);
           const last = row?.last;
           const unknown = !work || (!row && work.otherProjects.length > 0);
           return (
@@ -150,7 +179,7 @@ export function Projects({
               <a className={columns + " hover:bg-muted"} href={base + "/projects/" + p.id}>
                 <div className="col-span-2 min-w-0 md:col-span-1">
                   <div className="font-medium">
-                    <ProjectMark {...p} name={labels.get(p.id) ?? p.name} />
+                    <ProjectMark clamp {...p} name={labels.get(p.id) ?? p.name} />
                   </div>
                   <p className="mt-1 text-xs text-muted-foreground">
                     {"repository" in p
@@ -162,23 +191,25 @@ export function Projects({
                 </div>
                 <span>
                   <span className="block text-xs text-muted-foreground md:sr-only">Tasks done</span>
-                  {counts
-                    ? counts.DONE + " of " + Object.values(counts).reduce((a, b) => a + b, 0)
-                    : "Unknown"}
+                  {counts ? (total ? counts.DONE + " of " + total : "No tasks") : "Unknown"}
                 </span>
                 <span>
                   <span className="block text-xs text-muted-foreground md:sr-only">This month</span>
-                  {unknown ? "Unknown" : duration(row?.seconds ?? 0)}
+                  {loading ? <Placeholder /> : unknown ? "Unknown" : duration(row?.seconds ?? 0)}
                 </span>
                 <span className="text-xs text-muted-foreground">
                   <span className="block md:sr-only">Last worked</span>
-                  {unknown
-                    ? "Unknown"
-                    : last === period.today
-                      ? "Today"
-                      : last === yesterday
-                        ? "Yesterday"
-                        : last || "No work in 62 days"}
+                  {loading ? (
+                    <Placeholder />
+                  ) : unknown ? (
+                    "Unknown"
+                  ) : last === period.today ? (
+                    "Today"
+                  ) : last === yesterday ? (
+                    "Yesterday"
+                  ) : (
+                    last || "No work in 62 days"
+                  )}
                 </span>
               </a>
             </li>

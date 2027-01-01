@@ -11,11 +11,16 @@ const line = "flex flex-wrap justify-between gap-x-4 gap-y-1";
 export function Figures({
   owner,
   archived,
+  loading,
   tasks,
   time,
   finances,
   github,
-}: { owner: boolean; archived: boolean } & Partial<Blocks>) {
+}: {
+  owner: boolean;
+  archived: boolean;
+  loading: Record<"tasks" | "time" | "github" | "finances", boolean>;
+} & Partial<Blocks>) {
   const pulls = github?.pulls;
   return (
     <dl
@@ -25,6 +30,7 @@ export function Figures({
       }
     >
       <Metric
+        loading={loading.tasks}
         icon="tasks"
         label={archived ? "Archived tasks completed" : "Tasks completed"}
         note={
@@ -48,6 +54,7 @@ export function Figures({
         )}
       </Metric>
       <Metric
+        loading={loading.time}
         icon="time"
         label={owner ? "Tracked this month" : "Your time this month"}
         note={time && time.from.slice(0, 7)}
@@ -55,11 +62,11 @@ export function Figures({
         {time && duration(time.seconds)}
       </Metric>
       {owner && (
-        <Metric icon="time" label="Billable this month">
+        <Metric loading={loading.time} icon="time" label="Billable this month">
           {time && "parts" in time && time.parts ? duration(time.parts[0]) : undefined}
         </Metric>
       )}
-      <Metric icon="orbit" label="Open pull requests">
+      <Metric loading={loading.github} icon="orbit" label="Open pull requests">
         {github?.state.status === "disconnected"
           ? "Not connected"
           : pulls && (
@@ -71,6 +78,7 @@ export function Figures({
       </Metric>
       {owner && (
         <Metric
+          loading={loading.finances}
           icon="clients"
           label="Estimated earnings this month"
           note={finances && <Missing finance={finances} />}

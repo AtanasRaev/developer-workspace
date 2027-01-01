@@ -1,4 +1,4 @@
-import { moreTeams, navigation } from "./support/overview";
+import { moreTeams, navigation, openPersonal } from "./support/overview";
 import { execFileSync } from "node:child_process";
 import { E2E_USERS } from "./support/env";
 import { expect, signUp, test } from "./support/fixtures";
@@ -37,7 +37,7 @@ test("downloads the personal and workspace ZIP files from settings", async ({ pa
   await expect(page.getByRole("heading", { name: "Account settings" })).toBeVisible();
   await checkDownload("personal");
   await page.goto("/app");
-  await page.getByRole("main").getByRole("link", { name: "Workspace settings" }).click();
+  await openPersonal(page, "Workspace settings");
   await expect(page.getByRole("heading", { name: "Workspace settings" })).toBeVisible();
   await checkDownload("workspace");
 

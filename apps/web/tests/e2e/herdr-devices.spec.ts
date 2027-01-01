@@ -1,3 +1,4 @@
+import { openPersonal } from "./support/overview";
 import { goBackAndSignOut } from "./support/go-back-and-sign-out";
 import { herdrBaseline, herdrSignal } from "../fixtures/herdr-monitoring";
 import { createHash } from "node:crypto";
@@ -22,7 +23,8 @@ test("enrolls and revokes a Herdr device without exposing the credential in raw 
   page,
 }) => {
   await signUp(page, E2E_USERS.herdrDevices);
-  await page.getByRole("link", { name: "Herdr devices" }).press("Enter");
+  await openPersonal(page, "AI agents");
+  await page.getByRole("link", { name: "Devices", exact: true }).press("Enter");
   await expect(page.getByRole("heading", { name: "Herdr devices" })).toBeVisible();
   await expect(page.getByRole("textbox")).toHaveCount(1);
   await expect(page.getByRole("textbox")).toHaveValue("");
@@ -162,9 +164,10 @@ async function setup(
 ) {
   await page.setViewportSize({ width: 360, height: 800 });
   await signUp(page, user);
+  await openPersonal(page, "AI agents");
   const path = (await page
     .getByRole("main")
-    .getByRole("link", { name: "Herdr devices" })
+    .getByRole("link", { name: "Devices", exact: true })
     .getAttribute("href"))!;
   const api = path.replace("/app/", "/api/v1/");
   async function add(name: string) {
@@ -318,9 +321,14 @@ test("clears credentials on Back and Forward and hides private data after sign-o
   await expect(button(page, "Enroll device")).toBeEnabled();
   await enroll();
   await page.goBack();
+  await expect(page).toHaveURL(/herdr-monitoring$/);
+  await page.goBack();
   await expect(page).toHaveURL("/app");
   await page.goForward();
+  await expect(page).toHaveURL(/herdr-monitoring$/);
+  await page.goForward();
   await expect(page).toHaveURL(path);
+  await expect(button(page, "Enroll device")).toBeEnabled();
   await expect(field(page)).toHaveCount(0);
   await enroll();
   await page.getByRole("link", { name: "Live", exact: true }).press("Enter");

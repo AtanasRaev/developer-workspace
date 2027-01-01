@@ -1,6 +1,5 @@
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
-import { OnboardingChecklist } from "@/components/app/onboarding-checklist";
 import { Home } from "./home";
 import { withPageErrors } from "@/lib/page-errors";
 import { requirePageSession } from "@/lib/page-session";
@@ -29,8 +28,10 @@ export default async function OverviewPage({
       ? await withPageErrors(() => readOnboardingSteps(principal, workspace.id))
       : undefined;
   return (
-    <Home workspaceId={workspace.id} zone={me.preferences.timezone}>
-      {steps && <OnboardingChecklist steps={steps} restore={preference.hidden} />}
-    </Home>
+    <Home
+      workspaceId={workspace.id}
+      zone={me.preferences.timezone}
+      checklist={steps && { steps, restore: preference.hidden }}
+    />
   );
 }

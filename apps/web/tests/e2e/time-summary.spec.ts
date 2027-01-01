@@ -1,3 +1,4 @@
+import { openPersonal } from "./support/overview";
 import { changeProjectState } from "./support/new-project";
 import { newProject, openCreatedProject } from "./support/new-project";
 import { readFile } from "node:fs/promises";
@@ -16,7 +17,7 @@ test("navigates the owner-local calendar and reads corrected and archived time",
   await signUp(page, E2E_USERS.timeSummary);
   await expect(page).toHaveURL("/app");
   await setE2eTimeZone(E2E_USERS.timeSummary.email, "Europe/Sofia");
-  await page.getByRole("link", { name: "Projects", exact: true }).press("Enter");
+  await openPersonal(page, "Projects");
   await newProject(page);
   await page.getByLabel("Project name").fill(projectName);
   await page.getByRole("button", { name: "Create project" }).press("Enter");
@@ -36,7 +37,7 @@ test("navigates the owner-local calendar and reads corrected and archived time",
 
   await page.goto("/app");
   const firstDate = sofiaDate.format();
-  await page.getByRole("link", { name: "Time overview" }).press("Enter");
+  await openPersonal(page, "Time overview");
   await page.getByRole("link", { name: "Week", exact: true }).press("Enter");
   const title = page.getByRole("heading", { level: 1, name: "Time overview" });
   await expect(title).toBeVisible();

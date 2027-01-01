@@ -38,3 +38,14 @@ export async function openTeamProjects(page: Page, name: string) {
     .press("Enter");
   await expect(page).toHaveURL(/\/projects$/);
 }
+
+export async function openPersonal(
+  page: Page,
+  name: "Projects" | "Time overview" | "Finances" | "AI agents" | "Workspace settings",
+) {
+  await expect(
+    page.getByRole("main").getByRole("button", { name: "New project", exact: true }),
+  ).toBeEnabled();
+  await (await navigation(page)).getByRole("link", { name, exact: true }).press("Enter");
+  await expect(page.getByRole("heading", { name, level: 1, exact: true })).toBeVisible();
+}

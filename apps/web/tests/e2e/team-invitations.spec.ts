@@ -421,7 +421,9 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await expect(page.getByText(/No teams yet/)).toBeVisible();
     await expect(ownerTeam).toHaveCount(0);
     await page.goto("/app");
-    await expect(page.getByRole("navigation", { name: "Personal workspace" })).toBeVisible();
+    await expect(
+      page.getByRole("main").getByRole("link", { name: "View all projects" }),
+    ).toBeVisible();
     await guest.reload();
     await expect(
       guest.getByRole("table", { name: "Team members" }).getByText(E2E_USERS.invitationOwner.name),

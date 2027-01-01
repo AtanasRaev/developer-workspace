@@ -1,3 +1,4 @@
+import { navigation } from "./support/overview";
 import { newProject, openCreatedProject } from "./support/new-project";
 import type { Locator, Page } from "@playwright/test";
 import { E2E_USERS } from "./support/env";
@@ -26,7 +27,7 @@ test("refreshes the Overview after edits and timer actions, including Back at 32
   await expect(page).toHaveURL("/app");
   const month = dashboard(page);
   await expect(month.getByText("No active projects.", { exact: true })).toBeVisible();
-  await expect(figure(month, "Estimated earnings")).toHaveText("No amounts reported");
+  await expect(figure(month, "Estimated earnings this month")).toHaveText("No amounts reported");
   await expect(month.getByText("No timer")).toBeVisible();
 
   // Keep the synthetic entry and the live timer away from a local month boundary.
@@ -42,15 +43,26 @@ test("refreshes the Overview after edits and timer actions, including Back at 32
   await expect(month.getByText(`Time zone: ${timeZone}`)).toBeVisible();
   await expect(month.locator(`time[datetime="${date.slice(0, 7)}"]`)).toBeVisible();
 
-  const projects = page.getByRole("link", { name: "Projects", exact: true });
+  const nav = await navigation(page);
+  const projects = nav.getByRole("link", { name: "Projects", exact: true });
   await projects.focus();
-  await page.keyboard.press("Tab");
-  await expect(page.getByRole("link", { name: "Time overview", exact: true })).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(page.getByRole("link", { name: "Development cost report" })).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(month.getByRole("link", { name: "Workspace settings" })).toBeFocused();
-  await projects.press("Enter");
+  for (const name of ["Time overview", "Finances", "AI agents", "Workspace settings"]) {
+    await page.keyboard.press("Tab");
+    await expect(nav.getByRole("link", { name, exact: true })).toBeFocused();
+  }
+  await nav.getByRole("link", { name: "Finances", exact: true }).press("Enter");
+  const report = page.getByRole("link", { name: "Reports", exact: true });
+  await expect(report).toHaveAttribute("href", /development-cost-report$/);
+  await report.focus();
+  await expect(report).toBeFocused();
+  await page.goBack();
+  await expect(month.getByRole("button", { name: "New project" })).toBeEnabled();
+  await (
+    await navigation(page)
+  )
+    .getByRole("link", { name: "Projects", exact: true })
+    .press("Enter");
+  await expect(page).toHaveURL(/\/projects$/);
   const projectName = "SyntheticDashboardProject".repeat(4);
   await newProject(page);
   await page.getByLabel("Project name").fill(projectName);

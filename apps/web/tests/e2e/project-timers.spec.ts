@@ -1,4 +1,4 @@
-import { openTeamProjects } from "./support/overview";
+import { openTeamProjects, openPersonal } from "./support/overview";
 import { projectTab, changeProjectState } from "./support/new-project";
 import { newProject, openCreatedProject } from "./support/new-project";
 import { defaultProjectMark } from "@devws/contracts/project-mark";
@@ -33,7 +33,7 @@ async function createProject(page: Page, listPath: string, name: string) {
 async function openProjects(page: Page, user: { name: string; email: string }) {
   await signUp(page, user);
   await expect(page).toHaveURL("/app");
-  await page.getByRole("link", { name: "Projects", exact: true }).press("Enter");
+  await openPersonal(page, "Projects");
   await expect(page.getByRole("heading", { name: "Projects", exact: true })).toBeVisible();
   return new URL(page.url()).pathname;
 }

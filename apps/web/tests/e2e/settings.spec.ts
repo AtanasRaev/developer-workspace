@@ -1,3 +1,4 @@
+import { openPersonal } from "./support/overview";
 import { changeProjectState } from "./support/new-project";
 import { controlDeadline } from "./support/deadline";
 import { newProject, openCreatedProject } from "./support/new-project";
@@ -1094,7 +1095,7 @@ test("an unknown reset result keeps the session notice after the dialog closes",
 });
 
 async function createPersonalProject(page: Page) {
-  await page.getByRole("main").getByRole("link", { name: "Projects", exact: true }).click();
+  await openPersonal(page, "Projects");
   await newProject(page);
   await page.getByLabel("Project name").fill("Studio website");
   await page.getByRole("button", { name: "Create project" }).click();

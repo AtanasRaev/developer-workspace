@@ -1,3 +1,4 @@
+import { openPersonal } from "./support/overview";
 import { projectTab, changeProjectState } from "./support/new-project";
 import { newProject, openCreatedProject } from "./support/new-project";
 import type { Page } from "@playwright/test";
@@ -15,7 +16,7 @@ async function openProjectTime(
   await signUp(page, user);
   await expect(page).toHaveURL("/app");
   await setE2eTimeZone(user.email, timeZone);
-  await page.getByRole("link", { name: "Projects", exact: true }).press("Enter");
+  await openPersonal(page, "Projects");
   await newProject(page);
   await page.getByLabel("Project name").fill("Synthetic time project");
   await page.getByRole("button", { name: "Create project" }).press("Enter");
