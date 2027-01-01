@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Browser, Page } from "@playwright/test";
+import type { Browser, Page, Route } from "@playwright/test";
 import { herdrBaseline, herdrSignal } from "../../fixtures/herdr-monitoring";
 import { BASE_URL, E2E_PASSWORD, E2E_USERS } from "./env";
 import { enrollDevice, sendObservation } from "./enrollment";
@@ -17,6 +17,7 @@ import {
   withTestDatabase,
 } from "./test-db";
 
+const privateFeedback = "Private message from the second account";
 const first = E2E_USERS.teamPageOwner,
   next = E2E_USERS.teamPageMember;
 export const cleanAccounts = () => deleteE2eUsers([first.email, next.email]);
@@ -27,6 +28,11 @@ export async function prepareAccounts(browser: Browser) {
   try {
     const p = await personal(page);
     const t = await team(browser);
+    const saved = await t.guest.request.post("/api/v1/feedback", {
+      headers: { origin: BASE_URL },
+      data: { category: "IDEA", message: privateFeedback, submissionId: randomUUID() },
+    });
+    expect(saved.status()).toBe(201);
     await t.guest.close();
     const owner: string = (await (await page.request.get("/api/v1/me")).json()).data.user.id;
     for (const user of [first, next]) await setE2ePlatformRole("ADMIN", user.email);
@@ -644,9 +650,216 @@ export const reads: Row[] = [
   })),
 ];
 
+const myFeedback = "/app/settings/feedback";
+const draft = "Private draft from the first account";
+
+async function openFeedback(page: Page) {
+  await press(page, "Send feedback");
+  await page.getByRole("dialog").getByLabel("Message").fill(draft);
+}
+
+// Keep the response out of the browser until the test releases it.
+async function hold(page: Page, url: string) {
+  let pending: Route | undefined;
+  // Keep interception active while the browser cancels the previous request.
+  await page.route(url, (route) => {
+    if (pending) return route.continue();
+    pending = route;
+  });
+  return async () => {
+    await expect.poll(() => !!pending, { message: url, timeout: 10000 }).toBe(true);
+    return pending!;
+  };
+}
+
+async function switchBeforeReply(
+  pending: () => Promise<Route>,
+  switchAccount: () => Promise<void>,
+) {
+  const request = await pending();
+  const response = await request.fetch();
+  expect(response.ok()).toBe(true);
+  await switchAccount();
+  await request.fulfill({ response });
+}
+
+type Refresh = {
+  name: string;
+  path: (data: Accounts) => string;
+  privateText?: string;
+  start: (page: Page, switchAccount: () => Promise<void>, data: Accounts) => Promise<void>;
+};
+
+async function preferences(userId: string) {
+  return withTestDatabase(
+    async (db) =>
+      (await db.query('SELECT 1 FROM "UserPreferences" WHERE "userId"=$1', [userId])).rowCount,
+  );
+}
+
+export const refreshes: Refresh[] = [
+  {
+    name: "Escape during a refused feedback submission",
+    path: () => myFeedback,
+    privateText: privateFeedback,
+    start: async (page, switchAccount, data) => {
+      await openFeedback(page);
+      await switchAccount();
+      await withTestDatabase(async (db) => {
+        const deleted = await db.query('DELETE FROM "UserPreferences" WHERE "userId"=$1', [
+          data.member,
+        ]);
+        expect(deleted.rowCount).toBe(1);
+      });
+      const pending = await hold(page, "**/api/v1/feedback");
+      await press(page, "Send");
+      const post = await pending();
+      const refused = await post.fetch();
+      expect(refused.status()).toBe(401);
+      expect((await refused.json()).error.details[0].code).toBe("account_changed");
+      expect(await preferences(data.member)).toBe(0);
+      const aborted = page.waitForEvent("requestfailed", (request) => request === post.request());
+      await page.keyboard.press("Escape");
+      expect((await aborted).failure()?.errorText).toBe("net::ERR_ABORTED");
+      await post.abort();
+    },
+  },
+  {
+    name: "display name change",
+    path: () => "/app/settings",
+    privateText: next.email,
+    start: async (page, switchAccount) => {
+      await fill(page, "Display name", "Updated profile");
+      const pending = await hold(page, "**/api/v1/me");
+      await press(page, "Save changes");
+      await switchBeforeReply(pending, switchAccount);
+    },
+  },
+  {
+    name: "closing the attachment dialog",
+    path: (data) => data.task,
+    start: async (page, switchAccount) => {
+      await press(page, "Remove attachment");
+      await press(page, "Confirm remove");
+      await expect(page.getByRole("dialog").getByRole("status")).toHaveText("Link removed.");
+      await switchAccount();
+      await press(page, "Close");
+    },
+  },
+  {
+    name: "automatic Team update after a rename",
+    path: (data) => data.team + "/team",
+    start: async (page, switchAccount) => {
+      await expect(page.getByRole("row").filter({ hasText: next.name })).toBeVisible();
+      const pending = await hold(page, "**/team-overview?*");
+      const changed = await page.request.patch("/api/v1/me", {
+        headers: { origin: BASE_URL },
+        data: { name: "New Team name" },
+      });
+      expect(changed.ok()).toBe(true);
+      await switchBeforeReply(pending, switchAccount);
+    },
+  },
+  {
+    name: "admin plan grant",
+    path: (data) => "/admin/users/" + data.owner,
+    start: async (page, switchAccount) => {
+      await fill(page, "Reason", "Plan for the first account");
+      const pending = await hold(page, "**/grants");
+      await press(page, "Grant plan");
+      await switchBeforeReply(pending, switchAccount);
+    },
+  },
+];
+
+export async function switchDuringRefresh(page: Page, data: Accounts, row: Refresh) {
+  await page.context().addCookies(data.cookies);
+  const tab = await page.context().newPage();
+  await tab.goto("/beta");
+  await page.bringToFront();
+  const path = row.path(data);
+  await page.goto(path);
+  await expect(page.getByRole("button", { name: "Send feedback" })).toBeEnabled();
+  const marker = page.locator("#page-account");
+  await expect(marker).toHaveAttribute("data-user-id", data.owner);
+  const refresh = await hold(page, path + "?_rsc=*");
+  let received = false;
+  page.on("response", (response) => {
+    if (response.request().headers().rsc === "1" && new URL(response.url()).pathname === path)
+      received = true;
+  });
+  let reloads = 0;
+  page.on("request", (request) => {
+    if (request.isNavigationRequest()) reloads++;
+  });
+  const text = row.privateText ?? next.name;
+  // Both names can occur in the Team table. Only one belongs in the profile.
+  const selector = row.privateText ? "body" : ".sidebar-profile";
+  await page.evaluate(
+    ({ selector, text }) => {
+      window.addEventListener("beforeunload", () => {
+        const remains = document.querySelector(
+          "#page-account, main, aside, dialog, body script:not([src])",
+        );
+        sessionStorage.setItem("oldPage", remains ? "private" : "cleared");
+      });
+      // Record short-lived changes too, including nodes removed before the next paint.
+      const observer = new MutationObserver((records) => {
+        if (
+          document.querySelector(selector)?.textContent?.includes(text) ||
+          records.some((record) => {
+            if (selector !== "body" && !record.target.parentElement?.closest(selector))
+              return false;
+            return (
+              record.oldValue?.includes(text) ||
+              Array.from(record.addedNodes).some((node) => node.textContent?.includes(text))
+            );
+          })
+        )
+          sessionStorage.setItem("mixedAccounts", "yes");
+      });
+      observer.observe(document.body, {
+        childList: true,
+        subtree: true,
+        characterDataOldValue: true,
+      });
+    },
+    { selector, text },
+  );
+  await row.start(
+    page,
+    async () => {
+      expect(await changeAccount(tab, next.email)).toBe(data.member);
+    },
+    data,
+  );
+  const request = await refresh();
+  expect(request.request().headers().rsc).toBe("1");
+  const response = await request.fetch();
+  expect(await response.text()).toContain(text);
+  if (path === myFeedback) expect(await preferences(data.member)).toBe(1);
+  await expect(marker).toHaveAttribute("data-user-id", data.owner);
+  await expect(page.locator(selector)).not.toContainText(text);
+  expect(received).toBe(false);
+  await request.fulfill({ response });
+  await expect(marker).toHaveAttribute("data-user-id", data.member);
+  expect(reloads).toBe(1);
+  expect(await page.evaluate(() => sessionStorage.getItem("mixedAccounts"))).toBeNull();
+  expect(await page.evaluate(() => sessionStorage.getItem("oldPage"))).toBe("cleared");
+  await expect(page.locator(selector)).toContainText(text);
+  if (path === myFeedback) {
+    await expect(page.getByText(privateFeedback)).toBeVisible();
+    await expect(page.getByText("Show invoice totals")).toHaveCount(0);
+    await press(page, "Send feedback");
+    await expect(page.getByRole("dialog").getByLabel("Message")).toHaveValue("");
+  }
+}
+
 export async function sameAccount(page: Page, data: Accounts) {
   await page.context().addCookies(data.cookies);
   await page.goto("/app/settings");
+  await openFeedback(page);
+  await page.keyboard.press("Escape");
   const tab = await page.context().newPage();
   await tab.goto("/beta");
   expect(
@@ -666,6 +879,10 @@ export async function sameAccount(page: Page, data: Accounts) {
   await fill(page, "Display name", "Same account");
   await press(page, "Save changes");
   await expect(page.getByText("Display name saved.")).toBeVisible();
+  await expect(page.locator(".sidebar-profile")).toContainText("Same account");
+  await press(page, "Send feedback");
+  await expect(page.getByRole("dialog").getByLabel("Message")).toHaveValue(draft);
+  await page.keyboard.press("Escape");
   await withTestDatabase(async (db) => {
     await db.query(`UPDATE "Session" SET "expiresAt"=now()+interval '5 days' WHERE "userId"=$1`, [
       data.owner,

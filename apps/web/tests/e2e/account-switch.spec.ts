@@ -3,6 +3,8 @@ import {
   cleanAccounts,
   prepareAccounts,
   reads,
+  refreshes,
+  switchDuringRefresh,
   sameAccount,
   switchDuringRequest,
   writes,
@@ -25,6 +27,12 @@ for (const [kind, rows] of [
       await switchDuringRequest(page, data, row);
     });
   }
+}
+
+for (const row of refreshes) {
+  test("refresh replaces the document: " + row.name, async ({ page }) => {
+    await switchDuringRefresh(page, data, row);
+  });
 }
 
 async function loseReply(page: Page, path: string) {

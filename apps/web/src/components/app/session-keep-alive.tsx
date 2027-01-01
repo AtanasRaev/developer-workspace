@@ -2,12 +2,23 @@
 
 import { apiFetch } from "@/lib/api/client";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { clearPrivatePage } from "./workspace-access";
 
-// Keep the initial account across router refreshes, including during draft recovery.
-export function AccountMarker({ userId }: { userId: string }) {
+// Reject the refreshed tree during render. Clean up the old document before paint.
+export function AccountMarker({ userId, children }: { userId: string; children: ReactNode }) {
   const [account] = useState(userId);
-  return <span hidden id="page-account" data-user-id={account} />;
+  const changed = account !== userId;
+  useLayoutEffect(() => {
+    if (changed) clearPrivatePage(true);
+  }, [changed]);
+  if (changed) return null;
+  return (
+    <>
+      <span hidden id="page-account" data-user-id={account} />
+      {children}
+    </>
+  );
 }
 
 export const SESSION_EXPIRED = "devaxis:session-expired";
