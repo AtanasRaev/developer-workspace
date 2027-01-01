@@ -33,7 +33,7 @@ export function Remove({
     const actions = Array.from(group.querySelectorAll<HTMLButtonElement>("[data-remove]"));
     const next = actions[actions.indexOf(button) + 1];
     (next ?? group.querySelector<HTMLElement>("h2,h3,[data-heading]"))?.focus();
-    if (!document.body.hidden) router.refresh();
+    router.refresh();
   }
   return (
     <div className="grid gap-2">

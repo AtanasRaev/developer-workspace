@@ -769,13 +769,46 @@ export const refreshes: Refresh[] = [
   },
 ];
 
+// Keep the first response in React's hidden streaming block, outside the
+// account frame, until the browser discards this document.
+async function streamFeedback(page: Page) {
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem("revealHeld")) return;
+    sessionStorage.setItem("revealHeld", "yes");
+    Object.defineProperty(window, "$RV", {
+      configurable: true,
+      get: () => () => {},
+      set: () => {},
+    });
+  });
+  await withTestDatabase(async (db) => {
+    await db.query("BEGIN");
+    await db.query('LOCK TABLE "Feedback" IN ACCESS EXCLUSIVE MODE');
+    const loaded = page.goto(myFeedback);
+    try {
+      await expect
+        .poll(async () => {
+          const locks = await db.query(
+            `SELECT 1 FROM pg_locks WHERE relation='"Feedback"'::regclass AND NOT granted`,
+          );
+          return locks.rowCount;
+        })
+        .toBeGreaterThan(0);
+    } finally {
+      await db.query("ROLLBACK");
+    }
+    await loaded;
+  });
+}
+
 export async function switchDuringRefresh(page: Page, data: Accounts, row: Refresh) {
   await page.context().addCookies(data.cookies);
   const tab = await page.context().newPage();
   await tab.goto("/beta");
   await page.bringToFront();
   const path = row.path(data);
-  await page.goto(path);
+  if (path === myFeedback) await streamFeedback(page);
+  else await page.goto(path);
   await expect(page.getByRole("button", { name: "Send feedback" })).toBeEnabled();
   const marker = page.locator("#page-account");
   await expect(marker).toHaveAttribute("data-user-id", data.owner);
@@ -837,6 +870,10 @@ export async function switchDuringRefresh(page: Page, data: Accounts, row: Refre
   if (path === myFeedback) expect(await preferences(data.member)).toBe(1);
   await expect(marker).toHaveAttribute("data-user-id", data.owner);
   await expect(page.locator(selector)).not.toContainText(text);
+  if (path === myFeedback)
+    await expect(page.locator('body > div[hidden][id^="S:"] main')).toContainText(
+      "Show invoice totals",
+    );
   expect(received).toBe(false);
   await request.fulfill({ response });
   await expect(marker).toHaveAttribute("data-user-id", data.member);
@@ -917,32 +954,40 @@ export function privatePages(data: Accounts) {
   ]);
 }
 
-export async function watchDocument(page: Page) {
-  await page.evaluate((nextName) => {
-    sessionStorage.removeItem("mixed");
-    sessionStorage.removeItem("oldFrame");
-    new MutationObserver((records) => {
-      if (
-        document.querySelector(".sidebar-profile")?.textContent?.includes(nextName) ||
-        records.some(
-          (record) =>
-            record.target.parentElement?.closest(".sidebar-profile") &&
-            record.oldValue?.includes(nextName),
+export async function watchDocument(page: Page, privateText?: string) {
+  await page.evaluate(
+    ({ nextName, privateText }) => {
+      sessionStorage.removeItem("mixed");
+      sessionStorage.removeItem("oldFrame");
+      new MutationObserver((records) => {
+        if (
+          document.querySelector(".sidebar-profile")?.textContent?.includes(nextName) ||
+          records.some(
+            (record) =>
+              (record.target.parentElement?.closest(".sidebar-profile") &&
+                record.oldValue?.includes(nextName)) ||
+              (privateText &&
+                (record.oldValue?.includes(privateText) ||
+                  Array.from(record.addedNodes).some((node) =>
+                    node.textContent?.includes(privateText),
+                  ))),
+          )
         )
-      )
-        sessionStorage.setItem("mixed", "yes");
-    }).observe(document.body, { subtree: true, childList: true, characterDataOldValue: true });
-    window.addEventListener(
-      "beforeunload",
-      () => {
-        const privateNodes = document.querySelector(
-          "#page-account,main,aside,dialog,body script:not([src])",
-        );
-        sessionStorage.setItem("oldFrame", privateNodes?.tagName ?? "clear");
-      },
-      { once: true },
-    );
-  }, next.name);
+          sessionStorage.setItem("mixed", "yes");
+      }).observe(document.body, { subtree: true, childList: true, characterDataOldValue: true });
+      window.addEventListener(
+        "beforeunload",
+        () => {
+          const privateNodes = document.querySelector(
+            "#page-account,main,aside,dialog,body script:not([src])",
+          );
+          sessionStorage.setItem("oldFrame", privateNodes?.tagName ?? "clear");
+        },
+        { once: true },
+      );
+    },
+    { nextName: next.name, privateText },
+  );
 }
 
 export async function expectCleared(page: Page, owner: string) {
@@ -1025,15 +1070,5 @@ export async function checkFeedback(owner: string) {
   await withTestDatabase(async (db) => {
     const saved = await db.query('SELECT "userId" FROM "Feedback" WHERE message=$1', [draft]);
     expect(saved.rows).toEqual([{ userId: owner }]);
-  });
-}
-
-export async function removeMembership(data: Accounts) {
-  await withTestDatabase(async (db) => {
-    const result = await db.query(
-      'DELETE FROM "WorkspaceMember" WHERE "workspaceId"=$1 AND "userId"=$2',
-      [data.team.split("/").at(-1), data.member],
-    );
-    expect(result.rowCount).toBe(1);
   });
 }

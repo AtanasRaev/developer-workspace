@@ -181,7 +181,7 @@ export function ManualLinksSection({
     setNotice("");
     headingRef.current?.focus();
     setIssue(null);
-    if (!document.body.hidden) (refreshPage ?? refresh)();
+    (refreshPage ?? refresh)();
   }
 
   function complete(message: string, saved: ManualLinkItem | string) {

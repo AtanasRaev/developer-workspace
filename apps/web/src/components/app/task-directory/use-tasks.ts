@@ -201,7 +201,10 @@ export function useTasks({
         start(index);
       }
     };
-    // The frame requests fresh props on restore. A new first page restarts all columns.
+    function restore(event: PageTransitionEvent) {
+      if (event.persisted && !invalid) start();
+    }
+    window.addEventListener("pageshow", restore);
     publish();
     const timer =
       invalid || (initial && !conflict)
@@ -211,6 +214,7 @@ export function useTasks({
       run.current = () => {};
       clearTimeout(timer);
       controller.abort();
+      window.removeEventListener("pageshow", restore);
     };
   }, [controls, search, first, scope, memberships, deny, seed]);
   return {

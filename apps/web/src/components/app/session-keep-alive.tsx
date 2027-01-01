@@ -2,17 +2,17 @@
 
 import { CHECK_RECOVERY } from "./use-recovery";
 import { openChannel, sessionChanged } from "@/lib/account-events";
-import { flushSync } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import {
   ACCOUNT_CHANGED,
   leaveAccount,
   guardNavigation,
   checkOnReturn,
-  returnCheck,
   apiFetch,
 } from "@/lib/api/client";
-import { useRouter, usePathname } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { Button } from "@/components/ui/button";
 import { clearPrivatePage } from "./workspace-access";
 
 // Some views already require a new document on restore. Let the frame
@@ -23,20 +23,10 @@ export function reloadOnRestore(event: PageTransitionEvent, reload = () => locat
 }
 
 // The account belongs to the document, even when Next reuses this layout.
-export function AccountMarker({
-  userId,
-  renderId,
-  children,
-}: {
-  userId: string;
-  renderId: string;
-  children: ReactNode;
-}) {
+export function AccountMarker({ userId, children }: { userId: string; children: ReactNode }) {
   const [account] = useState(userId);
   const [denied, setDenied] = useState(false);
-  const [waiting, setWaiting] = useState<{ id: string; target: string }>();
-  const router = useRouter();
-  const path = usePathname();
+  const [retry, setRetry] = useState<() => void>();
   const changed = denied || account !== userId;
   useLayoutEffect(() => {
     if (changed) {
@@ -56,12 +46,39 @@ export function AccountMarker({
     const events = new AbortController();
     const options = { capture: true, signal: events.signal };
     let last: Promise<Response> | undefined;
+    let restored: PageTransitionEvent | undefined;
+    async function reveal(request: Promise<Response>, event: PageTransitionEvent) {
+      const current = () => !events.signal.aborted && request === last && restored === event;
+      try {
+        const response = await request;
+        if (!current()) return;
+        if (response.status === 401) return deny();
+        if (!response.ok) throw new Error();
+        const id = (await response.clone().json()).data.user.id;
+        if (!current()) return;
+        if (!id) throw new Error();
+        if (id !== account) return deny();
+      } catch {
+        if (current()) {
+          flushSync(() => setRetry(() => check));
+          document.body.hidden = false;
+        }
+        return;
+      }
+      restored = undefined;
+      const reload = reloads.get(event);
+      if (reload) return reload();
+      flushSync(() => setRetry(undefined));
+      document.body.hidden = false;
+      window.dispatchEvent(new Event(PAGE_READY));
+    }
     function check() {
-      // Existing page handlers decide what to do on expiry or network failure.
       const request = checkOnReturn();
       last = request;
       window.dispatchEvent(new CustomEvent(CHECK_RECOVERY, { detail: request }));
-      void request.catch(() => {});
+      if (restored) void reveal(request, restored);
+      // Ordinary returns leave expiry and network errors to the current view.
+      else void request.catch(() => {});
     }
     let paired = "";
     let frame = 0;
@@ -72,7 +89,10 @@ export function AccountMarker({
         return;
       }
       if (!paired || paired === event.type) check();
-      else checkOnReturn(last);
+      else {
+        const request = checkOnReturn(last);
+        if (event === restored) void reveal(request, restored);
+      }
       paired = event.type;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
@@ -82,13 +102,18 @@ export function AccountMarker({
     window.addEventListener(
       "pageshow",
       (event) => {
-        if (event.persisted) resume(event);
+        if (!event.persisted) return;
+        document.body.hidden = true;
+        restored = event;
+        resume(event);
       },
       options,
     );
     window.addEventListener(
       "pagehide",
       () => {
+        document.body.hidden = true;
+        restored = undefined;
         paired = "";
       },
       options,
@@ -101,76 +126,31 @@ export function AccountMarker({
       events.abort();
       cancelAnimationFrame(frame);
       channel?.close();
+      document.body.hidden = false;
       restore();
     };
   }, [account, changed]);
 
-  useLayoutEffect(() => {
-    if (changed) return;
-    const events = new AbortController();
-    const options = { capture: true, signal: events.signal };
-    function hide() {
-      document.body.hidden = true;
-    }
-    window.addEventListener("pagehide", hide, options);
-    window.addEventListener(
-      "pageshow",
-      (event) => {
-        if (!event.persisted) return;
-        hide();
-        const account = returnCheck();
-        // Wait for the view's pageshow handlers to select the restore method.
-        window.setTimeout(async () => {
-          const reload = reloads.get(event);
-          if (reload) await account?.catch(() => {});
-          if (events.signal.aborted) return;
-          if (reload) reload();
-          else router.refresh();
-        }, 0);
-      },
-      options,
-    );
-    function traverse(url: string) {
-      hide();
-
-      setWaiting({ id: renderId, target: new URL(url).pathname });
-    }
-    if (window.navigation) {
-      window.navigation.addEventListener(
-        "navigate",
-        (event) => {
-          if (event.navigationType === "traverse" && event.destination.sameDocument)
-            traverse(event.destination.url);
-        },
-        options,
-      );
-    } else window.addEventListener("popstate", () => traverse(location.href), options);
-    return () => events.abort();
-  }, [renderId, router, changed]);
-  useLayoutEffect(() => {
-    document.body.hidden = false;
-    window.dispatchEvent(new Event(PAGE_READY));
-    return () => {
-      document.body.hidden = false;
-    };
-  }, [renderId]);
-  useEffect(() => {
-    if (waiting?.id !== renderId || waiting.target !== path) return;
-    // Keep the title available while Next replaces its metadata. Otherwise the
-    // route announcer can read the first heading (a private record name).
-    const title = document.createElement("title");
-    title.textContent = document.title;
-    if (title.textContent) document.head.append(title);
-    router.refresh();
-    return () => {
-      requestAnimationFrame(() => title.remove());
-    };
-  }, [waiting, renderId, path, router]);
   if (changed) return null;
   return (
     <>
       <span hidden id="page-account" data-user-id={account} />
       {children}
+      {retry &&
+        createPortal(
+          <dialog
+            id="account-retry"
+            ref={(dialog) => {
+              dialog?.showModal();
+            }}
+            aria-labelledby="account-error"
+            onCancel={(event) => event.preventDefault()}
+          >
+            <p id="account-error">Could not check the account.</p>
+            <Button onClick={retry}>Try again</Button>
+          </dialog>,
+          document.body,
+        )}
     </>
   );
 }

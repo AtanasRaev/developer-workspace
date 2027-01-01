@@ -1,6 +1,5 @@
 import {
   checkFeedback,
-  removeMembership,
   cleanAccounts,
   prepareAccounts,
   privatePages,
@@ -265,44 +264,169 @@ test("A refused time description waits for the account on every return", async (
   expect(await page.content()).not.toContain(draft);
 });
 
-test("Back checks a remembered task again after the member loses access", async ({
-  page,
-  context,
-}) => {
-  await context.addCookies(data.memberCookies);
-  await page.goto(data.task);
-  const origin = await page.evaluate(() => performance.timeOrigin);
-  const back = page.getByRole("link", { name: "Back to tasks" });
-  await expect(page.getByRole("button", { name: "Send feedback" })).toBeEnabled();
-  await back.click();
-  await expect(page).toHaveURL(/\/app\/tasks\?/);
-  expect(await page.evaluate(() => performance.timeOrigin)).toBe(origin);
-  await expect(page.getByRole("heading", { level: 1 })).toContainText("Tasks");
-  await removeMembership(data);
-  let finish!: () => void;
-  const wait = new Promise<void>((resolve) => {
-    finish = resolve;
+for (const failure of ["no answer", "offline", "server error"]) {
+  test("A restored document protects the draft after " + failure, async ({ page, context }) => {
+    await context.addCookies(data.cookies);
+    const opened = page.waitForResponse("/api/v1/me");
+    await page.goto("/app/settings");
+    await opened;
+    const field = page.getByLabel("Display name");
+    await field.fill("Private draft on restore");
+    const origin = await page.evaluate(() => performance.timeOrigin);
+    if (failure === "offline") await context.setOffline(true);
+    else
+      await page.route(
+        "/api/v1/me",
+        async (route) => {
+          if (failure === "server error") await route.fulfill({ status: 503 });
+          // With no answer, the frame's own timeout must allow another attempt.
+        },
+        { times: 1 },
+      );
+    expect(
+      await page.evaluate(() => {
+        window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+        window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+        return document.body.hidden;
+      }),
+    ).toBe(true);
+    const retry = page.getByRole("button", { name: "Try again" });
+    await expect(retry).toBeVisible({ timeout: 22000 });
+    await expect(page.getByText("Could not check the account.")).toBeVisible();
+    await expect(field).toBeHidden();
+    await expect(page.getByRole("main")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(retry).toBeVisible();
+    await context.setOffline(false);
+    await retry.click();
+    await expect(retry).toHaveCount(0);
+    await expect(field).toBeVisible();
+    await expect(field).toHaveValue("Private draft on restore");
+    expect(await page.evaluate(() => performance.timeOrigin)).toBe(origin);
   });
-  await page.route(data.task + "?_rsc=*", async (route) => {
-    await wait;
-    await route.continue();
-  });
-  const read = page.waitForRequest(
-    (r) => new URL(r.url()).pathname === data.task && r.headers().rsc === "1",
-    { timeout: 8000 },
+}
+
+test("A signed-out restore clears the document before sign-in", async ({ page, context }) => {
+  await context.addCookies(data.cookies);
+  const opened = page.waitForResponse("/api/v1/me");
+  await page.goto("/app/settings");
+  await opened;
+  await exerciseDraft(page);
+  await watchDocument(page);
+  await context.clearCookies();
+  await page.evaluate(() =>
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })),
   );
-  await page.goBack();
-  try {
-    await read;
-    await expect(back).toHaveCount(0);
-    await expect(page.getByText("Check sign-in", { exact: true })).not.toBeVisible();
-  } finally {
-    finish();
-  }
-  await expect(page.getByRole("main")).toBeVisible();
-  await expect(back).toHaveCount(0);
-  await expect(page.locator("body")).not.toContainText("Check sign-in");
-  await page.goForward();
-  await expect(page.getByRole("main")).toBeVisible();
-  await expect(page.locator("body")).not.toContainText("Check sign-in");
+  await expect(page).toHaveURL(/\/sign-in/);
+  await expectCleared(page, data.owner);
 });
+
+for (const mode of ["message", "cached", "server"]) {
+  test("Back and Forward after another account signs in: " + mode, async ({ page, context }) => {
+    const other = await context.newPage();
+    await other.goto("/beta");
+    if (mode !== "message")
+      await page.addInitScript(() => {
+        Reflect.deleteProperty(window, "BroadcastChannel");
+      });
+    await context.addCookies(data.cookies);
+    const initial = page.waitForResponse("/api/v1/me");
+    await page.goto("/app/settings/feedback");
+    await initial;
+    const previous = page.getByText("Show invoice totals", { exact: true });
+    await expect(previous).toBeVisible();
+    const origin = await page.evaluate(() => performance.timeOrigin);
+    // Use the Next router to put both settings views in the same document.
+    await page.evaluate(() => Reflect.get(window, "next").router.push("/app/settings"));
+    const field = page.getByLabel("Display name");
+    await expect(field).toBeVisible();
+    if (mode === "server") {
+      // Saving the profile refreshes the router and invalidates the feedback page.
+      await field.fill("First profile");
+      await page.getByRole("button", { name: "Save changes", exact: true }).click();
+      await expect(page.locator(".sidebar-profile")).toContainText("First profile");
+    }
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    const privateText = "Private message from the second account";
+    await watchDocument(page, privateText);
+    const marker = page.locator("#page-account");
+    const second = page.getByText(privateText, { exact: true });
+    await context.addCookies(data.memberCookies);
+    if (mode === "message") {
+      await other.evaluate(() => {
+        const channel = new BroadcastChannel("devaxis-session");
+        channel.postMessage(null);
+        channel.close();
+      });
+      await expect(marker).toHaveAttribute("data-user-id", data.member);
+      await expectCleared(page, data.owner);
+      await page.goBack();
+      await expect(second).toBeVisible();
+      await expect(previous).toHaveCount(0);
+      await expect(marker).toHaveAttribute("data-user-id", data.member);
+      await page.goForward();
+      await expect(field).toBeVisible();
+      await expect(marker).toHaveAttribute("data-user-id", data.member);
+      expect(await page.content()).not.toContain(data.name);
+      expect(errors).toEqual([]);
+      return;
+    }
+    let requests = 0;
+    page.on("request", (r) => {
+      if (r.headers().rsc === "1" || new URL(r.url()).pathname === "/api/v1/me") requests++;
+    });
+    async function useCachedPages() {
+      const before = requests;
+      await page.goBack();
+      await expect(previous).toBeVisible();
+      await expect(second).toHaveCount(0);
+      await page.goForward();
+      await expect(field).toBeVisible();
+      await expect(marker).toHaveAttribute("data-user-id", data.owner);
+      expect(await page.evaluate(() => performance.timeOrigin)).toBe(origin);
+      expect(requests).toBe(before);
+    }
+    if (mode === "cached") await useCachedPages();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(
+      "/api/v1/me",
+      async (route) => {
+        await held;
+        await route.continue().catch(() => {});
+      },
+      { times: 1 },
+    );
+    const checking = page.waitForRequest("/api/v1/me");
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await checking;
+    try {
+      if (mode === "cached") await useCachedPages();
+      else {
+        const requested = page.waitForRequest(
+          (r) => new URL(r.url()).pathname === "/app/settings/feedback" && r.headers().rsc === "1",
+          { timeout: 8000 },
+        );
+        await page.goBack();
+        expect((await requested).headers()["x-expected-user-id"]).toBe(data.owner);
+        await expect(marker).toHaveAttribute("data-user-id", data.member);
+      }
+    } finally {
+      release();
+    }
+    await expect(marker).toHaveAttribute("data-user-id", data.member);
+    await expectCleared(page, data.owner);
+    await expect(previous).toHaveCount(0);
+    if (mode === "server") {
+      await expect(second).toBeVisible();
+      await page.goForward();
+      await expect(marker).toHaveAttribute("data-user-id", data.member);
+      await expect(field).toBeVisible();
+      await expect(field).not.toHaveValue("First profile");
+    }
+    expect(errors).toEqual([]);
+  });
+}

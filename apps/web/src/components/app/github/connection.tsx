@@ -248,7 +248,7 @@ export function Connection({
     // The project header reloads a restored document. A second read here would race it.
     return () => {
       cancel();
-      if (refreshNeeded.current && !document.body.hidden) router.refresh();
+      if (refreshNeeded.current) router.refresh();
       window.removeEventListener("popstate", navigate);
       window.removeEventListener("pagehide", dismiss);
       document.removeEventListener("click", leave, true);

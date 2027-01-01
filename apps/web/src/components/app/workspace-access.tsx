@@ -32,9 +32,18 @@ export function clearPrivatePage(reload: boolean, changed = false) {
   if (!reload) return;
   if (changed) {
     // A streamed page can leave server fragments outside the React tree.
-    document.body.replaceChildren();
+    // React can still remove its empty metadata container during unload.
+    document.body.replaceChildren(
+      ...document.body.querySelectorAll(":scope > div[hidden]:empty:not([id])"),
+    );
     // Drop filters, fragments and one-use notices with the previous account.
-    history.replaceState({ workspaceAccessReloaded: true }, "", location.pathname);
+    // The router's replaceState would copy its tree and render the cleared page again.
+    History.prototype.replaceState.call(
+      history,
+      { workspaceAccessReloaded: true },
+      "",
+      location.pathname,
+    );
     location.reload();
     return;
   }

@@ -235,3 +235,16 @@ body:has(.workspace-menu[open]) > a[href="#main-content"] {
     }
   }
 }
+
+/* A restored document can contain open dialogs and streamed content outside the frame. */
+body:has(> #account-retry) > :not(#account-retry) {
+  display: none !important;
+}
+
+#account-retry {
+  @apply m-auto rounded-lg bg-background p-6 text-foreground;
+}
+
+#account-retry button {
+  @apply mt-4;
+}
