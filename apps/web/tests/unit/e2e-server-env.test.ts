@@ -1,10 +1,14 @@
 import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseBillingEnv } from "@/lib/env/billing";
 import { createStripeBillingClient } from "@/modules/billing/stripe-client";
 import { serverEnv } from "../e2e/support/env";
 import {
   childEnv,
+  lockWorktree,
   PASSTHROUGH_KEYS,
   SERVER_ENV_KEY,
   SERVER_LOG_KEY,
@@ -31,6 +35,19 @@ const SHELL = {
   __NEXT_PROCESSED_ENV: "",
 };
 
+it("protects the build until the first run releases its worktree", () => {
+  const parent = mkdtempSync(join(tmpdir(), "devws-build-"));
+  const lock = join(parent, "lock");
+  try {
+    const release = lockWorktree(lock);
+    expect(() => lockWorktree(lock)).toThrow("Use a separate worktree");
+    release();
+    lockWorktree(lock)();
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
+
 describe("E2E server port", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
@@ -49,6 +66,9 @@ describe("E2E server port", () => {
     expect(env.E2E_PORT).toBe(port);
     expect(env.BASE_URL).toBe("http://localhost:" + port);
     expect(env.serverEnv(TEST_URL).BETTER_AUTH_URL).toBe(env.BASE_URL);
+    vi.stubEnv("SERVER_LOG_KEY", "/tmp/synthetic-e2e/server.log");
+    const { default: config } = await import("../../playwright.config");
+    expect(config.outputDir).toBe(`test-results/e2e-${port}`);
   });
 
   it.each(["", "1023", "65536", "3200.5", "3e3", "0xc1c", " 3200", "abc"])(

@@ -30,7 +30,7 @@ type AuthLogLevel = "debug" | "info" | "warn" | "error";
 
 /**
  * The Better Auth log messages that are written as they are. Each one is fixed text without
- * request data. Source: the `logger.warn` and `logger.error` calls in Better Auth 1.7.31
+ * request data. Source: the `logger.warn` and `logger.error` calls in Better Auth 1.7.32
  * (`better-auth/dist/api/**`, `better-auth/dist/utils/password.mjs`,
  * `better-auth/dist/utils/validate-user-info.mjs`).
  */
@@ -131,7 +131,7 @@ const AUTH_BASE_PATH = "/api/auth";
 
 /**
  * The public methods of the enabled authentication routes.
- * `/get-session` also accepts POST in Better Auth, but Better Auth 1.7.31 rejects it with
+ * `/get-session` also accepts POST in Better Auth, but Better Auth 1.7.32 rejects it with
  * 405 METHOD_NOT_ALLOWED_DEFER_SESSION_REQUIRED when `session.deferSessionRefresh` is off
  * (better-auth/dist/api/routes/session.mjs). Thus only GET is enabled.
  */
@@ -149,7 +149,7 @@ export const ENABLED_AUTH_ROUTES: Readonly<Record<string, readonly string[]>> = 
 export const ENABLED_AUTH_PATHS: readonly string[] = Object.keys(ENABLED_AUTH_ROUTES);
 
 /**
- * All other HTTP endpoints of Better Auth 1.7.31 with this configuration (the router endpoint
+ * All other HTTP endpoints of Better Auth 1.7.32 with this configuration (the router endpoint
  * map in `better-auth/dist/api/index.mjs`, `getEndpoints`). They return 404.
  * The reset link goes directly to the reset form. The token callback and error routes stay disabled.
  * tests/unit/auth-endpoints.test.ts fails when a Better Auth upgrade adds an endpoint that is

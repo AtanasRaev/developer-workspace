@@ -5,6 +5,16 @@ const docs = readFileSync(new URL("../../../../docs/testing.md", import.meta.url
 const fontFixture = "node apps/web/scripts/with-font-fixture.ts";
 const check = "pnpm --filter @devws/web exec node scripts/check-js-budget.ts";
 
+it("uses the selected port in the E2E launcher and recovery commands", () => {
+  const server = docs.split("## E2E test server")[1]!.split("\n## ")[0]!;
+  expect(server).toContain("start-server.ts <port>");
+  expect(server).toContain("http://localhost:<port>");
+  expect(server).toContain("http://localhost:3100");
+  expect(server).toContain('ss -ltnp "sport = :${E2E_PORT-3100}"');
+  expect(server).toContain('lsof -nP -iTCP:"${E2E_PORT-3100}"');
+  expect(server).not.toContain("port 3100");
+});
+
 describe("local JavaScript budget instructions", () => {
   it.each(["Run the tests", "Run the CI sequence locally"])(
     "places the budget check between the build and E2E in %s",

@@ -104,22 +104,33 @@ describe("email verification transport", () => {
   });
 });
 
+it("uses the server port for the capture directory", () => {
+  const prefix = `/tmp/devws-mail-${process.getuid!()}`;
+  const server = "http://localhost:3200";
+  expect(captureDirectory(server)).toBe(`${prefix}-3200`);
+  expect(captureDirectory("http://localhost:3300")).toBe(`${prefix}-3300`);
+  expect(captureDirectory(server)).toBe(`${prefix}-3200`);
+  expect(captureDirectory("http://localhost")).toBe(`${prefix}-80`);
+  expect(captureDirectory("https://localhost")).toBe(`${prefix}-443`);
+});
+
 it("captures the last link for an address without opening a network connection", async () => {
-  const filename = captureFile(captureDirectory(), "reset", message.to);
+  const address = "http://localhost:3000";
+  const filename = captureFile(captureDirectory(address), "reset", message.to);
   try {
     vi.stubEnv("VERCEL", undefined);
     vi.stubEnv("VERCEL_ENV", undefined);
     vi.stubEnv("DEVWS_DEPLOYMENT", undefined);
     vi.stubEnv("AUTH_TRUSTED_PROXY", "none");
     vi.stubEnv("TRUSTED_PROXY_HOPS", "0");
-    vi.stubEnv("BETTER_AUTH_URL", "http://localhost:3000");
+    vi.stubEnv("BETTER_AUTH_URL", address);
     vi.stubEnv("EMAIL_VERIFICATION_TRANSPORT", undefined);
     vi.stubEnv("MAIL_TRANSPORT", "capture");
     await sendAuthLink(message.to, "reset", "first");
     await sendAuthLink(message.to, "reset", "last");
     expect(await readFile(filename, "utf8")).toBe("last");
     expect((await stat(filename)).mode & 0o777).toBe(0o600);
-    expect((await stat(captureDirectory())).mode & 0o777).toBe(0o700);
+    expect((await stat(captureDirectory(address))).mode & 0o777).toBe(0o700);
     expect(fetchMock).not.toHaveBeenCalled();
   } finally {
     await rm(filename, { force: true });

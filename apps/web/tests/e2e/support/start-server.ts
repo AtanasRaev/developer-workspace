@@ -15,7 +15,7 @@
  * print it. The E2E tests read the file and make sure that it contains no credentials.
  */
 import { spawn } from "node:child_process";
-import { openSync } from "node:fs";
+import { mkdirSync, openSync, rmdirSync } from "node:fs";
 
 /**
  * System and network variables that the child processes need (the font download of `next build`
@@ -98,10 +98,28 @@ export function startFailureMessage(code: number, logFile: string): string {
   );
 }
 
+class WorktreeInUseError extends Error {}
+
+// Next.js writes .next and next-env.d.ts in the worktree. Keep the lock until the server stops.
+export function lockWorktree(directory: string) {
+  try {
+    mkdirSync(directory);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    throw new WorktreeInUseError(
+      "E2E: This worktree is in use. Use a separate worktree for each run.",
+    );
+  }
+  return () => rmdirSync(directory);
+}
+
 async function main(port: string): Promise<void> {
   const env = childEnv(process.env);
   const logFile = process.env[SERVER_LOG_KEY];
   if (!logFile) throw new Error(`E2E: ${SERVER_LOG_KEY} is not set.`);
+  const release = lockWorktree(".next-e2e-lock");
+  process.once("exit", release);
+  process.once("SIGTERM", () => process.exit(0));
   const build = await run(["build"], env, "inherit");
   if (exitCode(build) !== 0) process.exit(exitCode(build));
   const log = openSync(logFile, "a", 0o600);
@@ -117,6 +135,10 @@ if (import.meta.main) {
   const port = process.argv[2];
   if (!port || !/^\d+$/.test(port)) throw new Error("E2E: usage: start-server.ts <port>");
   main(port).catch((error: unknown) => {
+    if (error instanceof WorktreeInUseError) {
+      console.error(error.message);
+      process.exit(1);
+    }
     // Only the class name: a message could contain a value.
     console.error(`E2E: the server did not start (${(error as Error)?.name ?? "Error"}).`);
     process.exit(1);

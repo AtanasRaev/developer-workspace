@@ -19,7 +19,7 @@ process.env[SERVER_LOG_KEY] ??= join(mkdtempSync(join(tmpdir(), "devws-e2e-")), 
  */
 export default defineConfig({
   testDir: "tests/e2e",
-  outputDir: "test-results/e2e",
+  outputDir: `test-results/e2e-${E2E_PORT}`,
   fullyParallel: false,
   workers: 1,
   retries: 0,
@@ -40,6 +40,7 @@ export default defineConfig({
     command: `node tests/e2e/support/start-server.ts ${E2E_PORT}`,
     url: `${BASE_URL}/api/v1/health`,
     reuseExistingServer: false,
+    gracefulShutdown: { signal: "SIGTERM", timeout: 5000 },
     timeout: 300_000,
     env: { [SERVER_ENV_KEY]: JSON.stringify(serverEnv()) },
   },

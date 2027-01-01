@@ -528,6 +528,11 @@ describe("ci.yml", () => {
     }
   });
 
+  it("reads captured mail for the port in the container authentication URL", () => {
+    expect(ci).toContain("new URL(process.env.BETTER_AUTH_URL)");
+    expect(ci).toContain("/tmp/devws-mail-${process.getuid()}-${port}/verify-${key}");
+  });
+
   it("selects the Compose images before the first build", () => {
     const steps = workflow.getIn(["jobs", "compose-smoke", "steps"], true);
     if (!isSeq(steps)) throw new Error("Expected Compose steps");

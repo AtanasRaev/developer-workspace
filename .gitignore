@@ -3,6 +3,7 @@ node_modules/
 
 # Build output
 .next/
+.next-e2e-lock/
 out/
 dist/
 build/
