@@ -17,6 +17,7 @@ import { AccessDenied } from "../workspace-access";
 import { useWorkPage } from "../work-history/work-page-access";
 import type { WorkAccess } from "../work-history/work-access";
 import { TimerTask, WorkDescription, type DescriptionField } from "../work-history/timer-task";
+import { EntryDraft } from "./project-entry";
 import { EntryProject, type ProjectChoice } from "./entry-project";
 import { formatDuration } from "./duration";
 import { type FormEvent, useRef, useState, useContext, useLayoutEffect } from "react";
@@ -172,6 +173,7 @@ export function TimeEntryForm({
   timeZone: string;
   entry?: EditableEntry;
 }) {
+  const draft = useContext(EntryDraft);
   const [retryOnly, setRetryOnly] = useState(false);
   const deny = useContext(AccessDenied);
   const { issue, setIssue, pending, blocked, submit } = useApiMutation((data) => data, {
@@ -212,6 +214,9 @@ export function TimeEntryForm({
     task?.id !== entry?.task?.id ||
     description !== (entry?.description ?? "") ||
     billable !== (entry ? entry.billable : false);
+  useLayoutEffect(() => {
+    draft?.edit(dirty);
+  }, [dirty, draft]);
   if (dirty && notice?.href) setNotice(undefined);
   const { reload, checkAccess, request: requestRef } = useWorkPage(access, dirty);
   useLayoutEffect(() => {
@@ -276,7 +281,7 @@ export function TimeEntryForm({
 
   async function saveEntry(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (disabled) return;
+    if (disabled || draft?.archived) return;
 
     setNotice(undefined);
     setInvalidField(undefined);
@@ -406,6 +411,20 @@ export function TimeEntryForm({
           )}
         </p>
       )}
+      {draft?.archived && (
+        <div className="grid gap-2 text-sm">
+          <p role="status">
+            This project is archived. You cannot save this time entry here. Copy your text before
+            you leave.
+          </p>
+          <a
+            className="w-fit underline"
+            href={`/app/workspaces/${access.workspaceId}/projects/${projectId}`}
+          >
+            Open archived project
+          </a>
+        </div>
+      )}
       {recovery.retry}
       <fieldset disabled={disabled || retryOnly} className="grid min-w-0 gap-4 text-sm">
         {projects && (
@@ -481,7 +500,7 @@ export function TimeEntryForm({
         </div>
       </fieldset>
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={disabled}>
+        <Button type="submit" disabled={disabled || draft?.archived}>
           {pending ? "Saving…" : entry ? "Save correction" : "Create time entry"}
         </Button>
         {(retryOnly && !blocked) || issue?.kind === "rejected" ? (

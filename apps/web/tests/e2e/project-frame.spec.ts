@@ -2316,3 +2316,44 @@ test("A late Settings stream follows a bookmark only before user input", async (
     else await expect(section).toBeInViewport();
   }
 });
+
+test("Settings leaves a bookmark to the browser on reload, Back and Forward", async ({ page }) => {
+  const p = await personal(page);
+  const mark = p.settings + "#project-budget";
+  await page.addInitScript(() => {
+    const scroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (...args) {
+      if (this.id === "project-budget") document.documentElement.dataset.followed = "yes";
+      scroll.apply(this, args);
+    };
+  });
+  async function restored() {
+    await expect(budget(page)).toBeEnabled();
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    await expect(page.locator("html")).not.toHaveAttribute("data-followed", "yes");
+  }
+  await page.goto("/beta");
+  await page.goto(mark);
+  await expect(page.locator("#project-budget")).toBeInViewport();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  // The target arrives after the browser has restored the top of the page.
+  await page.route(p.settings, (route) =>
+    withDelayedPage(async () => {
+      await route.continue();
+      await page.waitForTimeout(1000);
+    }),
+  );
+  await page.reload();
+  await restored();
+  await page.goto("/beta");
+  await page.goBack();
+  await restored();
+  await page.goBack();
+  await page.goForward();
+  await restored();
+});

@@ -611,6 +611,9 @@ test("Sign out reaches every open window without focus and keeps the task draft"
     "Private draft from the first account",
     "Private draft from the first account",
   ]);
+  await expect(tasks.getByText("DevAxis", { exact: true })).toBeVisible();
+  await expect(tasks.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/sign-in");
+  await expect(tasks.getByRole("heading", { level: 1 })).toBeFocused();
   expect(reads).toBe(1);
   for (const { tab, path } of windows)
     await test.step(path, async () => {
@@ -676,4 +679,36 @@ test("Only a current session message can expire the page", async ({ page, contex
   await context.clearCookies();
   await message();
   await expect(page).toHaveURL("/sign-in");
+});
+
+test("A session message updates an open Tasks recovery panel after workspace access changed", async ({
+  page,
+  context,
+}) => {
+  await context.addCookies(data.cookies);
+  await page.goto("/app/tasks");
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/projects/search", async (route) => {
+    await wait;
+    await route.fulfill({ status: 404, json: { error: { code: "WORKSPACE_NOT_FOUND" } } });
+  });
+  await exerciseDraft(page);
+  release();
+  const heading = page.getByRole("heading", { level: 1 });
+  await expect(heading).toHaveText("Your workspace access changed.");
+  await expect(page.getByRole("definition")).toHaveCount(2);
+  await page.getByRole("button", { name: "Reload page" }).focus();
+  await context.clearCookies();
+  await page.evaluate(() => {
+    const channel = new BroadcastChannel("devaxis-session");
+    channel.postMessage(null);
+    channel.close();
+  });
+  await expect(heading).toHaveText("You are signed out. Sign in again.");
+  await expect(heading).toBeFocused();
+  await expect(page.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/sign-in");
+  await expect(page.getByRole("definition")).toHaveCount(2);
 });

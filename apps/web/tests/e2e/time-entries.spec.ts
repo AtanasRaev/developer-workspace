@@ -202,6 +202,153 @@ test("A timer refusal after archive keeps the time entry draft", async ({ page, 
     expect(refreshes).toEqual([]);
     await expect(description).toHaveValue("Draft for the survey");
     await expect(start).toHaveValue("2024-10-27 04:15:17");
+
+    const reload = page.getByRole("button", { name: "Reload timer" });
+    const read = page.waitForResponse(
+      (r) => r.url().endsWith("/timer") && r.request().method() === "GET",
+    );
+    await reload.click();
+    expect((await read).ok()).toBe(true);
+    await expect(button).toBeEnabled();
+    const workspace = page.waitForResponse(p.api);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    expect((await workspace).ok()).toBe(true);
+    await expect(description).toHaveValue("Draft for the survey");
+    await expect(start).toHaveValue("2024-10-27 04:15:17");
+    expect(refreshes).toEqual([]);
+    await expect(
+      page.getByText(/This project is archived. You cannot save this time entry here/),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Create time entry" })).toBeDisabled();
+    const open = page.getByRole("link", { name: "Open archived project" });
+    for (const leave of [false, true]) {
+      const question = page.waitForEvent("dialog");
+      const click = open.click({ noWaitAfter: true });
+      const dialog = await question;
+      expect(dialog.type()).toBe("beforeunload");
+      if (leave) await dialog.accept();
+      else await dialog.dismiss();
+      await click;
+      if (!leave) await expect(description).toHaveValue("Draft for the survey");
+    }
+    await expect(page).toHaveURL(p.path);
+    await expect(page.getByText("Archived", { exact: true })).toBeVisible();
+  } finally {
+    await deleteE2eUsers(users);
+  }
+});
+
+test("An archived timer refreshes the project when there is no entry draft", async ({ page }) => {
+  const users = [E2E_USERS.teamPageOwner.email];
+  await deleteE2eUsers(users);
+  try {
+    const p = await personal(page);
+    await page.goto(p.path + "/time-entries");
+    expect(
+      (
+        await page.request.patch(p.project, {
+          headers: { origin: BASE_URL },
+          data: { archive: true, revision: 0 },
+        })
+      ).ok(),
+    ).toBe(true);
+    await page.getByRole("button", { name: "Start timer" }).click();
+    await expect(
+      page.getByText("This project is archived. Time entries are read-only."),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Create time entry" })).toHaveCount(0);
+  } finally {
+    await deleteE2eUsers(users);
+  }
+});
+
+test("The timer keeps a draft across a failed archive read and a retry until the last edit is cleared", async ({
+  page,
+}) => {
+  const users = [E2E_USERS.teamPageOwner.email];
+  await deleteE2eUsers(users);
+  try {
+    const p = await personal(page);
+    await page.goto(p.path + "/time-entries");
+    const start = page.getByLabel("Start", { exact: true });
+    await start.fill("2024-10-27");
+    expect(
+      (
+        await page.request.patch(p.project, {
+          headers: { origin: BASE_URL },
+          data: { archive: true, revision: 0 },
+        })
+      ).ok(),
+    ).toBe(true);
+    const timer = p.api + "/timer";
+    await page.route(
+      timer,
+      (route) => (route.request().method() === "GET" ? route.abort() : route.continue()),
+      { times: 2 },
+    );
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    await button("Start timer").click();
+    await expect(button("Reload timer")).toBeEnabled();
+    await expect(button("Start timer")).toBeDisabled();
+    await expect(page.getByRole("link", { name: "Open archived project" })).toBeVisible();
+    await button("Reload timer").click();
+    await expect(button("Start timer")).toBeEnabled();
+    await page.route(timer, (route) => route.abort(), { times: 1 });
+    await button("Start timer").click();
+    await button("Retry timer change").click();
+    await expect(button("Reload timer")).toBeEnabled();
+    await expect(start).toHaveValue("2024-10-27");
+    await start.clear();
+    await button("Reload timer").click();
+    await expect(
+      page.getByText("This project is archived. Time entries are read-only."),
+    ).toBeVisible();
+  } finally {
+    await deleteE2eUsers(users);
+  }
+});
+
+test("A restored project accepts a new timer after the draft survives a canceled departure", async ({
+  page,
+  context,
+}) => {
+  const users = [E2E_USERS.teamPageOwner.email];
+  await deleteE2eUsers(users);
+  try {
+    const p = await personal(page);
+    const other = await context.newPage();
+    await other.goto(p.settings);
+    await page.goto(p.path + "/time-entries");
+    const draft = page.getByLabel("Description · Optional");
+    await draft.fill("Keep the field notes");
+    await changeProjectState(other);
+    await expect(other.getByText("Archived", { exact: true })).toBeVisible();
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    await button("Start timer").click();
+    const open = page.getByRole("link", { name: "Open archived project" });
+    await expect(open).toHaveAttribute("href", p.path);
+    await button("Open menu").click();
+    await button("Sign out").click();
+    await button("Stay").click();
+    await button("Close menu").click();
+    const questions: string[] = [];
+    page.on("dialog", async (dialog) => {
+      questions.push(dialog.type());
+      await dialog.dismiss();
+    });
+    await projectTab(page, "Overview").click();
+    expect(questions).toEqual(["beforeunload"]);
+    await expect(draft).toHaveValue("Keep the field notes");
+    await changeProjectState(other, true);
+    await expect(other.getByText("Project restored.", { exact: true })).toBeVisible();
+    await button("Start timer").click();
+    await expect(button("Stop timer")).toBeEnabled();
+    await expect(open).toHaveCount(0);
+    await expect(button("Create time entry")).toBeEnabled();
+    await expect(draft).toHaveValue("Keep the field notes");
+    await button("Stop timer").click();
+    await expect(button("Start timer")).toBeEnabled();
+    await expect(draft).toHaveValue("Keep the field notes");
   } finally {
     await deleteE2eUsers(users);
   }

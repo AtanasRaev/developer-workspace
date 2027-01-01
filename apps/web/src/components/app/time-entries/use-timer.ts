@@ -12,6 +12,7 @@ import { useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 import { isId } from "../directory-read";
 import { AccessDenied } from "../workspace-access";
 import { workspaceDenied } from "../projects/workspace-denied";
+import { EntryDraft } from "./project-entry";
 import { readIssueCode } from "../resource-mutation";
 
 const conflictMessages = new Map([
@@ -174,6 +175,7 @@ export function sameDetails(a: TimerSnapshot, b: TimerSnapshot) {
 const unknown = "The server did not confirm the change. Retry to check the result.";
 export function useTimer({ workspaceId, initial, canBill, team, time, overview }: Options) {
   const router = useRouter();
+  const entry = useContext(EntryDraft);
   const deny = useContext(AccessDenied);
   const busy = useRef(false);
   const restorePending = useRef(false);
@@ -221,8 +223,9 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
     updated: TimerSnapshot | TeamState,
     input?: Change,
     before: TimerSnapshot | TeamState = snapshot,
-    refresh = true,
+    archived = entry?.archived,
   ) {
+    if (input?.action === "start") entry?.setArchived(false);
     setLocal(updated);
     setNeedsReload(false);
     const sameTimer =
@@ -234,7 +237,8 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
     if (!time || input || snapshot.revision !== updated.revision)
       setBillableRevision(sameTimer && billable ? updated.revision : undefined);
     if (time && hasElapsed(before) && hasElapsed(updated)) time.updated(before, updated, input);
-    else if (refresh && (!input || input.action === "stop")) {
+    else if (!input || input.action === "stop") {
+      if (!input && archived && entry?.hasDraft()) return;
       // Stop can finish after Back has already opened the project directory.
       if (!overview || location.pathname === `/app/workspaces/${workspaceId}/projects`)
         router.refresh();
@@ -344,10 +348,10 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
             : message,
       });
       if (response.status === 409 || time) {
+        const archived = code === "timer_project_archived";
+        if (archived) entry?.setArchived(true);
         try {
-          // A project refresh after archive would remove the unsaved entry form.
-          const keepEntry = !time && !overview && code === "timer_project_archived";
-          publish(await read(signal), undefined, snapshot, !keepEntry);
+          publish(await read(signal), undefined, snapshot, archived || entry?.archived);
           if (time && (code === "timer_project_archived" || response.status === 404))
             (time.managed ?? router.refresh)();
         } catch {

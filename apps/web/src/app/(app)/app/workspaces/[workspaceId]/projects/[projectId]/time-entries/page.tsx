@@ -5,6 +5,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { CompletedTimerSessions } from "@/components/app/time-entries/completed-timer-sessions";
 import { isSupportedTimeZone } from "@/components/app/time-entries/local-time";
+import { ProjectEntry } from "@/components/app/time-entries/project-entry";
 import { ProjectTimer } from "@/components/app/time-entries/project-timer";
 import { TimeEntryDetails, TimeEntryZone } from "@/components/app/time-entries/time-entry-details";
 import { TimeEntryForm } from "@/components/app/time-entries/time-entry-form";
@@ -72,32 +73,34 @@ export default async function TimeEntriesPage({ params, searchParams }: TimeEntr
                 : "No time entries. Open the project timer to record your work."}
         </p>
       )}
-      {timer ? (
-        <ProjectTimer
-          workspaceId={workspaceId}
-          projectId={project.id}
-          archived={project.archivedAt !== null}
-          initial={timer}
-        />
-      ) : null}
-      {project.archivedAt ? (
-        <p className="text-sm text-muted-foreground">
-          This project is archived. Time entries are read-only.
-        </p>
-      ) : supported ? (
-        <section aria-labelledby="create-time-entry" className="grid gap-3">
-          <h2 id="create-time-entry" className="font-semibold">
-            New time entry
-          </h2>
-          <TimeEntryForm
-            key={timeZone}
-            access={access}
-            initialProject={project.id}
-            pagePath={pagePath}
-            timeZone={timeZone}
+      <ProjectEntry key={project.id}>
+        {timer ? (
+          <ProjectTimer
+            workspaceId={workspaceId}
+            projectId={project.id}
+            archived={project.archivedAt !== null}
+            initial={timer}
           />
-        </section>
-      ) : null}
+        ) : null}
+        {project.archivedAt ? (
+          <p className="text-sm text-muted-foreground">
+            This project is archived. Time entries are read-only.
+          </p>
+        ) : supported ? (
+          <section aria-labelledby="create-time-entry" className="grid gap-3">
+            <h2 id="create-time-entry" className="font-semibold">
+              New time entry
+            </h2>
+            <TimeEntryForm
+              key={timeZone}
+              access={access}
+              initialProject={project.id}
+              pagePath={pagePath}
+              timeZone={timeZone}
+            />
+          </section>
+        ) : null}
+      </ProjectEntry>
       {items.length > 0 ? (
         <ul
           aria-label="Time entries"

@@ -147,6 +147,9 @@ export function ProjectSettings({
   useEffect(() => {
     // The browser can look for the mark before the section arrives.
     if (!ready || !hasSettingsBookmark() || window.scrollY) return;
+    const navigation = performance.getEntriesByType("navigation")[0] as
+      PerformanceNavigationTiming | undefined;
+    if (navigation?.type === "back_forward" || navigation?.type === "reload") return;
     if (PerformanceObserver.supportedEntryTypes.includes("first-input")) {
       const inputs = new PerformanceObserver(() => {});
       inputs.observe({ type: "first-input", buffered: true });

@@ -11,7 +11,14 @@ import {
   apiFetch,
 } from "@/lib/api/client";
 import { useRouter } from "next/navigation";
-import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  type ReactNode,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { clearPrivatePage } from "./workspace-access";
 
@@ -22,9 +29,16 @@ export function reloadOnRestore(event: PageTransitionEvent, reload = () => locat
   if (event.persisted) reloads.set(event, reload);
 }
 
+export const ExpiredSession = createContext(false);
+
+export function SignedIn({ children, fallback }: { children: ReactNode; fallback?: ReactNode }) {
+  return useContext(ExpiredSession) ? fallback : children;
+}
+
 // The account belongs to the document, even when Next reuses this layout.
 export function AccountMarker({ userId, children }: { userId: string; children: ReactNode }) {
   const [account] = useState(userId);
+  const [expired, setExpired] = useState(false);
   const [signedOut, setSignedOut] = useState(false);
   const [denied, setDenied] = useState(false);
   const [retry, setRetry] = useState<() => void>();
@@ -151,6 +165,18 @@ export function AccountMarker({ userId, children }: { userId: string; children: 
     );
     if (channel) channel.onmessage = () => check(true);
     window.addEventListener(ACCOUNT_CHANGED, deny, options);
+    window.addEventListener(
+      SESSION_EXPIRED,
+      (event) => {
+        // Wait for all views to handle the event. Keep checking the account during recovery.
+        queueMicrotask(() => {
+          if (!event.defaultPrevented || events.signal.aborted) return;
+          clearPrivatePage(false);
+          setExpired(true);
+        });
+      },
+      options,
+    );
     window.addEventListener("focus", resume, options);
     window.addEventListener("visibilitychange", resume, options);
     return () => {
@@ -166,7 +192,7 @@ export function AccountMarker({ userId, children }: { userId: string; children: 
   return (
     <>
       <span hidden id="page-account" data-user-id={account} />
-      {children}
+      <ExpiredSession value={expired}>{children}</ExpiredSession>
       {retry &&
         createPortal(
           <dialog

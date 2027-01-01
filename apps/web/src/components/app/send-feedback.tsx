@@ -8,12 +8,19 @@ import {
   FEEDBACK_CATEGORIES,
 } from "@devws/contracts/feedback-values";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type FormEvent,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Select } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
-import { shouldRedirectOnExpiry } from "./session-keep-alive";
+import { ExpiredSession, shouldRedirectOnExpiry } from "./session-keep-alive";
 import { useWorkspaceDenial } from "./workspace-access";
 
 const categories = { BUG: "Bug", IDEA: "Idea", OTHER: "Other" };
@@ -46,6 +53,20 @@ const unknownResultWarning = (
 const subscribeToHydration = () => () => {};
 
 export function SendFeedback({ icon }: { icon: React.ReactNode }) {
+  const [refused, setRefused] = useState(false);
+  if (useContext(ExpiredSession) && !refused) return null;
+  return <FeedbackDialog icon={icon} refused={refused} setRefused={setRefused} />;
+}
+
+function FeedbackDialog({
+  icon,
+  refused,
+  setRefused,
+}: {
+  icon: React.ReactNode;
+  refused: boolean;
+  setRefused: (value: boolean) => void;
+}) {
   const router = useRouter();
   const denied = useWorkspaceDenial();
   const ready = useSyncExternalStore(
@@ -64,7 +85,6 @@ export function SendFeedback({ icon }: { icon: React.ReactNode }) {
   const [closedWithUnknownResult, setClosedWithUnknownResult] = useState(false);
   // A refusal belongs to the draft, even when the dialog closes or a retry fails.
   const [messageText, setMessageText] = useState("");
-  const [refused, setRefused] = useState(false);
   const [open, setOpen] = useState(false);
   const message = useRef<HTMLTextAreaElement>(null);
   const recovery = useRecovery(refused && open, message);

@@ -96,6 +96,8 @@ The signed-in layouts also check the account on focus, when the tab becomes visi
 
 A session message starts one account check in each open app and admin window. Only a `401` response to the latest check can signal expiry from that message. The guard uses the existing expiry handler or sends the user to **Sign in**. The Tasks recovery panel can use the same response. The guard ignores an older response, a network error or a server error.
 
+If a view cancels `SESSION_EXPIRED`, the frame removes account and workspace details, links, badges, menus and open controls. This also applies when a request on the page detects expiry. The account guard stays active. Security can keep action results and a sign-in link. Tasks can keep a draft and the status of a change. The feedback dialog stays available only for a message that the server refused. The frame discards other unsent feedback.
+
 For client navigation, the browser adds the same header to the server component request. The proxy reads the session without renewal or repair. It sets `x-account-changed` on a response for another account. The frame discards that response before the router can use it. The server still checks access to the requested page with the current session.
 
 `apiFetch` uses the caller's cancellation signal. Escape, Cancel and the request deadline can stop a pending write. Leaving the document also stops the browser request. This includes a reload after an account change. A request that already reached the server can complete under its original session. The frame does not retry the write.
