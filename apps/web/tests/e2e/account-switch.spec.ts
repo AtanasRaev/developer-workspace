@@ -28,6 +28,8 @@ for (const [kind, rows] of [
 test("a refused background preference and presence stop silently", async ({ page }) => {
   await page.context().addCookies(data.cookies);
   await page.goto("/app");
+  // Next.js also uses role="alert" to announce the page title.
+  const alerts = page.getByRole("alert").and(page.locator(":not(#__next-route-announcer__)"));
   const hide = page.getByRole("button", { name: "Hide checklist" });
   await hide.click();
   await expect(hide).toHaveCount(0);
@@ -42,7 +44,7 @@ test("a refused background preference and presence stop silently", async ({ page
   await page.goto("/app?help=get-started");
   await expect.poll(() => restores).toBe(1);
   await expect(hide).toHaveAttribute("aria-disabled", "false");
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(alerts).toHaveCount(0);
   expect(restores).toBe(1);
 
   await page.goto(data.team + "/team/sharing");
@@ -65,7 +67,7 @@ test("a refused background preference and presence stop silently", async ({ page
   // Allow another consent check and activity request to reach the server.
   await expect.poll(() => Date.now() - sent, { timeout: 5000 }).toBeGreaterThan(6500);
   await expect(sharing).toHaveAttribute("aria-checked", "true");
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(alerts).toHaveCount(0);
   expect(activity).toBe(1);
 });
 

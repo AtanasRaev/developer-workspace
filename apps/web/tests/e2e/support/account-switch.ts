@@ -258,6 +258,13 @@ const saveBudget = {
     await press(p, "Save budget");
   },
 };
+const discardInvoice = {
+  path: (d: Accounts) => d.draft,
+  start: async (p: Page) => {
+    await press(p, "Discard draft");
+    await press(p, "Confirm discard");
+  },
+};
 export const writes: Row[] = [
   {
     name: "create project",
@@ -293,11 +300,7 @@ export const writes: Row[] = [
   {
     name: "invoice",
     match: /^DELETE .*\/invoices\/[^/]+$/,
-    path: (d) => d.draft,
-    start: async (p) => {
-      await press(p, "Discard draft");
-      await press(p, "Confirm discard");
-    },
+    ...discardInvoice,
   },
   {
     name: "payment",
@@ -519,9 +522,8 @@ export const reads: Row[] = [
   { name: "task", path: (d) => d.task },
   {
     name: "invoice",
-    path: (d) => d.draft,
+    ...discardInvoice,
     match: /GET .*\/invoices\/[^/]+$/,
-    start: (p) => press(p, "Discard draft"),
   },
   {
     name: "prepare invoice",
