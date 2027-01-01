@@ -9,7 +9,8 @@ import {
   exerciseDraft,
   type Accounts,
 } from "./support/account-switch";
-import { expect, test } from "./support/fixtures";
+import { E2E_USERS } from "./support/env";
+import { signIn, expect, test } from "./support/fixtures";
 
 let data: Accounts;
 test.beforeAll(async ({ browser }) => {
@@ -562,3 +563,117 @@ for (const mode of ["message", "cached", "server"]) {
     expect(errors).toEqual([]);
   });
 }
+
+test("Sign out reaches every open window without focus and keeps the task draft", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(120000);
+  await page.goto("/sign-in");
+  await signIn(page, E2E_USERS.teamPageOwner.email);
+  await expect(page).toHaveURL("/app");
+  const tasks = await context.newPage();
+  await tasks.goto("/app/tasks");
+  await exerciseDraft(tasks);
+  let reads = 0;
+  tasks.on("request", (r) => {
+    if (r.url().endsWith("/api/v1/me")) reads++;
+  });
+  const windows = [];
+  for (const path of [
+    data.root + "/projects",
+    data.project + "/settings",
+    data.root + "/time",
+    data.root + "/finances",
+    data.team + "/team/management",
+    data.live,
+    "/app/settings?tab=security",
+    "/admin",
+    data.shared + "/github",
+  ]) {
+    const tab = await context.newPage();
+    await tab.goto(path);
+    await expect(tab.getByRole("button", { name: "Sign out" }).first()).toBeEnabled();
+    if (path.endsWith("/time")) {
+      const timer = tab.getByRole("region", { name: "Your timer" });
+      await timer.getByRole("combobox").selectOption(data.project.split("/").at(-1)!);
+      await timer.getByRole("textbox", { name: /Description/ }).fill("Private notes");
+    }
+    if (path.endsWith("/settings") || path.endsWith("security")) await exerciseDraft(tab);
+    windows.push({ tab, path });
+  }
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL("/sign-in");
+  await expect(tasks.getByRole("heading", { level: 1 })).toHaveText(
+    "You are signed out. Sign in again.",
+  );
+  await expect(tasks.getByRole("definition")).toHaveText([
+    "Private draft from the first account",
+    "Private draft from the first account",
+  ]);
+  expect(reads).toBe(1);
+  for (const { tab, path } of windows)
+    await test.step(path, async () => {
+      await expect(tab).toHaveURL("/sign-in");
+      await expectNoDraft(tab);
+      expect(await tab.content()).not.toContain(data.name);
+    });
+  await signIn(page, E2E_USERS.teamPageMember.email);
+  await expect(page).toHaveURL("/app");
+  await expect(tasks.locator("#page-account")).toHaveAttribute("data-user-id", data.member);
+  await expectNoDraft(tasks);
+});
+
+test("Only a current session message can expire the page", async ({ page, context }) => {
+  await context.addCookies(data.cookies);
+  const other = await context.newPage();
+  await other.goto("/beta");
+  const message = () =>
+    other.evaluate(() => {
+      const channel = new BroadcastChannel("devaxis-session");
+      channel.postMessage(null);
+      channel.close();
+    });
+  const me = "/api/v1/me";
+  const ready = page.waitForResponse(me);
+  await page.goto("/app/settings");
+  await ready;
+  const name = page.getByLabel("Display name");
+  await name.fill("Private edit");
+  const expired = { status: 401, json: { error: { code: "UNAUTHENTICATED" } } };
+  for (const reason of ["focus", "offline", "server", "older message"]) {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(
+      me,
+      async (route) => {
+        if (reason === "older message") await gate;
+        if (reason === "offline") await route.abort();
+        else await route.fulfill(reason === "server" ? { status: 503 } : expired);
+      },
+      { times: 1 },
+    );
+    const read = page.waitForRequest(me);
+    if (reason === "focus") await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    else await message();
+    const request = await read;
+    if (reason === "older message") {
+      await expect(name).toBeVisible();
+      const newer = page.waitForResponse(me);
+      await message();
+      expect((await newer).status()).toBe(200);
+      release();
+    }
+    await (await request.response())?.finished();
+    await expect(name).toHaveValue("Private edit");
+  }
+  const valid = page.waitForResponse(me);
+  await message();
+  expect((await valid).status()).toBe(200);
+  await expect(name).toHaveValue("Private edit");
+  await context.clearCookies();
+  await message();
+  await expect(page).toHaveURL("/sign-in");
+});

@@ -3,7 +3,13 @@
 import { CHECK_RECOVERY } from "./use-recovery";
 import { openChannel, sessionChanged } from "@/lib/account-events";
 import { createPortal, flushSync } from "react-dom";
-import { ACCOUNT_CHANGED, guardNavigation, checkOnReturn, apiFetch } from "@/lib/api/client";
+import {
+  ACCOUNT_CHANGED,
+  guardNavigation,
+  checkOnReturn,
+  withReturnCheck,
+  apiFetch,
+} from "@/lib/api/client";
 import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
@@ -19,6 +25,7 @@ export function reloadOnRestore(event: PageTransitionEvent, reload = () => locat
 // The account belongs to the document, even when Next reuses this layout.
 export function AccountMarker({ userId, children }: { userId: string; children: ReactNode }) {
   const [account] = useState(userId);
+  const [signedOut, setSignedOut] = useState(false);
   const [denied, setDenied] = useState(false);
   const [retry, setRetry] = useState<() => void>();
   const changed = denied || account !== userId;
@@ -30,7 +37,7 @@ export function AccountMarker({ userId, children }: { userId: string; children: 
   }, [changed]);
 
   useLayoutEffect(() => {
-    if (changed) return;
+    if (changed || signedOut) return;
     const deny = () => flushSync(() => setDenied(true));
     const restore = guardNavigation(account, deny);
     const channel = openChannel();
@@ -64,7 +71,7 @@ export function AccountMarker({ userId, children }: { userId: string; children: 
         if (id !== account) return deny();
       } catch {
         if (current()) {
-          flushSync(() => setRetry(() => check));
+          flushSync(() => setRetry(() => () => check()));
           document.body.hidden = false;
           document.querySelector<HTMLButtonElement>("#account-retry button")?.focus();
         }
@@ -83,11 +90,24 @@ export function AccountMarker({ userId, children }: { userId: string; children: 
       );
       reload();
     }
-    function check() {
+    function check(message = false) {
       const request = checkOnReturn();
       last = request;
       window.dispatchEvent(new CustomEvent(CHECK_RECOVERY, { detail: request }));
       if (restored) void reveal(request, restored);
+      else if (message) {
+        void request.then(
+          (response) => {
+            if (events.signal.aborted || request !== last || response.status !== 401) return;
+            // A recovery panel can use this same answer when it mounts.
+            if (!withReturnCheck(request, shouldRedirectOnExpiry)) return;
+            flushSync(() => setSignedOut(true));
+            clearPrivatePage(false);
+            location.replace("/sign-in");
+          },
+          () => {},
+        );
+      }
       // Ordinary returns leave expiry and network errors to the current view.
       else void request.catch(() => {});
     }
@@ -129,7 +149,7 @@ export function AccountMarker({ userId, children }: { userId: string; children: 
       },
       options,
     );
-    if (channel) channel.onmessage = check;
+    if (channel) channel.onmessage = () => check(true);
     window.addEventListener(ACCOUNT_CHANGED, deny, options);
     window.addEventListener("focus", resume, options);
     window.addEventListener("visibilitychange", resume, options);
@@ -140,9 +160,9 @@ export function AccountMarker({ userId, children }: { userId: string; children: 
       document.body.hidden = false;
       restore();
     };
-  }, [account, changed]);
+  }, [account, changed, signedOut]);
 
-  if (changed) return null;
+  if (changed || signedOut) return null;
   return (
     <>
       <span hidden id="page-account" data-user-id={account} />

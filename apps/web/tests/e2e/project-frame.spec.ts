@@ -1943,7 +1943,10 @@ for (const switchAccount of [false, true]) {
         ).click();
         await rates.ready;
         await expect(secret(page)).toBeFocused();
-        await button(second, "Sign out").click();
+        expect((await second.request.post("/api/auth/sign-out", { headers, data: {} })).ok()).toBe(
+          true,
+        );
+        await second.goto("/sign-in");
         await expect(second).toHaveURL("/sign-in");
         await expect(secret(page)).toBeVisible();
         if (switchAccount) {

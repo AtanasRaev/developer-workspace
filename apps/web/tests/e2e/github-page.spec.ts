@@ -2663,11 +2663,9 @@ for (const loss of ["membership", "project", "session"] as const) {
           ).toBe(200);
         } else if (loss === "project") await removeGitHubProject(projectId);
         else {
-          const tab = await page.context().newPage();
-          await tab.goto("/app");
-          await tab.getByRole("button", { name: "Sign out" }).click();
-          await expect(tab).toHaveURL("/sign-in");
-          await tab.close();
+          expect((await page.request.post("/api/auth/sign-out", { headers, data: {} })).ok()).toBe(
+            true,
+          );
         }
 
         // Save only the result of the DOM check before the browser leaves the page.
