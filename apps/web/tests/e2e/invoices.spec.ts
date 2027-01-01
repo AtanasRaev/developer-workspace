@@ -1,3 +1,4 @@
+import { navigation, openTeamProjects } from "./support/overview";
 import { projectSettings } from "./support/new-project";
 import { randomUUID } from "node:crypto";
 import type { BrowserContext } from "@playwright/test";
@@ -318,8 +319,11 @@ test("the owner prepares billing from saved time and reconciles the report", asy
     expect(changed.status()).toBe(200);
 
     const reportTab = await page.context().newPage();
-    await reportTab.goto("/app");
-    const reportLink = reportTab.getByRole("link", { name: "Development cost report" }).last();
+    await openTeamProjects(reportTab, "E2E Invoice Team");
+    const teamNav = await navigation(reportTab);
+    await teamNav.getByRole("link", { name: "Finances", exact: true }).click();
+    await expect(reportTab).toHaveURL(`/app/workspaces/${workspaceId}/finances`);
+    const reportLink = reportTab.getByRole("link", { name: "Reports", exact: true });
     await expect(reportLink).toHaveAttribute(
       "href",
       `/app/workspaces/${workspaceId}/development-cost-report`,
@@ -384,10 +388,12 @@ test("the owner prepares billing from saved time and reconciles the report", asy
       expect(await rawApi.text()).not.toMatch(
         /projectName|projectLabel|budget|netPaid|outstanding/,
       );
-      const overview = await context.request.get("/app", { maxRedirects: 0 });
-      expect(await overview.text()).not.toContain(
-        `/app/workspaces/${workspaceId}/development-cost-report`,
-      );
+      for (const path of ["/app", `/app/workspaces/${workspaceId}/finances`]) {
+        const response = await context.request.get(path, { maxRedirects: 0 });
+        expect(await response.text()).not.toContain(
+          `/app/workspaces/${workspaceId}/development-cost-report`,
+        );
+      }
       for (const rsc of [false, true]) {
         const response = await context.request.get(reportPath, {
           headers: rsc ? { RSC: "1" } : {},
