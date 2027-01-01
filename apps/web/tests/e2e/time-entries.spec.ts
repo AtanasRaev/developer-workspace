@@ -204,9 +204,7 @@ test("Stopping another project’s timer after archive keeps the time entry draf
       if (request.headers().rsc === "1") refreshes.push(request.url());
     });
     await button.click();
-    await expect(page.getByRole("main").getByRole("alert")).toContainText(
-      "This project is archived. You cannot start a timer for it.",
-    );
+    await expect(page.getByRole("main").getByRole("alert")).toBeFocused();
     await expect(button).toBeEnabled();
     expect(refreshes).toEqual([]);
     await expect(description).toHaveValue("Draft for the survey");
@@ -230,8 +228,22 @@ test("Stopping another project’s timer after archive keeps the time entry draf
     expect((await read).ok()).toBe(true);
     const timer = page.getByRole("region", { name: "Project timer" });
     await expect(timer.getByRole("link")).toHaveAttribute("href", secondPath);
+    await expect(timer.getByText(/Elapsed work/)).not.toHaveText("Elapsed work 0 s");
+    await page.route(
+      p.api + "/timer",
+      async (route) => {
+        expect((await route.fetch()).ok()).toBe(true);
+        await route.abort();
+      },
+      { times: 1 },
+    );
     await timer.getByRole("button", { name: "Stop timer" }).click();
-    await expect(timer.getByRole("status")).toHaveText("No unfinished timer.");
+    await expect(timer.getByRole("status")).not.toContainText("Work saved.");
+    await timer.getByRole("button", { name: "Retry timer change" }).click();
+    await expect(timer.getByRole("status")).toHaveText(
+      "Timer stopped. Work saved. Open All entries in the other project.",
+    );
+    await expect(timer.getByRole("link")).toHaveAttribute("href", secondPath);
     await expect(button).toBeEnabled();
     const workspace = page.waitForResponse(p.api);
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
@@ -291,9 +303,13 @@ test("An empty form accepts text after archive and saves the edited entry after 
     const refused = page.waitForResponse(p.project + "/time-entries");
     await save.click();
     expect((await refused).status()).toBe(409);
-    await expect(
-      page.getByRole("alert").filter({ hasText: "The project is archived." }),
-    ).toBeVisible();
+    const notice = page.getByRole("main").getByRole("alert");
+    await expect(notice).toHaveText(
+      "This project was archived. Copy your text, or save again after the project is restored.",
+    );
+    await expect(notice).toBeFocused();
+    await save.click();
+    await expect(notice).toBeFocused();
     await expect(description).toHaveValue("Late draft");
     await description.fill("Edited survey");
     await changeProjectState(other, true);
@@ -419,12 +435,18 @@ test("A restored project accepts a new timer after the draft survives a canceled
     await page.goto(p.path + "/time-entries");
     const draft = page.getByLabel("Description · Optional");
     await draft.fill("Keep the field notes");
+    await page.getByLabel("Start", { exact: true }).fill("2024-10-27 04:15:17");
+    await page.getByLabel("End", { exact: true }).fill("2024-10-27 05:15:17");
     await changeProjectState(other);
     await expect(other.getByText("Archived", { exact: true })).toBeVisible();
     const button = (name: string) => page.getByRole("button", { name, exact: true });
     await button("Start timer").click();
     const open = page.getByRole("link", { name: "Open archived project" });
     await expect(open).toHaveAttribute("href", p.path);
+    await button("Create time entry").click();
+    const alert = page.getByRole("main").getByRole("alert");
+    await expect(alert).toBeFocused();
+    await expect(alert).toContainText("This project was archived.");
     await button("Open menu").click();
     await button("Sign out").click();
     await button("Stay").click();
@@ -442,19 +464,134 @@ test("A restored project accepts a new timer after the draft survives a canceled
     await button("Start timer").click();
     await expect(button("Stop timer")).toBeEnabled();
     await expect(open).toHaveCount(0);
+    await expect(alert).toHaveCount(0);
     await expect(button("Create time entry")).toBeEnabled();
     await expect(draft).toHaveValue("Keep the field notes");
     const refreshes: string[] = [];
     page.on("request", (request) => {
       if (request.headers().rsc === "1") refreshes.push(request.url());
     });
+    const timer = page.getByRole("region", { name: "Project timer" });
+    await expect(timer.getByText(/Elapsed work/)).not.toHaveText("Elapsed work 0 s");
     await button("Stop timer").click();
     await expect(button("Start timer")).toBeEnabled();
+    await expect(timer.getByRole("status")).toHaveText(
+      "Timer stopped. Work saved. Reload the page to check the list.",
+    );
     await expect(
-      page.getByRole("region", { name: "Project timer" }).getByRole("status"),
-    ).toHaveText("No unfinished timer.");
+      page.getByText("No time entries. Use the timer to record your work."),
+    ).toBeVisible();
+    await button("Start timer").click();
+    await expect(timer.getByRole("status")).toHaveText("Timer running.");
+    await expect(alert).toHaveCount(0);
     expect(refreshes).toEqual([]);
     await expect(draft).toHaveValue("Keep the field notes");
+  } finally {
+    await deleteE2eUsers(users);
+  }
+});
+
+test("A save before Start reports the archive and keeps the entry editable through restore", async ({
+  page,
+  context,
+}) => {
+  const users = [E2E_USERS.teamPageOwner.email];
+  await deleteE2eUsers(users);
+  try {
+    const p = await personal(page);
+    const other = await context.newPage();
+    await other.goto(p.settings);
+    await page.goto(p.path + "/time-entries");
+    const draft = page.getByLabel("Description · Optional");
+    await draft.fill("Field notes");
+    await page.getByLabel("Start", { exact: true }).fill("2024-10-27 04:15:17");
+    await page.getByLabel("End", { exact: true }).fill("2024-10-27 05:15:17");
+    await changeProjectState(other);
+    await expect(other.getByText("Archived", { exact: true })).toBeVisible();
+    const refreshes: string[] = [];
+    page.on("request", (request) => {
+      if (request.headers().rsc === "1") refreshes.push(request.url());
+    });
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    const notice = page.getByRole("alert").filter({ hasText: "This project was archived." });
+    const save = button("Create time entry");
+    await save.click();
+    await expect(draft).toBeEditable();
+    await expect(notice).toBeFocused();
+    await expect(save).toBeEnabled();
+    await button("Reload timer").click();
+    await expect(button("Start timer")).toBeEnabled();
+    expect(refreshes).toEqual([]);
+    await draft.fill("Updated notes");
+    await button("Start timer").click();
+    await expect(button("Start timer")).toBeEnabled();
+    await expect(notice).toBeFocused();
+    await expect(page.getByRole("main").getByRole("alert")).toHaveCount(1);
+    await changeProjectState(other, true);
+    await expect(other.getByText("Project restored.", { exact: true })).toBeVisible();
+    await button("Reload timer").click();
+    await expect(button("Start timer")).toBeEnabled();
+    await expect(notice).toBeVisible();
+    expect(refreshes).toEqual([]);
+    await expect(draft).toHaveValue("Updated notes");
+    await expect(draft).toBeEditable();
+    const created = page.waitForResponse(p.project + "/time-entries");
+    await save.click();
+    const response = await created;
+    expect(response.status()).toBe(201);
+    await expect(page).toHaveURL(p.path + "/time-entries/" + (await response.json()).data.id);
+    await expect(draft).toHaveValue("Updated notes");
+    await expect(notice).toHaveCount(0);
+  } finally {
+    await deleteE2eUsers(users);
+  }
+});
+
+test("An archive refusal on retry cannot rule out a saved entry", async ({ page }) => {
+  const users = [E2E_USERS.teamPageOwner.email];
+  await deleteE2eUsers(users);
+  try {
+    const p = await personal(page);
+    await page.goto(p.path + "/time-entries");
+    const start = page.getByLabel("Start", { exact: true });
+    await start.fill("2024-10-27 04:15:17");
+    await page.getByLabel("End", { exact: true }).fill("2024-10-27 05:15:17");
+    const path = p.project + "/time-entries";
+    let original: unknown;
+    await page.route(
+      path,
+      async (route) => {
+        original = route.request().postDataJSON();
+        expect((await route.fetch()).status()).toBe(201);
+        await route.abort();
+      },
+      { times: 1 },
+    );
+    const save = page.getByRole("button", { name: "Create time entry" });
+    await save.click();
+    await expect(page.getByRole("main").getByRole("alert")).toContainText(
+      "Retry to check the result.",
+    );
+    const archived = await page.request.patch(p.project, {
+      headers: { origin: BASE_URL },
+      data: { archive: true, revision: 0 },
+    });
+    expect(archived.ok()).toBe(true);
+    const refusal = page.waitForResponse(path);
+    await save.click();
+    const response = await refusal;
+    expect(response.status()).toBe(409);
+    expect(response.request().postDataJSON()).toEqual(original);
+    await expect(
+      page.getByRole("alert").filter({ hasText: "This project was archived." }),
+    ).toBeFocused();
+    await expect(
+      page.getByRole("alert").filter({ hasText: "The request may already be saved" }),
+    ).toBeVisible();
+    await expect(start).toBeDisabled();
+    await expect(save).toBeDisabled();
+    await page.getByRole("button", { name: "Reload time entries" }).click();
+    await expect(page.getByRole("list", { name: "Time entries" }).getByRole("link")).toHaveCount(1);
   } finally {
     await deleteE2eUsers(users);
   }

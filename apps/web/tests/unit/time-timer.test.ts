@@ -1,6 +1,11 @@
 import type { TimerSnapshot } from "@devws/contracts";
 import { expect, it } from "vitest";
-import { hasElapsed, readSnapshot, sameDetails } from "@/components/app/time-entries/use-timer";
+import {
+  hasElapsed,
+  hasSavedWork,
+  readSnapshot,
+  sameDetails,
+} from "@/components/app/time-entries/use-timer";
 import { matchesTimerAccess, stoppedWithoutWork } from "@/components/app/work-history/time-timer";
 
 const projectId = "00000000-0000-4000-8000-000000000001";
@@ -63,6 +68,17 @@ it("reports an empty stop only for the corresponding transition with no whole se
   expect(stoppedWithoutWork(running, { ...idle, serverNow: "2026-03-16T01:00:01Z" })).toBe(false);
   expect(stoppedWithoutWork(paused, { ...idle, revision: 4 })).toBe(false);
   expect(stoppedWithoutWork(idle, idle)).toBe(false);
+});
+
+it("counts whole seconds at Stop and excludes the wait for a retry", () => {
+  const later = { ...idle, serverNow: "2026-03-16T01:00:03Z" };
+  expect(hasSavedWork(running, idle)).toBe(false);
+  expect(hasSavedWork(running, later)).toBe(true);
+  expect(hasSavedWork(running, later, 0)).toBe(false);
+  expect(hasSavedWork(running, later, 500)).toBe(true);
+  expect(
+    hasSavedWork({ ...running, state: "paused", runningSince: null, recordedSeconds: 1 }, later, 0),
+  ).toBe(true);
 });
 
 it("checks the account and the exact role that Time loaded", () => {

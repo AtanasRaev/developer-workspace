@@ -255,10 +255,12 @@ Overview checks access and reads each section when you open the page. It repeats
 ## Project timers (Implemented, v0.1 fourth slice)
 
 - Open **Overview** or **All entries** in a Personal project. Select **Start timer** to start work on that project. Use **Pause timer** and **Resume timer** to record separate intervals. The timer shows its project and elapsed work.
-- If a timer action reports an archived project on **All entries**, the page keeps the entry form open. You can start or continue an entry. **Reload timer**, a retry and **Stop timer** update the timer panel. The page also keeps the form when you return to the tab.
-- Select **Create time entry** to save. If the project is still archived, the server refuses the entry. You can edit the text and try again after the Owner restores the project. A successful save opens the entry. A successful **Start timer** also clears the notice.
-- The lists on this page stay as they were when the timer reported the archive. Open the page again to see changes. To view the archived project, select **Open archived project**. The browser asks before you leave with unsaved changes.
+- On **All entries**, a timer action or **Create time entry** can report that the project was archived. Each refusal gives focus to the same notice. You can edit the entry. To view the archived project, select **Open archived project**. The browser asks before you leave with unsaved changes.
+- After the Owner restores the project, select **Create time entry** to save. A successful save clears the notice and opens the entry. A successful **Start timer** also clears the notice.
+- If the first save had no confirmation, the retry uses the same key and values. An archive refusal on retry does not tell you if the first save succeeded. The form keeps the fields locked and warns that the entry can already exist. Select **Reload time entries** to check the list before you add more time.
 - Select **Stop timer** to finish. **All entries** shows each completed interval. Open an interval to correct it.
+- After the first archive notice, the page stops automatic updates to the lists, even after **Start timer** succeeds. **Reload timer**, a retry and **Stop timer** update the timer panel. The page keeps the form when you return to the tab.
+- When **Stop timer** saves work without a page update, the timer panel tells you where to see it. Reload the page for this project. For another project, open **All entries** in that project. The next timer action clears the message.
 - If another project's timer is unfinished, open its entry list from the timer panel or stop it from the current panel. A paused timer also blocks a new timer.
 - Closing the browser or signing out keeps a running timer active. Open **All entries** again to read the saved state. If the server does not confirm a change, select **Retry timer change** or **Reload timer**.
 

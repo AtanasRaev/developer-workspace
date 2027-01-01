@@ -20,7 +20,7 @@ import { TimerTask, WorkDescription, type DescriptionField } from "../work-histo
 import { ProjectArchive } from "./project-entry";
 import { EntryProject, type ProjectChoice } from "./entry-project";
 import { formatDuration } from "./duration";
-import { type FormEvent, useRef, useState, useContext, useLayoutEffect } from "react";
+import { type FormEvent, useRef, useState, useContext, useEffect, useLayoutEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -173,7 +173,12 @@ export function TimeEntryForm({
   timeZone: string;
   entry?: EditableEntry;
 }) {
-  const archive = useContext(ProjectArchive)?.status;
+  const archive = useContext(ProjectArchive);
+  const status = archive?.status;
+  const archiveNotice = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    archiveNotice.current?.focus();
+  }, [status]);
   const [retryOnly, setRetryOnly] = useState(false);
   const deny = useContext(AccessDenied);
   const { issue, setIssue, pending, blocked, submit } = useApiMutation((data) => data, {
@@ -215,7 +220,7 @@ export function TimeEntryForm({
     description !== (entry?.description ?? "") ||
     billable !== (entry ? entry.billable : false);
   if (dirty && notice?.href) setNotice(undefined);
-  const { reload, checkAccess, request: requestRef } = useWorkPage(access, dirty, !!archive);
+  const { reload, checkAccess, request: requestRef } = useWorkPage(access, dirty, !!status);
   useLayoutEffect(() => {
     if (notice) message.current?.focus();
   }, [notice]);
@@ -259,9 +264,11 @@ export function TimeEntryForm({
   }
 
   function describeIssue(status: 400 | 409, code: string | undefined) {
+    if (archive && code === "project_archived") {
+      archive.refuse();
+      if (!retryOnly) return null;
+    }
     if (retryOnly) return { kind: "conflict" as const, message: uncertain };
-    if (archive && code === "project_archived")
-      return "The project is archived. Restore it before you save this entry.";
     if (code === "task_archived")
       return "This task is archived. Select another task or remove the task.";
     if (status === 409 && code === "overlap") {
@@ -341,6 +348,7 @@ export function TimeEntryForm({
         uncertain,
         (data) => {
           const { id, duration } = confirmation(data, body);
+          archive?.clear();
           const href = listPath + "/" + id;
           attempt.current = null;
           setRetryOnly(false);
@@ -410,10 +418,11 @@ export function TimeEntryForm({
           )}
         </p>
       )}
-      {archive === "archived" && (
+      {status && status !== "restored" && (
         <div className="grid gap-2 text-sm">
-          <p role="status">
-            This project was archived. Copy your text, or save again after the project is restored.
+          <p key={status.refusal} role="alert" tabIndex={-1} ref={archiveNotice}>
+            This project was archived.
+            {!retryOnly && " Copy your text, or save again after the project is restored."}
           </p>
           <a
             className="w-fit underline"

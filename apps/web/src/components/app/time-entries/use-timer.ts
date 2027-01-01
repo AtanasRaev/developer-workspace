@@ -12,6 +12,7 @@ import { useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 import { isId } from "../directory-read";
 import { AccessDenied } from "../workspace-access";
 import { workspaceDenied } from "../projects/workspace-denied";
+import { timerElapsedSeconds } from "./duration";
 import { ProjectArchive } from "./project-entry";
 import { readIssueCode } from "../resource-mutation";
 
@@ -168,6 +169,13 @@ type Options = {
   };
 };
 
+export function hasSavedWork(before: TimerSnapshot, after: TimerSnapshot, firstStopMs?: number) {
+  // A replay can return a much later sample. Exclude the wait for the retry.
+  return firstStopMs === undefined
+    ? timerElapsedSeconds({ ...before, serverNow: after.serverNow }, 0) > 0
+    : timerElapsedSeconds(before, firstStopMs) > 0;
+}
+
 export function sameDetails(a: TimerSnapshot, b: TimerSnapshot) {
   return a.task?.id === b.task?.id && a.description === b.description;
 }
@@ -182,11 +190,14 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
   const background = useRef<AbortController | null>(null);
   const [local, setLocal] = useState<TimerSnapshot | TeamState>();
   const [pending, setPending] = useState(false);
+  const sampleTime = useRef<number | null>(null);
   const [unconfirmed, setUnconfirmed] = useState<{
+    firstStopMs?: number;
     input: Change;
     before: TimerSnapshot | TeamState;
   }>();
   const retry = unconfirmed?.input;
+  const [stopped, setStopped] = useState<{ projectId: string; saved: boolean }>();
   const [needsReload, setNeedsReload] = useState(false);
   const [issue, setIssue] = useState<TimerIssue | null>(null);
   const [billableRevision, setBillableRevision] = useState<number>();
@@ -223,9 +234,9 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
     updated: TimerSnapshot | TeamState,
     input?: Change,
     before: TimerSnapshot | TeamState = snapshot,
-    archiveRefusal = false,
   ) {
-    if (input?.action === "start" && entry?.status) entry.setStatus("restored");
+    if (input?.action === "start") entry?.clear();
+    sampleTime.current = performance.now();
     setLocal(updated);
     setNeedsReload(false);
     const sameTimer =
@@ -238,7 +249,20 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
       setBillableRevision(sameTimer && billable ? updated.revision : undefined);
     if (time && hasElapsed(before) && hasElapsed(updated)) time.updated(before, updated, input);
     else if (!input || input.action === "stop") {
-      if (entry && (archiveRefusal || entry.status)) return;
+      if (entry?.keepPage()) {
+        if (
+          input?.action === "stop" &&
+          hasElapsed(before) &&
+          hasElapsed(updated) &&
+          before.projectId
+        ) {
+          setStopped({
+            projectId: before.projectId,
+            saved: hasSavedWork(before, updated, unconfirmed?.firstStopMs),
+          });
+        }
+        return;
+      }
       // Stop can finish after Back has already opened the project directory.
       if (!overview || location.pathname === `/app/workspaces/${workspaceId}/projects`)
         router.refresh();
@@ -260,9 +284,11 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
     busy.current = !automatic;
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]);
     if (!automatic) {
+      setStopped(undefined);
       setPending(true);
       setIssue(null);
     }
+    let firstStopMs: number | undefined;
     let sent = false;
     let before = unconfirmed?.before ?? snapshot;
     try {
@@ -310,6 +336,8 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
       const body = details
         ? { revision: input.revision, taskId: input.taskId, description: input.description }
         : input;
+      if (entry && input.action === "stop")
+        firstStopMs = sampleTime.current === null ? 0 : performance.now() - sampleTime.current;
       sent = true;
       const response = await apiFetch(apiPath + (details ? "/details" : ""), {
         method: details ? "PUT" : "PATCH",
@@ -339,19 +367,21 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
               : "You cannot make this change. Reload the timer.");
       setUnconfirmed(undefined);
       setNeedsReload(true);
-      // A refusal of a retry cannot tell us whether the original write succeeded.
-      setIssue({
-        kind: "conflict",
-        message:
-          retry && time
-            ? "The first result is unknown. Check the current timer. " + message
-            : message,
-      });
+      const archived = code === "timer_project_archived";
+      if (archived && entry) entry.refuse();
+      else {
+        // A refusal of a retry cannot tell us whether the original write succeeded.
+        setIssue({
+          kind: "conflict",
+          message:
+            retry && time
+              ? "The first result is unknown. Check the current timer. " + message
+              : message,
+        });
+      }
       if (response.status === 409 || time) {
-        const archived = code === "timer_project_archived";
-        if (archived) entry?.setStatus("archived");
         try {
-          publish(await read(signal), undefined, snapshot, archived);
+          publish(await read(signal));
           if (time && (archived || response.status === 404)) (time.managed ?? router.refresh)();
         } catch {
           // Keep the reason and require a successful read before another change.
@@ -360,7 +390,7 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
     } catch {
       if (controller.signal.aborted || deferred) return;
       if (input && sent) {
-        setUnconfirmed(unconfirmed ?? { input, before });
+        setUnconfirmed(unconfirmed ?? { input, before, firstStopMs });
         setIssue({ kind: "unknown", message: unknown });
       } else {
         if (time) setNeedsReload(true);
@@ -421,6 +451,8 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
   }
   return {
     snapshot,
+    stopped,
+    reloadAfterArchive: !!entry?.status && entry.status !== "restored" && !issue && !retry,
     pending,
     issue,
     retry,

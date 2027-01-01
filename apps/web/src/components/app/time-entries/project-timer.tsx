@@ -31,8 +31,19 @@ export function ProjectTimer({
   canBill?: boolean;
   overview?: Parameters<typeof useTimer>[0]["overview"];
 }) {
-  const { snapshot, pending, issue, retry, execute, change, disabled, billable, setBillable } =
-    useTimer({ workspaceId, initial, canBill, team, overview });
+  const {
+    snapshot,
+    stopped,
+    reloadAfterArchive,
+    pending,
+    issue,
+    retry,
+    execute,
+    change,
+    disabled,
+    billable,
+    setBillable,
+  } = useTimer({ workspaceId, initial, canBill, team, overview });
   const active = snapshot.state !== "idle";
   const otherProject = active && snapshot.projectId !== projectId;
   // A project edit can refresh the display without changing the timer revision.
@@ -80,8 +91,22 @@ export function ProjectTimer({
           ? snapshot.state === "running"
             ? "Timer running"
             : "Timer paused"
-          : "No unfinished timer"}
+          : stopped
+            ? "Timer stopped"
+            : "No unfinished timer"}
         {pending ? ". Checking timer…" : "."}
+        {stopped && (
+          <>
+            {stopped.saved && " Work saved."}{" "}
+            {stopped.projectId === projectId ? (
+              "Reload the page to check the list."
+            ) : (
+              <a className="underline" href={`${projectsPath}/${stopped.projectId}/time-entries`}>
+                Open All entries in the other project.
+              </a>
+            )}
+          </>
+        )}
       </p>
       {active ? (
         <div className="grid gap-1">
@@ -111,6 +136,11 @@ export function ProjectTimer({
         onReload={() => void execute()}
         pending={pending}
       />
+      {reloadAfterArchive && (
+        <Button type="button" variant="outline" disabled={pending} onClick={() => void execute()}>
+          Reload timer
+        </Button>
+      )}
       {active && canBill ? (
         <div className="grid gap-1">
           <BillableCheckbox

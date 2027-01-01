@@ -73,7 +73,7 @@ export default async function TimeEntriesPage({ params, searchParams }: TimeEntr
                 : "No time entries. Open the project timer to record your work."}
         </p>
       )}
-      <ProjectEntry key={project.id}>
+      <ProjectEntry key={project.id} enabled={supported && !project.archivedAt}>
         {timer ? (
           <ProjectTimer
             workspaceId={workspaceId}
