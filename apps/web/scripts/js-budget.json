@@ -38,7 +38,7 @@
     "/app/workspaces/[workspaceId]/projects/[projectId]/invoices/new": 790070,
     "/app/workspaces/[workspaceId]/projects/[projectId]/reports": 673429,
     "/app/workspaces/[workspaceId]/projects/[projectId]/sessions/[sessionId]": 683543,
-    "/app/workspaces/[workspaceId]/projects/[projectId]/settings": 822843,
+    "/app/workspaces/[workspaceId]/projects/[projectId]/settings": 822576,
     "/app/workspaces/[workspaceId]/projects/[projectId]/tasks": 673429,
     "/app/workspaces/[workspaceId]/projects/[projectId]/tasks/[taskId]": 801600,
     "/app/workspaces/[workspaceId]/projects/[projectId]/time-entries": 974873,
@@ -60,5 +60,5 @@
     "/sign-up": 626115,
     "/verify-email": 626776
   },
-  "total": 2291185
+  "total": 2290918
 }

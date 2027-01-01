@@ -151,13 +151,6 @@ export function ProjectSettings({
     const navigation = performance.getEntriesByType("navigation")[0] as
       PerformanceNavigationTiming | undefined;
     if (navigation?.type === "back_forward" || navigation?.type === "reload") return;
-    if (PerformanceObserver.supportedEntryTypes.includes("first-input")) {
-      const inputs = new PerformanceObserver(() => {});
-      inputs.observe({ type: "first-input", buffered: true });
-      const pressed = inputs.takeRecords().length > 0;
-      inputs.disconnect();
-      if (pressed) return;
-    } else if (navigator.userActivation?.hasBeenActive) return;
     document.getElementById(location.hash.slice(1))?.scrollIntoView();
   }, [ready]);
   const busy = !ready || !!pending || !!question;
