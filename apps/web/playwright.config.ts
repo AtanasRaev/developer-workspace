@@ -40,7 +40,6 @@ export default defineConfig({
     command: `node tests/e2e/support/start-server.ts ${E2E_PORT}`,
     url: `${BASE_URL}/api/v1/health`,
     reuseExistingServer: false,
-    gracefulShutdown: { signal: "SIGTERM", timeout: 5000 },
     timeout: 300_000,
     env: { [SERVER_ENV_KEY]: JSON.stringify(serverEnv()) },
   },

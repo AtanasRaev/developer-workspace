@@ -76,8 +76,6 @@ Run these commands in the repository root.
 
 The CI verification and Compose smoke builds use this fixture. It reads the Inter Latin font from the development package `@fontsource-variable/inter`.
 
-Use a separate worktree for each concurrent E2E run. The launcher locks the worktree with an empty directory (`apps/web/.next-e2e-lock`). If a crash leaves this directory, first make sure that the build and the server stopped. Then remove the empty directory with `rmdir apps/web/.next-e2e-lock`.
-
 **Caution:** `pnpm test:e2e` runs `next build` in `apps/web`. The build replaces the production build in `apps/web/.next`. After an E2E run, `pnpm start` uses the build of the E2E run. Run the command in step 4 again before you use `pnpm start` for other work.
 
 ### Linux libraries for Chromium
