@@ -14,7 +14,7 @@ This document describes the automated tests, the commands that run them, and the
 - Set a 30-second timeout on each unit test that starts a child process or creates a temporary Git repository. This gives Git and Node.js time to start on slow CI runners. Keep the default timeout for the unit suite.
 - The webhook ledger runbook test checks the current revision in all clones. In a shallow clone, it skips a historical case only when the commit is absent. Run `git fetch --unshallow` to make the other revisions available.
 - Integration tests use the real PostgreSQL test database (`TEST_DATABASE_URL`). The files run one after the other (`fileParallelism: false`). Refer to "Database cleanup" for the time when the tests delete data.
-- E2E tests use Chromium against a production build of the web app (`next build`, then `next start` on port 3100). The server uses the test database.
+- E2E tests use Chromium against a production build of the web app (`next build`, then `next start` on port 3100). The server uses the test database. For two E2E runs at the same time, each run needs its own port (`E2E_PORT`) and its own test database.
 - Shared test helpers are in `apps/web/tests/setup/` (Vitest) and `apps/web/tests/e2e/support/` (Playwright).
 
 ## Safety rules (Implemented, v0.0.6)
