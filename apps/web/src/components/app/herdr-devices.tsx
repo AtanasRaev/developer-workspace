@@ -55,14 +55,9 @@ export function HerdrDevices({ initial, workspaceId, userId, children }: Props) 
   const deny = useContext(AccessDenied);
   const ready = useHydrated();
   const blocked = !ready || busy || failed;
-  useLeaveWarning(
-    !!issued && !credentialRevoked,
-    "Save the credential first. You cannot see it again after sign-out.",
-  );
-  const [enrollUnknown, setEnrollUnknown] = useState(false);
-  const [renameUnknown, setRenameUnknown] = useState(false);
-  useLeaveWarning(!!name, undefined, enrollUnknown);
-  useLeaveWarning(!!edit && edit.name !== (edit.device.name ?? ""), undefined, renameUnknown);
+  useLeaveWarning(!!issued && !credentialRevoked);
+  useLeaveWarning(!!name);
+  useLeaveWarning(!!edit && edit.name !== (edit.device.name ?? ""));
   useHerdrVisibility(userId, "", false, () => {});
   useLayoutEffect(() => {
     const abort = () => running.current?.abort();
@@ -90,7 +85,6 @@ export function HerdrDevices({ initial, workspaceId, userId, children }: Props) 
     if (edit || blocked) return;
     flushSync(() => {
       tell(undefined);
-      setRenameUnknown(false);
       setEdit({ device, label: labels.get(device.id)!, action, name: device.name ?? "" });
     });
     document.getElementById("edit-device")?.focus();
@@ -151,7 +145,6 @@ export function HerdrDevices({ initial, workspaceId, userId, children }: Props) 
       // Keep the value only in this document's input, outside React and the router.
       flushSync(() => {
         setIssued(data.id);
-        setEnrollUnknown(false);
         setName("");
       });
       credential.current!(data.credential);
@@ -230,8 +223,6 @@ export function HerdrDevices({ initial, workspaceId, userId, children }: Props) 
             );
           }
         } catch {
-          if (change.method === "POST") setEnrollUnknown(true);
-          else if (change.method !== "DELETE") setRenameUnknown(true);
           text =
             "The server did not confirm the change. Check the device list." +
             (target ? "" : " Revoke any new device if you did not save its credential.");

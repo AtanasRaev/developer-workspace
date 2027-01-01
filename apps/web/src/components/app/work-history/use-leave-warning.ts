@@ -1,10 +1,10 @@
-import { useLayoutEffect } from "react";
+import { useCallback, useId, useLayoutEffect } from "react";
 
-const entries = new Set<{ warning: string }>();
+const entries = new Set<string>();
 const listeners = new Set<() => void>();
 
-export function signOutWarnings() {
-  return [...new Set(Array.from(entries, (entry) => entry.warning))];
+export function hasLeaveWarnings() {
+  return entries.size > 0;
 }
 
 export function onWarningsChanged(update: () => void) {
@@ -25,26 +25,18 @@ export function clearLeaveWarnings() {
   for (const update of listeners) update();
 }
 
-function reload() {
-  window.removeEventListener("beforeunload", warn);
-  location.reload();
-}
-
 export const UNKNOWN_RESULT = "The change may already be saved.";
 
-export function confirmDiscard(unknown: boolean, question: string) {
-  return window.confirm(unknown ? UNKNOWN_RESULT + " Discard the local changes?" : question);
+export const LEAVE_WARNING = "Anything that is not saved yet will be lost.";
+
+export function confirmDiscard(question = "Discard?") {
+  return window.confirm(LEAVE_WARNING + " " + question);
 }
 
-export function useLeaveWarning(
-  edited: boolean,
-  message = "Unsaved entries will be lost.",
-  unknown = false,
-) {
-  const warning = unknown ? UNKNOWN_RESULT : message;
+export function useLeaveWarning(edited: boolean) {
+  const entry = useId();
   useLayoutEffect(() => {
     if (!edited) return;
-    const entry = { warning };
     entries.add(entry);
     if (entries.size === 1) window.addEventListener("beforeunload", warn);
     for (const update of listeners) update();
@@ -53,7 +45,11 @@ export function useLeaveWarning(
       if (!entries.size) window.removeEventListener("beforeunload", warn);
       for (const update of listeners) update();
     };
-  }, [edited, warning]);
+  }, [edited, entry]);
 
-  return reload;
+  return useCallback(() => {
+    // A form can reload its own values. Other drafts still need a question.
+    if (entries.size === 1 && entries.has(entry)) window.removeEventListener("beforeunload", warn);
+    location.reload();
+  }, [entry]);
 }

@@ -1,3 +1,4 @@
+import { checkDraftSignOut, leaveWarning } from "./support/unsaved-sign-out";
 import type { Dialog, Locator, Page } from "@playwright/test";
 import { BASE_URL, E2E_PASSWORD, E2E_USERS } from "./support/env";
 import { expect, signUp, test } from "./support/fixtures";
@@ -165,6 +166,12 @@ test("forms keep early input and ask before leaving only while a draft differs",
   await expect(button("Create client")).toBeEnabled();
   await expect(newName).toHaveValue("Summer");
   await keepDraft(page, newName);
+  const toggle = page.locator("summary").filter({ hasText: "New client" });
+  await toggle.click();
+  await expect(newName).toBeHidden();
+  await checkDraftSignOut(page);
+  await toggle.click();
+  await expect(newName).toHaveValue("Summer");
   await newName.clear();
   await expect(page.getByRole("table").getByRole("link")).toHaveText(["Spring", "Spring"]);
   await expect(search).toHaveValue("Spring");
@@ -224,8 +231,12 @@ test("forms keep early input and ask before leaving only while a draft differs",
       const original = await input.inputValue();
       await input.fill("Draft");
       await keepDraft(page, input);
-      page.once("dialog", (dialog) => dialog.dismiss());
+      const discard = page.waitForEvent("dialog").then(async (dialog) => {
+        await dialog.dismiss();
+        expect(dialog.message()).toContain(leaveWarning);
+      });
       await page.keyboard.press("Escape");
+      await discard;
       await expect(input).toHaveValue("Draft");
       await input.fill(original);
       await page.keyboard.press("Escape");
@@ -252,14 +263,11 @@ test("forms keep early input and ask before leaving only while a draft differs",
         .getByRole("alert")
         .filter({ hasText: /(?:could|did) not confirm/ }),
     ).toBeVisible();
-    await button("Sign out").click();
-    await expect(page.getByText("The change may already be saved.", { exact: true })).toBeVisible();
-    await expect(page.getByText(/will be lost/)).toHaveCount(0);
-    await button("Stay").click();
+    await checkDraftSignOut(page);
     if (save === "Save changes") {
       const question = page.waitForEvent("dialog").then(async (dialog) => {
         await dialog.dismiss();
-        expect(dialog.message()).toContain("The change may already be saved.");
+        expect(dialog.message()).toContain(leaveWarning);
       });
       await button("Cancel").click();
       await question;
@@ -295,7 +303,7 @@ test("forms keep early input and ask before leaving only while a draft differs",
     await expect(field("Display name")).toHaveValue("Draft name");
   }
   await button("Sign out").click();
-  await expect(page.getByText("Your unsaved display name will be lost.")).toBeVisible();
+  await expect(page.getByText(leaveWarning, { exact: true })).toBeVisible();
   await page.route("/api/auth/sign-out", (route) => route.abort(), { times: 1 });
   await button("Sign out anyway").click();
   await expect(button("Sign out")).toBeEnabled();

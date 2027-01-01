@@ -1,4 +1,8 @@
-import { confirmDiscard, useLeaveWarning } from "@/components/app/work-history/use-leave-warning";
+import {
+  UNKNOWN_RESULT,
+  confirmDiscard,
+  useLeaveWarning,
+} from "@/components/app/work-history/use-leave-warning";
 import { useContext, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import type { ProjectSearch, WorkspaceRole } from "@devws/contracts";
 import { Button } from "@/components/ui/button";
@@ -75,7 +79,7 @@ export function TaskDialog({
   const modal = useRef<HTMLDialogElement>(null);
   const deny = useContext(AccessDenied);
   const [locked, setLocked] = useState<Creation>();
-  useLeaveWarning(dirty, "Unsaved task details will be lost.", !!locked);
+  useLeaveWarning(dirty);
   const [destination, setDestination] = useState<{
     workspace: string;
     project?: string;
@@ -191,7 +195,16 @@ export function TaskDialog({
       modal={modal}
       title={task ? "Assign task" : "New task"}
       dismiss={() => {
-        if (!dirty || confirmDiscard(!!locked, "Discard your task details?")) close(!!locked);
+        if (
+          !dirty ||
+          (locked
+            ? window.confirm(
+                UNKNOWN_RESULT +
+                  " Check the task list before you create another task. Discard your task details?",
+              )
+            : confirmDiscard("Discard your task details?"))
+        )
+          close(!!locked);
       }}
       submit={submit}
       label={task ? "Save assignment" : locked ? "Try again" : "Create task"}

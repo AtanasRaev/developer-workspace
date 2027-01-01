@@ -2,7 +2,7 @@
 import { useContext, useEffect, useRef, useState, useTransition } from "react";
 import { useOverview } from "../overview";
 import { AccessDenied } from "@/components/app/workspace-access";
-import { useLeaveWarning } from "@/components/app/work-history/use-leave-warning";
+import { confirmDiscard, useLeaveWarning } from "@/components/app/work-history/use-leave-warning";
 import { Panel, Row } from "@/components/app/settings/panels";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -43,7 +43,7 @@ export function Invitations({
   const issuing = dialog === "invite";
   const path = workspaces + "/" + workspaceId + "/invitations";
   const [blocked, setBlocked] = useState(false);
-  useLeaveWarning(!!email, "Your invitation address will be lost.");
+  useLeaveWarning(!!email);
   function open(next: "invite" | Invitation) {
     change.setError("");
     change.setNotice(undefined);
@@ -126,7 +126,7 @@ export function Invitations({
           label={issuing ? "Invite member" : "Confirm revocation"}
           pending={change.pending}
           dismiss={() => {
-            if (!email || confirm("Discard the invitation address?")) {
+            if (!email || confirmDiscard("Discard the invitation address?")) {
               close();
               change.setError("");
             }

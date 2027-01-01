@@ -6,15 +6,10 @@ import { useWorkAccess, type WorkAccess } from "./work-access";
 import { reloadOnRestore } from "../session-keep-alive";
 import { useLeaveWarning } from "./use-leave-warning";
 
-export function useWorkPage(
-  access: WorkAccess,
-  edited: boolean,
-  keepPage = false,
-  unknown = false,
-) {
+export function useWorkPage(access: WorkAccess, edited: boolean, keepPage = false) {
   const request = useRef<AbortController | null>(null);
   const checkAccess = useWorkAccess(access);
-  const reload = useLeaveWarning(edited, undefined, unknown);
+  const reload = useLeaveWarning(edited);
   const verify = useEffectEvent(async (signal: AbortSignal) => {
     try {
       await checkAccess(signal);

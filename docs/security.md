@@ -119,6 +119,8 @@ Server components read the session with `refresh: false`. They never extend the 
 
 The browser disables **Sign out** until JavaScript is ready. The button sends a JSON request to `POST /api/auth/sign-out`. The authentication route checks the origin and the rate limit. On success, the browser opens `/sign-in`.
 
+The leave warning tracks which forms need protection. It contains no field values. **Sign out** shows “Anything that is not saved yet will be lost.” once, even if several forms have changes. This includes unsent feedback after you close the dialog. The text stays in memory. If the server refused a message, the app checks the account when you reopen the dialog. **Stay** and a failed sign-out keep the warnings active. After the server confirms sign-out, the app clears the warnings before it opens the sign-in page.
+
 Better Auth 1.7.32 can report success after a database error during sign-out. The server reads the signed session cookie with the same function as Better Auth. After Better Auth reports success, the server checks the `Session` table for that token. An absent or expired session permits success. A missing cookie or an invalid signature gives the same success response. On success, the browser clears the cookie.
 
 If the session is still active or the server cannot check it, the server returns `500 INTERNAL_SERVER_ERROR`. It discards the cookie headers from Better Auth. The old cookie can still give access. The browser stays on the page and shows an error. Select **Sign out** again to retry with the same cookie. The same action is available on the frame error page.

@@ -6,7 +6,11 @@ import { Input } from "@/components/ui/input";
 import { useFinanceDenial, SavedNotice } from "@/components/app/finance-feedback";
 import { change } from "@/components/app/invoices/invoice-change";
 import { checkInvoice, type Detail } from "@/components/app/invoices/invoice-read";
-import { UNKNOWN_RESULT, useLeaveWarning } from "@/components/app/work-history/use-leave-warning";
+import {
+  LEAVE_WARNING,
+  UNKNOWN_RESULT,
+  useLeaveWarning,
+} from "@/components/app/work-history/use-leave-warning";
 import { InvoiceDialog } from "./invoice-dialog";
 import { WorkTime } from "./invoice-document";
 
@@ -47,9 +51,9 @@ export function InvoicePayments({
   const deny = useFinanceDenial("invoice");
   const dirty = target === "record" && (!!amount || date !== today);
   const warning =
-    (retry ? UNKNOWN_RESULT : "You will lose the payment values.") +
+    (retry ? UNKNOWN_RESULT : LEAVE_WARNING + " Discard?") +
     " Check the history before you record a payment again.";
-  useLeaveWarning(dirty, warning);
+  useLeaveWarning(dirty);
   useLayoutEffect(() => {
     if (!pending && operation.message) alert.current?.focus();
   }, [pending, operation]);

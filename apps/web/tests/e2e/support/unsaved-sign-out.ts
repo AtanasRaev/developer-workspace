@@ -1,6 +1,8 @@
 import type { Locator, Page, TestInfo } from "@playwright/test";
 import { expect, expectNoHorizontalScroll } from "./fixtures";
 
+export const leaveWarning = "Anything that is not saved yet will be lost.";
+
 export async function checkUnsavedSignOut(
   page: Page,
   input: Locator,
@@ -21,7 +23,7 @@ export async function checkUnsavedSignOut(
   await button(narrow ? "Open menu" : "Collapse sidebar").click();
   const signOut = button("Sign out");
   await signOut.click();
-  const warning = page.getByText("Unsaved entries will be lost.");
+  const warning = page.getByText(leaveWarning, { exact: true });
   await expect(warning).toBeInViewport();
   const stay = button("Stay");
   const anyway = button("Sign out anyway");
@@ -64,12 +66,12 @@ export async function checkUnsavedSignOut(
   expect((await page.request.get("/api/v1/me")).status()).toBe(401);
 }
 
-export async function checkUnconfirmedSignOut(page: Page, narrow = false) {
+export async function checkDraftSignOut(page: Page, narrow = false) {
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   if (narrow) await button("Open menu").click();
   await button("Sign out").click();
-  await expect(page.getByText("The change may already be saved.", { exact: true })).toBeVisible();
-  await expect(page.getByText(/will be lost/)).toHaveCount(0);
+  await expect(page.getByText(leaveWarning, { exact: true })).toBeVisible();
+  await expect(page.getByText("The change may already be saved.", { exact: true })).toHaveCount(0);
   await button("Stay").click();
   if (narrow) await page.keyboard.press("Escape");
 }

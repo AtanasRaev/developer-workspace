@@ -78,7 +78,7 @@ export function TaskDetails({
   const mine = memberId && task.assignee?.userId === memberId;
   const canEdit = task.revision < MAX_TASK_REVISION;
   const ready = useHydrated();
-  useLeaveWarning(!!draft, "Unsaved task details will be lost.", issue?.kind === "unknown");
+  useLeaveWarning(!!draft);
   const disabled = !ready || pending || blocked || issue?.kind === "unknown";
   const archiveBlocked = active && !!draft;
 
@@ -303,11 +303,7 @@ export function TaskDetails({
                   variant="outline"
                   disabled={disabled}
                   onClick={() => {
-                    if (
-                      draft &&
-                      !confirmDiscard(issue?.kind === "unknown", "Discard your task details?")
-                    )
-                      return;
+                    if (draft && !confirmDiscard("Discard your task details?")) return;
                     form.current?.reset();
                     setDraft(undefined);
                     setInvalid(undefined);

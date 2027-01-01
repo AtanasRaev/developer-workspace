@@ -29,16 +29,7 @@ export function CreateTeam({ userId }: { userId: string }) {
   const [attempt, setAttempt] = useState<{ key: string; creationKey: string; stored: boolean }>();
   const ready = useHydrated();
   const temporary = attempt?.stored === false;
-  const [unconfirmed, setUnconfirmed] = useState(false);
-  useLeaveWarning(
-    !!name,
-    unconfirmed
-      ? UNKNOWN_RESULT +
-          (temporary
-            ? " Stay here to retry. If you leave, check My teams before you create this Team again."
-            : "")
-      : "Your Team name will be lost.",
-  );
+  useLeaveWarning(!!name);
   function reset(key: string) {
     try {
       sessionStorage.removeItem(key);
@@ -46,7 +37,6 @@ export function CreateTeam({ userId }: { userId: string }) {
       /* Storage is optional. */
     }
     setAttempt(undefined);
-    setUnconfirmed(false);
   }
   async function submit() {
     const parsed = TeamWorkspaceName.safeParse(name);
@@ -88,7 +78,6 @@ export function CreateTeam({ userId }: { userId: string }) {
     if (!result) return;
     if (result.kind === "confirmed") return enter(String(result.data.id), "created");
     if (result.kind === "unknown" || result.conflict) {
-      setUnconfirmed(true);
       // The server derives a unique slug from this account and creation key.
       const slug = "t-" + (await digest(userId + ":" + creationKey));
       const teams = stored ? await change.list() : await change.list().catch(() => []);
@@ -131,7 +120,11 @@ export function CreateTeam({ userId }: { userId: string }) {
             variant="outline"
             className="w-fit"
             onClick={() => {
-              if (confirmDiscard(unconfirmed, "Discard this Team name?")) {
+              if (
+                temporary
+                  ? window.confirm(UNKNOWN_RESULT + " " + stay + " Discard this Team name?")
+                  : confirmDiscard("Discard this Team name?")
+              ) {
                 reset(attempt.key);
                 setName("");
                 change.setError("");

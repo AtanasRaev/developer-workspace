@@ -1,3 +1,4 @@
+import { leaveWarning } from "./support/unsaved-sign-out";
 import { openTeamProjects, openPersonal } from "./support/overview";
 import { editProject, projectTab, changeProjectState } from "./support/new-project";
 import { controlDeadline } from "./support/deadline";
@@ -432,7 +433,7 @@ test("Owner creates with a mark, edits, handles a conflict, archives and restore
   await expect(name).toHaveValue("Outdated");
   const discard = page.waitForEvent("dialog").then(async (question) => {
     await question.accept();
-    expect(question.message()).toBe("Discard your project details?");
+    expect(question.message()).toBe(leaveWarning + " Discard your project details?");
   });
   await button(page, "Reload projects").click();
   await discard;

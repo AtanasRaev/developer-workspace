@@ -232,8 +232,7 @@ export function TimeTimer({
         (draft.base.revision !== snapshot.revision || !sameDetails(draft.base, snapshot))));
   const locked = !ready || timer.disabled || !!retry;
   const feedback = issue?.message || notice;
-  const unconfirmed = !!retry || issue?.kind === "unknown";
-  useLeaveWarning(edited, undefined, unconfirmed);
+  useLeaveWarning(edited);
   useLayoutEffect(() => {
     if (target.current) {
       const field = target.current === "edit" ? edit.current : description.current;
@@ -448,8 +447,7 @@ export function TimeTimer({
             variant="outline"
             disabled={pending || !!retry}
             onClick={() => {
-              if (home && edited && !confirmDiscard(unconfirmed, "Discard your timer details?"))
-                return;
+              if (home && edited && !confirmDiscard("Discard your timer details?")) return;
               target.current = "edit";
               timer.dismiss();
               setDraft(undefined);

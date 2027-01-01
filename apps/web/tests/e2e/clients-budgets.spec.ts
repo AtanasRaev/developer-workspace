@@ -1,3 +1,4 @@
+import { checkDraftSignOut, leaveWarning } from "./support/unsaved-sign-out";
 import { goBackAndSignOut } from "./support/go-back-and-sign-out";
 import { randomUUID } from "node:crypto";
 import type { Dialog, Page, Route } from "@playwright/test";
@@ -322,9 +323,7 @@ test("Personal creation and rename keep confirmed names and never repeat an unkn
   await expect(name).toBeEnabled();
   await name.press("Enter");
   expect(writes).toBe(3);
-  await button(page, "Sign out").click();
-  await expect(page.getByText("The change may already be saved.")).toBeVisible();
-  await button(page, "Stay").click();
+  await checkDraftSignOut(page);
   await question(page, () => link(page, "Budgets").click());
   await question(page, () => button(page, "Reload clients").click());
   await expect(name).toHaveValue("Ocean");
@@ -419,12 +418,15 @@ test("budget edits use the displayed revision, preserve drafts and recover from 
   page.on("dialog", answer);
   await amount.press("Escape");
   await expect(amount).toHaveValue("37");
-  expect(questions).toEqual(["Discard the unsaved budget?"]);
+  expect(questions).toEqual([leaveWarning + " Discard the unsaved budget?"]);
   await amount.fill("38");
   await amount.press("Escape");
   await expect(dialog).toHaveCount(0);
   page.off("dialog", answer);
-  expect(questions).toEqual(["Discard the unsaved budget?", "Discard the unsaved budget?"]);
+  expect(questions).toEqual([
+    leaveWarning + " Discard the unsaved budget?",
+    leaveWarning + " Discard the unsaved budget?",
+  ]);
   await expect(button(page, set)).toBeFocused();
   await button(page, set).press("Enter");
   await expect(amount).toHaveValue("");

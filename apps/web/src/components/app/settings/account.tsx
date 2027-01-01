@@ -45,7 +45,7 @@ export function Account({
     wasPending.current = pending;
   }, [pending, verified]);
   const dirty = draft !== saved;
-  useLeaveWarning(dirty, "Your unsaved display name will be lost.", issue?.kind === "unknown");
+  useLeaveWarning(dirty);
   const invalid = dirty && !draft.trim();
   return (
     <div className="grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
@@ -140,11 +140,7 @@ export function Account({
               variant="outline"
               disabled={!dirty || pending}
               onClick={() => {
-                if (
-                  dirty &&
-                  !confirmDiscard(issue?.kind === "unknown", "Discard your display name changes?")
-                )
-                  return;
+                if (dirty && !confirmDiscard("Discard your display name changes?")) return;
                 setDraft(saved);
                 setIssue(null);
                 input.current?.focus();

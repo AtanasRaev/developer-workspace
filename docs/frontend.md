@@ -368,7 +368,11 @@ Wait for disabled fields to become available. Sign-in fields accept browser auto
 
 If you change project details, a repository link, a task, a client name, a display name or an invoice, the app asks before you discard the change. To leave without a question, save the change or restore the original value. Saving one section of project **Settings** keeps changes in the other sections. The warning stays active for those changes. **Preferences** saves each choice immediately.
 
-If the app cannot confirm a save, the discard and **Sign out** questions say “The change may already be saved.” The browser uses its own text when you leave the document. If you stay after you select a workspace with the keyboard, focus returns to the workspace menu button. After you select **Sign out anyway** and the server confirms the sign-out, the browser does not ask again.
+The discard question says “Anything that is not saved yet will be lost.” **Sign out** shows this sentence once, even if you changed more than one form. The warning for a new client name stays active when you collapse **New client**. On the Devices page, the warning for a changed device name stays active when you collapse **Revoked**. The browser uses its own question when you leave the document.
+
+If the app cannot confirm a save and locks the submitted values, the form can say “The change may already be saved.” Check the payment history before you record a payment again. For a new Team with a temporary key, stay on the page to retry or check **My teams** before you create the Team again. For a new task, check the task list first. In session details, select **Reload session** to check the result. If another form has unsaved changes, the browser asks before it reloads the page.
+
+If you stay after you select a workspace with the keyboard, focus returns to the workspace menu button. After you select **Sign out anyway** and the server confirms the sign-out, the browser does not ask again.
 
 ## Project budgets (Implemented)
 
@@ -669,6 +673,7 @@ The initial period is the full current month in the Owner's account time zone. T
 
 - Select **Beta** in the app header to open the public notice. The notice explains beta testing, feedback, and data handling.
 - Select **Send feedback** to open the form. Select a category and enter a message. **Include current page path** is selected by default. Clear it to omit the path. The form sends the pathname without the query string or fragment. The dialog supports keyboard focus and Escape.
+- **Cancel** and Escape keep your feedback text in memory. Until you clear the message or the server confirms the submission, **Sign out** asks before you leave. The browser can also ask when you use Back, follow a link to another document or reload the page.
 - If the session ends after a password change, you can copy a refused message. Each time you open **Send feedback** again, the app checks the account before it shows the message. You can see the text if you are signed out or use the same account. The app discards the draft when you send it successfully, clear the field, leave the page or change accounts.
 - Escape, **Cancel**, the request deadline and leaving the document stop a pending send. This also applies when the page reloads after an account change. The server can still save a message that it has received. Check **My feedback** before you send the message again.
 - In **Account settings**, open **Data**. Use the link under **My feedback** to see your submissions and their current status.

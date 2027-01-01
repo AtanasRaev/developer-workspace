@@ -1,3 +1,4 @@
+import { leaveWarning } from "./support/unsaved-sign-out";
 import { openPersonal } from "./support/overview";
 import {
   projectSettings,
@@ -530,9 +531,7 @@ test("task details show current Team rights, handle a competing claim and keep a
     await expect(button("Take task")).toBeVisible();
     await owner.getByLabel("Description").fill("Private pending text");
     await owner.getByRole("button", { name: "Sign out" }).click();
-    await expect(
-      owner.getByText("Unsaved task details will be lost.", { exact: true }),
-    ).toBeVisible();
+    await expect(owner.getByText(leaveWarning, { exact: true })).toBeVisible();
     await owner.getByRole("button", { name: "Sign out anyway" }).click();
     await expect(owner).toHaveURL("/sign-in");
     await signIn(owner, E2E_USERS.taskDraft.email);
