@@ -1,3 +1,4 @@
+import { openPersonal } from "./support/overview";
 import {
   projectSettings,
   projectTab,
@@ -15,7 +16,7 @@ test.use({ viewport: { width: 320, height: 640 } });
 async function createProject(page: Page, user: { name: string; email: string }) {
   await signUp(page, user);
   await expect(page).toHaveURL("/app");
-  await page.getByRole("link", { name: "Projects", exact: true }).press("Enter");
+  await openPersonal(page, "Projects");
   await newProject(page);
   await page.getByLabel("Project name").fill("Synthetic links project");
   await page.getByRole("button", { name: "Create project" }).press("Enter");

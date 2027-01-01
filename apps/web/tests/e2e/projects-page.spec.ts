@@ -1,3 +1,4 @@
+import { openTeamProjects, openPersonal } from "./support/overview";
 import { editProject, projectTab, changeProjectState } from "./support/new-project";
 import { controlDeadline } from "./support/deadline";
 import { readFile } from "node:fs/promises";
@@ -33,13 +34,9 @@ async function projects(page: Page, user: { name: string; email: string }, team 
     await page.getByLabel("Team workspace name").fill("Atlas Studio");
     await button(page, "Create team workspace").click();
     await expect(page).toHaveURL(/\/team$/);
-    await page.goto("/app");
-  }
-  const workspace = page
-    .getByRole("list", { name: "Workspaces" })
-    .getByRole("listitem")
-    .filter({ hasText: team ? "Atlas Studio" : "Personal workspace" });
-  await workspace.getByRole("link", { name: "Projects", exact: true }).click();
+    await openTeamProjects(page, "Atlas Studio");
+  } else await openPersonal(page, "Projects");
+  await expect(page).toHaveURL(/\/projects$/);
   await expect(button(page, "New project")).toBeEnabled();
   return new URL(page.url()).pathname;
 }
@@ -576,7 +573,7 @@ test("Leaving an unconfirmed change reloads the list and both counts", async ({ 
   await expect(link(page, "Saved 0")).toHaveCount(0);
 
   await page.goBack();
-  await expect(page.getByRole("list", { name: "Workspaces" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
   await page.goForward();
   await expect(link(page, "Active 2")).toBeVisible();
   await expect(link(page, "Archived 1")).toBeVisible();

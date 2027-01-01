@@ -150,6 +150,7 @@ type Start = Pick<
   "projectId" | "taskId" | "description"
 >;
 type TimePage = {
+  managed?: () => void;
   checkAccess: (signal: AbortSignal) => Promise<void>;
   updated: (before: TimerSnapshot, after: TimerSnapshot, change?: Change) => void;
 };
@@ -187,7 +188,7 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
   const [needsReload, setNeedsReload] = useState(false);
   const [issue, setIssue] = useState<TimerIssue | null>(null);
   const [billableRevision, setBillableRevision] = useState<number>();
-  const snapshot = local && local.revision >= initial.revision ? local : initial;
+  const snapshot = !time?.managed && local && local.revision >= initial.revision ? local : initial;
   const billable = canBill && billableRevision === snapshot.revision;
   const apiPath = `/api/v1/workspaces/${workspaceId}/timer`;
 
@@ -339,7 +340,7 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
         try {
           publish(await read(signal));
           if (time && (code === "timer_project_archived" || response.status === 404))
-            router.refresh();
+            (time.managed ?? router.refresh)();
         } catch {
           // Keep the reason and require a successful read before another change.
         }
@@ -373,7 +374,7 @@ export function useTimer({ workspaceId, initial, canBill, team, time, overview }
   useEffect(() => {
     if (!pending && restorePending.current) restore();
   }, [pending]);
-  const watch = !!time;
+  const watch = !!time && !time.managed;
   useEffect(() => {
     if (!watch) return;
     // Focus and visibility can both change when the user returns to the tab.

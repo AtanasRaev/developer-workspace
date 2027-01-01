@@ -1,3 +1,4 @@
+import { openPersonal } from "./support/overview";
 import { goBackAndSignOut } from "./support/go-back-and-sign-out";
 import { seed } from "./support/finance";
 import { readFile } from "node:fs/promises";
@@ -517,14 +518,15 @@ test("Reports reconciles each project row with local dates and the downloaded CS
   const user = E2E_USERS.reports;
   await signUp(page, user);
   await setE2eTimeZone(user.email, "Europe/Sofia");
-  const path = (await link(page, "Development cost report").getAttribute("href"))!;
+  await openPersonal(page, "Finances");
+  const path = (await link(page, "Reports").getAttribute("href"))!;
   const id = path.split("/")[3]!;
   const api = path.replace("/app", "/api/v1");
   const main = page.getByRole("main");
   const table = main.getByRole("table", { name: "Projects" });
   const download = main.getByRole("button", { name: "Download CSV", exact: true });
   const period = main.getByRole("navigation", { name: "Period", exact: true });
-  await link(page, "Development cost report").press("Enter");
+  await link(page, "Reports").press("Enter");
   await expect(main).toContainText("No saved time or finalized invoices match these dates.");
   const now = new Date((await main.locator("time").getAttribute("datetime"))!);
   const today = now.toLocaleDateString("sv-SE", { timeZone: "Europe/Sofia" });

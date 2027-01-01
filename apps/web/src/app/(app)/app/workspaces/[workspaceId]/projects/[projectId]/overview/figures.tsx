@@ -1,5 +1,4 @@
-import type { ReactNode } from "react";
-import { Icon, type IconName } from "@/components/ui/icon";
+import { Metric, Amounts, Missing } from "@/components/app/overview/metrics";
 import { Share } from "@/components/app/budget-share";
 import { duration } from "@/components/app/time-entries/duration";
 import { toLocalTime } from "@/components/app/time-entries/to-local-time";
@@ -9,62 +8,19 @@ import type { Blocks } from "./read";
 
 const muted = "text-muted-foreground";
 const line = "flex flex-wrap justify-between gap-x-4 gap-y-1";
-function Metric({
-  icon,
-  label,
-  children,
-  note,
-}: {
-  icon: IconName;
-  label: string;
-  children?: ReactNode;
-  note?: ReactNode;
-}) {
-  return (
-    <div className="grid min-w-0 content-start gap-1 px-4 py-2">
-      <dt className="flex items-center gap-2 text-xs text-muted-foreground">
-        <Icon name={icon} className="size-4" />
-        {label}
-      </dt>
-      <dd className="text-xl font-semibold">{children ?? "Unknown"}</dd>
-      {note && <dd className="text-xs text-muted-foreground">{note}</dd>}
-    </div>
-  );
-}
-
-type Money = Blocks["finances"];
-function Amounts({
-  finance,
-  field,
-}: {
-  finance: Money;
-  field: "estimated" | "invoiced" | "received";
-}) {
-  const { series } = finance.history;
-  return series.length ? (
-    series.map((r) => (
-      <span key={r.currency} className="block">
-        {r.totals[field]} {r.currency}
-      </span>
-    ))
-  ) : (
-    <span className="text-sm font-normal">No amounts reported</span>
-  );
-}
-function Missing({ finance }: { finance: Money }) {
-  const seconds = finance.history.periods[0]!.noRateSeconds;
-  return seconds > 0 ? (
-    <span className="text-warning">Billable work without a rate · {duration(seconds)}</span>
-  ) : null;
-}
 export function Figures({
   owner,
   archived,
+  loading,
   tasks,
   time,
   finances,
   github,
-}: { owner: boolean; archived: boolean } & Partial<Blocks>) {
+}: {
+  owner: boolean;
+  archived: boolean;
+  loading: Record<"tasks" | "time" | "github" | "finances", boolean>;
+} & Partial<Blocks>) {
   const pulls = github?.pulls;
   return (
     <dl
@@ -74,6 +30,7 @@ export function Figures({
       }
     >
       <Metric
+        loading={loading.tasks}
         icon="tasks"
         label={archived ? "Archived tasks completed" : "Tasks completed"}
         note={
@@ -97,6 +54,7 @@ export function Figures({
         )}
       </Metric>
       <Metric
+        loading={loading.time}
         icon="time"
         label={owner ? "Tracked this month" : "Your time this month"}
         note={time && time.from.slice(0, 7)}
@@ -104,11 +62,11 @@ export function Figures({
         {time && duration(time.seconds)}
       </Metric>
       {owner && (
-        <Metric icon="time" label="Billable this month">
+        <Metric loading={loading.time} icon="time" label="Billable this month">
           {time && "parts" in time && time.parts ? duration(time.parts[0]) : undefined}
         </Metric>
       )}
-      <Metric icon="orbit" label="Open pull requests">
+      <Metric loading={loading.github} icon="orbit" label="Open pull requests">
         {github?.state.status === "disconnected"
           ? "Not connected"
           : pulls && (
@@ -120,6 +78,7 @@ export function Figures({
       </Metric>
       {owner && (
         <Metric
+          loading={loading.finances}
           icon="clients"
           label="Estimated earnings this month"
           note={finances && <Missing finance={finances} />}
@@ -191,7 +150,7 @@ export function Time({ time }: { time: Blocks["time"] }) {
     </div>
   );
 }
-export function Finances({ finance }: { finance: Money }) {
+export function Finances({ finance }: { finance: Blocks["finances"] }) {
   const { history, rate, budget } = finance;
   return (
     <div className="grid gap-3 px-5 py-4 tabular-nums">

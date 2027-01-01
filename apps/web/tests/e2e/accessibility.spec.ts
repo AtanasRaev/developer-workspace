@@ -112,6 +112,10 @@ async function visit(page: Page, path: string, heading: string | RegExp, info: T
   await expect(page.locator("h1")).toHaveCount(1);
   const title = page.getByRole("heading", { level: 1 });
   await expect(title).toHaveText(heading);
+  if (path === "/app") {
+    await expect(page.locator(".sidebar-profile")).toContainText("Accessibility Tester");
+    await expect(page.getByRole("region", { name: "Your timer" })).toBeVisible();
+  }
 
   const main = page.getByRole("main");
   await expect(main.getByRole("heading", { level: 1 })).toHaveCount(1);
@@ -282,7 +286,7 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
   async function checkRoutes(populated: boolean, sendHeartbeat?: () => Promise<void>) {
     const project = `${projects}/${projectId}`;
     const routes: [string, string | RegExp, (string | RegExp)?][] = [
-      ["/app", /Accessibility Tester/],
+      ["/app", "Overview"],
       ["/app/settings", "Account settings"],
       ["/app/teams/invitations", "Teams", populated ? "Accessibility team" : undefined],
       [`${workspace}/settings`, "Workspace settings"],
@@ -345,7 +349,7 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
   }
 
   try {
-    await scanEmptyState("/app", /Accessibility Tester/, "Initial checklist", async () => {
+    await scanEmptyState("/app", "Overview", "Initial checklist", async () => {
       const steps = page.getByRole("list", { name: "Get started steps" });
       await expect(steps.getByRole("link", { name: "Enter a project name" })).toBeVisible();
       await expect(steps.getByRole("link", { name: "Create a project first" })).toHaveCount(4);

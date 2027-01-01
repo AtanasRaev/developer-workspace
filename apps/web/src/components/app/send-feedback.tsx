@@ -66,7 +66,8 @@ export function SendFeedback({ icon }: { icon: React.ReactNode }) {
   const [messageText, setMessageText] = useState("");
   const [refused, setRefused] = useState(false);
   const [open, setOpen] = useState(false);
-  const recovery = useRecovery(refused && open);
+  const message = useRef<HTMLTextAreaElement>(null);
+  const recovery = useRecovery(refused && open, message);
   const showMessage = !refused || (open && recovery.show);
   const pending = result.kind === "pending";
 
@@ -267,6 +268,7 @@ export function SendFeedback({ icon }: { icon: React.ReactNode }) {
               <Label htmlFor="feedback-message">Message</Label>
               {recovery.retry}
               <textarea
+                ref={message}
                 hidden={!showMessage}
                 value={showMessage ? messageText : ""}
                 id="feedback-message"

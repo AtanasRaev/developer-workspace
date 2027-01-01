@@ -2,21 +2,20 @@ import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { AccessDenied } from "@/components/app/workspace-access";
 import { Failure, message } from "@/components/app/github/request";
 import { hasSettingsBookmark, useProjectGuard, useProjectVisibility } from "../project-guard";
-import { month, readers, type Blocks, type Key, type Scope } from "./read";
-
-type Results = { [K in Key]?: { value?: Blocks[K]; error?: string } };
-type Selection = Partial<Record<Key, AbortController>>;
+import { month } from "@/components/app/overview/read";
+import { useLoader } from "@/components/app/overview/use-loader";
+import { readers, type Blocks, type Key, type Scope } from "./read";
 
 export function useOverview(scope: Scope) {
   const { access, project, team } = scope;
   const archived = !!project.archivedAt;
   const deny = useContext(AccessDenied);
   const check = useProjectGuard(access);
-  const [results, set] = useState<Results>({});
+  const { results, set, active, mounted, reserve, load: run } = useLoader<Blocks>();
   const [repository, setRepository] = useState<Blocks["github"]["state"]>();
-  const active = useRef<Selection>({});
+
   const githubStarted = useRef(false);
-  const mounted = useRef(false);
+
   const keys: Key[] = ["project", "tasks", "time"];
   if (!archived) keys.push("timer");
   if (access.owner) keys.push("finances");
@@ -24,11 +23,7 @@ export function useOverview(scope: Scope) {
   if (!team && access.owner) keys.push("agents");
 
   useLayoutEffect(() => {
-    mounted.current = true;
     return () => {
-      mounted.current = false;
-      for (const controller of Object.values(active.current)) controller.abort();
-      active.current = {};
       githubStarted.current = false;
     };
   }, []);
@@ -51,40 +46,30 @@ export function useOverview(scope: Scope) {
     }));
   }
 
-  // Reserve a block before the access check. A later retry supersedes even a slow check.
-  function reserve(key: Key) {
-    active.current[key]?.abort();
-    const controller = new AbortController();
-    active.current[key] = controller;
-    return controller;
-  }
   async function load(
     key: Key,
     controller: AbortController,
     accessCheck: Promise<string | null>,
     parent?: AbortSignal,
   ) {
-    const signal = AbortSignal.any([
-      controller.signal,
-      AbortSignal.timeout(20000),
-      ...(parent ? [parent] : []),
-    ]);
-    try {
-      const zone = await accessCheck;
-      signal.throwIfAborted();
-      const value = await readers(scope, signal, deny, month(zone), setRepository)[key]();
-      signal.throwIfAborted();
-      if (key === "project" && "archivedAt" in value && !!value.archivedAt !== archived) {
-        location.reload();
-        return;
-      }
-      set((previous) => ({ ...previous, [key]: { value } }));
-    } catch (error) {
-      if (!controller.signal.aborted && !parent?.aborted) fail(key, error);
-    } finally {
-      if (active.current[key] === controller) delete active.current[key];
-      controller.abort();
-    }
+    return run(
+      key,
+      controller,
+      async (signal) => {
+        const zone = await accessCheck;
+        signal.throwIfAborted();
+        return readers(scope, signal, deny, month(zone), setRepository)[key]();
+      },
+      (value) => {
+        if (key === "project" && "archivedAt" in value && !!value.archivedAt !== archived) {
+          location.reload();
+          return;
+        }
+        set((previous) => ({ ...previous, [key]: { value } }));
+      },
+      (error) => fail(key, error),
+      parent,
+    );
   }
 
   function retry(...selection: Key[]) {

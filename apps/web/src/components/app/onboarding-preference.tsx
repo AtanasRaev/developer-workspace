@@ -1,7 +1,7 @@
 "use client";
 
 import { apiFetch } from "@/lib/api/client";
-import { useRouter } from "next/navigation";
+
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
 
@@ -24,8 +24,13 @@ function subscribeToHydration() {
   return () => {};
 }
 
-export function DismissOnboarding({ restore }: { restore: boolean }) {
-  const router = useRouter();
+export function DismissOnboarding({
+  restore,
+  dismiss: onHide,
+}: {
+  restore: boolean;
+  dismiss: () => void;
+}) {
   const ready = useSyncExternalStore(
     subscribeToHydration,
     () => true,
@@ -52,7 +57,7 @@ export function DismissOnboarding({ restore }: { restore: boolean }) {
       window.history.replaceState(null, "", url);
       const trigger = document.getElementById("open-menu");
       (trigger?.offsetHeight ? trigger : document.getElementById("menu-get-started"))?.focus();
-      router.refresh();
+      onHide();
     } catch {
       setError(true);
     } finally {
@@ -74,7 +79,9 @@ export function DismissOnboarding({ restore }: { restore: boolean }) {
       >
         Hide checklist
       </Button>
-      {restoreFailed && <p role="alert">Could not save your checklist preference.</p>}
+      {restoreFailed && (
+        <p role="alert">Could not confirm your checklist preference. Reload to try again.</p>
+      )}
       {error && <p role="alert">Could not confirm the checklist change. Try again.</p>}
     </div>
   );

@@ -9,7 +9,7 @@ test("shares foreground Team activity and clears the indicator without reloading
   await signUp(page, E2E_USERS.presence);
   await expect(page).toHaveURL("/app");
   const personalProjects = await page
-    .getByRole("navigation", { name: "Personal workspace" })
+    .getByRole("navigation", { name: "Workspace navigation" })
     .getByRole("link", { name: "Projects" })
     .getAttribute("href");
   if (!personalProjects) throw new Error("Missing Personal projects link.");
@@ -19,12 +19,7 @@ test("shares foreground Team activity and clears the indicator without reloading
   await expect(page.getByRole("button", { name: "Create team workspace" })).toBeEnabled();
   await page.getByRole("button", { name: "Create team workspace" }).press("Enter");
   await expect(page).toHaveURL(/\/team$/);
-  await page.goto("/app");
-  await page
-    .getByRole("listitem")
-    .filter({ hasText: "Presence practice" })
-    .getByRole("link", { name: "Team sharing" })
-    .press("Enter");
+  await page.getByRole("link", { name: "Sharing", exact: true }).press("Enter");
   await expect(page).toHaveURL(/\/workspaces\/[^/]+\/team\/sharing$/);
   const presenceUrl = new URL(page.url());
   const workspaceId = presenceUrl.pathname.split("/")[3]!;

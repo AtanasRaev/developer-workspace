@@ -4,7 +4,16 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Overview
+
+- Personal **Overview** shows your timer, saved work, monthly earnings, recent projects and current AI agent sessions. Use **My teams** or the workspace switch to open a Team.
+- The page updates on return and every minute while visible. You can retry a failed section separately. Each project keeps its reported time if a different project is unavailable.
+- If the server does not confirm a new project, a message links to **Projects** after you close the dialog. Check the first project before you try again.
+- The visible checklist updates after the first project and a timer stop. The timer reports changes from another window. Both Overview pages clear private content when the shared session check reports sign-out.
+
 ### Account
+
+- A reopened feedback message keeps focus after the account check if you did not move focus.
 
 - The app checks the account when you return to a tab or another tab reports a session change. A different account clears the page and its drafts. When the browser restores a document, its content stays hidden until the account check succeeds. If the check fails, select **Try again**. Back and Forward in the same document have no new check. K14 remains open for pages in memory after a loss of access.
 - **Send feedback** checks the account again before it shows a refused message in a reopened dialog. Leaving the document cancels a pending send. The server can still save a message that it has received.

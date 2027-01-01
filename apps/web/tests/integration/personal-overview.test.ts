@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { PATCH as changeTimer } from "@/app/api/v1/workspaces/[id]/timer/route";
-import type { Prisma } from "@/generated/prisma/client";
+import { getProjectTimer } from "@/modules/time-tracking/timer";
 import { getDb } from "@/lib/db";
 import * as calendar from "@/modules/time-tracking/calendar-dates";
-import { getMonthlyDashboard } from "@/modules/time-tracking/monthly-dashboard";
-import { monthlyDashboardSql } from "@/modules/time-tracking/summary-query";
+import { getDailyWork } from "@/modules/time-tracking/daily-work";
+import { getFinanceHistory } from "@/modules/finance/finance-history";
 import { requireAuth } from "@/modules/workspaces/authorization";
 import { apiRequest } from "../setup/api-request";
 import { BASE_URL } from "../setup/auth-request";
@@ -69,21 +69,38 @@ async function utcMonth(now: Date) {
   return month;
 }
 
-describe("monthly dashboard", () => {
-  it("retries when the database snapshot has advanced to the next month", async () => {
-    const { principal } = await owner();
-    const month = await utcMonth(await databaseNow());
-    const previous = await resolveCalendarMonth(at(month.start, -1), "UTC");
-    const resolve = vi.spyOn(calendar, "resolveCalendarMonth").mockResolvedValueOnce(previous);
-    try {
-      const refreshed = await getMonthlyDashboard(principal);
-      const resolved = await resolveCalendarMonth(refreshed.sampledAt, "UTC");
-      expect(refreshed.month).toBe(resolved.startDate.slice(0, -3));
-      expect(resolve).toHaveBeenCalledTimes(2); // Resolve the previous month, then retry.
-    } finally {
-      resolve.mockRestore();
-    }
-  });
+async function read(
+  principal: Awaited<ReturnType<typeof requireAuth>>,
+  id: string,
+  zone = "UTC",
+  now = new Date(),
+) {
+  const { startDate } = await resolveCalendarMonth(now, zone);
+  const end = new Date(startDate);
+  end.setUTCMonth(end.getUTCMonth() + 1, 0);
+  const dates = { from: startDate, to: end.toISOString().slice(0, 10) };
+  const work = await getDailyWork(principal, id, dates);
+  const finance = await getFinanceHistory(principal, id, { ...dates, interval: "month" });
+  const timer = await getProjectTimer(principal, id);
+  expect(work.timeZone).toBe(finance.timeZone);
+  expect(work.timeZoneFallback).toBe(finance.timeZoneFallback);
+  return {
+    timeZone: work.timeZone,
+    timeZoneFallback: work.timeZoneFallback,
+    durationSeconds: work.totals.reduce((sum, d) => sum + d.seconds, 0),
+    earnings: {
+      billableSeconds: work.totals.reduce((sum, d) => sum + d.billableSeconds!, 0),
+      noRateSeconds: finance.periods[0]!.noRateSeconds,
+      amounts: finance.series.map((row) => ({
+        currency: row.currency,
+        amount: row.totals.estimated,
+      })),
+    },
+    timer,
+  };
+}
+
+describe("Personal overview reads", () => {
   it("requires ownership and ignores another Personal workspace and the owner's Team", async () => {
     const alice = await owner();
     const bob = await owner("monthly-other@example.com");
@@ -103,16 +120,14 @@ describe("monthly dashboard", () => {
       where: { userId: alice.principal.userId },
       data: { timezone: "invalid/month-zone" },
     });
-    expect(await getMonthlyDashboard(alice.principal)).toMatchObject({
-      workspaceId: alice.workspaceId,
+    expect(await read(alice.principal, alice.workspaceId)).toMatchObject({
       timeZone: "UTC",
       timeZoneFallback: true,
       durationSeconds: 0,
       earnings: { billableSeconds: 0, noRateSeconds: 0, amounts: [] },
-      timer: null,
+      timer: { state: "idle" },
     });
-    expect(await getMonthlyDashboard(bob.principal)).toMatchObject({
-      workspaceId: bob.workspaceId,
+    expect(await read(bob.principal, bob.workspaceId)).toMatchObject({
       durationSeconds: 5,
     });
     await db.workspaceMember.update({
@@ -121,7 +136,9 @@ describe("monthly dashboard", () => {
       },
       data: { role: "ADMIN" },
     });
-    await expect(getMonthlyDashboard(alice.principal)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(read(alice.principal, alice.workspaceId)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
   });
 
   it("clips archived entries and saved prices, then rounds the sum once per currency", async () => {
@@ -179,7 +196,7 @@ describe("monthly dashboard", () => {
       where: { id: archived.id },
       data: { archivedAt: await databaseNow() },
     });
-    expect(await getMonthlyDashboard(principal)).toMatchObject({
+    expect(await read(principal, workspaceId)).toMatchObject({
       durationSeconds: 6,
       earnings: {
         billableSeconds: 4,
@@ -194,29 +211,33 @@ describe("monthly dashboard", () => {
     expect(await db.timeEntryPriceSegment.count()).toBe(4);
   });
 
-  it("counts the two November spans once each when a historical clock change returns to October", async () => {
-    const { workspaceId } = await owner();
+  it("uses the first midnight when the local month starts twice", async () => {
+    const { workspaceId, principal } = await owner();
+    const zone = "America/St_Johns";
+    await db.userPreferences.update({
+      where: { userId: principal.userId },
+      data: { timezone: zone },
+    });
     const item = await project(workspaceId, "Historical entries");
     const startsAt = new Date("2009-11-01T02:29:59Z");
     const endsAt = new Date("2009-11-01T03:30:01Z");
     await save(item, startsAt, endsAt, [
       { startsAt, endsAt, currency: "EUR", rateAmount: 3600, rateRevision: 1 },
     ]);
-    const november = await resolveCalendarMonth(endsAt, "America/St_Johns");
-    const october = await resolveCalendarMonth(startsAt, "America/St_Johns");
-    for (const [month, seconds] of [
-      [november, 61],
-      [october, 3541],
+    for (const [now, seconds] of [
+      [endsAt, 3601],
+      [startsAt, 1],
     ] as const) {
-      const [row] = await db.$queryRaw<object[]>(monthlyDashboardSql(workspaceId, month.ranges));
-      expect(row).toEqual({
+      expect(await read(principal, workspaceId, zone, now)).toMatchObject({
         durationSeconds: seconds,
-        earnings: [{ currency: "EUR", seconds, rateUnitsSeconds: String(seconds * 36_000_000) }],
+        earnings: {
+          billableSeconds: seconds,
+          amounts: [{ currency: "EUR", amount: seconds.toFixed(2) }],
+        },
       });
     }
   });
-
-  it("reports a running or paused project separately and never combines a stopped timer with its saved work", async () => {
+  it("excludes the running and paused timer and counts saved work once on the next read", async () => {
     const { workspaceId, principal, cookie } = await owner();
     const item = await project(workspaceId, "Current project");
     const now = await databaseNow();
@@ -251,9 +272,9 @@ describe("monthly dashboard", () => {
       },
     });
     const expectedTimer = { projectId: item.id, projectName: item.name };
-    expect(await getMonthlyDashboard(principal)).toMatchObject({
+    expect(await read(principal, workspaceId, zone, now)).toMatchObject({
       durationSeconds: 0,
-      timer: { ...expectedTimer, projectColor: null, projectIcon: null, state: "RUNNING" },
+      timer: { ...expectedTimer, projectColor: null, projectIcon: null, state: "running" },
     });
     await db.project.update({ where: { id: item.id }, data: { color: "mint", icon: "orbit" } });
     await db.projectTimer.update({
@@ -265,9 +286,9 @@ describe("monthly dashboard", () => {
         segments: { create: { startsAt: before, endsAt: end } },
       },
     });
-    expect(await getMonthlyDashboard(principal)).toMatchObject({
+    expect(await read(principal, workspaceId, zone, now)).toMatchObject({
       durationSeconds: 0,
-      timer: { ...expectedTimer, projectColor: "mint", projectIcon: "orbit", state: "PAUSED" },
+      timer: { ...expectedTimer, projectColor: "mint", projectIcon: "orbit", state: "paused" },
     });
     const stop = () =>
       apiRequest(changeTimer, `/workspaces/${workspaceId}/timer`, {
@@ -282,39 +303,11 @@ describe("monthly dashboard", () => {
           billable: true,
         }),
       });
-    // Commit a real stop after the totals query, before the reader accesses the timer row.
-    const runTransaction = db.$transaction.bind(db);
-    const transactionSpy = vi.spyOn(db, "$transaction").mockImplementationOnce((read, options) => {
-      if (typeof read !== "function") throw new Error("Expected a read transaction.");
-      return runTransaction(async (transaction) => {
-        const snapshot = new Proxy(transaction, {
-          get(target, key, receiver) {
-            if (key !== "$queryRaw") return Reflect.get(target, key, receiver);
-            return async (query: Prisma.Sql | TemplateStringsArray, ...values: unknown[]) => {
-              const result = await target.$queryRaw(query, ...values);
-              if ("sql" in query) {
-                expect((await stop()).status).toBe(200);
-              }
-              return result;
-            };
-          },
-        });
-        return read(snapshot);
-      }, options);
-    });
-    try {
-      expect(await getMonthlyDashboard(principal)).toMatchObject({
-        durationSeconds: 0,
-        earnings: { billableSeconds: 0 },
-        timer: { state: "PAUSED" },
-      });
-    } finally {
-      transactionSpy.mockRestore();
-    }
-    expect(await getMonthlyDashboard(principal)).toMatchObject({
+    expect((await stop()).status).toBe(200);
+    expect(await read(principal, workspaceId, zone, now)).toMatchObject({
       durationSeconds: 30,
       earnings: { billableSeconds: 30, noRateSeconds: 30 },
-      timer: null,
+      timer: { state: "idle" },
     });
   });
 });

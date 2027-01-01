@@ -1,3 +1,4 @@
+import { openTeamProjects } from "./support/overview";
 import { projectSettings, projectTab, changeProjectState } from "./support/new-project";
 import { newProject, openCreatedProject } from "./support/new-project";
 import { randomUUID } from "node:crypto";
@@ -17,7 +18,10 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     const guest = await guestContext.newPage();
     await signUp(guest, E2E_USERS.invitationGuest);
     await expect(guest).toHaveURL("/app");
-    await guest.getByRole("main").getByRole("link", { name: "Teams", exact: true }).press("Enter");
+    await guest
+      .getByRole("main")
+      .getByRole("link", { name: "My teams", exact: true })
+      .press("Enter");
     await guest.getByRole("link", { name: "Incoming invitations" }).press("Enter");
     await guest.getByRole("button", { name: "Send verification code" }).press("Enter");
     await expect(guest.getByRole("status").filter({ hasText: "Code sent." })).toBeVisible();
@@ -40,9 +44,12 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await expect(page.getByRole("button", { name: "Create team workspace" })).toBeEnabled();
     await page.getByRole("button", { name: "Create team workspace" }).press("Enter");
     await expect(page).toHaveURL(/\/team$/);
-    await page.goto("/app");
-    const ownerTeam = page.getByRole("listitem").filter({ hasText: "Invitation practice" });
-    await ownerTeam.getByRole("link", { name: "Projects", exact: true }).press("Enter");
+    await page.goto("/app/teams");
+    const ownerTeam = page
+      .getByRole("list", { name: "My teams" })
+      .getByRole("listitem")
+      .filter({ hasText: "Invitation practice" });
+    await openTeamProjects(page, "Invitation practice");
     await newProject(page);
     await page.getByLabel("Project name").fill("Shared project");
     await page.getByRole("button", { name: "Create project" }).press("Enter");
@@ -79,8 +86,8 @@ test("an owner invites, revokes and removes, and only the verified recipient can
       ).status(),
     ).toBe(200);
     await seedTeamTask(detailPath.split("/").at(-1)!);
-    await page.goto("/app");
-    await ownerTeam.getByRole("link", { name: "Team", exact: true }).press("Enter");
+    await page.goto("/app/teams");
+    await ownerTeam.getByRole("link", { name: "Switch to team", exact: true }).press("Enter");
     await expect(page.getByRole("link", { name: "Invitations", exact: true })).toBeVisible();
     const rosterPath = new URL(page.url()).pathname;
 
@@ -113,12 +120,19 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await guest.getByRole("button", { name: "Accept invitation" }).press("Enter");
     await expect(guest).toHaveURL(rosterPath);
     await expect(guest.getByText("You joined the Team. Sharing starts off.")).toBeVisible();
-    await guest.goto("/app");
-    await expect(guest).toHaveURL("/app");
-    const team = guest.getByRole("listitem").filter({ hasText: "Invitation practice" });
+    await guest.goto("/app/teams");
+    await expect(guest).toHaveURL("/app/teams");
+    const team = guest
+      .getByRole("list", { name: "My teams" })
+      .getByRole("listitem")
+      .filter({ hasText: "Invitation practice" });
     await expect(team).toContainText("Your role: Member");
-    await expect(team.getByRole("link", { name: "Manage members and invitations" })).toHaveCount(0);
-    await team.getByRole("link", { name: "Projects", exact: true }).press("Enter");
+    await guest.goto(rosterPath + "/management");
+    await expect(guest.getByRole("button", { name: "Leave Team", exact: true })).toBeEnabled();
+    await expect(
+      guest.getByRole("main").getByRole("link", { name: /View members|View invitations/ }),
+    ).toHaveCount(0);
+    await openTeamProjects(guest, "Invitation practice");
     const listPath = new URL(guest.url()).pathname;
     await expect(guest.getByRole("button", { name: "Create project" })).toHaveCount(0);
     await expect(guest.getByRole("button", { name: "New project" })).toHaveCount(0);
@@ -351,21 +365,25 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await guest.goto(tasksPath);
     await expect(guest.getByRole("heading", { name: "Tasks", exact: true })).toBeVisible();
     await expect(guest.getByRole("main")).not.toContainText("Shared task");
-    await guest.goto("/app");
-    await expect(guest.getByRole("list", { name: "Workspaces" })).toBeVisible();
+    await guest.goto("/app/teams");
+    await expect(guest.getByText(/No teams yet/)).toBeVisible();
     await expect(team).toHaveCount(0);
+    await guest.goto("/app");
     await expect(
-      guest.getByRole("main").getByRole("link", { name: "Teams", exact: true }),
+      guest.getByRole("main").getByRole("link", { name: "My teams", exact: true }),
     ).toBeVisible();
 
     await page.goto(rosterPath);
     await issueInvitation();
-    await guest.getByRole("main").getByRole("link", { name: "Teams", exact: true }).press("Enter");
+    await guest
+      .getByRole("main")
+      .getByRole("link", { name: "My teams", exact: true })
+      .press("Enter");
     await guest.getByRole("link", { name: "Incoming invitations" }).press("Enter");
     await guest.getByRole("button", { name: "Accept invitation" }).press("Enter");
     await expect(guest).toHaveURL(rosterPath);
     await expect(guest.getByText("You joined the Team. Sharing starts off.")).toBeVisible();
-    await guest.goto("/app");
+    await guest.goto("/app/teams");
     await expect(team).toContainText("Your role: Member");
 
     await page.goto(rosterPath);
@@ -379,14 +397,17 @@ test("an owner invites, revokes and removes, and only the verified recipient can
       }),
     ).toBeFocused();
     await expect(page.getByRole("button", { name: "Transfer ownership" })).toHaveCount(0);
-    await page.goto("/app");
+    await page.goto("/app/teams");
     await expect(ownerTeam).toContainText("Your role: Member");
     await guest.reload();
     await expect(team).toContainText("Your role: Owner");
     expect((await page.request.get(`${projectApi}/rates`)).status()).toBe(403);
     expect((await guest.request.get(`${projectApi}/rates`)).status()).toBe(200);
-    await expect(team.getByRole("button", { name: "Leave Team" })).toHaveCount(0);
-    await team.getByRole("link", { name: "Team", exact: true }).press("Enter");
+    await guest.goto(rosterPath + "/management");
+    await expect(guest.getByText("Transfer ownership before you leave this Team.")).toBeVisible();
+    await expect(guest.getByRole("button", { name: "Leave Team" })).toHaveCount(0);
+    await guest.goto("/app/teams");
+    await team.getByRole("link", { name: "Switch to team", exact: true }).press("Enter");
     await expect(guest.getByRole("table", { name: "Team members" })).toContainText(
       E2E_USERS.invitationOwner.name,
     );
@@ -396,9 +417,13 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await expect(page.getByRole("button", { name: "Confirm leave" })).toBeEnabled();
     await page.getByRole("button", { name: "Confirm leave" }).press("Enter");
     await expect(page).toHaveURL("/app/teams");
-    await page.goto("/app");
+    await page.goto("/app/teams");
+    await expect(page.getByText(/No teams yet/)).toBeVisible();
     await expect(ownerTeam).toHaveCount(0);
-    await expect(page.getByRole("navigation", { name: "Personal workspace" })).toBeVisible();
+    await page.goto("/app");
+    await expect(
+      page.getByRole("main").getByRole("link", { name: "View all projects" }),
+    ).toBeVisible();
     await guest.reload();
     await expect(
       guest.getByRole("table", { name: "Team members" }).getByText(E2E_USERS.invitationOwner.name),

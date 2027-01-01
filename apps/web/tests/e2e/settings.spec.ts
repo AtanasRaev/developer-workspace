@@ -1,3 +1,4 @@
+import { openPersonal } from "./support/overview";
 import { changeProjectState } from "./support/new-project";
 import { controlDeadline } from "./support/deadline";
 import { newProject, openCreatedProject } from "./support/new-project";
@@ -622,6 +623,31 @@ test("a feedback refusal after a password change keeps the confirmation and the 
   await open.click();
   const field = dialog.locator("#feedback-message");
   await expect(field).toHaveValue("Test feedback from Settings");
+  await field.focus();
+  await field.press("End");
+  const same = await page.context().newPage();
+  await same.goto("/sign-in");
+  await signIn(same, E2E_USERS.settingsFeedback.email, nextPassword);
+  await expect(same).toHaveURL("/app");
+  await same.close();
+  const gate = await holdRequest(page, me, (route) => route.continue());
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await gate.started;
+  await expect(field).toBeHidden();
+  gate.release();
+  await expect(field).toBeFocused();
+  await page.keyboard.type("!");
+  await expect(field).toHaveValue("Test feedback from Settings!");
+  await page.unroute(me);
+  const second = await holdRequest(page, me, (route) => route.continue());
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await second.started;
+  await dialog.getByLabel("Category").focus();
+  second.release();
+  await expect(field).toBeVisible();
+  await expect(dialog.getByLabel("Category")).toBeFocused();
+  await page.unroute(me);
+  await page.context().clearCookies();
   await page.route(me, (route) => route.fulfill({ status: 503 }));
   const other = await page.context().newPage();
   await signUp(other, E2E_USERS.settingsFeedbackOther);
@@ -1069,7 +1095,7 @@ test("an unknown reset result keeps the session notice after the dialog closes",
 });
 
 async function createPersonalProject(page: Page) {
-  await page.getByRole("main").getByRole("link", { name: "Projects", exact: true }).click();
+  await openPersonal(page, "Projects");
   await newProject(page);
   await page.getByLabel("Project name").fill("Studio website");
   await page.getByRole("button", { name: "Create project" }).click();

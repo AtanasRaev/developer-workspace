@@ -1,0 +1,202 @@
+import { useContext, useRef, useState } from "react";
+import { AccessDenied } from "@/components/app/workspace-access";
+import { useLoader } from "@/components/app/overview/use-loader";
+import { useProjectVisibility } from "@/components/app/overview/visibility";
+import { month, dataReader } from "@/components/app/overview/read";
+import { sameDetails } from "@/components/app/time-entries/use-timer";
+import { returnCheck } from "@/lib/api/client";
+import { readers, recent, type Data } from "./read";
+
+type Key = keyof Data;
+const primary: Key[] = ["timer", "projects", "agents", "work", "money"];
+
+export function useHome(workspaceId: string, zone: string) {
+  const api = "/api/v1/workspaces/" + workspaceId;
+  const deny = useContext(AccessDenied);
+  const { results, set, reserve, active, load, mounted } = useLoader<Data>();
+  const [period, display] = useState(() => month(zone));
+  const current = useRef(period);
+  const values = useRef<Partial<Data>>({});
+  const pages = useRef(1);
+  const lastCheck = useRef<Promise<Response> | undefined>(undefined);
+
+  function store<K extends Key>(key: K, value: Data[K]) {
+    values.current[key] = value;
+    set((previous) => ({ ...previous, [key]: { value } }));
+  }
+
+  function run<K extends Key>(
+    key: K,
+    read: (source: ReturnType<typeof readers>) => Promise<Data[K]>,
+    done?: (value: Data[K]) => void,
+  ) {
+    const target = current.current;
+    const check = returnCheck();
+    return load(
+      key,
+      reserve(key),
+      async (signal) => {
+        if (check) {
+          const response = await check;
+          signal.throwIfAborted();
+          if (response.status === 401) deny?.("You are signed out. Sign in again.");
+          if (!response.ok) throw new Error();
+        }
+        signal.throwIfAborted();
+        return read(readers(api, target, dataReader(signal, deny)));
+      },
+      (value) => {
+        if (done) done(value);
+        else store(key, value);
+      },
+      () => {
+        if (key !== "timer" && key !== "projects") delete values.current[key];
+        set((prev) => ({
+          ...prev,
+          [key]: {
+            value: key === "timer" || key === "projects" ? prev[key]?.value : undefined,
+            error:
+              "Could not load " +
+              {
+                timer: "the timer",
+                projects: "projects",
+                work: "tracked time",
+                money: "earnings",
+                agents: "AI agents",
+                details: "project details",
+                rate: "the rate",
+              }[key] +
+              ".",
+          },
+        }));
+      },
+    );
+  }
+
+  function rate() {
+    const id = values.current.timer?.projectId;
+    active.current.rate?.abort();
+    if (id) return run("rate", (source) => source.rate(id));
+    set((prev) => ({ ...prev, rate: undefined }));
+  }
+  function publish(snapshot: Data["timer"]) {
+    if (!mounted.current) return;
+    const before = values.current.timer;
+    if (before && before.revision > snapshot.revision) return;
+    const changed =
+      before && (before.revision !== snapshot.revision || !sameDetails(before, snapshot));
+
+    active.current.timer?.abort();
+    store("timer", snapshot);
+    if (changed) {
+      // Discard all reads that may have sampled the other side of a stop.
+      set((prev) => ({ ...prev, work: undefined, money: undefined, rate: undefined }));
+      delete values.current.work;
+      active.current.rate?.abort();
+      void refresh(["timer", "work", "money"]);
+    } else void rate();
+  }
+
+  function details() {
+    const { work, projects } = values.current;
+    if (!work || !projects) return;
+    const ids = recent(work, current.current)
+      .filter((row) => !row.archived)
+      .slice(0, 5)
+      .filter((row) => !projects.items.some((p) => p.id === row.id))
+      .map((row) => row.id);
+    if (active.current.details && !active.current.details.signal.aborted) return;
+    if (ids.length) return run("details", (source) => source.details(ids));
+    store("details", []);
+  }
+  async function refresh(keys = primary, next = month(current.current.zone), retry = false) {
+    if (!mounted.current) return;
+    // One calendar for all dated blocks. Invalidate both before issuing either read.
+    if (next.today !== current.current.today || next.zone !== current.current.zone) {
+      current.current = next;
+      display(next);
+      for (const key of ["work", "money", "details"] as const) {
+        active.current[key]?.abort();
+        delete values.current[key];
+      }
+      set((prev) => ({ ...prev, work: undefined, money: undefined, details: undefined }));
+      keys = [...new Set<Key>([...keys, "work", "money"])];
+    }
+    if (keys.includes("work") || keys.includes("projects")) active.current.details?.abort();
+    // With an active timer, keep the last pair until we know if a stop
+    // invalidated this sample. The initial reads can render independently.
+    const activeTimer = values.current.timer?.projectId;
+    const timer =
+      keys.includes("timer") || (activeTimer && keys.some((k) => k === "work" || k === "money"))
+        ? run("timer", (source) => source.timer(), publish)
+        : undefined;
+    await Promise.all(
+      keys.map(async (key) => {
+        switch (key) {
+          case "work":
+          case "money":
+            await run(
+              key,
+              async (source) => {
+                const value = await source[key]();
+                if (activeTimer) await timer;
+                if (value.timeZone !== next.zone && retry) throw new Error();
+                return value;
+              },
+              (value) => {
+                if (value.timeZone !== next.zone) {
+                  void refresh(["work", "money"], month(value.timeZone), true);
+                } else store(key, value);
+              },
+            );
+            break;
+          case "projects":
+            await run("projects", async (source) => {
+              const page = await source.projects();
+              for (let i = 1; i < pages.current && page.nextCursor; i++) {
+                const more = await source.projects(page.nextCursor);
+                const ids = new Set(page.items.map((p) => p.id));
+                page.items.push(...more.items.filter((p) => !ids.has(p.id)));
+                page.nextCursor = more.nextCursor;
+              }
+              return page;
+            });
+            break;
+          case "timer":
+            return timer;
+          case "agents":
+            return run("agents", (source) => source.agents());
+          case "details":
+            return details();
+          case "rate":
+            return rate();
+        }
+        if (
+          key !== "money" &&
+          mounted.current &&
+          !active.current.projects &&
+          !active.current.work &&
+          current.current.today === next.today &&
+          current.current.zone === next.zone
+        )
+          return details();
+      }),
+    );
+  }
+  useProjectVisibility(async () => {
+    const check = returnCheck();
+    if (check && lastCheck.current === check) return;
+    lastCheck.current = check;
+    await refresh();
+  }, "overview");
+  return {
+    period,
+    results,
+    refresh,
+    publish,
+    more: () => {
+      pages.current++;
+      void refresh(["projects"]);
+    },
+  };
+}

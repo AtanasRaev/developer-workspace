@@ -1,3 +1,4 @@
+import { openPersonal } from "./support/overview";
 import type { Page } from "@playwright/test";
 import {
   projectSettings,
@@ -59,7 +60,7 @@ test("disconnects a saved connection on an archived project with GitHub unconfig
   page,
 }) => {
   await signUp(page, E2E_USERS.githubRepository);
-  await page.getByRole("link", { name: "Projects", exact: true }).press("Enter");
+  await openPersonal(page, "Projects");
   await newProject(page);
   await page.getByLabel("Project name").fill("Synthetic GitHub project");
   await page.getByRole("button", { name: "Create project" }).press("Enter");
@@ -112,7 +113,7 @@ test("loads open pull requests on demand and clears stale rows at 320 px", async
   await expect(page).toHaveURL("/app");
   await bindE2eGitHubPullRequestWorkspace();
   await page.reload();
-  await page.getByRole("link", { name: "Projects", exact: true }).press("Enter");
+  await openPersonal(page, "Projects");
   await newProject(page);
   await page.getByLabel("Project name").fill("Synthetic pull request project");
   await page.getByRole("button", { name: "Create project" }).press("Enter");
@@ -280,7 +281,7 @@ test("links a PR from a populated second page with the keyboard at 320 px", asyn
   await expect(page).toHaveURL("/app");
   await bindE2eGitHubPullRequestWorkspace();
   await page.reload();
-  await page.getByRole("link", { name: "Projects", exact: true }).press("Enter");
+  await openPersonal(page, "Projects");
   await newProject(page);
   await page.getByLabel("Project name").fill("Synthetic picker project");
   await page.getByRole("button", { name: "Create project" }).press("Enter");
@@ -424,7 +425,7 @@ test("links and removes a completed timer session PR with the keyboard at 320 px
   await expect(page).toHaveURL("/app");
   await bindE2eGitHubPullRequestWorkspace();
   await page.reload();
-  await page.getByRole("link", { name: "Projects", exact: true }).press("Enter");
+  await openPersonal(page, "Projects");
   await newProject(page);
   await page.getByLabel("Project name").fill("Synthetic timer session picker project");
   await page.getByRole("button", { name: "Create project" }).press("Enter");
@@ -573,7 +574,7 @@ test("loads branches only on request, with keyboard paging at 320 px", async ({ 
   await expect(page).toHaveURL("/app");
   await bindE2eGitHubPullRequestWorkspace();
   await page.reload();
-  await page.getByRole("link", { name: "Projects", exact: true }).press("Enter");
+  await openPersonal(page, "Projects");
   await newProject(page);
   await page.getByLabel("Project name").fill("Synthetic branch project");
   await page.getByRole("button", { name: "Create project" }).press("Enter");
@@ -688,7 +689,7 @@ test("loads issues on demand and keeps a filtered page navigable at 320 px", asy
   await expect(page).toHaveURL("/app");
   await bindE2eGitHubPullRequestWorkspace();
   await page.reload();
-  await page.getByRole("link", { name: "Projects", exact: true }).press("Enter");
+  await openPersonal(page, "Projects");
   await newProject(page);
   await page.getByLabel("Project name").fill("Synthetic issue project");
   await page.getByRole("button", { name: "Create project" }).press("Enter");
@@ -810,7 +811,7 @@ test("loads default branch commits on demand, with keyboard paging at 320 px", a
   await expect(page).toHaveURL("/app");
   await bindE2eGitHubPullRequestWorkspace();
   await page.reload();
-  await page.getByRole("link", { name: "Projects", exact: true }).press("Enter");
+  await openPersonal(page, "Projects");
   await newProject(page);
   await page.getByLabel("Project name").fill("Synthetic commit project");
   await page.getByRole("button", { name: "Create project" }).press("Enter");

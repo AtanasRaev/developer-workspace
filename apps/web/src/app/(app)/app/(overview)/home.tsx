@@ -1,0 +1,232 @@
+"use client";
+import { useRef, useState, type ComponentProps } from "react";
+import { OnboardingChecklist } from "@/components/app/onboarding-checklist";
+import { Blocks, link } from "@/components/app/overview/blocks";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { ProjectDialog, type Created } from "@/components/app/projects/project-dialog";
+import { useHydrated } from "@/components/app/use-hydrated";
+import { TimeTimer } from "@/components/app/work-history/time-timer";
+import { historyLabels } from "@/components/app/herdr-labels";
+import { useHome } from "./use-home";
+import { Figures, Projects, Sessions } from "./panels";
+import { available, type Data } from "./read";
+
+function focusMessage(node: HTMLParagraphElement | null) {
+  node?.focus();
+}
+
+const panel = "min-w-0 rounded-xl border bg-card shadow-sm";
+const header = "flex flex-wrap items-center justify-between gap-2 border-b px-5 py-4";
+export function Home({
+  workspaceId,
+  zone,
+  checklist,
+}: {
+  workspaceId: string;
+  zone: string;
+  checklist?: Pick<ComponentProps<typeof OnboardingChecklist>, "steps" | "restore">;
+}) {
+  const ready = useHydrated();
+  const { period, results, refresh, publish, more } = useHome(workspaceId, zone);
+  const base = "/app/workspaces/" + workspaceId;
+  const [dialog, open] = useState(false);
+  const [created, confirm] = useState<Created | "recent">();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const timer = results.timer?.value;
+  const projects = results.projects?.value;
+  const work = results.work?.value;
+  const money = results.money?.value;
+  const agents = results.agents?.value;
+  const details = results.details?.value;
+  const choices = available(projects, details);
+  const labels = historyLabels(choices);
+  const rate = results.rate?.value;
+  function status(key: keyof Data) {
+    const result = results[key];
+    if (!result)
+      return (
+        <p className="px-5 py-3 text-muted-foreground">
+          Loading {key === "money" ? "earnings" : key}…
+        </p>
+      );
+    if (result.error)
+      return (
+        <p className="px-5 py-3">
+          {result.error}{" "}
+          <button type="button" className="underline" onClick={() => void refresh([key])}>
+            Try again
+          </button>
+        </p>
+      );
+  }
+  return (
+    <main id="main-content" tabIndex={-1} className="grid min-w-0 grid-cols-1 gap-5">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Overview</h1>
+          {ready && (
+            <time className="text-sm text-muted-foreground" dateTime={period.today}>
+              {new Date(period.today).toLocaleDateString("en-US", {
+                dateStyle: "full",
+                timeZone: "UTC",
+              })}
+            </time>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <a href={base + "/time/new"} className={buttonVariants({ variant: "outline" })}>
+            Log time
+          </a>
+          <Button
+            ref={trigger}
+            disabled={!ready}
+            onClick={() => {
+              confirm(undefined);
+              open(true);
+            }}
+          >
+            New project
+          </Button>
+        </div>
+      </header>
+      {checklist && (
+        <OnboardingChecklist
+          {...checklist}
+          hasProject={!!projects?.items.length}
+          created={typeof created === "object" ? created.id : undefined}
+          timer={timer}
+        />
+      )}
+      {dialog && (
+        <ProjectDialog
+          warnOnDiscard
+          team={false}
+          path={base + "/projects"}
+          action={{ kind: "create" }}
+          close={(mode) => {
+            open(false);
+            if (mode === "recent") confirm(mode);
+            else trigger.current?.focus();
+            if (mode !== "cancel") void refresh(["projects"]);
+            if (typeof mode === "object") confirm(mode);
+          }}
+        />
+      )}
+      {created === "recent" ? (
+        <p tabIndex={-1} ref={focusMessage} className="text-sm">
+          We could not confirm that the project was created. If it was saved, it is first in{" "}
+          <a className="underline" href={base + "/projects"}>
+            Projects
+          </a>
+          .
+        </p>
+      ) : (
+        created && (
+          <p role="status" className="text-sm wrap-anywhere">
+            {created.message}{" "}
+            <a
+              className="line-clamp-2 underline"
+              title={created.name}
+              href={base + "/projects/" + created.id}
+            >
+              {created.name}
+            </a>
+          </p>
+        )
+      )}
+      <Blocks>
+        <div>
+          {status("timer")}
+          {timer && (
+            <div hidden={!!results.timer?.error}>
+              <TimeTimer
+                workspaceId={workspaceId}
+                userId={document.getElementById("page-account")!.dataset.userId!}
+                role="OWNER"
+                owner
+                team={false}
+                projects={choices.map((p) => ({
+                  ...p,
+                  projectName: p.name,
+                  name: labels.get(p.id)!,
+                }))}
+                initial={timer}
+                home={{
+                  publish,
+                  unknown: !!results.projects?.error,
+                  loading: !results.projects,
+                  reload: () => void refresh(["projects"]),
+                  rate:
+                    rate && rate.id === timer.projectId
+                      ? rate.rate
+                        ? rate.rate.amount + " " + rate.rate.currency + " per hour"
+                        : "No rate"
+                      : "Unknown",
+                }}
+              />
+            </div>
+          )}
+          {timer?.projectId && results.rate?.error && status("rate")}
+          {projects?.nextCursor && (
+            <button className="mt-2 underline" onClick={more}>
+              Load more timer projects
+            </button>
+          )}
+        </div>
+        <section data-slot="card" className={panel + " py-3"} aria-label="Time and earnings">
+          <h2 className="sr-only">Time and earnings</h2>
+          {results.work && status("work")}
+          {results.money && status("money")}
+          {(!results.work || !results.money) && (
+            <p className="sr-only" role="status">
+              Loading figures…
+            </p>
+          )}
+          <Figures
+            loadingWork={!results.work}
+            loadingMoney={!results.money}
+            work={work}
+            money={money}
+            period={period}
+            base={base}
+          />
+          <div className="flex flex-wrap gap-x-4 px-4 pt-3 text-xs text-muted-foreground">
+            <p>Time zone: {period.zone}</p>
+            {(work?.timeZoneFallback || money?.timeZoneFallback) && (
+              <p>Your time zone is unavailable. The server used UTC.</p>
+            )}
+            <p>The running timer is not included.</p>
+          </div>
+        </section>
+        <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-[2fr_1fr]">
+          <section data-slot="card" aria-labelledby="recent-projects" className={panel}>
+            <header className={header}>
+              <h2 id="recent-projects" className="text-base font-semibold">
+                Projects
+              </h2>
+              {link(base + "/projects", "View all projects")}
+            </header>
+            {status("projects")}
+            {results.details?.error && status("details")}
+            {projects && !results.projects?.error && (
+              <Projects loading={!results.work} {...{ projects, work, period, details, base }} />
+            )}
+          </section>
+          <section data-slot="card" aria-labelledby="live-agents" className={panel}>
+            <header className={header}>
+              <h2 id="live-agents" className="text-base font-semibold">
+                AI agents
+              </h2>
+              {link(base + "/herdr-monitoring", "Open AI agents")}
+            </header>
+            {status("agents")}
+            {agents && <Sessions agents={agents} base={base} />}
+          </section>
+        </div>
+        <a className="w-fit text-muted-foreground hover:underline" href="/app/teams">
+          My teams
+        </a>
+      </Blocks>
+    </main>
+  );
+}

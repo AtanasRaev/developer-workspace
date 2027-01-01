@@ -64,6 +64,7 @@ export function stoppedWithoutWork(before: TimerSnapshot, after: TimerSnapshot) 
   );
 }
 
+const changedElsewhere = "The timer changed elsewhere. Check the current timer.";
 export function TimeTimer({
   workspaceId,
   userId,
@@ -73,12 +74,27 @@ export function TimeTimer({
   projects,
   initial,
   refresh,
-}: TimerProps & { refresh?: () => void }) {
+  home,
+}: TimerProps & {
+  refresh?: () => void;
+  home?: {
+    publish: (value: TimerSnapshot) => void;
+    rate: string;
+    reload: () => void;
+    unknown: boolean;
+    loading: boolean;
+  };
+}) {
   const router = useRouter();
   const ready = useHydrated();
   const checkAccess = useWorkAccess({ workspaceId, userId, role, owner });
   const [draft, setDraft] = useState<Draft>();
   const [notice, setNotice] = useState("");
+  const [last, remember] = useState(initial);
+  if (home && (last.revision !== initial.revision || !sameDetails(last, initial))) {
+    remember(initial);
+    setNotice(changedElsewhere);
+  }
   const region = useRef<HTMLElement>(null);
   const reload = useRef<HTMLButtonElement>(null);
   const target = useRef<"edit" | "description" | null>(null);
@@ -101,12 +117,20 @@ export function TimeTimer({
     team,
     time: {
       checkAccess,
+      managed: home?.reload,
       updated(before, after, input) {
+        if (home) {
+          remember(after);
+          home.publish(after);
+        }
         const changed = before.revision !== after.revision || !sameDetails(before, after);
         const refreshWork =
           input?.action === "stop" || (!input && before.revision !== after.revision);
-        if (refreshWork) refresh?.();
-        if ((refreshWork && !refresh) || (after.state !== "idle" && !currentProject(after)))
+        if (refreshWork && !home) refresh?.();
+        if (
+          !home &&
+          ((refreshWork && !refresh) || (after.state !== "idle" && !currentProject(after)))
+        )
           router.refresh();
         if (!input) {
           if (changed) {
@@ -116,7 +140,7 @@ export function TimeTimer({
               document.activeElement !== reload.current
             )
               focus.current = true;
-            setNotice("The timer changed elsewhere. Check the current timer.");
+            setNotice(changedElsewhere);
           } else if (focus.current) setNotice("Timer reloaded.");
           return;
         }
@@ -126,9 +150,11 @@ export function TimeTimer({
           setNotice(
             empty
               ? "Timer stopped. No whole seconds of work. Nothing was saved."
-              : refresh
-                ? "Timer stopped. Work outside the selected period or filters is not shown."
-                : "Timer stopped. Work outside the selected week is not shown.",
+              : home
+                ? "Timer stopped."
+                : refresh
+                  ? "Timer stopped. Work outside the selected period or filters is not shown."
+                  : "Timer stopped. Work outside the selected week is not shown.",
           );
         } else if (input.action === "start" || input.action === "details") {
           setDraft(undefined);
@@ -152,7 +178,7 @@ export function TimeTimer({
             );
           setNotice(
             !same || !sameDetails(before, after)
-              ? "The timer changed elsewhere. Check the current timer."
+              ? changedElsewhere
               : input.action === "pause"
                 ? "Timer paused."
                 : "Timer resumed.",
@@ -238,7 +264,7 @@ export function TimeTimer({
               </option>
             ))}
           </select>
-          {selected && <ProjectMark {...selected} />}
+          {selected && <ProjectMark {...selected} clamp={!!home} />}
         </label>
       )}
       <div className="min-w-0 flex-1 basis-40">
@@ -263,11 +289,12 @@ export function TimeTimer({
     <section
       ref={region}
       aria-label="Your timer"
+      data-timer=""
       className="grid min-w-0 gap-3 rounded-xl border bg-card p-4 text-sm wrap-anywhere"
     >
       <div className="flex min-w-0 flex-wrap items-center gap-4">
         <div className="grid gap-1">
-          <strong className="flex items-center gap-2">
+          <strong id={home ? "project-timer" : undefined} className="flex items-center gap-2">
             <Icon name="time" />
             {!active ? "No timer" : snapshot.state === "running" ? "Working" : "Paused"}
           </strong>
@@ -283,13 +310,37 @@ export function TimeTimer({
         </div>
         {active ? (
           <>
-            <div className="min-w-0 flex-1 basis-40 font-medium">
-              <ProjectMark
-                id={snapshot.projectId}
-                name={currentProject(snapshot)?.name ?? snapshot.projectName}
-                color={snapshot.projectColor}
-                icon={snapshot.projectIcon}
-              />
+            <div
+              className={
+                home
+                  ? "min-w-0 flex-1 basis-24 font-medium sm:basis-40"
+                  : "min-w-0 flex-1 basis-40 font-medium"
+              }
+            >
+              {home ? (
+                <>
+                  <a
+                    className="hover:underline"
+                    href={`/app/workspaces/${workspaceId}/projects/${snapshot.projectId}/time-entries`}
+                  >
+                    <ProjectMark
+                      clamp
+                      id={snapshot.projectId}
+                      name={currentProject(snapshot)?.name ?? snapshot.projectName}
+                      color={snapshot.projectColor}
+                      icon={snapshot.projectIcon}
+                    />
+                  </a>
+                  <p className="text-xs text-muted-foreground">Saved rate · {home.rate}</p>
+                </>
+              ) : (
+                <ProjectMark
+                  id={snapshot.projectId}
+                  name={currentProject(snapshot)?.name ?? snapshot.projectName}
+                  color={snapshot.projectColor}
+                  icon={snapshot.projectIcon}
+                />
+              )}
             </div>
             <div className="grid min-w-0 flex-1 basis-48 gap-1">
               <strong>{snapshot.task?.title ?? "No task"}</strong>
@@ -334,6 +385,8 @@ export function TimeTimer({
               )}
             </div>
           </>
+        ) : home?.loading && !draft ? (
+          <p>Loading projects…</p>
         ) : projects.length || draft ? (
           <>
             {form}
@@ -341,6 +394,10 @@ export function TimeTimer({
               Start timer
             </Button>
           </>
+        ) : home?.unknown ? (
+          <p>Available projects · Unknown</p>
+        ) : home ? (
+          <p>Select New project to create a project.</p>
         ) : (
           <p>
             Open{" "}
@@ -369,6 +426,7 @@ export function TimeTimer({
             variant="outline"
             disabled={pending || !!retry}
             onClick={() => {
+              if (home && edited && !window.confirm("Discard your timer details?")) return;
               target.current = "edit";
               timer.dismiss();
               setDraft(undefined);

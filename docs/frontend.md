@@ -15,7 +15,7 @@ In **Account settings**, open **Preferences**. Select **System** (default), **Li
 | `/`          | `src/app/page.tsx`                      | All             | Product name and links to sign-in and sign-up. With a valid session: a link to `/app`.     |
 | `/sign-up`   | `src/app/sign-up/page.tsx`              | All             | Registration form for your name and email address. With a valid session: a link to `/app`. |
 | `/sign-in`   | `src/app/sign-in/page.tsx`              | All             | Sign-in form (email, password). With a valid session: a link to `/app`.                    |
-| `/app`       | `src/app/(app)/app/(overview)/page.tsx` | Signed-in users | User name, workspaces and roles, and the Personal workspace dashboard                      |
+| `/app`       | `src/app/(app)/app/(overview)/page.tsx` | Signed-in users | Personal workspace Overview, timer, time, earnings, projects and AI agents                 |
 | `/app/tasks` | `src/app/(app)/app/tasks/page.tsx`      | Signed-in users | Search tasks across projects.                                                              |
 | Unknown      | `src/app/not-found.tsx`                 | All             | "Page not found" (`404`) and a link to `/`                                                 |
 
@@ -70,7 +70,7 @@ Task details and the Time page show [saved attachments](github-attachments.md#sl
 
 ## My teams and Team management (Implemented)
 
-Open **Teams** on the overview or in the Personal sidebar. **My teams** at `/app/teams` lists all your Teams and your role in each one. Select **Switch to team** to open **Members**.
+Open **My teams** on **Overview** or **Teams** in the Personal sidebar. **My teams** at `/app/teams` lists all your Teams and your role in each one. Select **Switch to team** to open **Members**.
 
 To create a Team, enter a name in **Team workspace name**. Select **Create team workspace**. You become the Owner. Sharing starts off. Your Personal workspace stays separate. If the reply is lost, the app checks your Teams for the creation key. **Retry creation** uses the same key. To end the attempt, select **Cancel** and confirm. The app deletes the key. You can then create another Team with the same name.
 
@@ -150,7 +150,7 @@ When online presence or last active is on, a visible Team page with focus can se
 - To discard the draft after a conflict in the project list, select **Reload projects**. If a create request conflicts after a retry, select **Reload projects** to see the result.
 - The browser sends project writes as JSON to `/api/v1`. When scripts are off, the forms submit to the page with POST. The page does not write project or rate data.
 
-The server renders the initial project header and rate history. Settings keeps the saved values together and reads updates through the API. The project pages share the account and role check. The Tasks dialog checks the project before it selects a destination. The JavaScript budget for **Settings** includes the project dialog, access checks, field comparisons and updates to the header, rate history, repository links and terminal tokens. Settings loads the shared fields. Only Projects loads the project creation dialog. The task list redirect needs no task editor. Overview shares the timer, task table and dialog, calendar calculations, GitHub list checks, agent labels and budget bar. The JavaScript budget includes these components and the code for independent updates. The build also changes the shared JavaScript files for Team and finance pages. The budget includes those files and keeps the same margin.
+The server renders the initial project header and rate history. Settings keeps the saved values together and reads updates through the API. The project pages share the account and role check. The Tasks dialog checks the project before it selects a destination. The JavaScript budget for **Settings** includes the project dialog, access checks, field comparisons and updates to the header, rate history, repository links and terminal tokens. Settings loads the shared fields. Projects and Personal Overview load the project creation dialog. The task list redirect needs no task editor. Overview shares the timer, task table and dialog, calendar calculations, GitHub list checks, agent labels and budget bar. The JavaScript budget includes these components and the code for independent updates. The build also changes the shared JavaScript files for Team and finance pages. The budget includes those files and keeps the same margin.
 
 ## Tasks across projects (Implemented)
 
@@ -260,7 +260,7 @@ Stop all unfinished timers in a project before you archive it. An archived proje
 - Select **Start timer**. To change the task or description, select **Edit details**. You can pause or resume during an edit. Select **Save details** or **Cancel** before you stop. **Save details** sends a separate request. **Stop** uses the details on the server.
 - An Owner can select **Billable** before **Stop**. The page reads the current view and totals again after the server confirms the stop. The period and filters still apply. The server saves no session for zero seconds of work.
 - The browser can ask before you leave a timer form with unsaved entries. This applies when you switch between **Sessions** and **Week**, reload the page or close the tab. Links that change the view without loading a new document can discard your entries without a warning. The page keeps the draft in memory only.
-- When the tab becomes visible or the window gets focus, the page checks your account and workspace role again. It then reads the timer. The server checks the original account ID on each timer read and change on **Time**, **All entries** and **Overview**. **Reload timer** does the same checks. If access changes, the page removes the draft without a warning. A visible window without focus can still show the previous account's draft until the window gets focus again.
+- When the tab becomes visible or the window gets focus, the page checks your account and workspace role again. It then reads the timer. The server checks the original account ID on each timer read and change on **Time**, **All entries** and **Overview**. **Reload timer** does the same checks. If access changes, the page removes the draft without a warning. On pages other than the two Overview pages, a visible window without focus can still show the previous account's draft until the window gets focus again. On both Overview pages, a session message starts the shared account check. If the check returns `401`, the page clears its contents immediately.
 - If the server does not confirm **Stop**, select **Retry timer change**. The page reads the timer again. If the revision is the same but the details changed, the timer stays active. Check the new details before you select **Stop** again. If the revision changed, the page sends the original request with the same key to check the result. The page never repeats a change automatically.
 
 ## Work history (Implemented)
@@ -352,12 +352,21 @@ If the server confirms that you lost access, the page clears the names and amoun
 - To remove a saved budget, select **Clear budget**. New and existing projects start with no budget.
 - Only the current workspace owner can see the budget and its controls. An archived project shows the saved budget to the owner in a read-only view. Refer to the [project budget API](api.md#project-budgets-implemented-v06-third-slice).
 
-## Monthly Personal workspace dashboard (Implemented, v0.1 seventh slice)
+## Personal workspace Overview
 
-- **This month** shows recorded time, billable time, billable time without a rate, and estimated earnings for the current month in the owner's time zone. If the time zone is unavailable, the dashboard shows a message and uses UTC.
-- The totals include saved time from archived projects. For work across a month boundary, each month includes only its part of the saved time and its earnings. The dashboard shows an estimate for each currency with a saved rate.
-- The timer state is shown separately from the totals. Select the timer's project name to open **All entries**.
-- The dashboard loads current data when you open it or return to it. Select **Refresh** to update the snapshot in an open tab.
+Open `/app` to see your Personal workspace. The date uses your saved time zone. If the server cannot use that zone, it uses UTC and shows a notice. Old workspace cursors have no effect. Use the workspace switch or **My teams** to open a Team.
+
+- Use **Log time** to open the time entry form. Use **New project** to open the Projects dialog. If you close the dialog after an unconfirmed save, follow **Projects** in the message. Check the first project before you try again. The default list shows the most recently updated active project first, even if it has no saved work.
+- **Help / Get started** shows the checklist again. When an incomplete project step has an active project or an incomplete timer step has a stopped timer, Overview requests the steps once for that change. A hidden checklist stays hidden.
+- The timer is the same timer as in **Time overview**. The rate is the latest saved project rate. The estimate uses the rates saved with the work. A rate change applies to future work.
+- **Worked today**, **This week** and **This month** include saved work on archived projects. The week starts on Monday. Daily work and financial history use the first midnight when local midnight occurs twice.
+- The billable share uses all saved seconds this month. Work without a billing decision has a separate label. **Estimated earnings this month** and **Received this month** show each currency separately. Open **Finances** to find work without a rate. Select **Project rates** there.
+- **Projects** shows up to five active projects. The last day with saved work in the 62-day report comes first. For the same day, more time this month comes first. The next sort key is the name. If a project is unavailable, the next active project with saved work takes its place. Recently updated projects fill the remaining places. Each row keeps the time from the report. If the report groups other projects together, **Unknown** appears for projects outside the individual results. Select a row to open the project.
+- **AI agents** shows up to five current sessions. Sessions that need input come first. Use **Add a device** if you have no device.
+
+Use the sidebar to open **Projects**, **Time overview** or **Workspace settings**. For the development cost report, open **Finances** and select **Reports**. For device settings, open **AI agents** and select **Devices**.
+
+The page reads each section when you open it, when you return and every minute while it is visible. Placeholders show where the figures will appear. **Unknown** means that a value is unavailable. Use **Try again** in the affected section. A date or time zone change clears both time and earnings before the new reads. A timer change starts a new read of the timer, time and earnings. A stop in another tab can take until the next read to appear. A notice about an external change replaces the previous timer message.
 
 ## AI agents and Herdr devices
 

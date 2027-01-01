@@ -1,3 +1,4 @@
+import { personalOverview } from "./support/overview";
 import { BASE_URL, E2E_PASSWORD, E2E_USERS } from "./support/env";
 import {
   capturedMail,
@@ -58,13 +59,9 @@ test.describe("one account", () => {
     await page.getByRole("link", { name: "Sign in" }).click();
     await signIn(page, USER.email);
     await expect(page).toHaveURL("/app");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText(`Welcome, ${USER.name}`);
+    await personalOverview(page, USER.name);
     // The server wrote the account to the guarded test database (not to another database).
     expect(await countUsers(USER.email)).toBe(1);
-    const workspaces = page.getByRole("list", { name: "Workspaces" }).getByRole("listitem");
-    await expect(workspaces).toHaveCount(1);
-    await expect(workspaces.first()).toContainText("Personal workspace");
-    await expect(workspaces.first()).toContainText("Your role: Owner");
     await expectPageCsp(page, await page.reload());
 
     const session = (await context.cookies()).find((cookie) => cookie.name === SESSION_COOKIE);
@@ -86,8 +83,7 @@ test.describe("one account", () => {
     await expectPageCsp(page, await page.goto("/sign-in"));
     await signIn(page, USER.email);
     await expect(page).toHaveURL("/app");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText(`Welcome, ${USER.name}`);
-    await expect(page.getByRole("list", { name: "Workspaces" })).toContainText("Your role: Owner");
+    await personalOverview(page, USER.name);
   });
 
   test("a wrong password shows the fixed error and does not sign in", async ({ page, context }) => {

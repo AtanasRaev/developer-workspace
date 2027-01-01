@@ -4,11 +4,11 @@
     "/": 610238,
     "/_global-error": 572631,
     "/_not-found": 610238,
-    "/admin": 641951,
-    "/admin/feedback": 641951,
-    "/admin/feedback/[feedbackId]": 652109,
-    "/admin/users/[userId]": 645451,
-    "/app": 649856,
+    "/admin": 650644,
+    "/admin/feedback": 650644,
+    "/admin/feedback/[feedbackId]": 660957,
+    "/admin/users/[userId]": 654274,
+    "/app": 986200,
     "/app/invitations": 620176,
     "/app/settings": 686751,
     "/app/settings/feedback": 646376,
@@ -60,5 +60,5 @@
     "/sign-up": 623690,
     "/verify-email": 624346
   },
-  "total": 2201126
+  "total": 2247046
 }
