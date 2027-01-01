@@ -95,6 +95,7 @@ export function detailsAnswer(init: RequestInit, defaultBranch = "main") {
 }
 export function fakeApp() {
   configureApp();
+  const installationAuth = new Set(["Bearer " + token]);
   const handlers: Record<string, (url: URL, init: RequestInit) => Response | Promise<Response>> =
     {};
   const calls = vi.fn(async (input: string, init: RequestInit) => {
@@ -121,11 +122,9 @@ export function fakeApp() {
             )
         : app
           ? /^Bearer [\w-]+\.[\w-]+\.[\w-]+$/.test(auth ?? "")
-          : auth ===
-            "Bearer " +
-              (path === "/user" || path.startsWith("/user/installations")
-                ? oauth.access_token
-                : token);
+          : path === "/user" || path.startsWith("/user/installations")
+            ? auth === "Bearer " + oauth.access_token
+            : installationAuth.has(auth ?? "");
     if (
       url.origin !== (exchange ? "https://github.com" : "https://api.github.com") ||
       init.method !== method ||
@@ -149,5 +148,5 @@ export function fakeApp() {
     return Response.json(answer, { status: path.endsWith("/access_tokens") ? 201 : 200 });
   });
   vi.stubGlobal("fetch", calls);
-  return { calls, handlers };
+  return { calls, handlers, installationAuth };
 }

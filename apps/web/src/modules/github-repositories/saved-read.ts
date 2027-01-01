@@ -79,19 +79,30 @@ export async function readSaved<
         await access.current();
         throw new ApiError("SERVICE_UNAVAILABLE");
       }
-      if (result.status === "recheck") {
-        operation.pending = result.diagnostic;
-        const checked = await refresh(await access.current("check"));
+      if (result.status === "permission_missing" || result.status === "unavailable")
+        operation.failure(result.status);
+      // Confirm a new grant loss through the same check as a provider denial.
+      if (
+        result.status === "recheck" ||
+        (result.status === "permission_missing" &&
+          hasPermission(before.slot.listPermissions!, permission))
+      ) {
+        if (result.status === "recheck") operation.pending = result.diagnostic;
+        const current = await access.current("check");
+        // Preserve the single retry if access expired during the installation lookup.
+        // Activity never retries a read, but still needs to confirm the missing grant.
+        if (result.status === "permission_missing" && permission !== "activity" && !fresh(current))
+          throw new Expired();
+        const checked = await refresh(current);
         if (!fresh(checked)) throw new ApiError("SERVICE_UNAVAILABLE");
         if (!hasPermission(checked.slot.listPermissions!, permission)) {
           operation.failure("permission_missing");
           return finish({ status: "permission_missing" }, null);
         }
-        if (item && result.itemDenied) throw conflict(item.unavailable);
+        if (item && result.status === "recheck" && result.itemDenied)
+          throw conflict(item.unavailable);
         throw new ApiError("SERVICE_UNAVAILABLE");
       }
-      if (result.status === "permission_missing" || result.status === "unavailable")
-        operation.failure(result.status);
       // An answer that can contain a GraphQL result also checks the pause at the end.
       const page =
         permission === "activity" || "reviews" in result || "details" in result || "ci" in result;

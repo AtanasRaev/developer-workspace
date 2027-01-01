@@ -55,6 +55,7 @@ const answer = (databaseId = 44) => ({
     },
   },
 });
+const rolePath = collaborator.replace("TestRepo", "Repo44");
 const paths = () => server.calls.mock.calls.map(([url]) => new URL(url).pathname);
 function activity(query = day, user = owner, id = personal, expected = user.userId) {
   return operationRequest(
@@ -152,21 +153,26 @@ beforeEach(async () => {
   await db.project.deleteMany();
   await db.herdrDevice.deleteMany();
   server = teamProvider();
-  // The provider gives each repository operation its own abort signal.
-  const selected = new WeakMap<AbortSignal, ReturnType<typeof repository>>();
+  // Each token selects one repository, even when requests use different signals.
+  server.installationAuth.clear();
+  const selected = new Map<string, ReturnType<typeof repository>>();
+  const scoped = (init: RequestInit) =>
+    selected.get(new Headers(init.headers).get("authorization")!)!;
   server.handlers[lookup[1]!] = (_, init) => {
     const {
       repository_ids: [id],
       permissions,
     } = JSON.parse(String(init.body));
     const repo = repository("TestOwner/Repo" + id, { id });
-    selected.set(init.signal!, repo);
-    return Response.json({ ...issued, permissions, repositories: [repo] }, { status: 201 });
+    const token = randomUUID();
+    server.installationAuth.add("Bearer " + token);
+    selected.set("Bearer " + token, repo);
+    return Response.json({ ...issued, token, permissions, repositories: [repo] }, { status: 201 });
   };
   server.handlers[lookup[2]!] = (_, init) =>
-    Response.json({ total_count: 1, repositories: [selected.get(init.signal!)] });
-  server.handlers[collaborator.replace("TestRepo", "Repo44")] = () => Response.json(role);
-  server.handlers["/graphql"] = (_, init) => Response.json(answer(selected.get(init.signal!)!.id));
+    Response.json({ total_count: 1, repositories: [scoped(init)] });
+  server.handlers[rolePath] = () => Response.json(role);
+  server.handlers["/graphql"] = (_, init) => Response.json(answer(scoped(init).id));
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -254,7 +260,6 @@ it("reads the latest 20, isolates one bad answer and limits concurrent queries",
 it("checks a stale role and records confirmed loss without reading activity", async () => {
   const projectId = await project();
   await change(projectId, { verifiedAt: ago(601) });
-  const rolePath = collaborator.replace("TestRepo", "Repo44");
   server.handlers[rolePath] = () => Response.json({ ...role, permission: "read" });
   expect(await projects()).toEqual([{ projectId, status: "needs_attention" }]);
   expect(paths()).toEqual([...lookup.slice(0, 4), rolePath, "/installation/token"]);
@@ -271,12 +276,109 @@ it("rechecks the connector before a stale read and does not repeat an expired qu
   expect(paths().filter((path) => path === "/graphql")).toHaveLength(1);
   expect(paths()).toHaveLength(11);
 });
-it("reports missing grants without issuing a token", async () => {
+const missingContents = () =>
+  Response.json({
+    ...installation,
+    permissions: { metadata: "read", pull_requests: "read" },
+  });
+const fullCheck = [...lookup.slice(0, 4), rolePath, "/installation/token"];
+function branches(projectId: string) {
+  return operationRequest(
+    "listGitHubBranches",
+    {
+      params: { id: personal, projectId },
+      cookie: owner.cookie,
+      query: "?revision=1",
+    },
+    false,
+  );
+}
+it.each(["activity", "branches"])(
+  "checks a new missing grant once for %s without an event",
+  async (kind) => {
+    const projectId = await project();
+    await change(projectId, { verifiedAt: ago(580) });
+    server.handlers[lookup[0]!] = missingContents;
+    async function read() {
+      if (kind === "activity") {
+        expect(await projects()).toEqual([{ projectId, status: "no_permission" }]);
+      } else {
+        const response = await branches(projectId);
+        expect(response.status).toBe(409);
+        expect((await response.json()).error.details[0].code).toBe("github_branch_permission");
+      }
+    }
+    await read();
+    expect((await summary()).github.connections[0]).toMatchObject({
+      state: "problem",
+      reason: "permission_missing",
+    });
+    expect(paths()).toEqual([lookup[0], ...fullCheck]);
+    const saved = await slots.findFirstOrThrow();
+    expect(saved).toMatchObject({
+      revision: 1,
+      permissionsRevision: 1,
+      listPermissions: 1,
+      accessLost: false,
+    });
+    server.calls.mockClear();
+    await read();
+    expect(paths()).toEqual(kind === "activity" ? [] : [lookup[0]]);
+    expect(await slots.findFirstOrThrow()).toEqual(saved);
+  },
+);
+
+it("confirms a missing activity grant even if access expires during the lookup", async () => {
   const projectId = await project();
-  server.handlers[lookup[0]!] = () => Response.json(installation);
+  server.handlers[lookup[0]!] = async () => {
+    await change(projectId, { verifiedAt: ago(601) });
+    server.handlers[lookup[0]!] = missingContents;
+    return missingContents();
+  };
   expect(await projects()).toEqual([{ projectId, status: "no_permission" }]);
-  expect(paths()).toEqual([lookup[0]]);
+  expect((await summary()).github.connections[0]?.state).toBe("problem");
+  expect(paths()).toEqual([lookup[0], ...fullCheck]);
 });
+
+it("checks each project of one installation only when its list is read", async () => {
+  const first = await project();
+  const second = await project(personal, 45);
+  server.handlers[lookup[0]!] = missingContents;
+  server.handlers[collaborator.replace("TestRepo", "Repo45")] = () => Response.json(role);
+  expect((await branches(first)).status).toBe(409);
+  expect((await summary()).github.connections).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ projectId: first, state: "problem" }),
+      expect.objectContaining({ projectId: second, state: "works" }),
+    ]),
+  );
+  expect((await branches(second)).status).toBe(409);
+  expect((await summary()).github.problems).toBe(2);
+});
+
+it.each(["restored", "unavailable"])(
+  "withholds activity when the grant check is %s",
+  async (result) => {
+    const projectId = await project();
+    const before = await slots.findFirstOrThrow();
+    const original = server.handlers[lookup[0]!]!;
+    server.handlers[lookup[0]!] = () => {
+      server.handlers[lookup[0]!] =
+        result === "restored" ? original : () => new Response(null, { status: 502 });
+      return missingContents();
+    };
+    expect(await projects()).toEqual([{ projectId, status: "unavailable" }]);
+    expect((await summary()).github.connections[0]?.state).toBe("works");
+    if (result === "unavailable") {
+      expect(await slots.findFirstOrThrow()).toEqual(before);
+      expect(paths()).toEqual([lookup[0], lookup[0]]);
+    } else {
+      expect(paths()).toEqual([lookup[0], ...fullCheck]);
+      expect(await projects()).toMatchObject([{ projectId, status: "read" }]);
+    }
+  },
+);
+
 it("discards earlier success after access loss or a revision change during another read", async () => {
   const first = await project(),
     second = await project(personal, 45),
@@ -406,13 +508,19 @@ it.each([
   },
 );
 
-it("stops new calls when the client closes and still revokes every issued token", async () => {
-  for (let i = 0; i < 6; i++) await project(personal, 44 + i);
-  const client = new AbortController();
+async function requestProjects(client: AbortController) {
   const request = new Request(API_BASE_URL + "/workspaces/" + personal + "/github-activity" + day, {
     headers: { cookie: owner.cookie },
     signal: client.signal,
   });
+  return GitHubActivity.parse(
+    await data(await GET(request, { params: Promise.resolve({ id: personal }) })),
+  ).projects;
+}
+
+it("stops new calls when the client closes and still revokes every issued token", async () => {
+  for (let i = 0; i < 6; i++) await project(personal, 44 + i);
+  const client = new AbortController();
   let callsAtClose = 0;
   let cancelled = false;
   server.handlers["/graphql"] = (_, init) => {
@@ -427,17 +535,92 @@ it("stops new calls when the client closes and still revokes every issued token"
     cleanups.push(init.signal!);
     return new Response(null, { status: 204 });
   };
-  const result = GitHubActivity.parse(
-    await data(await GET(request, { params: Promise.resolve({ id: personal }) })),
-  );
+  const result = await requestProjects(client);
   expect(cancelled).toBe(true);
-  expect(result.projects.map((row) => row.status)).toEqual(Array(6).fill("not_read"));
+  expect(result.map((row) => row.status)).toEqual(Array(6).fill("not_read"));
   const issued = paths().filter((p) => p === lookup[1]).length;
   expect(issued).toBeGreaterThan(0);
   expect(paths().slice(callsAtClose)).toEqual(Array(issued).fill("/installation/token"));
   expect(cleanups).toHaveLength(issued);
   expect(cleanups.every((signal) => !signal.aborted)).toBe(true);
 });
+
+it("revokes delayed tokens when the client closes at the first query", async () => {
+  for (let i = 0; i < 6; i++) await project(personal, 44 + i);
+  const client = new AbortController();
+  const mint = server.handlers[lookup[1]!]!;
+  let releaseFirst!: () => void;
+  const allIssued = new Promise<void>((resolve) => {
+    releaseFirst = resolve;
+  });
+  const closed = new Promise<void>((resolve) =>
+    client.signal.addEventListener("abort", () => resolve()),
+  );
+  let count = 0;
+  server.handlers[lookup[1]!] = async (url, init) => {
+    const response = await mint(url, init);
+    const index = ++count;
+    if (index === 3) releaseFirst();
+    await (index === 1 ? allIssued : closed);
+    init.signal!.throwIfAborted();
+    return response;
+  };
+  server.handlers["/graphql"] = (_, init) => {
+    client.abort();
+    init.signal!.throwIfAborted();
+    return Response.json(answer());
+  };
+  expect((await requestProjects(client)).map((row) => row.status)).toEqual(
+    Array(6).fill("not_read"),
+  );
+  expect(count).toBe(3);
+  expect(paths().filter((p) => p === lookup[2])).toHaveLength(1);
+  const revoked = server.calls.mock.calls
+    .filter(([url]) => url.endsWith("/installation/token"))
+    .map(([, init]) => new Headers(init.headers).get("authorization"));
+  expect(revoked).toHaveLength(3);
+  expect(revoked.every((auth) => server.installationAuth.has(auth!))).toBe(true);
+  expect(new Set(revoked).size).toBe(3);
+});
+
+it.each(["body", "deadline"])(
+  "revokes a token after cancellation during the token %s",
+  async (stage) => {
+    const projectId = await project();
+    const client = new AbortController();
+    const deadline = new AbortController();
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) =>
+      ms === 8000 ? deadline.signal : timeout(ms),
+    );
+    const mint = server.handlers[lookup[1]!]!;
+    server.handlers[lookup[1]!] = async (url, init) => {
+      const response = await mint(url, init);
+      if (stage === "deadline") {
+        deadline.abort();
+        init.signal!.throwIfAborted();
+        return response;
+      }
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(bytes.slice(0, 1));
+          },
+          pull(controller) {
+            client.abort();
+            init.signal!.throwIfAborted();
+            controller.enqueue(bytes.slice(1));
+            controller.close();
+          },
+        }),
+        { status: 201 },
+      );
+    };
+    expect(await requestProjects(client)).toEqual([{ projectId, status: "not_read" }]);
+    expect(paths()).toEqual([lookup[0], lookup[1], "/installation/token"]);
+  },
+);
 
 it("keeps fast results and revokes tokens when a slow query times out", async () => {
   const slow = await project(),

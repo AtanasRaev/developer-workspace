@@ -464,10 +464,20 @@ async function withRepository<T>(
       metadata: "read",
       ...Object.fromEntries(required.map((grant) => [grant, "read"])),
     };
-    const mint = await operation.send("token", send, path + "/access_tokens", jwt, signal, "POST", {
-      repository_ids: [target.repositoryId],
-      permissions,
-    });
+    // The activity budget gates the POST. Once sent, keep its response readable
+    // until the operation timeout so the finally block can revoke the token.
+    const mint = await operation.send(
+      "token",
+      send,
+      path + "/access_tokens",
+      jwt,
+      timeout,
+      "POST",
+      {
+        repository_ids: [target.repositoryId],
+        permissions,
+      },
+    );
     const issued = mint.ok ? await readJson(mint) : await json(mint, "token");
     token = tokenCredential.parse(issued).token;
     if (mint.status !== 201) throw new Error("Unexpected token status");
