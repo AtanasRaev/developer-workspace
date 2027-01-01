@@ -173,6 +173,7 @@ test("the frame follows current membership and preserves the page policy", async
       const response = await page.goto("/app/workspaces/" + id + "/projects");
       expect(response?.status()).toBe(200);
       await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+      await expect(page).toHaveTitle("Page not found · DevAxis");
       await expect(page.getByRole("link", { name: "Go to the start page" })).toBeVisible();
       await expect(page.locator("aside")).toHaveCount(0);
       await expect(page.locator("body")).not.toContainText("Atlas Studio");
@@ -200,6 +201,8 @@ test("the frame follows current membership and preserves the page policy", async
       ]) {
         await viewer.goto(teamPath + "/herdr-monitoring" + suffix);
         await expect(viewer.getByRole("heading", { name: "Page not found" })).toBeVisible();
+        await expect(viewer).toHaveTitle("Page not found · DevAxis");
+        await expect(viewer.getByRole("banner").getByText("Page not found")).toBeVisible();
         await expect(viewer.getByRole("link", { name: "AI agents" })).toHaveCount(0);
       }
       await viewer.goto(teamPath + "/herdr-devices");
@@ -223,6 +226,9 @@ test("the frame follows current membership and preserves the page policy", async
     ).toHaveCount(0);
     await expect(page.getByRole("link", { name: "Atlas website" })).toBeVisible();
     await page.goto(teamPath + "/clients");
+    await expect(page).toHaveTitle("Page not found · DevAxis");
+    await expect(page.getByRole("banner").getByText("Finances", { exact: true })).toBeHidden();
+    await expect(page.getByRole("banner").getByText("Page not found")).toBeVisible();
     await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
     await expect(navigation(page).getByRole("link")).toHaveText([
       "Overview",

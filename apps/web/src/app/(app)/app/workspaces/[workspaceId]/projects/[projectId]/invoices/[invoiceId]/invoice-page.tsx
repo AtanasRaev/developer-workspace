@@ -1,3 +1,4 @@
+import { CheckOnHistory } from "@/components/app/work-history/work-page-access";
 import type { ReactNode } from "react";
 import { localCalendar } from "@/lib/calendar-range";
 import { requirePageSession } from "@/lib/page-session";
@@ -49,6 +50,9 @@ export function InvoicePage({
       tabIndex={-1}
       className="invoice-page grid min-w-0 grid-cols-1 gap-5 text-sm wrap-anywhere print:block print:space-y-4 print:bg-white print:text-black"
     >
+      <CheckOnHistory
+        access={{ workspaceId: data.workspaceId, userId: data.userId, role: "OWNER", owner: true }}
+      />
       <div className="grid gap-4 print:hidden">
         <FinanceHeader workspaceId={data.workspaceId} userId={data.userId} current="invoices" />
         <div className="flex flex-wrap items-center gap-4">

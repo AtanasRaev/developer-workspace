@@ -94,11 +94,15 @@ With the header, the server checks the session before renewal or Personal setup 
 
 The signed-in layouts also check the account on focus, when the tab becomes visible and when the browser restores the document. A session change sends a null message on the `devaxis-session` channel. Each receiver checks its own session. The message contains no account ID and grants no access. Without BroadcastChannel, the checks on return still operate.
 
+A session message starts one account check in each open app and admin window. Only a `401` response to the latest check can signal expiry from that message. The guard uses the existing expiry handler or sends the user to **Sign in**. The Tasks recovery panel can use the same response. The guard ignores an older response, a network error or a server error.
+
+If a view cancels `SESSION_EXPIRED`, the frame removes account and workspace details, links, badges, menus and open controls. This also applies when a request on the page detects expiry. The account guard stays active. Security can keep action results and a sign-in link. Tasks can keep a draft and the status of a change. The feedback dialog stays available for a refused message. After a successful retry, the dialog keeps the confirmation until you close it. The frame then removes the feedback control. The frame discards other unsent feedback.
+
 For client navigation, the browser adds the same header to the server component request. The proxy reads the session without renewal or repair. It sets `x-account-changed` on a response for another account. The frame discards that response before the router can use it. The server still checks access to the requested page with the current session.
 
 `apiFetch` uses the caller's cancellation signal. Escape, Cancel and the request deadline can stop a pending write. Leaving the document also stops the browser request. This includes a reload after an account change. A request that already reached the server can complete under its original session. The frame does not retry the write.
 
-When the account changes, React removes the frame. The guard removes inline scripts and pending streamed blocks outside the frame. The new document has a new router cache. Back and Forward in the same document add no account request. K14 remains open. A page in the router cache can still show data after the same account loses access. The server checks rights on each request.
+When the account changes, React removes the frame. The guard removes inline scripts and pending streamed blocks outside the frame. The new document has a new router cache. When Back or Forward restores a cached session, time entry, task, invoice or print page, the page checks the account and workspace rights. It also checks the project archive status if this affects the page. The old content stays visible until a response confirms the change. The check stops after 30 seconds. A timeout or connection failure leaves the page visible. The server checks rights on each request.
 
 The frame hides a document that the browser restores from its cache. A successful account check lets the same account use that page or start its usual reload. A different account or a signed-out session clears the page and starts a new document load. A timeout, network error or server error keeps the content hidden and shows **Could not check the account.** Select **Try again** to repeat the check.
 
@@ -341,8 +345,6 @@ Daily work uses the work history access checks. Only the current Owner with the 
 ## Personal workspace Overview
 
 The server selects the signed-in user's Personal workspace. The page uses the shared `AccountMarker` check on return. Its `apiFetch` requests wait for a pending `returnCheck`. The workspace routes check access to the requested data. The page does not read Team reports or send requests to GitHub. The project search can return a saved repository name. Overview reads work history, session intervals and agent history through the same account check. The selected dates and report contents stay out of the page address. Each chart uses SVG without inline styles. On a document restore, the browser reloads the page.
-
-On Personal Overview and project Overview, a session message can arrive while another window has focus. Both pages use the result of the shared account check. A `401` response immediately clears the private content and shows the sign-out message before the reload. The pages make no second account request for the message.
 
 ## Project pages (Implemented)
 
