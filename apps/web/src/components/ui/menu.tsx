@@ -73,8 +73,15 @@ export function Menu({
         if (event.defaultPrevented || !(event.target instanceof Element)) return;
         const link = event.target.closest("a[href]");
         if (!link) return;
-        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || !event.detail) {
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
           event.currentTarget.open = false;
+          return;
+        }
+        if (!event.detail) {
+          // Keep the opener available if the user cancels the document change.
+          event.stopPropagation();
+          event.currentTarget.open = false;
+          event.currentTarget.querySelector("summary")?.focus({ preventScroll: true });
           return;
         }
         // Keep the list and the narrow popover over the page until pagehide.

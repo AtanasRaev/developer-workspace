@@ -310,13 +310,13 @@ All files are in `apps/web/tests/`.
 
 Other E2E tests:
 
-| Test                                                                                                                                                                                                     | File                                       |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| A wrong password shows the fixed error and does not sign in                                                                                                                                              | `e2e/auth-flow.spec.ts`                    |
-| A form submission without JavaScript (scripts off, and before hydration) creates no account and no session. The credentials are not in a URL, a response header, the response body or the server output. | `e2e/no-javascript.spec.ts`                |
-| `/app` without a session redirects to `/sign-in`                                                                                                                                                         | `e2e/auth-flow.spec.ts`                    |
-| No horizontal scroll at 320 px, also with a 200-character name                                                                                                                                           | `e2e/layout.spec.ts`                       |
-| CSP header on `/`, `/sign-in`, `/sign-up`, `/app` and the 404 page, and no CSP violations                                                                                                                | `e2e/csp.spec.ts`, `e2e/auth-flow.spec.ts` |
+| Test                                                                                                                                                                       | File                                       |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| A wrong password shows the fixed error and does not sign in                                                                                                                | `e2e/auth-flow.spec.ts`                    |
+| Enter waits for activation. A direct native POST creates no account or session. Credentials stay out of URLs, response headers, titles, response bodies and server output. | `e2e/no-javascript.spec.ts`                |
+| `/app` without a session redirects to `/sign-in`                                                                                                                           | `e2e/auth-flow.spec.ts`                    |
+| No horizontal scroll at 320 px, also with a 200-character name                                                                                                             | `e2e/layout.spec.ts`                       |
+| CSP header on `/`, `/sign-in`, `/sign-up`, `/app` and the 404 page, and no CSP violations                                                                                  | `e2e/csp.spec.ts`, `e2e/auth-flow.spec.ts` |
 
 ### Definition of done, item 7 (Implemented, v0.0.6)
 

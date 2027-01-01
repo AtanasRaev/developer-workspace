@@ -522,27 +522,26 @@ Server components cannot set cookies. A session refresh in a server component wo
 
 ### Forms without JavaScript (Implemented, v0.0.6)
 
-The forms send the credentials only with `fetch` (refer to "Browser authentication client"). Without JavaScript, the browser submits the form natively. This occurs when scripts are off, and when a user submits the form before React hydrates the page. A `<form>` without `method` uses `GET`, and the browser then puts the email and the password in the query string of the URL. Thus:
+The sign-in, sign-up, email reminder and password request forms accept input and browser autofill before React starts. Their submit buttons stay disabled until the submit handler is ready. Enter cannot send these forms early. With scripts off, the buttons stay disabled. The reset and verification links show a notice until JavaScript reads the token from the URL fragment.
 
-- The form has `method="post"`, `action` set to the path of its own page (`/sign-in` or `/sign-up`) and `encType="application/x-www-form-urlencoded"` (`apps/web/src/components/auth/auth-form.tsx`).
-- The form has a `<noscript>` notice with a fixed text: "This form needs JavaScript. Turn on JavaScript in your browser, then reload the page." The notice has no script. The CSP does not change.
+- Each form has `method="post"`, the path of its page as `action` and `encType="application/x-www-form-urlencoded"` (`apps/web/src/components/auth/auth-form.tsx`). A direct native submission keeps credentials out of the URL.
+- The form has a `<noscript>` notice with fixed text. “This form needs JavaScript. Turn on JavaScript in your browser, then reload the page.” The notice needs no script or CSP change.
+- After activation, the handler calls `preventDefault()` and sends the request with `fetch`. Refer to “Browser authentication client”.
 
-Result of a native submission (Next.js 16.4.6, verified with `next start`):
+A direct native POST to the page has these results.
 
-| Item                     | Result                                                                                                                                                                                                                                                                                                                                              |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Request                  | `POST /sign-in` or `POST /sign-up`. The values are only in the request body. The URL has no query string.                                                                                                                                                                                                                                           |
-| Server action            | None. Next.js treats a URL-encoded `POST` without `Next-Action` as a possible form action. The sign-in and sign-up forms have no server actions. Next.js does not support URL-encoded actions. Thus `handleAction` returns without a read of the body (`next/dist/server/app-render/action-handler.js`), and Next.js renders the page as for `GET`. |
-| Response                 | `200` with the page HTML, without a redirect and without a `Location` header. The proxy runs: the response has the CSP with a new nonce.                                                                                                                                                                                                            |
-| Form fields              | Empty. The page does not put the submitted values into the HTML.                                                                                                                                                                                                                                                                                    |
-| Account, session, cookie | None. No application code reads or parses the body. `/api/auth` gets no request.                                                                                                                                                                                                                                                                    |
-| Logs                     | Next.js and the app write no line for a body of 10 MB or less. Refer to "Request body in memory" for a larger body.                                                                                                                                                                                                                                 |
-| What the user sees       | Scripts off: the empty form and the notice. Before hydration: the empty form. When the scripts load, the form works normally.                                                                                                                                                                                                                       |
+| Item                     | Result                                                                                                              |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| Request                  | The values are only in the request body. The URL has no query string.                                               |
+| Server action            | None. Next.js renders the page again. Application code does not process the form body.                              |
+| Response                 | HTTP 200 with the page HTML, a CSP with a new nonce and no redirect or `Location` header.                           |
+| Form fields              | The page does not put the submitted values into the HTML.                                                           |
+| Account, session, cookie | No new account, session or session cookie. The browser sends no request to `/api/auth`.                             |
+| Logs                     | Next.js and the app write no line for a body of 10 MB or less. Refer to “Request body in memory” for a larger body. |
 
-- Do not change the `encType` to `multipart/form-data`. Next.js then tries to find a server action. A test with `next start` gave `409` ("Server Action unavailable.") and an error with a stack in the server output (without the submitted values).
-- With JavaScript, the `submit` handler calls `preventDefault()`. The browser does not send the native request, and the forms work as before.
-- **Limit:** Chromium does not show `<noscript>` content when Playwright turns off scripts. The E2E test thus checks the text of the `<noscript>` element, not its visibility.
-- `apps/web/tests/e2e/no-javascript.spec.ts` covers both forms with scripts off and before hydration. It makes sure that each request URL, all response headers (names and values, from v0.0.7), the response body and the server output contain neither the email nor the password. When a form does not send a native `POST` within 15 seconds, the test fails with a clear message (from v0.0.7). It also makes sure that no account and no session are created.
+- Keep the URL encoding. With `multipart/form-data`, Next.js tries to find a server action. A test with `next start` gave HTTP 409 (“Server Action unavailable.”) and a stack trace in the server output without the submitted values.
+- Chromium does not show `<noscript>` content when Playwright turns off scripts. The test checks the text of the element.
+- `apps/web/tests/e2e/no-javascript.spec.ts` checks all six pages with scripts off and before activation. It sends a native POST directly from each form when the form exists. It checks the method, body, request URLs, response headers, title, response body and server output. The sign-up and sign-in cases also check the account and session results. Each active form sends one API request when you press Enter.
 
 #### Request body in memory (Implemented, v0.0.7)
 

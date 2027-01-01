@@ -41,7 +41,9 @@ If a view stays open after sign-out, the frame removes the account details, navi
 
 The frame removes **Send feedback** and any unsent message. If the server refused the message after a Security change, the control and dialog stay available for recovery. The dialog checks the account before it shows the message. After a successful retry, focus moves to **Feedback sent.** When you close the dialog, the frame removes **Send feedback**. Focus returns to the session notice.
 
-Back and Forward can restore a page from the router cache in the same document. The session, time entry, task, invoice and print pages then check the account and workspace role. The session, time entry and task pages also check the project archive status. The previous content stays visible during the check and if the connection fails. If access changes, the frame removes its content and reloads the page. The server checks your current rights. If the router needs a server response, the guard discards a response for a different account.
+Links between signed-in pages that can have a draft load a new document. This lets the browser ask before you leave with unsaved changes. The same check applies to Back and Forward.
+
+If a route uses the router cache, Back and Forward can restore a page in the same document. The session, time entry, task, invoice and print pages then check the account and workspace role. The session, time entry and task pages also check the project archive status. The previous content stays visible during the check and if the connection fails. If access changes, the frame removes its content and reloads the page. The server checks your current rights. If the router needs a server response, the guard discards a response for a different account.
 
 When the server refuses access or cannot find the page, the tab title changes to **Page not found · DevAxis**. The top bar shows **Page not found** if the page has a top bar. The requested title can appear until the server reports the refusal.
 
@@ -164,7 +166,7 @@ When online presence or last active is on, a visible Team page with focus can se
 - The Owner can change a project name, set a rate, or archive a project. A change to the amount or currency adds a history entry. The rate history stays available after archive.
 - To restore a Personal or Team project, open **Archived** as the Owner. Select **Restore project** in the actions menu. This revokes active CLI tokens for the project. Issue new terminal tokens if necessary.
 - To discard the draft after a conflict in the project list, select **Reload projects**. If a create request conflicts after a retry, select **Reload projects** to see the result.
-- The browser sends project writes as JSON to `/api/v1`. When scripts are off, the forms submit to the page with POST. The page does not write project or rate data.
+- The browser sends project writes as JSON to `/api/v1`. Enable JavaScript to create or change a project. A direct POST to the page cannot change project or rate data.
 
 The server renders the initial project header and rate history. Settings keeps the saved values together and reads updates through the API. The project pages share the account and role check. The Tasks dialog checks the project before it selects a destination. The JavaScript budget for **Settings** includes the project dialog, access checks, field comparisons and updates to the header, rate history, repository links and terminal tokens. Settings loads the shared fields. Projects and Personal Overview load the project creation dialog. The task list redirect needs no task editor. Overview shares the timer, task table and dialog, calendar calculations, GitHub list checks, agent labels and budget bar. The JavaScript budget includes these components and the code for independent updates. The build also changes the shared JavaScript files for Team and finance pages. The budget includes those files and keeps the same margin.
 
@@ -236,7 +238,7 @@ As Owner, use **All entries** to see individual intervals and completed sessions
 
 The entry, timer and session forms check the description before they send a request. Use one line without tabs or other control characters. The forms count Unicode characters after they remove spaces at both ends. If the description exceeds 200 characters, the message shows the limit and the current count. The field keeps all your text. Shorten it and try again.
 
-If the server does not confirm creation, retry from the open form. The request keeps the same key and values. After a conflict, check the project time entries. If the interval overlaps an entry or an unfinished timer, change the times. Copy your text before you reload a stale entry or check an unconfirmed correction.
+If the server does not confirm creation, retry from the open form. The request keeps the same key and values. After a conflict, check the project time entries. If the interval overlaps an entry or an unfinished timer, change the times. Copy your text before you reload a stale entry or check an unconfirmed correction. After **Save correction** succeeds, the page reloads. The document body gets focus.
 
 ## Project Overview (Implemented)
 
@@ -280,7 +282,7 @@ Stop all unfinished timers in a project before you archive it. An archived proje
 - Enter the description on one line without tabs or other control characters. The form checks the limit of 200 characters before you start the timer or save an edit. The Team Owner can read the description after you stop the timer.
 - Select **Start timer**. To change the task or description, select **Edit details**. You can pause or resume during an edit. Select **Save details** or **Cancel** before you stop. **Save details** sends a separate request. **Stop** uses the details on the server.
 - An Owner can select **Billable** before **Stop**. The page reads the current view and totals again after the server confirms the stop. The period and filters still apply. The server saves no session for zero seconds of work.
-- The browser can ask before you leave a timer form with unsaved entries. This applies when you switch between **Sessions** and **Week**, reload the page or close the tab. Links that change the view without loading a new document can discard your entries without a warning. The page keeps the draft in memory only.
+- The browser can ask before you leave a timer form with unsaved entries. This applies when you switch between **Sessions** and **Week**, reload the page or close the tab. The page keeps the draft in memory only.
 - When the tab becomes visible or the window gets focus, the page checks your account and workspace role again. It then reads the timer. The server checks the original account ID on each timer read and change on **Time**, **All entries** and **Overview**. **Reload timer** does the same checks. If access changes, the page removes the draft without a warning. If another window reports a session change, the shared account check also runs without focus.
 - If the server does not confirm **Stop**, select **Retry timer change**. The page reads the timer again. If the revision is the same but the details changed, the timer stays active. Check the new details before you select **Stop** again. If the revision changed, the page sends the original request with the same key to check the result. The page never repeats a change automatically.
 
@@ -353,7 +355,7 @@ If the server confirms that you lost access, the page clears the names and amoun
 ## Clients and project assignment (Implemented)
 
 - Open **Finances**. Select **Clients**. The directory shows current project counts and estimates. Invoice totals use the client saved on each invoice. **No client** comes last.
-- Open **New client**. Enter a display name in **New client name**. Select **Create client**.
+- Open **New client**. Enter a display name in **New client name**. Select **Create client**. Focus moves to the new client link. If you type a search while the request is in progress, the page announces the new client. The search keeps your text and focus.
 - Select a client name to see the amounts by currency, current projects and up to five recent invoices. To rename the client, change **Client name**. Select **Save client name**. Assigned projects use the new name. Old invoices keep the saved name.
 - If two client names look the same, a short code identifies each client. The code also distinguishes a client from a choice such as **No client**. Project **Settings** uses the same codes, even for clients on different pages.
 - If the workspace has more than 500 clients, the directory shows names without totals. After you add client 501, select **First client page** to open the paged directory. You can still create and rename clients.
@@ -362,9 +364,11 @@ If the server confirms that you lost access, the page clears the names and amoun
 
 ## Form input (Implemented)
 
-Wait for disabled fields to become available. Sign-in fields accept browser autofill. Client names and searches keep text that you type while the page loads.
+Wait for disabled fields to become available. Sign-in fields accept browser autofill. Client names, searches and verification codes keep text that you type while the page loads. If a form needs JavaScript to send a request, its submit button stays disabled until the form is ready. Pressing Enter in a field before that time does not send the form.
 
 If you change project details, a repository link, a task, a client name, a display name or an invoice, the app asks before you discard the change. To leave without a question, save the change or restore the original value. Saving one section of project **Settings** keeps changes in the other sections. The warning stays active for those changes. **Preferences** saves each choice immediately.
+
+If the app cannot confirm a save, the discard and **Sign out** questions say “The change may already be saved.” The browser uses its own text when you leave the document. If you stay after you select a workspace with the keyboard, focus returns to the workspace menu button. After you select **Sign out anyway** and the server confirms the sign-out, the browser does not ask again.
 
 ## Project budgets (Implemented)
 
@@ -483,7 +487,7 @@ If the assignment, profile, release time or suggestion changes, the page shows *
 
 Select **Alerts** to see up to 50 events per page in server order. The list includes requests for input, reported errors and finished turns. A finished turn gives no information about task completion. **Resolved** means that a later observation showed the agent at work again. Otherwise a past request shows **Outcome unknown**.
 
-The address keeps the state, kind, device, profile and period filters. Back, Forward and reload restore the applied values. Empty state, kind, device and profile fields mean **All**, even if you submit the form before scripts load. If you submit **Custom range** before the date fields appear, the page uses **Last 30 days**. For a custom range, enter both dates. A preset period ignores dates in the address. **Next page** and **First page** keep these filters. The server uses calendar days in your account time zone and the time of receipt. If the time zone is unavailable, the page shows a message and uses UTC. The default period is **Last 30 days**. The server keeps 30 days of alerts in view. Current requests appear in all periods.
+The address keeps the state, kind, device, profile and period filters. Back, Forward and reload restore the applied values. Empty state, kind, device and profile fields mean **All**. Wait for the filter button to become available. If the address specifies **Custom range** without the date fields, the page uses **Last 30 days**. For a custom range, enter both dates. A preset period ignores dates in the address. **Next page** and **First page** keep these filters. The server uses calendar days in your account time zone and the time of receipt. If the time zone is unavailable, the page shows a message and uses UTC. The default period is **Last 30 days**. The server keeps 30 days of alerts in view. Current requests appear in all periods.
 
 The page identifies the notification kinds that were off when the page opened. All kinds stay in the list. Each unread count uses the latest settings in **Preferences**. **Live** reads this number when the page opens and when you select **Refresh**. If a link change interrupts the read, the update after the change requests the count again. **Alerts** checks the summary each minute while the page is visible. If the newest alert or the number of current requests changes, select **Show latest** to load the first page. The list stays in place until you request a page.
 
@@ -545,7 +549,7 @@ The platform admin user page shows the source of each grant and labels the reser
 - The server can mark **Email** or the password field as invalid. The shared sign-in error marks both fields. A change to either field clears that error. A server refusal never marks **Name**.
 - A message about a link, a rate limit, the connection or the server stays visible during edits and local checks. These messages do not mark any field as invalid.
 - After registration, the browser opens **Check your email**. The verification link opens **Set password**. After sign-in, the browser goes to `/app`. After sign-out, it goes to `/sign-in`.
-- (From v0.0.6) Each form has `method="post"` and the path of its page as `action`. Without JavaScript, a submission thus fails safely: the page shows again with empty fields, and the credentials are not in the URL. The form shows a `<noscript>` notice that JavaScript is necessary. Refer to "Forms without JavaScript" in [docs/security.md](security.md).
+- (From v0.0.6) Each form has `method="post"` and the path of its page as `action`. Without JavaScript, the submit button stays disabled. A notice explains that the form needs JavaScript. The reset and verification links show a notice until the page can read the token. A direct form submission keeps credentials out of the URL. Refer to "Forms without JavaScript" in [docs/security.md](security.md).
 
 ## Application frame (Implemented, U1)
 

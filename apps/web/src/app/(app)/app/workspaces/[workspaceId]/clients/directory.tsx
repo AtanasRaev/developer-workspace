@@ -1,7 +1,7 @@
 "use client";
 import { clientLabels } from "@/components/app/clients/client-labels";
 import type { ClientItem, ClientTotals } from "@devws/contracts";
-import { useState, useContext, useLayoutEffect, useRef, useMemo } from "react";
+import { useCallback, useState, useContext, useLayoutEffect, useRef, useMemo } from "react";
 import { ClientNameForm } from "@/components/app/clients/client-name-form";
 import { nameKey } from "@/components/app/name-key";
 import { directoryReader } from "@/components/app/directory-read";
@@ -31,9 +31,17 @@ export function Directory({
   clientId,
 }: Props) {
   const [saved, setSaved] = useState<ClientItem[]>([]);
-  const [notice, setNotice] = useState<ClientItem>();
-  const clearNotice = () => setNotice(undefined);
+  const [notice, setNotice] = useState<ClientItem & { announceOnly?: boolean }>();
+  const searched = useRef(false);
+  const clearNotice = () => {
+    searched.current = false;
+    setNotice(undefined);
+  };
   const [search, setSearch] = useState("");
+  const changeSearch = useCallback((value: string) => {
+    searched.current = true;
+    setSearch(value);
+  }, []);
   const [createdRows, setCreatedRows] = useState<ClientTotals["rows"]>([]);
   const deny = useContext(AccessDenied);
   const items = [...saved, ...clients.filter((c) => !saved.some((item) => item.id === c.id))];
@@ -48,7 +56,7 @@ export function Directory({
   const updated = useRef<HTMLAnchorElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
-    if (notice) (title.current ?? updated.current)?.focus();
+    if (notice && !notice.announceOnly) (title.current ?? updated.current)?.focus();
   }, [notice]);
   function link(c: ClientItem) {
     return (
@@ -64,8 +72,8 @@ export function Directory({
   const matches = (text: string) => nameKey(text).includes(nameKey(search));
   const visible = items.filter((c) => matches(label(c)));
   async function created(item: ClientItem) {
-    setNotice(item);
-    setSearch("");
+    setNotice({ ...item, announceOnly: searched.current });
+    if (!searched.current) setSearch("");
     setSaved([item, ...saved]);
     if (limited || items.length === 500) return;
     try {
@@ -145,13 +153,18 @@ export function Directory({
             path={limited ? undefined : path}
             currency={currency}
             search={search}
-            setSearch={setSearch}
+            setSearch={changeSearch}
           />
         </>
       )}
       {notice && (
         <p role="status">
           {detail ? "Client name saved." : "Client created."}{" "}
+          {notice.announceOnly && (
+            <>
+              <bdi>{label(notice)}</bdi>{" "}
+            </>
+          )}
           {!limited && (
             <a
               className="underline"

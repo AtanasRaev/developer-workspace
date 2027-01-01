@@ -6,10 +6,12 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Forms
 
-- Forms keep early input or disable the fields until the page is ready. Sign-in fields still accept browser autofill.
-- Project and task dialogs and account names ask before you discard changes. Restoring the original value clears the warning, including for repository links.
+- Forms that need JavaScript keep the submit button disabled until the handler is ready. Sign-in fields still accept input and browser autofill. Enter cannot send the form early.
+- The browser can ask before you leave a draft through a page link, Back or Forward. Project and task dialogs and account names ask before you discard changes. Restoring the original value clears the warning, including for repository links.
+- If the app cannot confirm a save, the discard and **Sign out** questions say that the change may already be saved. A confirmed sign-out needs no second question.
+- If you type a search during client creation, the search keeps the text and focus. If you stay after a keyboard selection in the workspace menu, focus returns to the menu button.
 - A short code distinguishes client names that look the same. The client link keeps focus when totals arrive. **Hide token** returns focus to the button that created the token.
-- An invoice line keeps the caret in view after you paste several lines.
+- Invoice lines scroll to the inserted text after a multiline paste. The caret can still be out of view when the text changes direction.
 
 ### Overview
 

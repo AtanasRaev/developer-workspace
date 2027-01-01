@@ -168,6 +168,37 @@ test("forms keep early input and ask before leaving only while a draft differs",
   await newName.clear();
   await expect(page.getByRole("table").getByRole("link")).toHaveText(["Spring", "Spring"]);
   await expect(search).toHaveValue("Spring");
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const endpoint = path.replace("/app/", "/api/v1/") + "/clients";
+  await page.route(
+    endpoint,
+    async (route) => {
+      const response = await route.fetch();
+      await held;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  await newName.fill("Blue Sky");
+  const started = page.waitForRequest(endpoint);
+  await button("Create client").click();
+  await started;
+  try {
+    await search.fill("Blue");
+  } finally {
+    release();
+  }
+  await expect(
+    page.getByRole("main").getByRole("status").filter({ hasText: "Client created." }),
+  ).toContainText("Blue Sky");
+  await expect(page.getByRole("link", { name: "Blue Sky", exact: true })).toBeVisible();
+  await expect(search).toHaveValue("Blue");
+  await expect(search).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(path + "/clients");
   await beforeReady(page, "/app", async () => {
     await expect(field("Activity day")).toBeDisabled();
     await expect(field("Group work by")).toBeDisabled();
@@ -240,6 +271,29 @@ test("forms keep early input and ask before leaving only while a draft differs",
     await expect(input).toHaveValue(value);
   }
   await field("Display name").fill("Draft name");
+  const opener = page.locator("summary[aria-label^='Switch workspace']");
+  for (const narrow of [false, true]) {
+    if (narrow) {
+      await page.setViewportSize({ width: 390, height: 800 });
+      await button("Open menu").click();
+    }
+    await opener.press("Enter");
+    const stay = page.waitForEvent("dialog").then(async (dialog) => {
+      await dialog.dismiss();
+      expect(dialog.type()).toBe("beforeunload");
+    });
+    await page
+      .getByRole("group", { name: "Workspace choices" })
+      .getByRole("link", { name: "Personal", exact: true })
+      .press("Enter");
+    await stay;
+    await expect(opener).toBeFocused();
+    if (narrow) {
+      await page.keyboard.press("Escape");
+      await page.setViewportSize({ width: 1280, height: 800 });
+    }
+    await expect(field("Display name")).toHaveValue("Draft name");
+  }
   await button("Sign out").click();
   await expect(page.getByText("Your unsaved display name will be lost.")).toBeVisible();
   await page.route("/api/auth/sign-out", (route) => route.abort(), { times: 1 });
