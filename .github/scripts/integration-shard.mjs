@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { basename } from "node:path";
 
-// Mean file times of at least 12 s in runs 52145935023, 52136928476, 52133298379 and 52129549116.
-// Of the 516 s for workspace-switch, the two edge tests took 174 s each.
+// Mean integration file times of at least 12 s in runs 52145935023, 52136928476, 52133298379 and 52129549116.
 const seconds = {
   "herdr-activity.test.ts": 360,
   "fresh-migration.test.ts": 146,
@@ -44,18 +43,53 @@ const seconds = {
   "time-entries.test.ts": 14,
   "project-timers.test.ts": 13,
   "work-status.test.ts": 12,
-  "workspace-switch-edges.spec.ts": 348,
-  "workspace-switch.spec.ts": 168,
-  "github-page.spec.ts": 377,
-  "app-shell.spec.ts": 149,
-  "accessibility.spec.ts": 58,
-  "herdr-monitoring.spec.ts": 39,
-  "github-repository.spec.ts": 32,
-  "feedback.spec.ts": 26,
-  "team-presence.spec.ts": 19,
-  "projects.spec.ts": 17,
-  "time-summary.spec.ts": 14,
-  "team-invitations.spec.ts": 12,
+
+  // Mean E2E file times of at least 12 s in runs 53248551786, 53243505871 and 53224966264.
+  "team-management.spec.ts": 398,
+  "github-page.spec.ts": 376,
+  "workspace-switch-edges.spec.ts": 356,
+  "project-frame.spec.ts": 234,
+  "team-page.spec.ts": 218,
+  "workspace-switch.spec.ts": 156,
+  "page-account.spec.ts": 153,
+  "settings.spec.ts": 149,
+  "app-shell.spec.ts": 132,
+  "overview.spec.ts": 91,
+  "account-switch.spec.ts": 87,
+  "tasks-page.spec.ts": 87,
+  "project-overview.spec.ts": 86,
+  "herdr-monitoring.spec.ts": 72,
+  "accessibility.spec.ts": 69,
+  "projects-page.spec.ts": 67,
+  "invoice-detail.spec.ts": 59,
+  "herdr-details.spec.ts": 52,
+  "time-timer.spec.ts": 46,
+  "time-sessions.spec.ts": 41,
+  "tasks.spec.ts": 41,
+  "herdr-history.spec.ts": 39,
+  "workspace-invoices.spec.ts": 39,
+  "finances.spec.ts": 39,
+  "clients-budgets.spec.ts": 35,
+  "github-repository.spec.ts": 35,
+  "herdr-devices.spec.ts": 35,
+  "overview-activity.spec.ts": 33,
+  "herdr-names.spec.ts": 31,
+  "herdr-alerts.spec.ts": 30,
+  "time-entries.spec.ts": 29,
+  "feedback.spec.ts": 28,
+  "project-history.spec.ts": 28,
+  "session-page.spec.ts": 27,
+  "draft-warnings.spec.ts": 26,
+  "manual-time.spec.ts": 25,
+  "auth-flow.spec.ts": 25,
+  "invoice-prepare.spec.ts": 24,
+  "projects.spec.ts": 21,
+  "time-summary.spec.ts": 20,
+  "project-timers.spec.ts": 17,
+  "onboarding.spec.ts": 16,
+  "invoices.spec.ts": 16,
+  "team-invitations.spec.ts": 14,
+  "authorization-pages.spec.ts": 12,
 };
 const weight = (file) => seconds[basename(file)] ?? 5;
 const [number, kind = "integration"] = process.argv.slice(2);
@@ -77,7 +111,7 @@ function list(files = []) {
 
 // Break ties by path, then by shard number. Each runner computes the same partition.
 const all = list();
-const shards = Array.from({ length: browser ? 3 : 4 }, () => ({ files: [], seconds: 0 }));
+const shards = Array.from({ length: browser ? 5 : 4 }, () => ({ files: [], seconds: 0 }));
 for (const file of all.toSorted((a, b) => weight(b) - weight(a))) {
   const shard = shards.reduce((a, b) => (a.seconds <= b.seconds ? a : b));
   shard.files.push(file);
