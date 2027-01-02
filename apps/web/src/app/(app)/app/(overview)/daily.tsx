@@ -37,6 +37,38 @@ function useRows(limit: number, keys: string[]) {
   return { limit, expanded, show, focus };
 }
 
+const summaryLimit = 5;
+
+function ShowAll({
+  count,
+  limit,
+  expanded,
+  show,
+  className = "",
+}: {
+  count: number;
+  limit: number;
+  expanded: boolean;
+  show: (value: boolean) => void;
+  className?: string;
+}) {
+  if (count <= limit) return null;
+  return (
+    <button
+      className={
+        "min-h-6 w-fit rounded text-xs font-medium text-primary underline-offset-4 hover:underline " +
+        className
+      }
+      type="button"
+      data-row="expand"
+      aria-expanded={expanded}
+      onClick={() => show(!expanded)}
+    >
+      {expanded ? "Show fewer" : "Show all " + count}
+    </button>
+  );
+}
+
 function Rows({
   children,
   limit,
@@ -53,17 +85,7 @@ function Rows({
       >
         {expanded ? children : children.slice(0, limit)}
       </ul>
-      {children.length > limit && (
-        <button
-          className="w-fit rounded text-xs font-medium text-primary underline-offset-4 hover:underline"
-          type="button"
-          data-row="expand"
-          aria-expanded={expanded}
-          onClick={() => show(!expanded)}
-        >
-          {expanded ? "Show fewer" : "Show all " + children.length}
-        </button>
-      )}
+      <ShowAll count={children.length} {...{ limit, expanded, show }} />
     </>
   );
 }
@@ -149,7 +171,7 @@ function Observations({
 }) {
   const ref = useReport();
   const rows = useRows(
-    5,
+    summaryLimit,
     sessions.map((row) => row.key),
   );
   if (!history) return null;
@@ -273,7 +295,11 @@ export function Daily({
   );
   const [allFor, showAll] = useState("");
   const all = allFor === date;
-  const visible = expanded && all ? sessions : sessions.slice(0, 5);
+  const visible = all ? sessions : sessions.slice(0, summaryLimit);
+  const [workFor, showWork] = useState("");
+  const allWork = workFor === date;
+  const liveCount = Number(!!timeline.live);
+  const work = allWork ? timeline.rows : timeline.rows.slice(0, summaryLimit - liveCount);
   const observed = history?.days[0]?.observed;
   const counts = date === today && observed && currentCounts(agents);
   const missing = saved?.rows.some((row) => !row.spans);
@@ -369,8 +395,7 @@ export function Daily({
           </div>
           <ul
             aria-label={timeline.live ? "Work intervals" : "Saved work"}
-            tabIndex={timeline.rows.length + Number(!!timeline.live) > 4 ? 0 : undefined}
-            className="my-2 grid h-[12.75rem] min-w-0 content-start gap-1 overflow-y-auto @min-[32rem]:hidden"
+            className="my-2 grid min-h-[12.75rem] min-w-0 content-start gap-1 @min-[32rem]:hidden"
           >
             {timeline.live && (
               <li className="flex min-w-0 items-center gap-2 rounded bg-muted p-2">
@@ -387,7 +412,7 @@ export function Daily({
                 Running
               </li>
             )}
-            {timeline.rows.map((row) => (
+            {work.map((row) => (
               <li
                 key={row.item.id}
                 className="flex min-w-0 items-center gap-2 rounded bg-muted p-2"
@@ -406,6 +431,13 @@ export function Daily({
               </li>
             ))}
           </ul>
+          <ShowAll
+            className="@min-[32rem]:hidden"
+            count={timeline.rows.length + liveCount}
+            limit={summaryLimit}
+            expanded={allWork}
+            show={(value) => showWork(value ? date : "")}
+          />
         </div>
         <div className="flex items-center justify-between @min-[32rem]:block">
           {agentTitleRow}
@@ -423,11 +455,7 @@ export function Daily({
               </div>
               <ul
                 aria-label="Agent sessions"
-                className={
-                  "my-1 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] content-start gap-1 @min-[32rem]:hidden " +
-                  (expanded ? "" : "h-24 overflow-y-auto")
-                }
-                tabIndex={expanded ? undefined : 0}
+                className="my-1 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] content-start gap-1 @min-[32rem]:hidden"
               >
                 {visible.map(({ key, name, pieces, lane }) => (
                   <li
@@ -485,16 +513,13 @@ export function Daily({
               </div>
             </div>
           ))}
-        {expanded && sessions.length > 5 && (
-          <button
-            type="button"
-            className="w-fit rounded py-1 font-medium text-primary hover:underline"
-            aria-expanded={all}
-            onClick={() => showAll(all ? "" : date)}
-          >
-            {all ? "Show fewer" : "Show all " + sessions.length}
-          </button>
-        )}
+        <ShowAll
+          className={expanded ? "col-span-full" : "@min-[32rem]:hidden"}
+          count={sessions.length}
+          limit={summaryLimit}
+          expanded={all}
+          show={(value) => showAll(value ? date : "")}
+        />
       </div>
       {missing && (
         <p>

@@ -139,6 +139,14 @@ test("ten overlapping records and simultaneous agents use separate rows and excl
   await expect(region(page, "Your timer")).toContainText("Active session");
   const area = daily(page);
   await expect(area).toContainText("Saved work · 19h 00m");
+  const work = area.getByRole("list", { name: "Work intervals" });
+  await expect(work.getByRole("listitem")).toHaveCount(5);
+  await expect(work.getByRole("listitem").first()).toContainText("Running");
+  expect(await work.evaluate((el) => el.scrollHeight <= el.clientHeight)).toBe(true);
+  await button(page, "Show all 11").press("Enter");
+  await expect(work.getByRole("listitem")).toHaveCount(11);
+  await area.getByRole("button", { name: "Show fewer" }).press("Enter");
+  await expect(button(page, "Show all 6")).toBeVisible();
   await expect(area.getByText("Idle or finished")).toHaveCount(0);
   await expect(area.getByRole("link")).toHaveCount(0);
   await openDay(page);
@@ -202,7 +210,7 @@ test("ten overlapping records and simultaneous agents use separate rows and excl
   );
   await expect(area.locator("li > svg")).toHaveCount(5);
   await expect(area.locator("summary").first()).toContainText("Codex");
-  const agents = area.getByRole("button", { name: "Show all 6" });
+  const agents = area.getByRole("button", { name: "Show all 6" }).last();
   await agents.press("Enter");
   await expect(area.locator("li > svg")).toHaveCount(6);
   const close = area.getByRole("button", { name: "Show fewer" }).last();

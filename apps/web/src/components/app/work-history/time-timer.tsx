@@ -99,7 +99,9 @@ export function TimeTimer({
   const ready = useHydrated();
   const checkAccess = useWorkAccess({ workspaceId, userId, role, owner });
   const [draft, setDraft] = useState<Draft>();
-  const [open, show] = useState(false);
+  const [open, show] = useState<
+    false | { edited: boolean; dirty: boolean; feedbackHeight: number }
+  >(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const [notice, setNotice] = useState("");
   const [last, remember] = useState(initial);
@@ -250,7 +252,7 @@ export function TimeTimer({
   const locked = !ready || uncertain;
   const feedback = issue?.message || notice;
   useLeaveWarning(edited);
-  const modal = open && !home?.failed;
+  const modal = !!open && !home?.failed;
   useLayoutEffect(() => {
     if (modal && !dialog.current?.open) dialog.current?.showModal();
     if (!modal) dialog.current?.close();
@@ -383,22 +385,23 @@ export function TimeTimer({
       )}
     </>
   );
-  const toggle = active && (
-    <Button
-      variant={modal ? "outline" : "default"}
-      className={modal ? "mr-auto bg-muted" : home ? "min-h-10 flex-1 text-xs" : undefined}
-      disabled={locked}
-      onClick={() => act(() => change(snapshot.state === "running" ? "pause" : "resume"))}
-    >
-      {home && (
-        <Icon
-          name={snapshot.state === "running" ? "pause" : "play"}
-          className="size-4 fill-current"
-        />
-      )}
-      {snapshot.state === "running" ? "Pause" : "Resume"}
-    </Button>
-  );
+  const toggle = (inside = false) =>
+    active && (
+      <Button
+        variant={inside ? "outline" : "default"}
+        className={inside ? "mr-auto bg-muted" : home ? "min-h-10 flex-1 text-xs" : undefined}
+        disabled={locked}
+        onClick={() => act(() => change(snapshot.state === "running" ? "pause" : "resume"))}
+      >
+        {home && (
+          <Icon
+            name={snapshot.state === "running" ? "pause" : "play"}
+            className="size-4 fill-current"
+          />
+        )}
+        {snapshot.state === "running" ? "Pause" : "Resume"}
+      </Button>
+    );
   const stop = (
     <Button
       variant="outline"
@@ -420,15 +423,16 @@ export function TimeTimer({
       Start timer
     </Button>
   );
-  const reloadButton = (
+  const reloadTimer = () => act(() => void execute());
+  const reloadButton = (inside = false) => (
     <button
       type="button"
-      ref={reload}
+      ref={inside ? undefined : reload}
       aria-label="Reload timer"
       title={home ? "Reload timer" : undefined}
       className={home ? iconButton : "w-fit text-muted-foreground underline underline-offset-4"}
       disabled={!ready || pending}
-      onClick={() => act(() => void execute())}
+      onClick={reloadTimer}
     >
       {home ? <Icon name="refresh" className="size-4" /> : "Reload timer"}
     </button>
@@ -450,7 +454,8 @@ export function TimeTimer({
   );
   if (home) {
     const running = snapshot.state === "running";
-    const canStart = !!projects.length || edited;
+    const cardDraft = modal ? open.edited : edited;
+    const canStart = !!projects.length || cardDraft;
     return (
       <section
         ref={region}
@@ -459,8 +464,12 @@ export function TimeTimer({
         id="project-timer"
         className="min-w-0 text-xs wrap-anywhere"
       >
-        <div className="flex min-h-[15.75rem] flex-col justify-between gap-1 p-[1.125rem]">
-          <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-3">
+        <div
+          inert={modal}
+          aria-hidden={modal}
+          className="flex min-h-[15.75rem] flex-col justify-between gap-1 px-[1.125rem] py-4"
+        >
+          <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-2">
             {active ? (
               <strong
                 className={
@@ -474,7 +483,7 @@ export function TimeTimer({
             ) : (
               <strong className="text-sm">Ready to track</strong>
             )}
-            <div className="justify-self-end">{!modal && reloadButton}</div>
+            <div className="flex h-4 items-center justify-self-end">{reloadButton()}</div>
             {active && (
               <>
                 <a
@@ -483,7 +492,7 @@ export function TimeTimer({
                 >
                   {mark}
                 </a>
-                <div className="col-span-2 -mt-2 flex items-center justify-between gap-1">
+                <div className="col-span-2 -mt-1 flex h-4 items-center justify-between gap-1">
                   <span
                     className="truncate"
                     title={[snapshot.task?.title, snapshot.description].filter(Boolean).join(" · ")}
@@ -494,17 +503,19 @@ export function TimeTimer({
                     ref={edit}
                     type="button"
                     className={
-                      edited ? "min-h-6 shrink-0 text-muted-foreground hover:underline" : iconButton
+                      cardDraft
+                        ? "min-h-6 shrink-0 text-muted-foreground hover:underline"
+                        : iconButton
                     }
-                    aria-label={edited ? "Continue draft" : "Edit details"}
-                    title={edited ? undefined : "Edit details"}
+                    aria-label={cardDraft ? "Continue draft" : "Edit details"}
+                    title={cardDraft ? undefined : "Edit details"}
                     disabled={pending || (locked && !draft)}
                     onClick={() => {
                       if (!edited) editDetails();
-                      show(true);
+                      show({ edited, dirty, feedbackHeight: message.current?.offsetHeight ?? 0 });
                     }}
                   >
-                    {edited ? "Continue draft" : <Icon name="pencil" className="size-4" />}
+                    {cardDraft ? "Continue draft" : <Icon name="pencil" className="size-4" />}
                   </button>
                 </div>
               </>
@@ -525,15 +536,15 @@ export function TimeTimer({
                   </span>
                 </div>
               </div>
-              <div className="flex gap-2.5">
-                {toggle}
+              <div className="flex gap-2.5 pt-1.5">
+                {toggle()}
                 {stop}
               </div>
             </>
           ) : (
             <>
               <p className="text-sm text-muted-foreground">
-                {edited ? "Unsent timer details" : "No active session"}
+                {cardDraft ? "Unsent timer details" : "No active session"}
               </p>
               {home.loading && !draft ? (
                 <p>Loading projects…</p>
@@ -542,10 +553,12 @@ export function TimeTimer({
                   className="min-h-10 text-xs"
                   ref={edit}
                   disabled={pending || (locked && !draft)}
-                  onClick={() => show(true)}
+                  onClick={() =>
+                    show({ edited, dirty, feedbackHeight: message.current?.offsetHeight ?? 0 })
+                  }
                 >
                   <Icon name="play" className="size-4 fill-current" />
-                  {edited ? "Continue draft" : "Start session"}
+                  {cardDraft ? "Continue draft" : "Start session"}
                 </Button>
               ) : (
                 <p>
@@ -556,10 +569,12 @@ export function TimeTimer({
               )}
             </>
           )}
-          {!modal && dirty && active && (
-            <p id="timer-unsaved">Save or cancel your details first.</p>
+          {(modal ? open.dirty : dirty) && active && (
+            <p id={modal ? undefined : "timer-unsaved"}>Save or cancel your details first.</p>
           )}
-          {!modal && feedbackPanel}
+          {modal
+            ? open.feedbackHeight > 0 && <div style={{ height: open.feedbackHeight }} />
+            : feedbackPanel}
         </div>
         <Dialog
           ref={dialog}
@@ -591,11 +606,11 @@ export function TimeTimer({
                 </p>
               )}
               <div className="flex flex-wrap items-start justify-end gap-2">
-                {active ? toggle : start}
+                {active ? toggle(true) : start}
                 {draftControls}
               </div>
               <div className="flex flex-wrap items-center gap-2 empty:hidden [&>p]:min-w-0 [&>p]:flex-1">
-                {(issue || stale || notice === changedElsewhere) && reloadButton}
+                {(issue || stale || notice === changedElsewhere) && reloadButton(true)}
                 {feedbackPanel}
               </div>
               <button
@@ -627,7 +642,7 @@ export function TimeTimer({
             <Icon name="time" />
             {!active ? "No timer" : snapshot.state === "running" ? "Working" : "Paused"}
           </strong>
-          {reloadButton}
+          {reloadButton()}
         </div>
         {active ? (
           <>
@@ -647,7 +662,7 @@ export function TimeTimer({
             </div>
             {clock}
             <div className="flex flex-wrap items-center gap-2">
-              {toggle}
+              {toggle()}
               {stop}
               {bill}
             </div>

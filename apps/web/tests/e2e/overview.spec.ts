@@ -82,7 +82,7 @@ test("a new account can use the checklist, Log time and New project from the key
     ),
   ).toBeCloseTo(17 / 24, 2);
   await capture(page, "new");
-  for (const width of [320, 360, 375, 390]) {
+  for (const width of [320, 360, 375, 390, 640, 699]) {
     await page.setViewportSize({ width, height: 844 });
     const header = main(page).locator(".page-head");
     const box = async (selector: string) => (await header.locator(selector).boundingBox())!;
@@ -98,6 +98,11 @@ test("a new account can use the checklist, Log time and New project from the key
     expect(create.y).toBe(log.y);
     await expectNoHorizontalScroll(page);
   }
+  await page.setViewportSize({ width: 700, height: 844 });
+  const header = main(page).locator(".page-head");
+  expect((await header.locator(".page-actions a").boundingBox())!.y).toBe(
+    (await header.locator(".page-actions button").boundingBox())!.y,
+  );
   await main(page).getByRole("link", { name: "Log time" }).press("Enter");
   await expect(page).toHaveURL(/\/time\/new$/);
   await page.goBack();
@@ -1641,12 +1646,44 @@ test("the session dialog keeps drafts and stops only the selected project", asyn
     const box = (await icon.boundingBox())!;
     expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(24);
   }
+  await page.setViewportSize({ width: 2024, height: 1080 });
+  await expect(timer(page)).toContainText("Timer started.");
+  const geometry = () =>
+    timer(page)
+      .locator(":scope > div:first-child")
+      .evaluate((card) =>
+        Array.from(card.querySelectorAll("a, button")).map((el) => [
+          el.getBoundingClientRect().toJSON(),
+          getComputedStyle(el).backgroundColor,
+        ]),
+      );
+  const before = await geometry();
+  const checkCard = async () => {
+    const height = (await timer(page).boundingBox())!.height;
+    expect(height).toBeGreaterThanOrEqual(252);
+    expect(height).toBeLessThanOrEqual(254);
+    const since = (await timer(page)
+      .getByText(/^Running since/)
+      .boundingBox())!;
+    expect(
+      (await button(page, "Pause").boundingBox())!.y - since.y - since.height,
+    ).toBeGreaterThanOrEqual(10);
+  };
   await press("Edit details");
   await expect(description).toBeFocused();
+  expect(await geometry()).toEqual(before);
   await expect(button(page, "Reload timer")).toHaveCount(0);
   await expect(button(page, "Close")).toHaveAttribute("title", "Close and keep draft");
   await press("Close");
   await expect(button(page, "Continue draft")).toHaveCount(0);
+  await checkCard();
+  await press("Edit details");
+  await description.fill("Temporary");
+  await press("Close");
+  await checkCard();
+  await press("Continue draft");
+  await description.fill("First route");
+  await press("Close");
   await page.setViewportSize({ width: 320, height: 844 });
   const projectLink = (await timer(page).getByRole("link").boundingBox())!;
   const active = (await timer(page).getByText("Active session").boundingBox())!;

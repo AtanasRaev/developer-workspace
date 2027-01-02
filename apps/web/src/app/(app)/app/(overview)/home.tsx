@@ -101,14 +101,14 @@ export function Home({
     <main
       id="main-content"
       tabIndex={-1}
-      className="@container grid min-w-0 grid-cols-1 gap-5 [&_.page-context>span]:sr-only max-sm:[&_.page-head_.connection-status]:ml-auto [&_.page-head_.page-actions]:contents! [&_.page-head_.page-context]:order-first [&_.page-head_.page-context]:flex-none! [&_.page-head_h1]:max-w-full!"
+      className="@container grid min-w-0 grid-cols-1 gap-5 [&_.page-context>span]:sr-only max-[700px]:[&_.page-head_.connection-status]:ml-auto [&_.page-head_.page-actions]:contents! [&_.page-head_.page-context]:order-first [&_.page-head_.page-context]:flex-none! [&_.page-head_h1]:max-w-full!"
     >
       <PageHead
         title="Overview"
         actions={
           <>
             <time
-              className="-order-1 mr-auto border-l pl-4 text-[13px] text-muted-foreground max-sm:order-none max-sm:basis-full max-sm:border-none max-sm:pl-0"
+              className="-order-1 mr-auto border-l pl-4 text-[13px] text-muted-foreground max-[700px]:order-none max-[700px]:basis-full max-[700px]:border-none max-[700px]:pl-0"
               dateTime={period.today}
               suppressHydrationWarning
             >
