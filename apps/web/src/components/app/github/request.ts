@@ -1,3 +1,4 @@
+import { requestStatus } from "@/lib/api/connection-status";
 import { apiFetch } from "@/lib/api/client";
 export class Failure {
   constructor(
@@ -43,6 +44,7 @@ export async function request<T>(
     body?: object;
     signal?: AbortSignal;
     itemProject?: string;
+    list?: boolean;
   } = {},
 ) {
   const { method, body, signal } = options;
@@ -55,7 +57,16 @@ export async function request<T>(
     headers: body ? { "Content-Type": "application/json" } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (!res.ok) throw await readFailure(res, options.itemProject, signal);
+  if (!res.ok) {
+    const failure = await readFailure(res, options.itemProject, signal);
+    if (
+      !signal?.aborted &&
+      options.list &&
+      (invalidatesConnection(failure) || failure.code?.endsWith("_permission"))
+    )
+      requestStatus();
+    throw failure;
+  }
   const result = await res.json();
   if (result?.data == null) throw new Error();
   return result as {

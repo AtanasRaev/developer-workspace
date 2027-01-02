@@ -754,7 +754,7 @@ test.describe("narrow navigation", () => {
       await expect(open).toBeFocused();
       // The server can send the menu before the overview content.
       await expect(page.getByRole("main")).toBeVisible();
-      await expect(page.getByText("Loading…", { exact: true })).toHaveCount(0);
+      await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
       await checkTree(false);
     } finally {
       release();
@@ -1032,8 +1032,8 @@ async function holdScripts(page: Page) {
 
 async function dismissOverAction(page: Page) {
   // Log time is the live header link before hydration. Place it over the backdrop.
-  await page.setViewportSize({ width: 540, height: 700 });
-  const action = page.locator(".page-head .page-actions a");
+  await page.setViewportSize({ width: 900, height: 700 });
+  const action = page.locator(".page-head").getByRole("link", { name: "Log time" });
   await expect(action).toBeVisible();
   const box = (await action.boundingBox())!;
   const x = box.x + box.width - 4;
@@ -1046,6 +1046,8 @@ async function dismissOverAction(page: Page) {
   ).toBe(true);
   await page.locator("#open-menu").tap();
   await expect(navigation(page)).toBeVisible();
+  const panel = (await page.locator("#server-menu aside").boundingBox())!;
+  expect(x).toBeGreaterThan(panel.x + panel.width);
   await workspaceSwitch(page).tap();
   await expect(page.locator("details[open]")).toBeVisible();
   await page.touchscreen.tap(x, y);
@@ -1193,10 +1195,12 @@ test.describe("navigation during hydration", () => {
     await signUp(page, E2E_USERS.shellFallback);
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.name));
-    await page.addInitScript(() => {
+    const noApi = await page.addInitScript(() => {
       for (const method of ["showPopover", "hidePopover", "togglePopover", "popover"])
         Reflect.deleteProperty(HTMLElement.prototype, method);
       Reflect.deleteProperty(Element.prototype, "checkVisibility");
+    });
+    await page.addInitScript(() => {
       const matches = Element.prototype.matches;
       Reflect.set(Element.prototype, "matches", function (this: Element, selector: string) {
         if (selector.includes(":popover-open"))
@@ -1217,10 +1221,37 @@ test.describe("navigation during hydration", () => {
     await expect(page.locator("#open-menu")).toBeHidden();
     await expect(navigation(page)).toBeVisible();
     await scanFrame(page, "inline navigation");
+    await expect(page.getByRole("button", { name: /^Choose month/ })).toHaveCount(0);
+    for (const [region, unit, value, previous] of [
+      ["Daily activity", "day", "2024-06-15", "2024-06-14"],
+      ["Work activity", "month", "2024-06", "2024-05"],
+    ] as const) {
+      const card = page.getByRole("region", { name: region });
+      const field = card.getByLabel("Activity " + unit);
+      await field.fill(value);
+      await card.getByRole("button", { name: "Previous " + unit }).click();
+      await expect(field).toHaveValue(previous);
+      await card.getByRole("button", { name: "Next " + unit }).click();
+      await expect(field).toHaveValue(value);
+    }
     await navigation(page).getByRole("link", { name: "Projects" }).click();
     await expect(page).toHaveURL(/\/projects$/);
     await expect(navigation(page)).toBeVisible();
     await expect(page.getByRole("heading", { name: "Something went wrong" })).toHaveCount(0);
+    // A browser can expose the methods but reject the selector.
+    await noApi.dispose();
+    await page.addInitScript(() => {
+      const supports = CSS.supports;
+      Reflect.set(
+        CSS,
+        "supports",
+        (...args: string[]) =>
+          args[0] !== "selector(:popover-open)" && Reflect.apply(supports, CSS, args),
+      );
+    });
+    await page.goto("/app");
+    await expect(page.getByLabel("Activity month")).toBeVisible();
+    await expect(page.locator("#month-picker")).toHaveCSS("position", "static");
     expect(errors).toEqual([]);
   });
 });

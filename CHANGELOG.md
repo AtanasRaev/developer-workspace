@@ -7,7 +7,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 ### Application frame
 
 - App and admin pages use the available width. The top bar shows the page title or the link to the parent page. It also shows page actions and connection status. Open **GitHub** to check connections with an unknown status.
-- The status bar reads the connection status when you open a list and after a device or repository change. Each GitHub row in `GET /api/v1/connection-status` includes the workspace ID.
+- The open project and the bar compare the verified repository name. If the names differ, each side can read again once, starting with the side that received its answer first. A new check time leaves text, filters and dialogs in place. **Projects**, the main **Overview** and **Devices** keep their own results.
+- Each GitHub row in `GET /api/v1/connection-status` includes the workspace ID. A request for one workspace also returns `repositoryName` for connections with verified access.
 - **Time tracking** and **Settings** keep their existing addresses. Use **Team** in Personal to open the team list. The workspace switch includes **Workspace settings** for accounts with access.
 - Open **Help & feedback** to send feedback or read your messages. Open your profile to sign out.
 
@@ -169,6 +170,10 @@ All notable changes to this project are in this file. The format is based on [Ke
 - Change the details during work or a pause. Save or cancel changes before you stop. The page updates the list and totals after a confirmed stop.
 
 ### Work history (Implemented)
+
+<!-- api-breaking-change-approved: sha256:8580866afd0df3046f6068701412050ca8772f50a521acb8cba4464962715813 The response union adds github to list items only. Clients can ignore the new field. No migration is necessary. -->
+
+- Without `view`, `POST /api/v1/work-history/search` returns the first saved GitHub target for each session and the number of other targets. The `github` field is null for manual entries and sessions without a target.
 
 <!-- api-breaking-change-approved: sha256:84f6275c3e0bed4b980b429513bbfcdc039b45d3b5508900e89e9c9744ba3fd8 The response union adds two optional views. Existing clients omit view and keep the same list. No migration is necessary. -->
 

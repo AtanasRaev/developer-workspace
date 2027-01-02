@@ -1,79 +1,80 @@
 import type { ConnectionStatus, GitHubRepositoryState } from "@devws/contracts";
-import { useCallback, useEffect, useEffectEvent, useRef } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
-export const CONNECTION_CHANGED = "devaxis:connection-changed";
+export const READ_STATUS = "devaxis:read-status";
 // Back and Forward can reuse a page in the same document. Keep the last
 // completed read with that document's account marker, separately for each scope.
-export type Snapshot = { time: number; data: ConnectionStatus | null };
+type Snapshot = { time: number; data: ConnectionStatus | null };
 export const snapshots = new WeakMap<EventTarget, Map<string | undefined, Snapshot>>();
 
-type Change = { projects: string[]; devices: boolean };
-export function connectionsChanged(from: "bar" | "page", projects: string[] = [], devices = false) {
+export function requestStatus() {
   const marker = document.getElementById("page-account");
   if (!marker) return;
   snapshots.delete(marker);
-  marker.dispatchEvent(
-    new CustomEvent(CONNECTION_CHANGED, { detail: { from, projects, devices } }),
-  );
+  marker.dispatchEvent(new Event(READ_STATUS));
 }
 
-export function useConnectionChange(side: "bar" | "page", handle: (change: Change) => void) {
-  const receive = useEffectEvent(handle);
+type GitHub = ConnectionStatus["github"];
+type Repository = Pick<GitHubRepositoryState, "name" | "status">;
+const openProject = new WeakMap<EventTarget, (workspace: string, github: GitHub) => void>();
+
+export function saveStatus(
+  marker: EventTarget,
+  id: string | undefined,
+  data: ConnectionStatus | null,
+) {
+  const cache = snapshots.get(marker) ?? new Map<string | undefined, Snapshot>();
+  cache.set(id, { time: Date.now(), data });
+  snapshots.set(marker, cache);
+  if (id && data) openProject.get(marker)?.(id, data.github);
+}
+
+export function repositoryComparison() {
+  let previous: string | undefined;
+  const retried = new Set<"bar" | "page">();
+  return (
+    workspace: string,
+    project: string,
+    repo: Repository,
+    github: GitHub,
+    newer: "bar" | "page",
+  ) => {
+    const row = github.connections.find(
+      (r) => r.projectId === project && r.workspaceId === workspace,
+    );
+    if (!row && github.total > github.connections.length) return;
+    const bar = row?.repositoryName ?? null;
+    const page = repo.status === "verified" ? repo.name : null;
+    const pair = JSON.stringify([workspace, project, page, bar]);
+    if (previous !== pair) retried.clear();
+    previous = pair;
+    if (bar === page) return;
+    // The last reply can contain older data. Give each side one retry.
+    const older = newer === "bar" ? "page" : "bar";
+    if (retried.has(older)) return;
+    retried.add(older);
+    return older;
+  };
+}
+
+export function useRepository(
+  workspace: string,
+  project: string | undefined,
+  repo: Repository | undefined,
+  refresh: () => void,
+) {
+  const [compare] = useState(repositoryComparison);
+  const reload = useEffectEvent(refresh);
   useEffect(() => {
     const marker = document.getElementById("page-account");
-    function changed(event: Event) {
-      const change = (event as CustomEvent<Change & { from: string }>).detail;
-      if (change.from !== side) receive(change);
-    }
-    marker?.addEventListener(CONNECTION_CHANGED, changed);
-    return () => marker?.removeEventListener(CONNECTION_CHANGED, changed);
-  }, [side]);
-}
-
-export function repositoryChanged(before: GitHubRepositoryState, after: GitHubRepositoryState) {
-  return (
-    before.revision !== after.revision ||
-    before.status !== after.status ||
-    before.name !== after.name ||
-    before.verifiedAt !== after.verifiedAt ||
-    before.lossReason !== after.lossReason ||
-    before.canVerify !== after.canVerify ||
-    JSON.stringify(before.capabilities) !== JSON.stringify(after.capabilities)
-  );
-}
-
-// Keep the last accepted state through loading and failed reads. A read that
-// answers the bar establishes a new baseline without echoing the signal.
-export function useRepositoryChange(projectId: string, refresh: () => boolean) {
-  const last = useRef<GitHubRepositoryState>(undefined);
-  useConnectionChange("page", ({ projects }) => {
-    if (projects.includes(projectId) && refresh()) last.current = undefined;
-  });
-  return useCallback((state: GitHubRepositoryState, written = false) => {
-    const previous = last.current;
-    // A choose reply omits permissions. Its follow-up read fills in the same revision.
-    last.current = written ? undefined : state;
-    if (previous && repositoryChanged(previous, state)) connectionsChanged("page");
-  }, []);
-}
-
-export function statusChanges(before: ConnectionStatus, after: ConnectionStatus): Change {
-  const prior = new Map(before.github.connections.map((row) => [row.projectId, row]));
-  const projects: string[] = [];
-  for (const row of after.github.connections) {
-    const saved = prior.get(row.projectId);
-    prior.delete(row.projectId);
-    if (
-      !saved ||
-      saved.state !== row.state ||
-      saved.reason !== row.reason ||
-      saved.canCheck !== row.canCheck ||
-      saved.verifiedAt !== row.verifiedAt
-    )
-      projects.push(row.projectId);
-  }
-  return {
-    projects: [...projects, ...prior.keys()],
-    devices: JSON.stringify(before.herdr) !== JSON.stringify(after.herdr),
-  };
+    if (!marker || !project || !repo) return;
+    openProject.set(marker, (id, github) => {
+      if (id === workspace && compare(id, project, repo, github, "bar") === "page") reload();
+    });
+    const github = snapshots.get(marker)?.get(workspace)?.data?.github;
+    if (github && compare(workspace, project, repo, github, "page") === "bar") requestStatus();
+    return () => {
+      openProject.delete(marker);
+    };
+  }, [workspace, project, repo, compare]);
 }

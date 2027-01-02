@@ -2,6 +2,7 @@ import { DailyWork, DAILY_WORK_MAX_PROJECTS } from "./daily-work";
 import { ProjectDisplay } from "./project-display.ts";
 import { z } from "zod";
 import { ProjectId, ProjectName } from "./project-values";
+import { GitHubBranchName, GitHubCommitSha, GitHubRepositoryName } from "./github-repositories";
 import { EntryInvoice } from "./time-entries";
 import { TaskId } from "./task-values";
 import { EarningsTotal, TimeSummaryDate, TimeSummaryQueryDate } from "./time-summary";
@@ -72,15 +73,31 @@ export const SearchAllWorkHistoryInput = SearchWorkHistoryInput.extend({
 export type SearchAllWorkHistoryInput = z.infer<typeof SearchAllWorkHistoryInput>;
 
 const historyWorkspace = z.object({ id: z.uuid(), name: z.string() });
-const ownWork = WorkHistoryRow.omit({
-  invoice: true,
-  billable: true,
-  amounts: true,
-  hasMissingRate: true,
-})
+const savedTarget = { repositoryName: GitHubRepositoryName, more: z.int().nonnegative() };
+const github = z
+  .discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("PR"), ...savedTarget, number: z.int().positive() }),
+    z.strictObject({ kind: z.literal("ISSUE"), ...savedTarget, number: z.int().positive() }),
+    z.strictObject({
+      kind: z.literal("BRANCH"),
+      ...savedTarget,
+      repositoryName: GitHubRepositoryName.nullable(),
+      name: GitHubBranchName,
+    }),
+    z.strictObject({ kind: z.literal("COMMIT"), ...savedTarget, sha: GitHubCommitSha }),
+  ])
+  .nullable();
+const historyItem = WorkHistoryRow.extend({ github });
+const ownWork = historyItem
+  .omit({
+    invoice: true,
+    billable: true,
+    amounts: true,
+    hasMissingRate: true,
+  })
   .extend({ workspace: historyWorkspace.extend({ owner: z.literal(false) }) })
   .strict();
-const ownerWork = WorkHistoryRow.required().extend({
+const ownerWork = historyItem.required().extend({
   workspace: historyWorkspace.extend({ owner: z.literal(true) }),
   mixedBilling: z.boolean(),
 });

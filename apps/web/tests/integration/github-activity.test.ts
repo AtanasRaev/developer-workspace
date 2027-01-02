@@ -20,7 +20,7 @@ import { captureLogs } from "../setup/logs";
 import { createSignedInUser, createTeamWorkspace, type TestUser } from "../setup/users";
 
 const db = getDb();
-let owner: TestUser, member: TestUser, viewer: TestUser;
+let owner: TestUser, member: TestUser, viewer: TestUser, admin: TestUser;
 let personal: string, team: string, other: string;
 let server: ReturnType<typeof teamProvider>;
 const slots = db.projectGitHubRepository;
@@ -139,6 +139,7 @@ beforeAll(async () => {
   owner = await signIn();
   member = await signIn();
   viewer = await signIn();
+  admin = await signIn();
   const workspace = async (user: TestUser) =>
     (await db.workspace.findFirstOrThrow({ where: { ownerId: user.userId, type: "PERSONAL" } })).id;
   personal = await workspace(owner);
@@ -146,6 +147,7 @@ beforeAll(async () => {
   team = await createTeamWorkspace(db, owner.userId, [
     { userId: member.userId, role: "MEMBER" },
     { userId: viewer.userId, role: "VIEWER" },
+    { userId: admin.userId, role: "ADMIN" },
   ]);
 });
 beforeEach(async () => {
@@ -848,6 +850,19 @@ it("includes a checkable Personal pilot without a grant snapshot in unknown", as
     connections: [{ projectId, state: "unknown", canCheck: true }],
   });
   expect(paths()).toEqual([]);
+});
+
+it("includes the saved name only for verified connections in one workspace", async () => {
+  const id = await project(team);
+  await change(id, { listPermissions: 1 });
+  for (const user of [owner, admin, member, viewer]) {
+    expect((await summary(user)).github.connections[0]).not.toHaveProperty("repositoryName");
+    expect((await summary(user, team)).github.connections[0]?.repositoryName).toBe(
+      "TestOwner/TestRepo",
+    );
+  }
+  await change(id, lost);
+  expect((await summary(owner, team)).github.connections[0]).not.toHaveProperty("repositoryName");
 });
 
 it("applies Team redaction to Members and Viewers across workspaces", async () => {
