@@ -407,7 +407,7 @@ describe("ci.yml", () => {
         : list("vitest", ["list", "--project", "integration", "--filesOnly", "--json"]);
       const expected = report.map(({ file }: { file: string }) => file).sort();
       const shards = list("node", ["../../.github/scripts/integration-shard.mjs", "--list", kind]);
-      expect(shards).toHaveLength(browser ? 3 : 4);
+      expect(shards).toHaveLength(browser ? 5 : 4);
       const files = shards.flatMap(({ files }: { files: string[] }) => files);
       expect(new Set(files).size).toBe(files.length);
       expect(files.sort()).toEqual(expected);
@@ -428,6 +428,8 @@ describe("ci.yml", () => {
       E2E_1: "${{ needs.e2e.outputs.shard_1 }}",
       E2E_2: "${{ needs.e2e.outputs.shard_2 }}",
       E2E_3: "${{ needs.e2e.outputs.shard_3 }}",
+      E2E_4: "${{ needs.e2e.outputs.shard_4 }}",
+      E2E_5: "${{ needs.e2e.outputs.shard_5 }}",
       COMPOSE: "${{ needs.compose-smoke.result }}",
     });
   });
@@ -450,6 +452,8 @@ describe("ci.yml", () => {
       E2E_1: "success",
       E2E_2: "success",
       E2E_3: "success",
+      E2E_4: "success",
+      E2E_5: "success",
     };
     const check = (env: Record<string, string>) =>
       spawnSync("bash", ["-c", script], {
@@ -480,10 +484,13 @@ describe("ci.yml", () => {
       E2E_1: "",
       E2E_2: "",
       E2E_3: "",
+      E2E_4: "",
+      E2E_5: "",
     };
     for (const key of Object.keys(shards)) {
       expect(check({ [key]: "" })).toBe(1);
       expect(check({ [key]: "failure" })).toBe(1);
+      expect(check({ [key]: "cancelled" })).toBe(1);
       expect(check({ [key]: "skipped" })).toBe(1);
       expect(check({ ...docs, [key]: "success" })).toBe(1);
     }
@@ -500,7 +507,7 @@ describe("ci.yml", () => {
     });
     expect(workflow.toJS().jobs.e2e.strategy).toEqual({
       "fail-fast": false,
-      matrix: { shard: [1, 2, 3] },
+      matrix: { shard: [1, 2, 3, 4, 5] },
     });
     for (const name of ["integration", "e2e"]) {
       const suite = job(name);
@@ -554,7 +561,7 @@ describe("ci.yml", () => {
       expect(steps[billing]).toContain('DEVWS_E2E_BILLING_ENABLED: "1"');
       expect(steps[billing]).toContain("pnpm test:e2e billing.spec.ts");
       const e2e = workflow.toJS().jobs.e2e;
-      expect(e2e.name).toBe("E2E ${{ matrix.shard }}/3");
+      expect(e2e.name).toBe("E2E ${{ matrix.shard }}/5");
       expect(
         e2e.steps.filter(
           (step: { env?: { DEVWS_E2E_BILLING_ENABLED?: string } }) =>
@@ -585,7 +592,7 @@ describe("ci.yml", () => {
       expect(e2e.steps.at(-1).with.name).toBe("playwright-results-${{ matrix.shard }}");
       const dir = mkdtempSync(join(tmpdir(), "devws-ci-e2e-"));
       try {
-        for (const shard of [1, 2, 3]) {
+        for (const shard of [1, 2, 3, 4, 5]) {
           expect(e2e.outputs[`shard_${shard}`]).toBe(`\${{ steps.tests.outputs.shard_${shard} }}`);
           const file = join(dir, String(shard));
           const result = spawnSync("bash", ["-ec", output.run], {
