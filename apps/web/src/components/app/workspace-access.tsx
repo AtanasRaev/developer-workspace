@@ -69,6 +69,7 @@ export function WorkspaceAccess({ children }: { children: ReactNode }) {
   if (notice)
     return (
       <main id="main-content">
+        <h1>Access changed</h1>
         <p role="alert" tabIndex={-1} ref={(node) => node?.focus()}>
           {notice}
         </p>

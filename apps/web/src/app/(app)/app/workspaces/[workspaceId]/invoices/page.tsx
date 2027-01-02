@@ -43,8 +43,13 @@ export default async function InvoicesPage({
   const projectLabels = historyLabels(projects.map((p) => ({ ...p, archived: !!p.archivedAt })));
   const clientLabels = historyLabels(clients, "client");
   const filters = invoiceFilters(await searchParams);
-  const header = (
-    <FinanceHeader workspaceId={workspaceId} userId={principal.userId} current="invoices" />
+  const header = (actions?: React.ReactNode) => (
+    <FinanceHeader
+      actions={actions}
+      workspaceId={workspaceId}
+      userId={principal.userId}
+      current="invoices"
+    />
   );
   const layout = "grid min-w-0 grid-cols-1 gap-5 text-sm wrap-anywhere";
   if (
@@ -54,7 +59,7 @@ export default async function InvoicesPage({
   ) {
     return (
       <main id="main-content" tabIndex={-1} className={layout}>
-        {header}
+        {header()}
         <p>
           Check the filters and dates. Enter both dates or leave both blank. Select up to 366 days.
           The end date must be on or after the start date.
@@ -77,7 +82,16 @@ export default async function InvoicesPage({
   );
   return (
     <main id="main-content" tabIndex={-1} className={layout}>
-      {header}
+      {header(
+        filters.projectId && (
+          <a
+            className={buttonVariants({ className: "ms-auto" })}
+            href={path + "/projects/" + filters.projectId + "/invoices/new"}
+          >
+            Prepare invoice
+          </a>
+        ),
+      )}
       {filters.projectId && (
         <div className="grid gap-3">
           {filters.state === "draft" && (
@@ -95,12 +109,6 @@ export default async function InvoicesPage({
             <bdi>{projectLabels.get(filters.projectId)}</bdi>
             <a className="underline" href={path + "/projects/" + filters.projectId}>
               Back to project
-            </a>
-            <a
-              className={buttonVariants({ className: "ms-auto" })}
-              href={path + "/projects/" + filters.projectId + "/invoices/new"}
-            >
-              Prepare invoice
             </a>
           </div>
         </div>

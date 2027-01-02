@@ -1,4 +1,5 @@
-import Link from "next/link";
+import { PageHead } from "@/components/app/shell/page-head";
+
 import { FeedbackParams } from "@devws/contracts";
 import { notFound } from "next/navigation";
 import { withPageErrors } from "@/lib/page-errors";
@@ -21,9 +22,10 @@ export default async function FeedbackDetailPage({
 
   return (
     <main id="main-content" tabIndex={-1} className="grid gap-5 wrap-anywhere">
-      <Link href="/admin/feedback" prefetch={false} className="w-fit underline underline-offset-4">
-        Feedback
-      </Link>
+      <PageHead
+        title="Details"
+        parent={{ href: "/admin/feedback", label: "Feedback", icon: "feedback" }}
+      />
       <h1 className="text-2xl font-semibold">Feedback details</h1>
       <dl className="grid gap-2">
         <div>

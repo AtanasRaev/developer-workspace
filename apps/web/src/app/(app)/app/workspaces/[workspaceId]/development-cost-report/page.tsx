@@ -1,5 +1,5 @@
 import { reportPeriod } from "@/components/app/finance-data";
-import { OverviewLink } from "@/components/app/overview-link";
+
 import type { Params } from "@/components/app/work-history/query";
 import { ApiError } from "@/lib/api/errors";
 import { localCalendar } from "@/lib/calendar-range";
@@ -31,8 +31,9 @@ export default async function DevelopmentCostReportPage({
   );
   const { local, timeZoneFallback } = localCalendar(clock.now, clock.timezone);
   const period = reportPeriod(await searchParams, local.toPlainDate());
-  const header = (
+  const header = (actions?: React.ReactNode) => (
     <FinanceHeader
+      actions={actions}
       workspaceId={workspaceId}
       userId={principal.userId}
       current="development-cost-report"
@@ -42,7 +43,7 @@ export default async function DevelopmentCostReportPage({
   if (!period)
     return (
       <main id="main-content" tabIndex={-1} className={layout}>
-        {header}
+        {header()}
         <p>
           Check both dates. Select up to 366 days. The end date must be on or after the start date.
         </p>
@@ -64,7 +65,17 @@ export default async function DevelopmentCostReportPage({
   const timeZone = report?.timeZone ?? local.timeZoneId;
   return (
     <main id="main-content" tabIndex={-1} className={layout}>
-      {header}
+      {header(
+        report && (
+          <DownloadCsv
+            timeZone={timeZone}
+            start={from}
+            end={to}
+            reportPath={reportPath}
+            workspaceId={workspaceId}
+          />
+        ),
+      )}
       <PeriodControls
         report
         path={reportPath}
@@ -83,15 +94,6 @@ export default async function DevelopmentCostReportPage({
           </a>{" "}
           for a project, client or currency.
         </p>
-        {report && (
-          <DownloadCsv
-            timeZone={timeZone}
-            start={from}
-            end={to}
-            reportPath={reportPath}
-            workspaceId={workspaceId}
-          />
-        )}
       </div>
       {!report ? (
         <p role="status">More than 500 projects match these dates. Select a shorter range.</p>
@@ -120,7 +122,6 @@ export default async function DevelopmentCostReportPage({
           </a>{" "}
           uses UTC dates.
         </p>
-        <OverviewLink className="underline">Back to overview</OverviewLink>
       </div>
     </main>
   );

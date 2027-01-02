@@ -21,7 +21,7 @@ export function OverviewRepository({ initial }: { initial: Repository }) {
 export function OverviewClient({ initial }: { initial: string }) {
   return <bdi>{useContext(CurrentProject)?.clientLabel ?? initial}</bdi>;
 }
-export function OverviewMark() {
+export function OverviewMark({ nameOnly = false }: { nameOnly?: boolean }) {
   const project = useContext(CurrentProject);
-  return project && <ProjectMark {...project} />;
+  return nameOnly ? project?.name : project && <ProjectMark {...project} />;
 }

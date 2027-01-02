@@ -1,3 +1,4 @@
+import { PageHead } from "@/components/app/shell/page-head";
 import type { ReactNode } from "react";
 import { Icon, type IconName } from "@/components/ui/icon";
 import { DirectorySearch } from "../directory-search";
@@ -61,10 +62,7 @@ export function Toolbar({ scope, controls: c, text, count, create, select, searc
   }
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-title font-semibold tracking-tight">Tasks</h1>
-        {create}
-      </div>
+      <PageHead title="Tasks" across actions={create} />
       <Tabs label="Task lists">
         {(Object.keys(tabs) as Controls["tab"][]).map((key) => {
           if (key === "team" && !scope.teams.length) return null;

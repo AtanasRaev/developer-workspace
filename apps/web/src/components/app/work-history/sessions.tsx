@@ -1,4 +1,6 @@
 "use client";
+import { PageHead } from "@/components/app/shell/page-head";
+
 import { TimeTimer, type TimerProps } from "./time-timer";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import type { WorkHistory } from "@devws/contracts";
@@ -185,15 +187,19 @@ export function Sessions({
   }, [path, today, owner]);
   return (
     <>
+      <PageHead
+        title="Time tracking"
+        actions={
+          owner && (
+            <a className={buttonVariants()} href={address(path + "/new", c)}>
+              <Icon name="plus" className="size-4" />
+              Add time
+            </a>
+          )
+        }
+      />
+      {tabs}
       <TimeTimer {...timer} refresh={result.retry} />
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        {tabs}
-        {owner && (
-          <a className={buttonVariants()} href={address(path + "/new", c)}>
-            Add time
-          </a>
-        )}
-      </div>
       <div className="grid min-w-0 gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
           <Period

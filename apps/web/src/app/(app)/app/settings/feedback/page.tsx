@@ -1,3 +1,4 @@
+import { PageHead } from "@/components/app/shell/page-head";
 import { FeedbackPageQuery } from "@devws/contracts";
 import type { Metadata } from "next";
 import { ApiError } from "@/lib/api/errors";
@@ -30,10 +31,7 @@ export default async function MyFeedbackPage({
 
   return (
     <main id="main-content" tabIndex={-1} className="grid gap-4">
-      <a href="/app/settings" className="w-fit underline underline-offset-4">
-        Account settings
-      </a>
-      <h1 className="text-2xl font-semibold">My feedback</h1>
+      <PageHead title="My feedback" />
       {!result ? (
         <p>This page link is invalid.</p>
       ) : result.data.length === 0 ? (

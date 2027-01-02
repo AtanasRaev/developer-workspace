@@ -1,9 +1,11 @@
+import { FrameScope } from "@/components/app/shell/page-head";
 import { Suspense, type ReactNode } from "react";
 import { cookies } from "next/headers";
 import { getAuthEnv } from "@/lib/env/server";
 import { notFound } from "next/navigation";
 import { Icon, type IconName } from "@/components/ui/icon";
-import { Avatar, Badge } from "@/components/ui/surfaces";
+import { Menu } from "@/components/ui/menu";
+import { Avatar } from "@/components/ui/surfaces";
 import { ApiError } from "@/lib/api/errors";
 import { toPageFailure } from "@/lib/page-errors";
 import { requirePageSession } from "@/lib/page-session";
@@ -15,7 +17,7 @@ import { SignedIn } from "../session-keep-alive";
 import { SendFeedback } from "../send-feedback";
 import { SignOutButton } from "../sign-out-button";
 import { WORKSPACE_ROLE_LABELS } from "../workspace-role-labels";
-import { HeaderTitle, NavigationLink, Sidebar } from "./frame-controls";
+import { NavigationLink, Sidebar } from "./frame-controls";
 import FrameError from "./frame-error";
 import Loading from "./loading";
 import { WorkspaceSwitch } from "./workspace-switch";
@@ -27,11 +29,9 @@ function MissingWorkspace(): never {
 export async function AppFrame({
   children,
   workspaceId,
-  actions,
 }: {
   children: ReactNode;
   workspaceId?: string;
-  actions?: ReactNode;
 }) {
   const principal = await requirePageSession({ readOnly: true });
   let workspace, name;
@@ -69,24 +69,23 @@ export async function AppFrame({
   const owner = workspace?.role === "OWNER" && workspace.ownerId === principal.userId;
   const destinations: [string, string, IconName][] = [];
   if (workspace) {
-    destinations.push(["projects", "Projects", "folders"], ["time", "Time overview", "time"]);
-    if (owner) {
-      destinations.push(["finances", "Finances", "report"]);
-    }
-    if (team) {
-      destinations.push(["team", "Team", "team"]);
-    } else if (owner) {
-      destinations.push(["herdr-monitoring", "AI agents", "activity"]);
-    }
-    if (owner || workspace.role === "ADMIN")
-      destinations.push(["settings", "Workspace settings", "settings"]);
+    destinations.push(["projects", "Projects", "folders"], ["time", "Time tracking", "time"]);
+    if (!team && owner) destinations.push(["herdr-monitoring", "AI agents", "bot"]);
+    if (owner) destinations.push(["finances", "Finances", "wallet"]);
+    if (team) destinations.push(["team", "Team", "team"]);
   }
   const brand = (
     <>
       <OverviewLink className="flex flex-wrap items-center gap-2 text-[1.375rem] font-semibold tracking-[-0.04em] wrap-anywhere">
-        <Icon name="logo" className="size-8 text-primary" />
+        <Icon name="logo" className="size-7 text-primary" />
         <span className="sidebar-label">DevAxis</span>
       </OverviewLink>
+      <a
+        className="sidebar-detail rounded bg-accent px-1 text-[10px] font-semibold text-accent-foreground"
+        href="/beta"
+      >
+        Beta
+      </a>
       <button
         type="button"
         popoverTarget="server-menu"
@@ -118,13 +117,20 @@ export async function AppFrame({
           toggle={<Icon name="panel" />}
         >
           <WorkspaceSwitch
+            settings={
+              workspace && (owner || workspace.role === "ADMIN") ? (
+                <NavigationLink href={"/app/workspaces/" + workspace.id + "/settings"}>
+                  Workspace settings
+                </NavigationLink>
+              ) : null
+            }
             summary={
               <summary
                 aria-label={"Switch workspace" + (workspace?.name ? " · " + workspace.name : "")}
                 className="flex min-h-11 list-none items-center gap-2 rounded-lg border border-input bg-popover px-3 font-medium hover:bg-muted [&::-webkit-details-marker]:hidden"
               >
                 <Icon name={team ? "team" : "person"} />
-                <span className="sidebar-label min-w-0 flex-1 truncate">
+                <span title={workspace?.name} className="sidebar-label min-w-0 flex-1 truncate">
                   {workspace?.name ?? "Workspaces"}
                 </span>
                 <Icon name="switch" className="sidebar-detail text-muted-foreground" />
@@ -145,12 +151,7 @@ export async function AppFrame({
               <Icon name="tasks" />
               <span className="sidebar-label">Tasks</span>
             </NavigationLink>
-            {!team && (
-              <NavigationLink href="/app/teams">
-                <Icon name="team" />
-                <span className="sidebar-label">Teams</span>
-              </NavigationLink>
-            )}
+
             {workspace &&
               destinations.map(([path, label, icon]) => (
                 <NavigationLink key={path} href={"/app/workspaces/" + workspace.id + "/" + path}>
@@ -158,74 +159,68 @@ export async function AppFrame({
                   <span className="sidebar-label">{label}</span>
                 </NavigationLink>
               ))}
+            {!team && (
+              <NavigationLink href="/app/teams">
+                <Icon name="team" />
+                <span className="sidebar-label">Team</span>
+              </NavigationLink>
+            )}
           </nav>
-          <div className="mt-auto grid gap-1 pt-6">
+          <div className="mt-auto grid grid-cols-1 gap-1 pt-6">
             <NavigationLink href="/app/settings">
               <Icon name="settings" />
-              <span className="sidebar-label">Account settings</span>
+              <span className="sidebar-label">Settings</span>
             </NavigationLink>
-            <a
-              id="menu-get-started"
-              href="/app?help=get-started"
-              className="flex min-h-10 items-center gap-3 rounded-lg px-3 text-nav hover:bg-muted"
+
+            <Menu
+              label="Help options"
+              summary={
+                <summary
+                  id="menu-get-started"
+                  className="flex min-h-[41px] cursor-pointer list-none items-center gap-3 rounded-lg px-3 text-nav hover:bg-muted"
+                >
+                  <Icon name="help" />
+                  <span className="sidebar-label">Help &amp; feedback</span>
+                </summary>
+              }
             >
-              <Icon name="help" />
-              <span className="sidebar-label">Help / Get started</span>
-            </a>
-            <div className="sidebar-profile mt-2 flex min-w-0 flex-wrap items-center gap-2 border-t px-1 py-3">
-              <Avatar name={name} />
-              <div className="sidebar-detail min-w-14 flex-1 text-sm">
-                <p className="truncate font-medium" title={name}>
-                  {name}
-                </p>
-                {workspace && (
-                  <span className="text-xs text-muted-foreground">
-                    {WORKSPACE_ROLE_LABELS[workspace.role]}
-                  </span>
-                )}
-              </div>
-              <SignOutButton>
-                <Icon name="exit" />
-              </SignOutButton>
+              <a href="/app?help=get-started">Get started</a>
+              <div id="feedback-slot" />
+              <a href="/app/settings/feedback">My feedback</a>
+              <a href="/beta">About the beta</a>
+            </Menu>
+            <div className="sidebar-profile mt-2 border-t">
+              <Menu
+                label="Profile options"
+                summary={
+                  <summary className="flex min-h-[69px] cursor-pointer list-none items-center gap-2 px-1 text-sm font-medium hover:text-primary">
+                    <span className="sr-only">Profile · </span>
+                    <Avatar name={name} />
+                    <span className="sidebar-label min-w-0 flex-1 truncate" title={name}>
+                      {name}
+                    </span>
+                    {workspace && (
+                      <span className="sr-only">{WORKSPACE_ROLE_LABELS[workspace.role]}</span>
+                    )}
+                    <Icon name="switch" className="sidebar-detail text-muted-foreground" />
+                  </summary>
+                }
+              >
+                <a href="/app/settings">Settings</a>
+                <SignOutButton>
+                  <Icon name="exit" />
+                </SignOutButton>
+              </Menu>
             </div>
           </div>
         </Sidebar>
       </SignedIn>
       <div className="min-w-0 flex-1">
-        <header className="flex min-h-bar flex-wrap items-center gap-x-3 gap-y-2 border-b px-gutter py-3 max-lg:pl-[48px] print:hidden">
-          <SignedIn
-            fallback={
-              <span className="flex grow items-center gap-2 text-xl font-semibold">
-                <Icon name="logo" className="size-8 text-primary" />
-                DevAxis
-              </span>
-            }
-          >
-            <div className="flex min-w-0 grow basis-48 flex-col items-start gap-x-4 sm:basis-96 sm:flex-row sm:flex-wrap sm:items-center">
-              <HeaderTitle />
-              {workspace && (
-                <span className="flex max-w-full min-w-0 items-center gap-2 text-sm text-muted-foreground sm:grow sm:basis-24 sm:border-l sm:pl-4">
-                  <Icon name={team ? "team" : "person"} className="size-4" />
-                  <span className="truncate" title={workspace.name}>
-                    {workspace.name}
-                  </span>
-                </span>
-              )}
-            </div>
-          </SignedIn>
-          <div className="flex min-w-0 flex-wrap items-center gap-3">
-            <SignedIn>
-              {actions}
-              <a href="/beta" className="rounded-md hover:underline">
-                <Badge>Beta</Badge>
-              </a>
-            </SignedIn>
-            <SendFeedback icon={<Icon name="feedback" />} />
-          </div>
-        </header>
-        <div className="w-full px-gutter py-7 print:p-0">
-          {children}
-        </div>
+        <FrameScope value={workspace ? { id: workspace.id, name: workspace.name, team } : null}>
+          <div className="frame-content w-full px-gutter pb-7 print:p-0">{children}</div>
+        </FrameScope>
+
+        <SendFeedback icon={<Icon name="feedback" />} />
       </div>
     </div>
   );

@@ -69,7 +69,7 @@ export function Tabs({ label, children }: { label: string; children: ReactNode }
   return (
     <nav
       aria-label={label}
-      className="flex flex-wrap gap-x-6 border-b text-nav text-muted-foreground [&_a]:border-b-2 [&_a]:border-transparent [&_a]:py-3 [&_a:hover]:text-foreground [&_a[aria-current]]:border-primary [&_a[aria-current]]:font-semibold [&_a[aria-current]]:text-accent-foreground"
+      className="page-tabs flex flex-wrap gap-x-7 border-b text-nav text-muted-foreground [&_a]:border-b-2 [&_a]:border-transparent [&_a]:py-3 [&_a:hover]:text-foreground [&_a[aria-current]]:border-primary [&_a[aria-current]]:font-semibold [&_a[aria-current]]:text-accent-foreground"
     >
       {children}
     </nav>

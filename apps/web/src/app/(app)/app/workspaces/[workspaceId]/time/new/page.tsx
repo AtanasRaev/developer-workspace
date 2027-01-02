@@ -1,3 +1,4 @@
+import { PageHead } from "@/components/app/shell/page-head";
 import type { Metadata } from "next";
 import { projectChoices } from "@/components/app/project-choices";
 import { distinctNames } from "@/components/app/task-directory/choices";
@@ -46,17 +47,17 @@ export default async function NewTimeEntryPage({
   const back = Object.keys(filters).length ? address(time, controls) : time;
   const access = { workspaceId, userId, owner: true, role: "OWNER" as const };
   return (
-    <main
-      id="main-content"
-      tabIndex={-1}
-      className="grid w-full min-w-0 gap-5 wrap-anywhere"
-    >
+    <main id="main-content" tabIndex={-1} className="grid w-full min-w-0 gap-5 wrap-anywhere">
       {(!projects.length || !supported) && <WorkPageAccess access={access} />}
-      <a href={back} className="w-fit text-sm font-medium text-accent-foreground hover:underline">
-        <span aria-hidden="true">← </span>Back to Time
-      </a>
-      <header className="grid gap-1">
-        <h1 className="text-2xl font-semibold tracking-tight">Add time</h1>
+      <PageHead
+        title="Add time"
+        actions={
+          <a href={back} className="underline">
+            Back to Time tracking
+          </a>
+        }
+      />
+      <header>
         <TimeEntryZone timeZone={timeZone} supported={supported} />
       </header>
       {!projects.length ? (

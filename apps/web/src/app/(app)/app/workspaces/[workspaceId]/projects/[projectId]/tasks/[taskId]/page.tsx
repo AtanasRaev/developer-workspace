@@ -1,3 +1,4 @@
+import { PageHead } from "@/components/app/shell/page-head";
 import { CheckOnHistory } from "@/components/app/work-history/work-page-access";
 import { ProjectMark } from "@/components/ui/project-mark";
 import { Icon } from "@/components/ui/icon";
@@ -74,12 +75,7 @@ export default async function TaskPage({ params }: TaskPageProps) {
         projectId={projectId}
         archived={!!project.archivedAt}
       />
-      <a
-        href={listPath}
-        className="w-fit text-sm font-medium text-accent-foreground hover:underline"
-      >
-        <span aria-hidden="true">← </span>Back to tasks
-      </a>
+      <PageHead title="Task" parent={{ href: listPath, label: "Tasks", icon: "tasks" }} />
       <header className="grid gap-2 text-sm">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 font-medium">
           <span className="flex min-w-0 items-center gap-2">

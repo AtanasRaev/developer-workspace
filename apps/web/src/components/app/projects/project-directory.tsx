@@ -1,4 +1,6 @@
 "use client";
+import { PageHead } from "@/components/app/shell/page-head";
+
 import { apiFetch } from "@/lib/api/client";
 import type { ProjectSearch, SearchProjectsInput } from "@devws/contracts";
 import {
@@ -17,7 +19,7 @@ import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Tabs, EmptyState } from "@/components/ui/surfaces";
 import { useDirectory } from "../use-directory";
-import { OverviewLink } from "../overview-link";
+
 import { useHydrated } from "../use-hydrated";
 import { AccessDenied, useWorkspaceDenial } from "../workspace-access";
 import {
@@ -43,7 +45,7 @@ type Props = {
   initial: Controls;
   first: Page;
 };
-export function ProjectDirectory({ workspace: { id, team, owner, name }, initial, first }: Props) {
+export function ProjectDirectory({ workspace: { id, team, owner }, initial, first }: Props) {
   const path = "/app/workspaces/" + id + "/projects";
   const ready = useHydrated();
   const deny = useWorkspaceDenial();
@@ -242,38 +244,37 @@ export function ProjectDirectory({ workspace: { id, team, owner, name }, initial
       tabIndex={-1}
       className="grid min-w-0 grid-cols-1 gap-5"
     >
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h1 tabIndex={-1} ref={heading} className="text-title font-semibold tracking-tight">
-            Projects
-          </h1>
-          {team && <p className="text-sm wrap-anywhere text-muted-foreground">{name}</p>}
-        </div>
-        <div className="flex flex-wrap items-center gap-4 text-sm">
-          {owner && (
-            <>
-              <a
-                href={path.replace(/projects$/, "clients")}
-                className="flex items-center gap-2 hover:underline"
-              >
-                <Icon name="clients" />
-                Clients
-              </a>
-              {!archived && (
-                <Button disabled={!ready} onClick={() => open({ kind: "create" })}>
-                  <Icon name="plus" />
-                  New project
-                </Button>
-              )}
-            </>
-          )}
-        </div>
-      </div>
+      <PageHead
+        title="Projects"
+        headingRef={heading}
+        actions={
+          <>
+            {owner && (
+              <>
+                <a
+                  href={path.replace(/projects$/, "clients")}
+                  className="flex items-center gap-2 hover:underline"
+                >
+                  <Icon name="clients" />
+                  Clients
+                </a>
+                {!archived && (
+                  <Button disabled={!ready} onClick={() => open({ kind: "create" })}>
+                    <Icon name="plus" />
+                    New project
+                  </Button>
+                )}
+              </>
+            )}
+          </>
+        }
+      />
       <Tabs label="Project lists">
         {link(
           { archived: false },
           !archived,
           <>
+            <Icon name="folders" />
             Active{" "}
             <span className="rounded-full bg-muted px-2 py-0.5 text-xs">{count(archived)}</span>
           </>,
@@ -282,6 +283,7 @@ export function ProjectDirectory({ workspace: { id, team, owner, name }, initial
           { archived: true },
           archived,
           <>
+            <Icon name="archive" />
             Archived{" "}
             <span className="rounded-full bg-muted px-2 py-0.5 text-xs">{count(!archived)}</span>
           </>,
@@ -392,9 +394,7 @@ export function ProjectDirectory({ workspace: { id, team, owner, name }, initial
                 : "No active projects. Ask the workspace owner to create a project."}
         </EmptyState>
       )}
-      <OverviewLink className="w-fit text-sm text-muted-foreground underline">
-        Back to overview
-      </OverviewLink>
+
       {action && (
         <ProjectDialog
           action={action}

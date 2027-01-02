@@ -1,3 +1,4 @@
+import { PageHead } from "@/components/app/shell/page-head";
 import { getProjectTimer } from "@/modules/time-tracking/timer";
 import { TimeTimer } from "@/components/app/work-history/time-timer";
 import { Tabs } from "@/components/ui/surfaces";
@@ -18,7 +19,7 @@ import {
   TimeSummaryQueryDate,
 } from "@devws/contracts";
 import type { Metadata } from "next";
-import { OverviewLink } from "@/components/app/overview-link";
+import { Icon } from "@/components/ui/icon";
 import { formatDuration } from "@/components/app/time-entries/duration";
 import { TimeEntryDetails, TimeEntryZone } from "@/components/app/time-entries/time-entry-details";
 import { TimesheetCsvForm } from "@/components/app/time-entries/timesheet-csv-form";
@@ -29,7 +30,7 @@ import { requirePageSession } from "@/lib/page-session";
 import { getTimeSummary } from "@/modules/time-tracking/summary";
 import { loadProjectPage } from "../projects/page-data";
 
-export const metadata: Metadata = { title: "Time overview · DevAxis" };
+export const metadata: Metadata = { title: "Time tracking · DevAxis" };
 
 const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
@@ -171,35 +172,38 @@ export default async function TimeOverviewPage({ params, searchParams }: TimeOve
     ),
   };
   const tabs = (
-    <Tabs label="Time views">
-      <a href={path} aria-current={showWeek ? undefined : "page"}>
-        Sessions
-      </a>
-      {owner && (
-        <a href={path + "?view=week"} aria-current={showWeek ? "page" : undefined}>
-          Week
+    <>
+      <Tabs label="Time views">
+        <a href={path} aria-current={showWeek ? undefined : "page"}>
+          <Icon name="time" />
+          Sessions
         </a>
+        {owner && (
+          <a href={path + "?view=week"} aria-current={showWeek ? "page" : undefined}>
+            <Icon name="calendar" />
+            Week
+          </a>
+        )}
+      </Tabs>
+      {workspace.type === "TEAM" && (
+        <p className="text-sm text-muted-foreground">
+          {owner ? "All work in this Team." : "Only your own work."}
+        </p>
       )}
-    </Tabs>
+    </>
   );
   return (
     <main id="main-content" tabIndex={-1} className="grid min-w-0 gap-6">
-      <OverviewLink className="w-fit text-sm underline underline-offset-4">
-        Back to overview
-      </OverviewLink>
-      <header className="grid gap-1">
-        <h1 className="text-2xl font-semibold tracking-tight">Time overview</h1>
+      {showWeek && (
+        <>
+          <PageHead title="Time tracking" />
+          {tabs}
+        </>
+      )}
 
-        {workspace.type === "TEAM" && (
-          <p className="text-sm text-muted-foreground">
-            {owner ? "All work in this Team." : "Only your own work."}
-          </p>
-        )}
-      </header>
       {showWeek ? (
         <>
           <TimeTimer key={principal.userId + workspaceId + owner} {...timer} />
-          {tabs}
           <Week
             principal={principal}
             workspaceId={workspaceId}

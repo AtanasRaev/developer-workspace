@@ -170,7 +170,12 @@ export function useMembership({
         (result.kind === "unknown" &&
           !(await change.list()).some((team) => team.id === workspaceId))
       ) {
-        deny?.("Checking access…", <main id="main-content">Opening My teams…</main>);
+        deny?.(
+          "Checking access…",
+          <main id="main-content">
+            <h1>Opening My teams…</h1>
+          </main>,
+        );
         changeDocument("replace", "/app/teams");
         return;
       }

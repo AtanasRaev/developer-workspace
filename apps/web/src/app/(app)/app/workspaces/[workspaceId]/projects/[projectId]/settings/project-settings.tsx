@@ -222,6 +222,7 @@ export function ProjectSettings({
     deny?.(
       message,
       <main id="main-content">
+        <h1>Access changed</h1>
         <p tabIndex={-1} role="alert" ref={(node) => node?.focus()}>
           {message}
         </p>

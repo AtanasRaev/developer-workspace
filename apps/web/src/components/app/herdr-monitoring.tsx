@@ -1,4 +1,5 @@
 "use client";
+import { PageHead } from "@/components/app/shell/page-head";
 
 import { apiFetch } from "@/lib/api/client";
 import type {
@@ -289,24 +290,21 @@ export function HerdrMonitoring(props: LiveProps) {
   const { data } = page;
   return (
     <main id="main-content" tabIndex={-1} className="grid min-w-0 gap-6 [overflow-anchor:none]">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-title font-semibold tracking-tight">AI agents</h1>
-        <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
-          <p className={stale ? "text-warning" : undefined}>
-            {stale && "Data are old. "}Checked at{" "}
-            <time dateTime={data.checkedAt}>{formatHerdrTimestamp(data.checkedAt)}</time>
-          </p>
-          <Button
-            variant="outline"
-            disabled={pending}
-            onClick={() => refresh()}
-            aria-label="Refresh observations"
-          >
-            Refresh
-          </Button>
-        </div>
-      </div>
+      <PageHead
+        title="AI agents"
+        actions={
+          <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+            <Button disabled={pending} onClick={() => refresh()} aria-label="Refresh observations">
+              Refresh
+            </Button>
+          </div>
+        }
+      />
       <AgentTabs workspaceId={workspaceId} unread={unread} />
+      <p className={stale ? "text-sm text-warning" : "text-sm text-muted-foreground"}>
+        {stale && "Data are old. "}Checked at{" "}
+        <time dateTime={data.checkedAt}>{formatHerdrTimestamp(data.checkedAt)}</time>
+      </p>
       <HerdrObservations {...page} workspaceId={workspaceId} deviceFilter={deviceFilter} />
       <AgentLinks
         workspaceId={workspaceId}

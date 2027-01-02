@@ -1,3 +1,4 @@
+import { PageHead } from "@/components/app/shell/page-head";
 import { CheckOnHistory, WorkPageAccess } from "@/components/app/work-history/work-page-access";
 import { ProjectMark } from "@/components/ui/project-mark";
 import { TimeSummaryQuery } from "@devws/contracts";
@@ -58,20 +59,17 @@ export default async function TimeEntryPage({ params, searchParams }: TimeEntryP
     <main id="main-content" tabIndex={-1} className="grid min-w-0 gap-6 wrap-anywhere">
       <CheckOnHistory access={access} projectId={projectId} archived={!!project.archivedAt} />
       {(project.archivedAt || !supported) && <WorkPageAccess access={access} />}
-      <nav aria-label="Time navigation" className="flex flex-wrap gap-3 text-sm">
-        <a href={listPath} className="underline underline-offset-4">
-          Back to time entries
-        </a>
-        {returnDate ? (
-          <a
-            href={`/app/workspaces/${workspaceId}/time?${new URLSearchParams({ date: returnDate })}`}
+      <PageHead title="Entry" parent={{ href: listPath, label: "Time entries", icon: "time" }} />
+      {returnDate ? (
+        <a
+          href={`/app/workspaces/${workspaceId}/time?${new URLSearchParams({ date: returnDate })}`}
 
-            className="underline underline-offset-4"
-          >
-            Back to time overview
-          </a>
-        ) : null}
-      </nav>
+          className="underline underline-offset-4"
+        >
+          Back to time tracking
+        </a>
+      ) : null}
+
       <header className="grid gap-1">
         <h1 className="text-2xl font-semibold tracking-tight">Time entry</h1>
         <p className="text-sm wrap-anywhere text-muted-foreground">

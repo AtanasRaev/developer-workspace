@@ -12,73 +12,9 @@ import { useHydrated } from "../use-hydrated";
 import { SESSION_EXPIRED, PAGE_READY } from "../session-keep-alive";
 import { Tooltip } from "@/components/ui/tooltip";
 
-const titles: Record<string, string> = {
-  finances: "Finances",
-  clients: "Finances",
-  budgets: "Finances",
-  "development-cost-report": "Finances",
-  "herdr-devices": "AI agents",
-  "herdr-monitoring": "AI agents",
-  alerts: "AI agents",
-  names: "AI agents",
-  history: "AI agents",
-  management: "Team",
-  invitations: "Team",
-  team: "Team",
-  sharing: "Team",
-  projects: "Projects",
-  github: "GitHub",
-  settings: "Workspace settings",
-  time: "Time overview",
-
-  tasks: "Tasks",
-  "time-entries": "Time",
-  reports: "Received reports",
-  invoices: "Invoices",
-  print: "Print invoice",
-};
-
 const workspaceInvoices =
   /^(\/app\/workspaces\/[^/]+)(?:\/projects\/[^/]+\/invoices\/[^/]+(?:\/print)?|\/invoices)$/;
 const sessionPath = /^(\/app\/workspaces\/[^/]+)\/projects\/[^/]+\/sessions\/[^/]+$/;
-
-function pageTitle(path: string) {
-  if (workspaceInvoices.test(path)) return "Finances";
-  if (/\/projects\/[^/]+\/settings$/.test(path)) return "Project settings";
-  if (path.endsWith("/time/new")) return "Add time";
-  if (path.includes("/herdr-monitoring/agents/")) return "Agent details";
-  if (sessionPath.test(path)) return "Work session";
-  if (path.startsWith("/admin/feedback/")) return "Feedback details";
-  if (path === "/admin/feedback") return "Feedback";
-  if (path.startsWith("/admin/users/")) return "User details";
-  if (path === "/admin") return "Platform administration";
-  if (path === "/app") return "Overview";
-  if (path === "/app/settings") return "Account settings";
-  if (path === "/app/settings/feedback") return "My feedback";
-  if (path === "/app/teams" || path === "/app/teams/invitations") return "Teams";
-  const parts = path.split("/");
-  const detail: Record<string, string> = {
-    clients: "Finances",
-    projects: "Project",
-    tasks: "Task",
-    "time-entries": "Time entry",
-    invoices: "Invoice",
-  };
-  return titles[parts.at(-1)!] ?? detail[parts.at(-2)!] ?? "Workspace";
-}
-
-export function HeaderTitle() {
-  return (
-    <span className="min-w-0 text-lg font-semibold tracking-tight wrap-anywhere sm:text-title">
-      <span aria-hidden="true" className="in-[body:has(#page-not-found)]:hidden">
-        {pageTitle(usePathname())}
-      </span>
-      <span aria-hidden="true" className="hidden in-[body:has(#page-not-found)]:inline">
-        Page not found
-      </span>
-    </span>
-  );
-}
 
 export function NavigationLink({ href, children }: { href: string; children: ReactNode }) {
   const path = usePathname();
@@ -93,7 +29,7 @@ export function NavigationLink({ href, children }: { href: string; children: Rea
     <a
       href={href}
       aria-current={current ? (path === href ? "page" : "location") : undefined}
-      className="flex min-h-10 items-center gap-3 rounded-lg px-3 py-2 text-nav hover:bg-muted aria-[current]:bg-accent aria-[current]:font-semibold aria-[current]:text-accent-foreground"
+      className="flex min-h-[41px] items-center gap-3 rounded-lg px-3 py-2 text-nav hover:bg-muted aria-[current]:bg-accent aria-[current]:font-semibold aria-[current]:text-accent-foreground"
     >
       {children}
     </a>
@@ -176,7 +112,7 @@ export function Sidebar({
       // A resize notification can arrive after the first press on Open menu.
       if (event?.type === "change" && narrow.matches && menu.matches(":popover-open")) return;
       menu.hidePopover();
-      menu.querySelector("details")?.removeAttribute("open");
+      for (const item of menu.querySelectorAll("details")) item.open = false;
     }
     const trigger = document.getElementById("open-menu")!;
     const first = menu.querySelector("a")!;
@@ -195,7 +131,7 @@ export function Sidebar({
       const open = event.newState === "open";
       modal(open);
       if (!open) {
-        menu.querySelector("details")?.removeAttribute("open");
+        for (const item of menu.querySelectorAll("details")) item.open = false;
         const focus = () => trigger.focus({ preventScroll: true });
         if (document.body.hidden)
           window.addEventListener(PAGE_READY, focus, { ...options, once: true });
@@ -204,10 +140,11 @@ export function Sidebar({
     }
     function containFocus(event: KeyboardEvent) {
       if (event.key !== "Tab" || !menu.matches(":popover-open")) return;
-      const last =
-        Array.from(menu.querySelectorAll<HTMLButtonElement>(".sidebar-profile button:enabled")).at(
-          -1,
-        ) ?? menu.querySelector("#menu-get-started");
+      const last = Array.from(
+        menu.querySelectorAll<HTMLElement>(
+          ".sidebar-profile summary, .sidebar-profile details[open] :is(button:enabled,a)",
+        ),
+      ).at(-1);
       if (
         !menu.contains(document.activeElement) ||
         event.target === (event.shiftKey ? first : last)
@@ -273,7 +210,7 @@ export function Sidebar({
         data-collapsed={collapsed}
         className="min-w-0 overflow-auto overscroll-contain border-r bg-sidebar wrap-anywhere lg:h-full lg:w-sidebar"
       >
-        <div className="sidebar-content flex min-h-full flex-col px-3.5 pb-2">
+        <div className="sidebar-content flex min-h-full flex-col px-3.5">
           <div className="sidebar-top flex min-h-bar items-center justify-between gap-2 pl-2">
             {brand}
             <div className="hidden lg:flex">

@@ -25,9 +25,9 @@ export function InvoiceHeading({ invoice, zone }: DocumentProps) {
   return (
     <div className="grid gap-4 rounded-xl border bg-card p-4 print:border-0 print:bg-white print:p-0">
       <div className="flex flex-wrap items-center gap-3">
-        <h2 className="text-xl font-semibold">
+        <h1 className="text-xl font-semibold">
           {invoice.number ? "INV-" + invoice.number : "Draft invoice"}
-        </h2>
+        </h1>
         {!invoice.number && (
           <span className="font-mono text-muted-foreground print:hidden">
             {invoice.id.slice(-8)}

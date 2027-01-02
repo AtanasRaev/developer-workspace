@@ -1,4 +1,6 @@
 "use client";
+import { PageHead } from "@/components/app/shell/page-head";
+
 import { useRecovery } from "./use-recovery";
 import { apiFetch } from "@/lib/api/client";
 import { useRowPointerGuard } from "./use-row-pointer-guard";
@@ -289,10 +291,8 @@ export function AgentNames({ initial, workspaceId, userId }: Props) {
       tabIndex={-1}
       className="grid min-w-0 gap-5 text-sm wrap-anywhere [&_button[aria-disabled=true]]:bg-muted [&_button[aria-disabled=true]]:text-muted-foreground"
     >
-      <header>
-        <h1 className="text-title font-semibold tracking-tight">AI agents</h1>
-        <AgentTabs workspaceId={workspaceId} unread={unread} names />
-      </header>
+      <PageHead title="AI agents" />
+      <AgentTabs workspaceId={workspaceId} unread={unread} names />
       <div className={control + " justify-between"}>
         <p className="text-muted-foreground">
           Checked at <time dateTime={checked}>{formatHerdrTimestamp(checked)}</time>

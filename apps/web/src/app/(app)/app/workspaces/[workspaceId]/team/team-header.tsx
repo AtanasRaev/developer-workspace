@@ -3,16 +3,19 @@ export function TeamHeader({
   workspaceId,
   userId,
   owner,
+  actions,
   current = "team",
 }: {
   workspaceId: string;
   userId: string;
+  actions?: React.ReactNode;
   owner: boolean;
   current?: string;
 }) {
   return (
     <WorkspaceTabs
       heading="Team"
+      actions={actions}
       label="Team views"
       tabs={{
         team: "Members",

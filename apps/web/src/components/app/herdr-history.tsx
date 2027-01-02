@@ -1,3 +1,4 @@
+import { PageHead } from "@/components/app/shell/page-head";
 import type { ReactNode } from "react";
 import type { HerdrHistory, HerdrHistoryQuery } from "@devws/contracts/herdr-history";
 import { herdrAgentTypes } from "@devws/contracts/herdr-values";
@@ -209,10 +210,8 @@ export function AgentHistory({
   }
   return (
     <main id="main-content" tabIndex={-1} className="grid min-w-0 gap-5 text-sm wrap-anywhere">
-      <header>
-        <h1 className="text-title font-semibold tracking-tight">AI agents</h1>
-        <AgentTabs workspaceId={workspaceId} unread={unread} history />
-      </header>
+      <PageHead title="AI agents" />
+      <AgentTabs workspaceId={workspaceId} unread={unread} history />
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="mr-auto text-xl font-semibold text-balance">
           History · {from}

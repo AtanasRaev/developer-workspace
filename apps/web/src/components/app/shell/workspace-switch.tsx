@@ -11,8 +11,10 @@ type Choice = Pick<WorkspaceListItem, "id" | "name" | "role" | "type">;
 
 export function WorkspaceSwitch({
   summary,
+  settings,
   children,
 }: {
+  settings?: ReactNode;
   summary: ReactNode;
   children: ReactNode;
 }) {
@@ -144,6 +146,7 @@ export function WorkspaceSwitch({
         )
       )}
       {status === "error" && <p role="alert">Could not load Teams. Try again.</p>}
+      {settings}
     </Menu>
   );
 }

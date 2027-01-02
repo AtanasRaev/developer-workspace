@@ -1,3 +1,4 @@
+import { PageHead } from "@/components/app/shell/page-head";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { buttonVariants } from "@/components/ui/button";
@@ -16,7 +17,7 @@ export default async function WorkspaceSettingsPage({
 }) {
   const principal = await requirePageSession();
   const { workspaceId: requestedId } = await params;
-  const { id: workspaceId, name } = await withPageErrors(() =>
+  const { id: workspaceId } = await withPageErrors(() =>
     requireWorkspaceExportAccess(principal, requestedId)
       .then((access) => getWorkspaceSummary(access))
       .catch((error: unknown) => {
@@ -31,10 +32,7 @@ export default async function WorkspaceSettingsPage({
   );
   return (
     <main id="main-content" tabIndex={-1} className="grid gap-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Workspace settings</h1>
-        <p className="wrap-anywhere text-muted-foreground">{name}</p>
-      </div>
+      <PageHead title="Workspace settings" />
       <section
         aria-labelledby="workspace-export-heading"
         className="grid justify-items-start gap-3"

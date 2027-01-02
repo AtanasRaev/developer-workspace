@@ -31,7 +31,7 @@
   --spacing: 0.25rem;
   --spacing-sidebar: 15.125rem;
   --spacing-bar: 4.25rem;
-  --spacing-gutter: clamp(1rem, 2.2vw, 1.8125rem);
+  --spacing-gutter: 29px;
   --radius-md: 0.375rem;
   --radius-lg: 0.5rem;
   --radius-xl: 0.75rem;
@@ -108,7 +108,7 @@
 
 /* Let the native summary close the menu. Keep the cover above sidebar
    hints (10) and below the whole list (20), including its scroll bar. */
-.workspace-menu[open] > summary::before {
+.sidebar-content > .workspace-menu[open] > summary::before {
   content: "";
   position: fixed;
   inset: 0;
@@ -117,7 +117,7 @@
 }
 
 /* The focused skip link is above the sidebar before hydration. */
-body:has(.workspace-menu[open]) > a[href="#main-content"] {
+body:has(.sidebar-content > .workspace-menu[open]) > a[href="#main-content"] {
   pointer-events: none;
 }
 
@@ -125,11 +125,11 @@ body:has(.workspace-menu[open]) > a[href="#main-content"] {
   outline-offset: -2px;
 }
 
-.workspace-list {
+.menu-list {
   @apply absolute top-full right-0 left-10 z-20 mt-1 grid max-h-[min(50dvh,100dvh-9rem)] auto-rows-max gap-1 overflow-y-auto overscroll-contain rounded-lg border bg-popover p-2 shadow-lg [overflow-anchor:none] lg:fixed lg:top-16 lg:right-auto lg:left-[var(--switch-left,var(--spacing-sidebar))] lg:max-h-[calc(100dvh-5rem)] lg:w-72;
 }
 
-.workspace-list > :is(a, button) {
+.menu-list > :is(a, button) {
   @apply block rounded-md px-2 py-2 wrap-anywhere hover:bg-muted focus-visible:bg-muted;
 }
 
@@ -180,8 +180,8 @@ body:has(.workspace-menu[open]) > a[href="#main-content"] {
 @media (width >= 64rem) and (scripting: enabled) {
   /* Give the error room to wrap without changing the saved sidebar preference. */
   aside[data-collapsed="true"]:not(:has(.sidebar-profile [role="alert"])) {
-    width: 4.375rem;
-    --switch-left: 4.375rem;
+    width: 4.25rem;
+    --switch-left: 4.25rem;
   }
 
   aside[data-collapsed="true"]:has(.sidebar-profile [role="alert"])
@@ -190,7 +190,13 @@ body:has(.workspace-menu[open]) > a[href="#main-content"] {
   }
 
   aside[data-collapsed="true"] .sidebar-content {
-    padding-inline: 0.75rem;
+    padding-inline: 0.5rem;
+  }
+
+  aside[data-collapsed="true"] :is(nav, .mt-auto) > a,
+  aside[data-collapsed="true"] summary {
+    padding-inline: 0;
+    justify-content: center;
   }
 
   aside[data-collapsed="true"] :is(.sidebar-top, .sidebar-profile) {
@@ -216,24 +222,24 @@ body:has(.workspace-menu[open]) > a[href="#main-content"] {
 
 @layer base {
   /* Without scripts the workspace loading boundary leaves the server content
-   in a separate hidden container after the frame. Keep the list in flow. */
+   in a separate hidden container after the frame. Keep the page in flow. */
   @media (scripting: none) {
-    body:has([hidden] [data-project-directory]) .min-h-dvh:has(#open-menu) {
+    body:has([hidden] main#main-content) .min-h-dvh:has(#open-menu) {
       min-height: auto !important;
     }
     @media (width >= 64rem) {
-      body:has([hidden] [data-project-directory]) {
+      body:has([hidden] main#main-content) {
         padding-left: var(--spacing-sidebar);
       }
-      body:has([hidden] [data-project-directory]) #server-menu {
+      body:has([hidden] main#main-content) #server-menu {
         position: fixed !important;
         left: 0;
         width: var(--spacing-sidebar) !important;
       }
     }
-    div[hidden]:has([data-project-directory]) {
+    body:has(.frame-content [data-frame-loading]) > div[hidden][id^="S:"]:has(main#main-content) {
       display: block !important;
-      padding: 1rem var(--spacing-gutter);
+      padding: 0 var(--spacing-gutter);
     }
   }
 }
@@ -254,5 +260,205 @@ body:has(> #account-retry) > :not(#account-retry) {
 @media screen {
   #main-content :where(p, form.grid:not(:is([method="get"], .grid-cols-2))) {
     max-width: 45rem;
+  }
+}
+
+.page-head {
+  @apply flex min-h-bar min-w-0 flex-wrap items-center gap-x-4 gap-y-2 border-b px-gutter py-3 text-base print:hidden;
+  margin-inline: calc(-1 * var(--spacing-gutter));
+}
+
+.page-actions {
+  @apply flex max-w-full flex-wrap items-center gap-3 text-sm;
+}
+
+.page-tabs > a {
+  @apply flex min-h-[57px] items-center gap-2 px-[3px];
+}
+
+.page-tabs > a svg {
+  @apply size-4;
+}
+
+main:has(> .page-head + .page-tabs) {
+  grid-template-rows: auto auto;
+}
+
+main > .page-head + .page-tabs {
+  margin-top: -1.25rem;
+}
+main.gap-6 > .page-head + .page-tabs {
+  margin-top: -1.5rem;
+}
+main.gap-4 > .page-head + .page-tabs {
+  margin-top: -1rem;
+}
+@media (width < 64rem) {
+  .page-head {
+    padding-left: 3rem;
+  }
+  .page-actions {
+    flex-basis: 100%;
+    justify-content: flex-end;
+    margin-left: calc(var(--spacing-gutter) - 3rem);
+  }
+  .page-head h1 {
+    @apply max-w-full min-w-0 wrap-anywhere;
+  }
+}
+.connection-status .workspace-menu {
+  margin: 0;
+}
+.connection-status .menu-list {
+  @apply absolute top-full right-0 left-auto w-72 p-3;
+}
+@media (width <= 1260px) {
+  .status-text {
+    @apply sr-only;
+  }
+}
+@media (width < 64rem) {
+  .connection-status .menu-list {
+    @apply fixed top-14 right-3 left-auto max-w-[calc(100vw-1.5rem)];
+  }
+}
+
+.sidebar-content > .workspace-menu {
+  margin-block: 14px 22px;
+}
+.sidebar-content > .workspace-menu > summary {
+  @apply min-h-[42px] cursor-pointer border-border;
+}
+.sidebar-content > .mt-auto .workspace-menu {
+  margin: 0;
+}
+.sidebar-content > .mt-auto .menu-list {
+  @apply top-auto right-0 bottom-full left-0 mb-1 max-h-[60dvh] text-foreground lg:fixed lg:right-auto lg:bottom-14 lg:left-[var(--switch-left,var(--spacing-sidebar))] lg:w-60;
+}
+.sidebar-content > .mt-auto .menu-list:has(#feedback-slot) {
+  @apply lg:bottom-24;
+}
+.sidebar-content > :is(nav, .mt-auto) {
+  color: light-dark(#484559, #c0bfce);
+}
+.sidebar-content summary::-webkit-details-marker {
+  display: none;
+}
+@media (width >= 64rem) and (scripting: enabled) {
+  aside[data-collapsed="true"] .sidebar-profile summary {
+    padding-inline: 0;
+    justify-content: center;
+  }
+}
+@media (width < 50rem) {
+  .page-head .page-context:has(h1) {
+    flex-direction: column;
+    align-items: start;
+    gap: 0;
+  }
+  .page-context > span {
+    max-width: 100%;
+    padding: 0;
+    border: 0;
+  }
+}
+@media (width < 64rem) {
+  .sidebar-content > .mt-auto .menu-list {
+    position: fixed;
+    top: auto;
+    bottom: 12px;
+    left: 12px;
+    right: auto;
+    width: min(17rem, 90vw - 24px);
+    max-height: calc(100dvh - 24px);
+  }
+  .page-head .page-context {
+    flex-basis: min(10rem, 100%);
+  }
+}
+.page-context h1 {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+@media (width > 1260px) {
+  .status-dot {
+    display: none;
+  }
+}
+
+/* The native disclosure works before hydration. Keep the form below the tabs. */
+main:has(#client-toggle:not([open])) #add-client {
+  display: none;
+}
+
+@media (width > 1260px) {
+  .connection-status > details + details::before,
+  .connection-status + .page-actions::before {
+    content: "";
+    height: 1rem;
+    border-left: 1px solid var(--color-border);
+  }
+  .connection-status > details + details::before {
+    position: absolute;
+    top: 10px;
+    left: -12px;
+  }
+  .connection-status {
+    gap: 24px;
+  }
+}
+
+/* Keep the space below the paging control clear for touch input. */
+.workspace-list > a[href$="/settings"] {
+  margin-top: 0.5rem;
+}
+
+@media screen and (1024px <= width <= 1500px) {
+  :root {
+    --spacing-sidebar: 13.1875rem;
+    --spacing-gutter: 18px;
+  }
+  .page-tabs {
+    column-gap: 19px;
+  }
+  .page-tabs:is(
+    [aria-label="Team views"],
+    [aria-label="Project lists"],
+    [aria-label="AI agent views"]
+  ) {
+    column-gap: 18px;
+  }
+  .sidebar-top {
+    padding-left: 2px;
+    gap: 4px;
+  }
+  .sidebar-top > a:first-child {
+    gap: 5px;
+    font-size: 1.1875rem;
+  }
+  .sidebar-top button {
+    padding-inline: 4px;
+  }
+}
+@media screen and (1024px <= width <= 1260px) {
+  .frame-content .page-tabs {
+    column-gap: 12px;
+    font-size: 13px;
+  }
+}
+@media screen and (width < 1024px) {
+  :root {
+    --spacing-gutter: clamp(1rem, 2.2vw, 18px);
+  }
+}
+
+/* At large text sizes, wrap the controls before squeezing the title or workspace. */
+@media (width >= 50rem) {
+  .page-head .page-context:has(h1) {
+    flex-basis: min(15rem, 100%);
+  }
+  .page-head h1:has(+ span) {
+    /* Leave room for the divider, icon and truncated workspace name. */
+    max-width: calc(100% - 6rem);
   }
 }
