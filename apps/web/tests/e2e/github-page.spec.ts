@@ -1433,10 +1433,21 @@ test("Check now keeps a successful list and removes it when access is lost", asy
   await search.fill("Search");
   const panel = page.getByRole("region", { name: "GitHub App repository" });
   await panel.getByRole("button", { name: "Disconnect" }).click();
+  const check = page.getByRole("button", { name: "Check now" });
   for (lose of [false, true]) {
     await bar.press("Enter");
-    await page.getByRole("button", { name: "Check now" }).click();
+    await expect(check).toBeEnabled();
+    // The bar can already show Unknown before the check starts.
+    const answer = page.waitForResponse(
+      (response) => response.url().endsWith(repo) && response.request().method() === "POST",
+    );
+    const refresh = page.waitForResponse("**/api/v1/connection-status?*");
+    await check.click();
+    expect((await answer).ok()).toBe(true);
+    expect((await refresh).ok()).toBe(true);
     await expect(bar).toContainText(lose ? "1 problem" : "Unknown");
+    if (lose) await expect(check).toHaveCount(0);
+    else await expect(check).toBeEnabled();
     await page.keyboard.press("Escape");
     await expect.poll(() => reads).toBe(lose ? 4 : 2);
     if (!lose) {
