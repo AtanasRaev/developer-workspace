@@ -1,3 +1,4 @@
+import { sampleActivity } from "./support/overview-github";
 import { menuItem } from "./support/frame";
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
@@ -370,12 +371,22 @@ const paths = [
   "work-history/search",
   "herdr-history",
 ];
-test("opening, a quiet minute and a return each read the seven sources once without GitHub", async ({
+test("a quiet minute and a return refresh the seven sources without another GitHub read", async ({
   page,
 }) => {
   const p = await personal(page);
   await seedGitHubRepository(p.id, true, "teamPageOwner");
   await page.clock.install();
+  await page.route(p.api + "/github-activity?*", (route) =>
+    route.fulfill({
+      json: {
+        data: sampleActivity(
+          [p.id],
+          Date.parse(new URL(route.request().url()).searchParams.get("from")!),
+        ),
+      },
+    }),
+  );
   const requests: string[] = [];
   page.on("request", (r) => {
     if (r.url().includes("/api/v1/")) requests.push(new URL(r.url()).pathname);
@@ -388,7 +399,7 @@ test("opening, a quiet minute and a return each read the seven sources once with
     await expect(main(page)).not.toContainText("Loading ");
     expect(
       requests.filter((path) => path.includes("github") || path.endsWith("project-figures")),
-    ).toEqual([]);
+    ).toEqual([p.api + "/github-activity"]);
   }
   await check(1);
   const initial = requests.filter((r) => r === "/api/v1/me").length;
@@ -877,10 +888,25 @@ test("sign-out in a second tab clears Overview before Back, Forward and another 
   const member = E2E_USERS.teamPageMember;
   await deleteE2eUsers([member.email]);
   const p = await personal(page);
+  await page.route(p.api + "/github-activity?*", (route) =>
+    route.fulfill({
+      json: {
+        data: sampleActivity(
+          [p.id],
+          Date.parse(new URL(route.request().url()).searchParams.get("from")!),
+        ),
+      },
+    }),
+  );
   await page.goto(p.root + "/projects");
   await expect(main(page)).toContainText("Coastal survey");
   await page.goto("/app");
   await expect(rows(page)).toContainText("Coastal survey");
+  await main(page)
+    .getByRole("region", { name: "Daily activity" })
+    .getByRole("button", { name: "Show details" })
+    .click();
+  await expect(main(page).getByRole("link", { name: /Update dashboard/ })).toBeVisible();
   const other = await page.context().newPage();
   await other.goto("/app");
   await expect(timer(other)).toContainText("Ready to track");
@@ -902,6 +928,7 @@ test("sign-out in a second tab clears Overview before Back, Forward and another 
           "projectCleared",
           String(
             !document.body.textContent?.includes("Coastal survey") &&
+              !document.body.textContent?.includes("Update dashboard") &&
               !document.querySelector("dialog[open]"),
           ),
         );
@@ -927,6 +954,7 @@ test("sign-out in a second tab clears Overview before Back, Forward and another 
   await page.goto("/app");
   await expect(main(page)).toContainText("No active projects.");
   await expect(page.locator("body")).not.toContainText("Coastal survey");
+  await expect(page.locator("body")).not.toContainText("Update dashboard");
   await expect(page.locator('input[value="Private route"]')).toHaveCount(0);
   await other.close();
   await deleteE2eUsers([member.email]);
@@ -1561,8 +1589,10 @@ test("the day and month use the same project marks in both themes", async ({ pag
   await expect(day.locator("line")).toHaveCount(0);
   await expect(day.locator("summary")).toHaveCount(4);
   await expect(day.locator("rect")).toHaveCount(9);
-  await expect(day.getByRole("link").first()).toContainText("Atlas");
-  await expect(day.getByRole("link").nth(3)).toContainText("Gaps are pauses.");
+  await expect(day.getByRole("link").and(page.locator("li a")).first()).toContainText("Atlas");
+  await expect(day.getByRole("link").and(page.locator("li a")).nth(3)).toContainText(
+    "Gaps are pauses.",
+  );
   await page.setViewportSize({ width: 1440, height: 960 });
   await expect(day.locator("foreignObject").first()).toContainText("Map editor");
   await day.getByRole("button", { name: "Hide details" }).click();

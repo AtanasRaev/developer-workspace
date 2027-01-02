@@ -15,6 +15,7 @@ export function useTimeline(
   day?: SavedDay,
   lanes: HistoryLane[] = [],
   running?: TimerSnapshot,
+  eventTimes: number[] = [],
 ) {
   const bounds = axis(date, zone, []);
   const since = running?.runningSince;
@@ -86,6 +87,7 @@ export function useTimeline(
       for (const mark of lane.marks) include(Date.parse(mark.time));
     }
   if (live) include(startTime!);
+  for (const time of eventTimes) include(time);
   if (early > late) {
     early = bounds.start;
     late = bounds.end;

@@ -29,6 +29,7 @@ export default async function OverviewPage({
       : undefined;
   return (
     <Home
+      key={workspace.id}
       workspaceId={workspace.id}
       zone={me.preferences.timezone}
       checklist={

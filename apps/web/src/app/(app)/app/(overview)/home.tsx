@@ -69,6 +69,7 @@ export function Home({
   const choices = available(projects, details);
   const labels = historyLabels(choices);
   const rate = results.rate?.value;
+  const github = results.github;
   function status(key: keyof Data) {
     const result = results[key];
     if (!result)
@@ -101,14 +102,14 @@ export function Home({
     <main
       id="main-content"
       tabIndex={-1}
-      className="@container grid min-w-0 grid-cols-1 gap-5 [&_.page-context>span]:sr-only max-[700px]:[&_.page-head_.connection-status]:ml-auto [&_.page-head_.page-actions]:contents! [&_.page-head_.page-context]:order-first [&_.page-head_.page-context]:flex-none! [&_.page-head_h1]:max-w-full!"
+      className="@container grid min-w-0 grid-cols-1 gap-5 [&_.page-context>span]:sr-only min-[700px]:max-[800px]:[&_.page-head]:gap-x-2 max-[700px]:[&_.page-head_.connection-status]:ml-auto [&_.page-head_.page-actions]:contents! [&_.page-head_.page-context]:order-first [&_.page-head_.page-context]:flex-none! [&_.page-head_h1]:max-w-full!"
     >
       <PageHead
         title="Overview"
         actions={
           <>
             <time
-              className="-order-1 mr-auto border-l pl-4 text-[13px] text-muted-foreground max-[700px]:order-none max-[700px]:basis-full max-[700px]:border-none max-[700px]:pl-0"
+              className="-order-1 mr-auto border-l pl-4 text-[13px] text-muted-foreground max-[700px]:order-none max-[700px]:basis-full max-[700px]:border-none max-[700px]:pl-0 min-[700px]:max-[800px]:pl-2 min-[700px]:max-[800px]:text-xs"
               dateTime={period.today}
               suppressHydrationWarning
             >
@@ -232,6 +233,9 @@ export function Home({
             {timer?.projectId && results.rate?.error && status("rate")}
           </div>
           <Daily
+            github={github}
+            choices={choices}
+            retryGitHub={() => void refresh(["github"])}
             paints={paints}
             retry={() => void refresh([dayKey])}
             base={base}
@@ -294,7 +298,7 @@ export function Home({
             {projects && !results.projects?.error && (
               <Projects
                 loading={!results.work}
-                {...{ projects, work, period, details, base, running }}
+                {...{ projects, work, period, details, base, running, github }}
               />
             )}
           </section>

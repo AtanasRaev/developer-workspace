@@ -148,7 +148,7 @@ test("ten overlapping records and simultaneous agents use separate rows and excl
   await area.getByRole("button", { name: "Show fewer" }).press("Enter");
   await expect(button(page, "Show all 6")).toBeVisible();
   await expect(area.getByText("Idle or finished")).toHaveCount(0);
-  await expect(area.getByRole("link")).toHaveCount(0);
+  await expect(area.getByRole("link").and(page.locator("li a"))).toHaveCount(0);
   await openDay(page);
   const agentsToggle = area.getByRole("button", { name: "AI agents" });
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -172,16 +172,18 @@ test("ten overlapping records and simultaneous agents use separate rows and excl
   const chart = area.locator("svg:has(rect)");
   const savedBlocks = chart.locator("g:not([data-running]) > rect");
   await expect(chart.locator("[data-running]")).toHaveCount(1);
-  await expect(area.getByRole("link")).toHaveCount(6);
-  await expect(area.getByRole("link").first()).toContainText("Check maps");
+  await expect(area.getByRole("link").and(page.locator("li a"))).toHaveCount(6);
+  await expect(area.getByRole("link").and(page.locator("li a")).first()).toContainText(
+    "Check maps",
+  );
   const expand = area.getByRole("button", { name: "Show all 10" });
   await expand.press("Enter");
-  await expect(area.getByRole("link")).toHaveCount(10);
+  await expect(area.getByRole("link").and(page.locator("li a"))).toHaveCount(10);
   const fewer = area.getByRole("button", { name: "Show fewer" });
   await expect(fewer).toBeFocused();
   await fewer.press("Enter");
   await expect(expand).toBeFocused();
-  await expect(area.getByRole("link")).toHaveCount(6);
+  await expect(area.getByRole("link").and(page.locator("li a"))).toHaveCount(6);
   await expand.press("Enter");
   const link = area.getByRole("link", { name: /Check maps/ });
   await expect(link).toHaveAttribute("href", p.path + "/sessions/" + session.id);
@@ -189,7 +191,7 @@ test("ten overlapping records and simultaneous agents use separate rows and excl
     "Only the total is shown because the intervals are unavailable.",
   );
   await expect(savedBlocks).toHaveCount(9);
-  await area.getByRole("button", { name: "Try again" }).press("Enter");
+  await area.getByRole("button", { name: "Try again", exact: true }).press("Enter");
   await expect(link).toContainText("01:00:00 – 01:30:00 · 02:30:00 – 03:00:00");
   await expect(savedBlocks).toHaveCount(11);
   await expect(chart.locator("foreignObject")).toHaveCount(0);
@@ -255,7 +257,7 @@ test("ten overlapping records and simultaneous agents use separate rows and excl
   await button(page, "Next day").click();
   await expect(area.locator("li > svg")).toHaveCount(5);
   await expect(area.locator("details[open]")).toHaveCount(0);
-  await expect(area.getByRole("link")).toHaveCount(6);
+  await expect(area.getByRole("link").and(page.locator("li a"))).toHaveCount(6);
   const fifth = area.locator("summary").filter({ hasText: "Device 4" });
   await fifth.focus();
   allLanes.unshift(allLanes.pop()!);
@@ -746,7 +748,7 @@ test("Havana keeps server totals when the browser omits the second midnight hour
   const area = daily(page);
   await expect(area).toContainText("Saved work · 50m");
   await openDay(page);
-  await expect(area.getByRole("link")).toHaveText([/10m/, /10m/, /30m/]);
+  await expect(area.getByRole("link").and(page.locator("li a"))).toHaveText([/10m/, /10m/, /30m/]);
   await expect(area).not.toContainText(/crosses midnight|intervals are unavailable/);
   // A browser with updated zone rules can draw all three intervals.
   const repeated = await page.evaluate(
@@ -763,7 +765,9 @@ test("Havana keeps server totals when the browser omits the second midnight hour
     await expect(area).toContainText("browser and the server use different rules");
     await expect(area).not.toContainText("24 hours");
     await expect(
-      area.locator("svg:has(rect),svg:has(path)").and(area.locator("svg:not(button svg)")),
+      area
+        .locator("svg:has(rect),svg:has(path)")
+        .and(area.locator("svg:not(button svg,h3 svg,[data-key] svg)")),
     ).toHaveCount(0);
   }
 });
@@ -1171,7 +1175,7 @@ test("a correction across midnight retries the day and inconsistent starts keep 
   await day(page).fill(date);
   const area = daily(page);
   await openDay(page);
-  const survey = area.getByRole("link").filter({ hasText: "Survey" });
+  const survey = area.getByRole("link").and(page.locator("li a")).filter({ hasText: "Survey" });
   await expect(area).toContainText("Saved work · 1h 30m");
   await expect(survey).toContainText("23:30:00 – 00:00:00");
   await expect(area.locator("rect")).toHaveCount(2);
@@ -1184,7 +1188,7 @@ test("a correction across midnight retries the day and inconsistent starts keep 
   await expect(area.locator("rect")).toHaveCount(0);
   expect([histories, details]).toEqual([4, 4]);
   wrongStart = false;
-  await area.getByRole("button", { name: "Try again" }).click();
+  await area.getByRole("button", { name: "Try again", exact: true }).click();
   await expect(survey).toContainText("08:00:00 – 09:00:00");
   await expect(area.locator("rect")).toHaveCount(2);
   expect([histories, details]).toEqual([5, 5]);
@@ -1420,8 +1424,21 @@ test("ordered agents share five rows, project colors and exact gaps at both widt
   const first = tracks.first();
   await expect(first.locator("[title]").first()).toHaveAttribute("title", /Agent 0 · Working/);
   await expect(first.locator("[title]").first()).toHaveClass(/text-muted-foreground/);
-  await expect(first.locator('[title*="No observations"]')).toHaveCount(11);
+  await expect(first.locator('[title*="No observations"]')).toHaveCount(3);
+  await expect(first.locator('[title*="Agent 7 · Coast · Working"]')).toHaveCount(1);
+  await expect(first.locator('[title*="Idle"],[title*="Done"]')).toHaveCount(0);
+  await expect(button(page, "Show all 11")).toBeVisible();
   await expect(area.getByText("Idle or finished")).toBeVisible();
+  for (const width of [1180, 1200, 1440]) {
+    await page.setViewportSize({ width, height: 960 });
+    expect((await area.locator("..").boundingBox())!.height).toBe(254);
+  }
+  await page.setViewportSize({ width: 700, height: 960 });
+  const header = page.locator("main .page-head");
+  expect((await header.locator(".page-actions a").boundingBox())!.y).toBe(
+    (await header.locator(".page-actions button").boundingBox())!.y,
+  );
+  await page.setViewportSize({ width: 1440, height: 960 });
   await toggle.press("Enter");
   await expect(tracks).toHaveCount(6);
   await expect(tracks.nth(2).locator("[title]").first()).toHaveAttribute(
@@ -1436,6 +1453,7 @@ test("ordered agents share five rows, project colors and exact gaps at both widt
   expect((await pair.first().boundingBox())!.y).toBe((await pair.last().boundingBox())!.y);
   await button(page, "Show all 11").press("Enter");
   await expect(tracks).toHaveCount(12);
+  await expect(tracks.locator('[title*="No observations"]')).toHaveCount(14);
   await expect(tracks.last().locator("[title]").first()).toHaveAttribute(
     "title",
     /Agent 1 · Coast/,

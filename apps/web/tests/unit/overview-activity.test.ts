@@ -1,5 +1,5 @@
 import type { HistoryLane } from "@devws/contracts/herdr-history";
-import { currentCounts, prepareAgents } from "@/app/(app)/app/(overview)/agent-tracks";
+import { currentCounts, packAgents, prepareAgents } from "@/app/(app)/app/(overview)/agent-tracks";
 import type { HerdrMonitoring } from "@devws/contracts/herdr-monitoring";
 import { projectShare } from "@/lib/display";
 import { describe, expect, it } from "vitest";
@@ -194,4 +194,27 @@ it("keeps a twelve-pixel gap, preserves smaller gaps only in detail and uses cur
   expect(first!.active).toBe(false);
   expect(first!.pieces).toHaveLength(0);
   expect(first!.exact).toMatchObject([gap]);
+});
+
+it("reserves the three overlapping rows for work and waiting and reuses a free row", () => {
+  const states = ["done", "idle", "working", "waiting", "working", "idle"] as const;
+  const time = (minute: number) => new Date(minute * 60000).toISOString();
+  const lanes: HistoryLane[] = states.map((state, index) => ({
+    device: { id: "studio", name: "Studio", revoked: false },
+    profile: null,
+    streamId: null,
+    agentSessionId: String(index),
+    agentType: "codex",
+    projects: [],
+    marks: [],
+    intervals: [{ state, start: time(index === 5 ? 10 : 0), end: time(index === 5 ? 20 : 10) }],
+  }));
+  const rows = prepareAgents(lanes, undefined, 100, (t) => t / 1200000);
+  expect(packAgents(rows).map(({ session, row }) => [session.lane.agentSessionId, row])).toEqual([
+    ["2", 0],
+    ["3", 1],
+    ["4", 2],
+    ["5", 0],
+  ]);
+  expect(rows).toHaveLength(6);
 });

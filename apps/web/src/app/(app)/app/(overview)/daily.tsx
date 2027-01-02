@@ -13,6 +13,7 @@ import { useHydrated } from "@/components/app/use-hydrated";
 import { Icon } from "@/components/ui/icon";
 import {
   AgentTrack,
+  packAgents,
   AgentStrip,
   Legend,
   currentCounts,
@@ -20,7 +21,8 @@ import {
   useTrackWidth,
   type AgentRow,
 } from "./agent-tracks";
-import type { Data } from "./read";
+import { activity, GitHubLane, GitHubDetails, type GitHubResult } from "./github";
+import type { Data, available } from "./read";
 import { CalendarControl } from "./calendar-control";
 
 type Scale = ReturnType<typeof axis>;
@@ -242,6 +244,9 @@ function Observations({
 }
 
 export function Daily({
+  github,
+  choices,
+  retryGitHub,
   paints,
   date,
   today,
@@ -256,6 +261,9 @@ export function Daily({
   base,
   retry,
 }: {
+  github?: GitHubResult;
+  choices: ReturnType<typeof available>;
+  retryGitHub: () => void;
   paints: Palette;
   date: string;
   today: string;
@@ -270,6 +278,7 @@ export function Daily({
   base: string;
   retry: () => void;
 }) {
+  const model = activity(github, choices);
   const timeline = useTimeline(
     date,
     today,
@@ -277,6 +286,7 @@ export function Daily({
     saved,
     history?.detailAvailable ? history.lanes : undefined,
     running,
+    model.events.map((row) => row.stamp),
   );
   const scale = timeline.bounds;
   const time = clock(zone, scale);
@@ -293,6 +303,7 @@ export function Daily({
     width,
     timeline.fraction,
   );
+  const packed = packAgents(sessions);
   const [allFor, showAll] = useState("");
   const all = allFor === date;
   const visible = all ? sessions : sessions.slice(0, summaryLimit);
@@ -368,7 +379,7 @@ export function Daily({
           clock change.
         </p>
       )}
-      <div className="grid min-w-0 grid-cols-1 items-center @min-[32rem]:grid-cols-[clamp(7.625rem,11cqw,10rem)_minmax(0,1fr)] @min-[32rem]:pr-4">
+      <div className="grid min-w-0 grid-cols-1 items-center @min-[32rem]:grid-cols-[clamp(8.25rem,11cqw,10rem)_minmax(0,1fr)] @min-[32rem]:pr-4">
         <div className="flex items-center justify-between @min-[32rem]:block @min-[32rem]:pt-6">
           {workTitle}
           {saved && (
@@ -445,13 +456,13 @@ export function Daily({
         </div>
         <div
           ref={ref}
-          className="relative grid min-h-12 min-w-0 grid-cols-1 items-center text-muted-foreground @max-[32rem]:min-h-26 [&>p]:p-0"
+          className="relative grid min-h-10 min-w-0 grid-cols-1 items-center text-muted-foreground @max-[32rem]:min-h-26 [&>p]:p-0"
         >
           {agentMessage}
           {sessions.length > 0 && (
             <>
               <div className="@max-[32rem]:hidden">
-                <AgentTrack rows={sessions} time={time} />
+                <AgentTrack tracks={packed} time={time} />
               </div>
               <ul
                 aria-label="Agent sessions"
@@ -506,7 +517,7 @@ export function Daily({
               </div>
               <div className="min-w-0 border-t">
                 {row.pieces.length ? (
-                  <AgentTrack rows={[row]} time={time} single />
+                  <AgentTrack tracks={[{ session: row, row: 0 }]} time={time} />
                 ) : (
                   <span>See event details</span>
                 )}
@@ -520,6 +531,18 @@ export function Daily({
           expanded={all}
           show={(value) => showAll(value ? date : "")}
         />
+        <GitHubLane
+          model={model}
+          connect={
+            base + "/projects" + (choices.length === 1 ? "/" + choices[0]!.id + "/github" : "")
+          }
+          time={time}
+          width={width}
+          fraction={timeline.fraction}
+          now={timeline.mismatch ? undefined : now}
+          retry={retryGitHub}
+          open={() => show(true)}
+        />
       </div>
       {missing && (
         <p>
@@ -529,9 +552,24 @@ export function Daily({
           </button>
         </p>
       )}
-      <div className="mt-6 flex flex-wrap items-center justify-between gap-2 text-[0.6875rem] text-muted-foreground">
-        <span>{zone}</span>
-        <Legend thin={sessions.some((row) => row.pieces.some((p) => p.thin))} />
+      <div className="flex flex-wrap items-center justify-between gap-1 text-[0.6875rem] text-muted-foreground">
+        {!expanded && packed.length < sessions.length ? (
+          <button
+            type="button"
+            className="hidden min-h-6 hover:underline @min-[32rem]:block"
+            onClick={() => {
+              expand(true);
+              showAll(date);
+            }}
+          >
+            Show all {sessions.length}
+          </button>
+        ) : (
+          <span className="hidden max-w-28 truncate @min-[46rem]:block" title={zone}>
+            {zone}
+          </span>
+        )}
+        <Legend details={details} thin={sessions.some((row) => row.pieces.some((p) => p.thin))} />
         <button
           type="button"
           disabled={!ready}
@@ -544,11 +582,11 @@ export function Daily({
       </div>
       <div hidden={!details}>
         <div className="mt-2 grid grid-cols-1 gap-2 border-t pt-2">
-          {!timeline.mismatch && (
-            <p>
-              {zone} · {scale.dayMs / 3600000} hours
-            </p>
-          )}
+          <p>
+            {zone}
+            {!timeline.mismatch && " · " + scale.dayMs / 3600000 + " hours"}
+          </p>
+          {details && <GitHubDetails model={model} time={time} />}
           <Saved key={"work-" + date} day={saved} {...{ base, timeline, paints, time }} />
           <p className="text-xs text-muted-foreground">
             Agent time is separate from your work. Blank areas have no observations.

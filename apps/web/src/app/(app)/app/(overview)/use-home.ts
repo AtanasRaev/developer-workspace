@@ -48,6 +48,7 @@ export function useHome(workspaceId: string, zone: string) {
   }
   const values = useRef<Partial<Data>>({});
   const pages = useRef(1);
+  const githubDay = useRef("");
   const lastCheck = useRef<Promise<Response> | undefined>(undefined);
 
   function store<K extends Key>(key: K, value: Data[K]) {
@@ -90,6 +91,7 @@ export function useHome(workspaceId: string, zone: string) {
             error:
               "Could not load " +
               {
+                github: "GitHub activity",
                 today: "saved work",
                 saved: "saved work",
                 observations: "agent history",
@@ -183,6 +185,14 @@ export function useHome(workspaceId: string, zone: string) {
     } else if (keys === primary && !selection.current.day) keys = [...keys, "observations"];
     const day = selection.current.day || next.today;
     const selectedMonth = selection.current.month;
+    // Keep this metered read out of the minute and focus refreshes.
+    const scope = [workspaceId, next.zone, day].join("/");
+    const readGitHub = githubDay.current !== scope || keys.includes("github");
+    if (readGitHub) {
+      githubDay.current = scope;
+      clear(["github"]);
+      if (!keys.includes("github")) keys = [...keys, "github"];
+    }
     if (keys.includes("work") || keys.includes("projects")) active.current.details?.abort();
     // With an active timer, keep the last pair until we know if a stop
     // invalidated this sample. The initial reads can render independently.
@@ -236,6 +246,10 @@ export function useHome(workspaceId: string, zone: string) {
             return run("observations", (source) => source.observations(day));
           case "previous":
             if (selectedMonth) return run("previous", (source) => source.previous(selectedMonth));
+            return;
+          case "github":
+            // A slow GitHub response must not delay the next refresh.
+            void run("github", (source) => source.github(day));
             return;
           case "timer":
             return timer;

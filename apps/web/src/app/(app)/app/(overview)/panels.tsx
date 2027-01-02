@@ -7,6 +7,7 @@ import { SummaryTable, ProgressBar } from "@/components/ui/summary";
 import { Icon } from "@/components/ui/icon";
 import { historyLabels } from "@/components/app/herdr-labels";
 import { observationTime, lastSeen, relativeDay, shortDuration } from "@/lib/display";
+import type { GitHubResult } from "./github";
 import { available, recent, type Period, type Data } from "./read";
 
 const stateIcons = {
@@ -123,7 +124,9 @@ export function Projects({
   details,
   loading,
   running,
+  github,
 }: {
+  github?: GitHubResult;
   base: string;
   work?: Data["work"];
   period: Period;
@@ -160,7 +163,7 @@ export function Projects({
   ).slice(0, 5);
   if (!list.length) return <p className="px-5 py-4">No active projects.</p>;
   const columns =
-    "grid min-w-0 grid-cols-2 items-center gap-2 px-3 @min-[40rem]:grid-cols-[1.55fr_0.8fr_1fr_1.5fr_1fr_1.1fr]";
+    "grid min-w-0 grid-cols-2 items-center gap-2 px-3 @min-[40rem]:grid-cols-[1.4fr_0.8fr_1fr_1.5fr_4.25rem_1fr_1.1fr]";
   const label = "block text-[0.6875rem] text-muted-foreground @min-[40rem]:sr-only";
   return (
     <SummaryTable
@@ -177,6 +180,7 @@ export function Projects({
           <span>Status</span>
           <span>Tasks done</span>
           <span>Repository</span>
+          <span className="text-right">Open PRs</span>
           <span className="text-right">This month</span>
           <span className="text-right">Last activity</span>
         </div>
@@ -188,6 +192,7 @@ export function Projects({
         const counts = item?.taskStatusCounts;
         const total = counts && Object.values(counts).reduce((a, b) => a + b, 0);
         const repo = item?.repository;
+        const activity = github?.value?.projects.find((project) => project.projectId === p.id);
         const unknown = !work || (!row && work.otherProjects.length > 0);
         const last = row?.last;
         const savedDay = unknown
@@ -249,6 +254,18 @@ export function Projects({
                   <span className="text-muted-foreground">Unlinked</span>
                 ) : (
                   "Needs attention"
+                )}
+              </span>
+              <span className="tabular-nums @min-[40rem]:text-right">
+                <span className={label}>Open PRs</span>
+                {!github ? (
+                  <Placeholder />
+                ) : activity?.status === "read" ? (
+                  activity.openPullRequests
+                ) : !activity && github.value && !repo ? (
+                  "-"
+                ) : (
+                  "Unknown"
                 )}
               </span>
               <span className="tabular-nums @min-[40rem]:text-right">
