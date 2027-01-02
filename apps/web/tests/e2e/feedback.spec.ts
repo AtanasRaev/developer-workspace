@@ -21,6 +21,9 @@ test("the public beta notice has the nonce policy and accessible content", async
 test("Back and Sign out protect unsent feedback even after the dialog closes", async ({ page }) => {
   await signUp(page, E2E_USERS.feedbackDraft);
   await page.goto("/app/settings");
+  await page.goto("/app/settings/feedback");
+  await page.goBack();
+  await expect(page).toHaveURL("/app/settings");
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   const open = button("Send feedback");
   const dialog = page.getByRole("dialog", { name: "Send feedback" });
@@ -30,12 +33,23 @@ test("Back and Sign out protect unsent feedback even after the dialog closes", a
   await message.fill(draft);
   for (const closed of [false, true]) {
     if (closed) await page.keyboard.press("Escape");
-    const question = page.waitForEvent("dialog", { timeout: 3000 }).then(async (prompt) => {
-      await prompt.dismiss();
-      expect(prompt.type()).toBe("beforeunload");
-    });
-    await Promise.all([question, page.evaluate(() => history.back())]);
-    await expect(page).toHaveURL("/app/settings");
+    const back = () => page.evaluate(() => history.back());
+    const attempts = closed
+      ? [
+          back,
+          () => page.evaluate(() => history.forward()),
+          () => page.evaluate(() => location.reload()),
+          () => page.close({ runBeforeUnload: true }),
+        ]
+      : [back];
+    for (const leave of attempts) {
+      const question = page.waitForEvent("dialog", { timeout: 3000 }).then(async (prompt) => {
+        await prompt.dismiss();
+        expect(prompt.type()).toBe("beforeunload");
+      });
+      await Promise.all([question, leave()]);
+      await expect(page).toHaveURL("/app/settings");
+    }
     if (closed) {
       await checkDraftSignOut(page);
       await open.click();

@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { postAuth } from "@/modules/identity/auth-client";
 import { GENERIC_AUTH_ERROR } from "@/modules/identity/auth-errors";
 import {
+  changeDocument,
   clearLeaveWarnings,
   onWarningsChanged,
   hasLeaveWarnings,
@@ -56,7 +57,7 @@ export function SignOutButton({ children }: { children: React.ReactNode }) {
         clearLeaveWarnings();
         clearWorkspace?.("Signing out…", <p>Signing out…</p>);
       }
-      location.replace("/sign-in");
+      changeDocument("replace", "/sign-in");
       return;
     }
     setError(

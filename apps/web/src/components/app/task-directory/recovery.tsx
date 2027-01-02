@@ -1,5 +1,6 @@
 "use client";
 
+import { changeDocument } from "@/components/app/work-history/use-leave-warning";
 import { useRecovery } from "../use-recovery";
 import {
   createContext,
@@ -100,7 +101,7 @@ function Recovery({
           </dl>
         </>
       )}
-      <Button className="justify-self-start" onClick={() => location.reload()}>
+      <Button className="justify-self-start" onClick={() => changeDocument("reload")}>
         Reload page
       </Button>
       {signedOut && (

@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MutationFeedback, useApiMutation } from "../resource-mutation";
 import { useFinanceDenial } from "../finance-feedback";
-import { useLeaveWarning } from "../work-history/use-leave-warning";
+import { changeDocument, useLeaveWarning } from "../work-history/use-leave-warning";
 
 export function ClientNameForm({
   pagePath,
@@ -98,7 +98,7 @@ export function ClientNameForm({
             : issue
         }
         reloadLabel="Reload clients"
-        onReload={() => location.reload()}
+        onReload={() => changeDocument("reload")}
         pending={pending}
         reloadOnUnknown
       />

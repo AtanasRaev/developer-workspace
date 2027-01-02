@@ -1,5 +1,6 @@
 "use client";
 
+import { changeDocument } from "@/components/app/work-history/use-leave-warning";
 import { useHydrated } from "@/components/app/use-hydrated";
 import { apiFetch } from "@/lib/api/client";
 import { useRouter } from "next/navigation";
@@ -45,7 +46,7 @@ export function PlanForm({ userId, grantId, maxReasonLength }: PlanFormProps) {
               ...(endsAt ? { endsAt: `${endsAt}:00Z` } : {}),
             }),
           });
-      if (result.status === 401) return location.replace("/sign-in");
+      if (result.status === 401) return changeDocument("replace", "/sign-in");
       await result.text();
       if (result.ok) {
         form.reset();

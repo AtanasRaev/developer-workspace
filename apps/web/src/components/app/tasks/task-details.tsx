@@ -1,7 +1,11 @@
 "use client";
 
 import { useHydrated } from "@/components/app/use-hydrated";
-import { confirmDiscard, useLeaveWarning } from "@/components/app/work-history/use-leave-warning";
+import {
+  changeDocument,
+  confirmDiscard,
+  useLeaveWarning,
+} from "@/components/app/work-history/use-leave-warning";
 import type { TaskAssignee, TaskItem } from "@devws/contracts";
 import { MAX_TASK_REVISION } from "@devws/contracts/task-values";
 import {
@@ -194,7 +198,7 @@ export function TaskDetails({
         pending={pending}
         reloadLabel="Reload task"
         reloadOnUnknown
-        onReload={() => location.reload()}
+        onReload={() => changeDocument("reload")}
       />
       <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_19rem] lg:items-start">
         {summary}

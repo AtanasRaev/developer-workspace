@@ -1,4 +1,5 @@
 "use client";
+import { changeDocument } from "@/components/app/work-history/use-leave-warning";
 import type { TeamOverviewItem, WorkspaceRole } from "@devws/contracts";
 import { useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 import { AccessDenied } from "@/components/app/workspace-access";
@@ -170,7 +171,7 @@ export function useMembership({
           !(await change.list()).some((team) => team.id === workspaceId))
       ) {
         deny?.("Checking access…", <main id="main-content">Opening My teams…</main>);
-        location.replace("/app/teams");
+        changeDocument("replace", "/app/teams");
         return;
       }
     } else if (result.kind === "unknown") {

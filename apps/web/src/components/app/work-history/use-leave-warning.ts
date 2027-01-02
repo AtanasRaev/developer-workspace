@@ -1,6 +1,6 @@
 import { useCallback, useId, useLayoutEffect } from "react";
 
-const entries = new Set<string>();
+const entries = new Map<string, "form" | "feedback">();
 const listeners = new Set<() => void>();
 
 export function hasLeaveWarnings() {
@@ -33,11 +33,28 @@ export function confirmDiscard(question = "Discard?") {
   return window.confirm(LEAVE_WARNING + " " + question);
 }
 
-export function useLeaveWarning(edited: boolean) {
+export function changeDocument(
+  ...[action, target]: ["assign" | "replace", string | URL] | ["reload", owner?: string]
+) {
+  // A form can reload its own values. Other form drafts still need a question.
+  const owner = action === "reload" ? target : undefined;
+  const protect = [...entries].some(([id, kind]) => kind === "form" && id !== owner);
+  if (!protect) window.removeEventListener("beforeunload", warn);
+  try {
+    if (action === "reload") location.reload();
+    else if (action === "replace") location.replace(target);
+    else location.assign(target);
+  } finally {
+    // Keep the warning if the browser stays on this document.
+    if (entries.size) window.addEventListener("beforeunload", warn);
+  }
+}
+
+export function useLeaveWarning(edited: boolean, { feedback = false } = {}) {
   const entry = useId();
   useLayoutEffect(() => {
     if (!edited) return;
-    entries.add(entry);
+    entries.set(entry, feedback ? "feedback" : "form");
     if (entries.size === 1) window.addEventListener("beforeunload", warn);
     for (const update of listeners) update();
     return () => {
@@ -45,11 +62,7 @@ export function useLeaveWarning(edited: boolean) {
       if (!entries.size) window.removeEventListener("beforeunload", warn);
       for (const update of listeners) update();
     };
-  }, [edited, entry]);
+  }, [edited, entry, feedback]);
 
-  return useCallback(() => {
-    // A form can reload its own values. Other drafts still need a question.
-    if (entries.size === 1 && entries.has(entry)) window.removeEventListener("beforeunload", warn);
-    location.reload();
-  }, [entry]);
+  return useCallback(() => changeDocument("reload", entry), [entry]);
 }

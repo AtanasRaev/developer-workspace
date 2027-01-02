@@ -1,5 +1,6 @@
 "use client";
 
+import { changeDocument } from "@/components/app/work-history/use-leave-warning";
 import { Button, buttonVariants } from "@/components/ui/button";
 
 /**
@@ -23,7 +24,7 @@ export function ErrorPanel({ retry }: { retry?: () => void }) {
               if (event.button || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
                 return;
               event.preventDefault();
-              location.reload();
+              changeDocument("reload");
             }}
           >
             Try again

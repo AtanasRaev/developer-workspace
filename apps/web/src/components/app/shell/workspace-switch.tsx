@@ -1,4 +1,5 @@
 "use client";
+import { changeDocument } from "@/components/app/work-history/use-leave-warning";
 import { apiFetch } from "@/lib/api/client";
 import type { WorkspaceListItem, Pagination } from "@devws/contracts";
 import { useRef, useState, useEffect, useLayoutEffect, type ReactNode } from "react";
@@ -70,7 +71,7 @@ export function WorkspaceSwitch({
       });
       if (controller.signal.aborted) return;
       if (response.status === 401) {
-        if (shouldRedirectOnExpiry()) window.location.replace("/sign-in");
+        if (shouldRedirectOnExpiry()) changeDocument("replace", "/sign-in");
         else setStatus("idle");
         return;
       }

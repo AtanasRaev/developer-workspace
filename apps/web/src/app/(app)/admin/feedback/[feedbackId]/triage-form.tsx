@@ -1,5 +1,6 @@
 "use client";
 
+import { changeDocument } from "@/components/app/work-history/use-leave-warning";
 import { useHydrated } from "@/components/app/use-hydrated";
 import { apiFetch } from "@/lib/api/client";
 import type { AdminFeedbackDetail } from "@devws/contracts";
@@ -49,7 +50,7 @@ export function TriageForm({ item }: { item: TriageValues & { id: string } }) {
         },
         body: JSON.stringify({ status: nextStatus, adminNote: nextNote }),
       });
-      if (response.status === 401) return location.replace("/sign-in");
+      if (response.status === 401) return changeDocument("replace", "/sign-in");
       if (response.ok) {
         const { data }: { data: AdminFeedbackDetail } = await response.json();
         setSaved(data);
