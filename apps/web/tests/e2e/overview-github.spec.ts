@@ -1,3 +1,4 @@
+import { overviewClock } from "./support/overview-clock";
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { expect, expectNoHorizontalScroll, test } from "./support/fixtures";
@@ -33,7 +34,7 @@ test("the saved day groups nearby events and keeps all links and project counts"
 }) => {
   const p = await prepareProject(page);
   await setE2eTimeZone(owner.email, "Europe/Sofia");
-  await page.clock.install({ time: new Date("2026-10-25T18:00Z") });
+  await overviewClock(page, "2026-10-25T18:00Z");
   const ids = [p.id];
   for (const name of ["Tide", "Tide"]) {
     const res = await page.request.post(p.api + "/projects", {
@@ -211,10 +212,10 @@ test("a late GitHub reply cannot replace the selected day", async ({ page }) => 
   await expect(counts(page)).toHaveText("Open PRs0");
 });
 
-async function fixedDay(page: Page) {
+async function fixedDay(page: Page, deviceOffsetMs = 0) {
   const p = await prepareProject(page);
   await setE2eTimeZone(owner.email, "UTC");
-  await page.clock.install({ time: new Date("2026-10-25T18:00:00Z") });
+  await overviewClock(page, "2026-10-25T18:00:00Z", deviceOffsetMs);
   return p;
 }
 const move = (page: Page, direction = "Previous") =>
@@ -223,10 +224,10 @@ const move = (page: Page, direction = "Previous") =>
     .press("Enter");
 const waiting = "GitHub activity loads shortly";
 
-async function openDay(page: Page, initial: string) {
+async function openDay(page: Page, initial: string, pause = "2026-10-25T18:00:30Z") {
   await page.goto("/app");
   await expect(daily(page)).toContainText(initial);
-  await page.clock.pauseAt(new Date("2026-10-25T18:00:30Z"));
+  await page.clock.pauseAt(new Date(pause));
 }
 
 test("only settled days cost a read and a cached day never rolls back Open PRs", async ({
@@ -315,6 +316,7 @@ test("429 keeps marks only on the same day and retries only the final day once",
   await page.clock.fastForward(1000);
   await expect(area).toContainText("2 commits, 1 PR event");
   await page.clock.fastForward(61000);
+  await page.unrouteAll({ behavior: "wait" });
   expect(days).toEqual(["25", "25", "23"]);
 });
 
@@ -363,4 +365,53 @@ test("a saved time zone change discards even complete earlier days", async ({ pa
     "2026-10-24T00:00:00.000Z",
     "2026-10-23T21:00:00.000Z",
   ]);
+});
+
+test("a device clock 40 seconds fast cannot advance the 429 retry", async ({ page }) => {
+  const p = await fixedDay(page, 40000);
+  let calls = 0;
+  await page.route(path, (route) => {
+    if (++calls === 1) return route.fulfill({ status: 429, json: {} });
+    const from = new URL(route.request().url()).searchParams.get("from")!;
+    return route.fulfill({ json: { data: sampleActivity([p.id], Date.parse(from)) } });
+  });
+  await openDay(page, waiting, "2026-10-25T18:00:50Z");
+  await page.clock.fastForward(11000);
+  await expect(daily(page)).toContainText(waiting);
+  await move(page);
+  await page.clock.fastForward(38500);
+  await expect(daily(page)).toContainText(waiting);
+  expect(calls).toBe(1);
+  await page.clock.fastForward(1000);
+  await expect(daily(page)).toContainText("2 commits, 1 PR event");
+  expect(calls).toBe(2);
+});
+
+test("GitHub distinguishes both occurrences of a repeated hour on the phone and in details", async ({
+  page,
+}) => {
+  const p = await prepareProject(page);
+  await setE2eTimeZone(owner.email, "America/New_York");
+  await page.setViewportSize({ width: 390, height: 844 });
+  const data = sampleActivity([p.id], Date.parse("2026-11-01T04:00Z"));
+  const project = data.projects[0]!;
+  if (project.status !== "read") throw new Error();
+  project.events[0]!.time = "2026-11-01T05:30:00Z";
+  project.events[1]!.time = "2026-11-01T06:30:00Z";
+  project.events.length = 2;
+  await page.route(path, (route) => route.fulfill({ json: { data } }));
+  await page.goto("/app");
+  await page.getByLabel("Activity day", { exact: true }).fill("2026-11-01");
+  const area = daily(page);
+  const first = area.getByRole("button", { name: /Update dashboard/ });
+  await expect(first).toHaveAttribute("title", /01:30:00 GMT-4/);
+  await expect(area.getByRole("button", { name: /Review layout/ })).toHaveAttribute(
+    "title",
+    /01:30:00 GMT-5/,
+  );
+  await first.click();
+  const links = area.getByRole("list", { name: "GitHub events" }).getByRole("link");
+  await expect(links.first()).toContainText("01:30:00 GMT-4");
+  await expect(links.last()).toContainText("01:30:00 GMT-5");
+  await expectNoHorizontalScroll(page);
 });

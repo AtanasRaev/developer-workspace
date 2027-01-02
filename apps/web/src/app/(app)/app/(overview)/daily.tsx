@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { HerdrHistory } from "@devws/contracts/herdr-history";
 import { axis, deviceChoice, historyLabels, durations } from "@/components/app/herdr-history-data";
 import { shortDuration, overviewTime } from "@/lib/display";
@@ -245,7 +245,39 @@ function Observations({
   );
 }
 
+function DailyCard({ loading, children }: { loading: boolean; children: ReactNode }) {
+  const content = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (loading) return;
+    const node = content.current!;
+    // Keep the last complete height through all replies for the next day.
+    const observer = new ResizeObserver(() => {
+      node.style.setProperty("--day-height", node.getBoundingClientRect().height + "px");
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [loading]);
+  return (
+    <section
+      data-slot="card"
+      aria-labelledby="daily"
+      className="@container min-h-[15.75rem] min-w-0 px-4 pb-2 text-xs"
+    >
+      <div
+        ref={content}
+        className={
+          "-mx-4 px-4 " +
+          (loading ? "@max-[32rem]:h-[var(--day-height)] @max-[32rem]:overflow-auto" : "")
+        }
+      >
+        {children}
+      </div>
+    </section>
+  );
+}
+
 export function Daily({
+  loading,
   github,
   choices,
   retryGitHub,
@@ -264,6 +296,7 @@ export function Daily({
   base,
   retry,
 }: {
+  loading: boolean;
   github?: GitHubResult;
   choices: ReturnType<typeof available>;
   retryGitHub: () => void;
@@ -363,11 +396,7 @@ export function Daily({
     </h3>
   );
   return (
-    <section
-      data-slot="card"
-      aria-labelledby="daily"
-      className="@container min-h-[15.75rem] min-w-0 px-4 pb-2 text-xs"
-    >
+    <DailyCard loading={loading}>
       <div className="-mx-4">
         <CardHeader id="daily" title="Daily activity">
           <CalendarControl value={date} max={today} unit="day" choose={choose} />
@@ -403,7 +432,7 @@ export function Daily({
             className={
               timeline.live
                 ? "text-muted-foreground"
-                : "absolute inset-x-0 top-2 text-muted-foreground @min-[32rem]:top-8"
+                : "text-muted-foreground @max-[32rem]:my-2 @min-[32rem]:absolute @min-[32rem]:inset-x-0 @min-[32rem]:top-8"
             }
           >
             {workStatus ??
@@ -411,7 +440,7 @@ export function Daily({
           </div>
           <ul
             aria-label={timeline.live ? "Work intervals" : "Saved work"}
-            className="my-2 grid min-h-[12.75rem] min-w-0 content-start gap-1 @min-[32rem]:hidden"
+            className="my-2 grid min-w-0 content-start gap-1 empty:hidden @min-[32rem]:hidden"
           >
             {timeline.live && (
               <li className="flex min-w-0 items-center gap-2 rounded bg-muted p-2">
@@ -465,7 +494,7 @@ export function Daily({
         </div>
         <div
           ref={ref}
-          className="relative grid min-h-10 min-w-0 grid-cols-1 items-center text-muted-foreground @max-[32rem]:min-h-26 [&>p]:p-0"
+          className="relative grid min-h-6 min-w-0 grid-cols-1 items-center text-muted-foreground @min-[32rem]:min-h-10 [&>p]:p-0"
         >
           {agentMessage}
           {sessions.length > 0 && (
@@ -610,6 +639,6 @@ export function Daily({
           />
         </div>
       </div>
-    </section>
+    </DailyCard>
   );
 }

@@ -245,6 +245,7 @@ export function Home({
             {timer?.projectId && results.rate?.error && status("rate")}
           </div>
           <Daily
+            loading={!results[dayKey] || !results.observations || !github}
             github={github}
             choices={choices}
             retryGitHub={() => void refresh(["github"])}

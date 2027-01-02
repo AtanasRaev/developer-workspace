@@ -229,7 +229,7 @@ export function useHome(workspaceId: string, zone: string, initialNow: string) {
       wait(false);
       remember(value);
       if (
-        day < current.current.today &&
+        day < periodAt(clock.current()).today &&
         value.projects.every((p) => p.status === "read" && !p.incomplete.length)
       )
         complete.current.set(day, value);
@@ -249,7 +249,7 @@ export function useHome(workspaceId: string, zone: string, initialNow: string) {
       });
       function failed(error: unknown) {
         if (!automatic && error instanceof DirectoryError && error.status === 429) {
-          const now = Date.now();
+          const now = clock.current();
           const untilNextMinute = 60000 - (now % 60000) + 100;
           retryAt.current = now + untilNextMinute;
           wait(true);
@@ -260,7 +260,7 @@ export function useHome(workspaceId: string, zone: string, initialNow: string) {
         return false;
       }
     }
-    const remaining = retryAt.current - Date.now();
+    const remaining = retryAt.current - clock.current();
     wait(remaining > 0);
     schedule(Math.max(changed ? 500 : 0, remaining), remaining > 0);
   }

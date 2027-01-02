@@ -1733,3 +1733,41 @@ test("ten timer ticks render the monthly charts once", async ({ page }) => {
   }
   await expect.poll(renders).toBe(1);
 });
+
+test("the phone card keeps its height until the next day loads and fits a short list", async ({
+  page,
+}) => {
+  const p = await personal(page);
+  await setE2eTimeZone(owner.email, "UTC");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await withTestDatabase((db) =>
+    db.query(
+      `INSERT INTO "TimeEntry" (id,"workspaceId","projectId","creationKey","startsAt","endsAt",billable,"updatedAt")
+       SELECT gen_random_uuid(),$1,$2,gen_random_uuid(),current_date+i*interval '1 minute',current_date+(i+1)*interval '1 minute',false,now()
+       FROM generate_series(-1,4) i`,
+      [p.workspaceId, p.id],
+    ),
+  );
+  await page.goto("/app");
+  const area = daily(page);
+  const entries = area.getByRole("list", { name: "Saved work" }).getByRole("listitem");
+  await expect(entries).toHaveCount(5);
+  await expect(area).toContainText("Connect GitHub");
+  const height = async () => (await area.boundingBox())!.height;
+  const full = await height();
+  const held = gate();
+  await page.route(p.api + "/work-history/search", async (route) => {
+    await held.wait;
+    await route.continue();
+  });
+  await button(page, "Previous day").press("Enter");
+  await expect(area).toContainText("Loading saved work");
+  expect(await height()).toBe(full);
+  held.open();
+  await expect(entries).toHaveCount(1);
+  await expect(area).toContainText("Connect GitHub");
+  expect(await height()).toBeLessThan(full - 180);
+  const agents = area.getByRole("heading", { name: "AI agents" });
+  const last = (await entries.boundingBox())!;
+  expect((await agents.boundingBox())!.y - last.y - last.height).toBeLessThan(16);
+});
