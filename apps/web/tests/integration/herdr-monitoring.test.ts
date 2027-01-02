@@ -12,6 +12,7 @@ import {
   HerdrMonitoringDetailResponse,
   HerdrMonitoringDetailReader,
   type HerdrMonitoring,
+  type HerdrProjectMonitoring,
   HerdrMonitoringQuery,
   herdrDeviceListLimit,
 } from "@devws/contracts/herdr-monitoring";
@@ -31,6 +32,7 @@ import {
 import { DELETE as revoke } from "@/app/api/v1/workspaces/[id]/herdr-devices/[deviceId]/route";
 import { DELETE as unlink } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/associations/[associationId]/route";
 import { POST as link } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/associations/route";
+import { GET as history } from "@/app/api/v1/workspaces/[id]/herdr-history/route";
 import { GET as monitor } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/route";
 import { GET as targets } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/targets/route";
 import { HerdrObservations } from "@/components/app/herdr-observations";
@@ -100,6 +102,16 @@ async function snapshot() {
 
 async function project(scope = workspaceId, name = "Synthetic project") {
   return db.project.create({ data: { workspaceId: scope, name, creationKey: randomUUID() } });
+}
+
+async function projectMonitor(projectId: string) {
+  const request = browser("GET", undefined, cookie, "?projectId=" + projectId);
+  request.headers.set("x-expected-user-id", userId);
+  const response = await monitor(request, context());
+  expect(response.status).toBe(200);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  expect(response.headers.has("set-cookie")).toBe(false);
+  return (await response.json()).data as HerdrProjectMonitoring;
 }
 
 it.each([
@@ -424,6 +436,27 @@ it("links each type, serializes duplicate attempts, and unlinks only the selecte
   expect((await write({ type: "workSession", projectId, workSessionId })).status).toBe(201);
   expect((await write({ type: "workSession", projectId, workSessionId }, second)).status).toBe(201);
 
+  const report = await history(
+    new Request(
+      `${BASE_URL}/api/v1/workspaces/${workspaceId}/herdr-history?groupBy=project&projectId=${projectId}`,
+      { headers: { cookie } },
+    ),
+    context(),
+  );
+  expect((await report.json()).data).toMatchObject({
+    totals: { sessions: 2 },
+    groups: [{ key: projectId, totals: { sessions: 2 } }],
+  });
+  const scoped = await projectMonitor(projectId);
+  expect(scoped.devices).toMatchObject([{ id, readingsTruncated: false }]);
+  expect(scoped.devices[0]!.readings).toHaveLength(2);
+  expect(scoped.associations.map((a) => a.target.type).sort()).toEqual([
+    "project",
+    "task",
+    "workSession",
+    "workSession",
+  ]);
+
   const taskOptions = async () => {
     const response = await targets(
       browser("GET", undefined, cookie, `/targets?type=task&search=${taskId}`),
@@ -527,6 +560,7 @@ it("links each type, serializes duplicate attempts, and unlinks only the selecte
   const after = (await snapshot()).data;
   expect(after.associations).toEqual(raw.data.associations.filter(({ id }) => id !== selected.id));
   expect(after.associations.every(({ agent }) => agent.streamId !== next.streamId)).toBe(true);
+  expect(await projectMonitor(projectId)).toMatchObject({ devices: [], associations: [] });
 });
 
 it.each([true, false])(
@@ -809,6 +843,34 @@ it("uses a linked agent's current type outside the displayed reading limit", asy
     data.devices[0]!.readings.some((reading) => reading.agentSessionId === agentSessionId),
   ).toBe(false);
   expect(linkAgentTypes).toEqual({ [id]: "pi" });
+
+  const other = await project(workspaceId, "Other project");
+  const source = { workspaceId, userId, ...agent };
+  const linkOthers = (projectId: string) =>
+    db.herdrAssociation.createMany({
+      data: otherAgents.map(({ agentSessionId }) => ({ ...source, agentSessionId, projectId })),
+    });
+  await linkOthers(other.id);
+  const scoped = await projectMonitor(target.projectId);
+  expect(scoped).toMatchObject({
+    devicesTruncated: false,
+    associationsTruncated: false,
+    associations: [{ id }],
+    devices: [
+      {
+        id: deviceId,
+        readingsTruncated: false,
+        readings: [{ agentSessionId, agentType: "pi", profile: null }],
+      },
+    ],
+  });
+  expect(JSON.stringify(scoped)).not.toContain(other.name);
+  await linkOthers(target.projectId);
+  const full = await projectMonitor(target.projectId);
+  expect(full.associationsTruncated).toBe(true);
+  expect(full.associations).toHaveLength(50);
+  expect(full.devices[0]!.readingsTruncated).toBe(true);
+  expect(full.devices[0]!.readings).toHaveLength(256);
 });
 
 it("loads links from 100 previous streams without a historical type lookup", async () => {
@@ -997,6 +1059,28 @@ it("checks current access on reads, options, writes and removal", async () => {
   const saved = await link(browser("POST", input), context());
   expect(saved.status).toBe(201);
   const linkId = (await saved.json()).data.id as string;
+  for (const id of [other.id, randomUUID()]) {
+    expect(await projectMonitor(id)).toEqual({
+      checkedAt: expect.any(String),
+      devices: [],
+      associations: [],
+      devicesTruncated: false,
+      associationsTruncated: false,
+    });
+  }
+  const filter = "?projectId=" + own.id;
+  const cursor = [id, base.streamId, base.sentAt, 1, 1, agent.agentSessionId].join("~");
+  for (const option of [
+    "deviceId=" + id,
+    "deviceLimit=1",
+    "profiles=true",
+    "olderAlerts=" + cursor,
+    "newerAlerts=" + cursor,
+  ]) {
+    expect(
+      (await monitor(browser("GET", undefined, cookie, filter + "&" + option), context())).status,
+    ).toBe(400);
+  }
 
   for (const [session, workspace, status] of [
     [outsider.cookie, workspaceId, 404],
@@ -1632,6 +1716,100 @@ function durableBaseline(ids: string[], at: number, gapBeforeBaseline = false) {
   }
   return base;
 }
+
+it("reads only the linked stream and its profile when a legacy agent reuses a durable ID", async () => {
+  const { id: deviceId, credential } = await device();
+  const selected = await project();
+  const same = await project();
+  const other = await project(workspaceId, "Hidden project");
+  const agentSessionId = randomUUID();
+  const t = Date.now() - 8000;
+  const base = durableBaseline([agentSessionId], t);
+  await submit(credential, base);
+  const next = durableBaseline([agentSessionId], t + 1000);
+  await submit(credential, next);
+  const profile = await db.herdrAgentProfile.create({
+    data: { workspaceId, userId, name: "Assigned", role: "WORKER" },
+  });
+  await db.herdrAgentSession.updateMany({ where: { deviceId }, data: { profileId: profile.id } });
+  const source = { workspaceId, userId, deviceId, agentSessionId, streamId: base.streamId };
+  await db.herdrAssociation.createMany({
+    data: [selected, same, other].map(({ id: projectId }) => ({ ...source, projectId })),
+  });
+  const data = await projectMonitor(selected.id);
+  const { id, name, role } = profile;
+  const reading = {
+    agentSessionId,
+    firstStreamId: base.streamId,
+    assignmentRevision: expect.any(Number),
+    releasedAt: null,
+    profile: { id, name, role },
+  };
+  expect(data.devices).toMatchObject([
+    { id: deviceId, streamId: next.streamId, readings: [reading] },
+  ]);
+  expect(data.associations).toMatchObject([
+    {
+      firstStreamId: base.streamId,
+      agent: { streamId: next.streamId },
+      target: { projectId: selected.id },
+    },
+  ]);
+  const result = JSON.stringify(data);
+  for (const hidden of [same.id, other.id, other.name]) expect(result).not.toContain(hidden);
+  expect(result).not.toMatch(/"(suggestion|activity|history|attention)"/);
+  expect((await snapshot()).data.associations).toHaveLength(3);
+  const legacy = herdrBaseline([agentSessionId], new Date(t + 2000).toISOString());
+  await submit(credential, legacy);
+  expect(await projectMonitor(selected.id)).toMatchObject({ devices: [], associations: [] });
+});
+
+it("limits only devices with a reading linked to the project", async () => {
+  const selected = await project();
+  const other = await project();
+  const { id, credential } = await device();
+  const agentSessionId = randomUUID();
+  const base = durableBaseline([agentSessionId], Date.now() - 3000);
+  base.observations[0]!.projectId = selected.id;
+  await submit(credential, base);
+  await db.herdrDevice.update({ where: { id }, data: { createdAt: new Date(0) } });
+  const newer = await db.herdrDevice.createManyAndReturn({
+    data: Array.from({ length: 20 }, () => ({
+      workspaceId,
+      userId,
+      credentialDigest: Buffer.alloc(32),
+    })),
+  });
+  const extra = durableBaseline([randomUUID()], Date.now() - 1000);
+  extra.observations[0]!.projectId = other.id;
+  await db.$executeRaw`
+    INSERT INTO "HerdrSubmission" ("workspaceId","deviceId","submissionId","streamId",
+      sequence,kind,"sentAt",digest,observations,"gapBeforeBaseline","durableSessions")
+    SELECT "workspaceId",id,gen_random_uuid(),${extra.streamId}::uuid,
+      0,'baseline',${new Date(extra.sentAt)},${Buffer.alloc(32)},${JSON.stringify(extra.observations)}::jsonb,false,true
+    FROM "HerdrDevice" WHERE "workspaceId"=${workspaceId}::uuid AND id<>${id}::uuid`;
+  expect(await projectMonitor(selected.id)).toMatchObject({
+    devices: [{ id }],
+    devicesTruncated: false,
+  });
+  const exact = await projectMonitor(other.id);
+  expect(exact.devicesTruncated).toBe(false);
+  expect(exact.devices).toHaveLength(20);
+  await db.herdrAssociation.createMany({
+    data: newer.map(({ id: deviceId }) => ({
+      workspaceId,
+      userId,
+      deviceId,
+      streamId: extra.streamId,
+      agentSessionId: extra.observations[0]!.agentSessionId,
+      projectId: selected.id,
+    })),
+  });
+  const full = await projectMonitor(selected.id);
+  expect(full.devicesTruncated).toBe(true);
+  expect(full.devices).toHaveLength(20);
+  expect(JSON.stringify(full)).not.toContain(id);
+});
 
 it("keeps the original project and attention receipt across inventory changes", async () => {
   const { id: deviceId, credential } = await device();

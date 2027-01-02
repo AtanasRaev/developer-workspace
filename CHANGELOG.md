@@ -99,6 +99,10 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### AI agents
 
+<!-- api-breaking-change-approved: sha256:24f2eb63359c6756b8b57c100be1d533750b18ebb32dd02491e4f68edaa9447e Add the project monitor response only for the new projectId option. Existing clients need no changes. -->
+
+- Personal workspace owners can request agent readings and links for one project. The history API limits groups and lanes to the selected project. Each linked session counts once with its full time in the period.
+
 <!-- api-breaking-change-approved: sha256:53ac076a93c29702c9113c2d962ea00905bf5a821c02ab88ce14d015bbc7cfe0 Only optional profile checks for assign and dismiss were added. Existing requests need no changes. -->
 
 - Personal workspace Owners can open **AI agents** > **Devices** to enroll, rename and revoke devices. The page shows connection and coverage for the latest devices. Each device links to its history for this week. Save the credential before you hide it or leave the page. A confirmed name change or revocation stays visible if a later read fails. Revocation removes the connection instructions and the warning to save the credential.

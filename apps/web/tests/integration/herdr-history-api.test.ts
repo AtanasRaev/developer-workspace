@@ -5,6 +5,7 @@ import { Client, type QueryConfig } from "pg";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { GET as personal } from "@/app/api/v1/account/export.zip/route";
 import { GET } from "@/app/api/v1/workspaces/[id]/herdr-history/route";
+import { GET as monitor } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/route";
 import { POST as assign } from "@/app/api/v1/workspaces/[id]/herdr-profiles/assignments/route";
 import { getDb, poolConfig } from "@/lib/db";
 import { dayBounds } from "@/modules/herdr/history-day";
@@ -197,6 +198,28 @@ it("denies Team owners, members, other accounts, anonymous requests and bearer t
   const team = await createTeamWorkspace(db, userId, [{ userId: other.userId, role: "MEMBER" }]);
   expect((await request("", team)).status).toBe(404);
   expect((await request("", team, other.cookie)).status).toBe(403);
+  const projectId = randomUUID();
+  for (const [route, handler] of [
+    ["herdr-history", GET],
+    ["herdr-monitoring", monitor],
+  ] as const) {
+    const scoped = (id: string, session?: string, expected?: string) =>
+      apiRequest(handler, `/workspaces/${id}/${route}?projectId=${projectId}`, {
+        cookie: session,
+        params: { id },
+        headers: expected ? { "x-expected-user-id": expected } : {},
+      });
+    expect((await scoped(workspaceId)).status).toBe(401);
+    expect((await scoped(workspaceId, cookie, other.userId)).status).toBe(401);
+    expect((await scoped(team, cookie)).status).toBe(404);
+    for (const role of ["VIEWER", "ADMIN", "MEMBER"] as const) {
+      await db.workspaceMember.updateMany({
+        where: { workspaceId: team, userId: other.userId },
+        data: { role },
+      });
+      expect((await scoped(team, other.cookie)).status).toBe(403);
+    }
+  }
   expect((await request("", workspaceId, other.cookie)).status).toBe(404);
   for (const token of ["", "herdr1." + deviceId + "." + "A".repeat(43), "devws_test"]) {
     expect(
@@ -316,6 +339,17 @@ it("applies every filter, reads corrected project links and exports current name
       { id: b.id, name: b.name, archived: false, color: null, icon: null },
     ]),
   );
+  const same = await project(a.name);
+  await link(base, same.id);
+  const scoped = await read(detail + "&groupBy=project&projectId=" + a.id);
+  expect(scoped).toMatchObject({
+    totals: expected,
+    groups: [{ key: a.id, totals: expected }],
+    lanes: [{ projects: [{ id: a.id }] }],
+  });
+  for (const hidden of [b.id, b.name, same.id])
+    expect(JSON.stringify(scoped)).not.toContain(hidden);
+  await db.project.delete({ where: { id: same.id } });
   const filters = {
     deviceId,
     profileId: p.id,
@@ -578,7 +612,19 @@ it("limits device work, includes a filtered device beyond the limit and counts l
   });
   deviceId = (await db.herdrDevice.findFirstOrThrow({ orderBy: { id: "desc" } })).id;
   const agent = randomUUID();
-  await start(at(0), [agent], false);
+  const first = await start(at(0), [agent], false);
+  // The legacy link guard checks the current clock. Restore the receipt clock before replay.
+  const freshAt = new Date();
+  await db.herdrDevice.update({
+    where: { id: deviceId },
+    data: { freshAt, lastReceiptAt: freshAt },
+  });
+  const { id: projectId } = await project("Linked");
+  await link(first, projectId);
+  await db.herdrDevice.update({
+    where: { id: deviceId },
+    data: { freshAt: at(1), lastReceiptAt: at(1) },
+  });
   await start(at(100), [agent], false);
   expect(await read(day)).toMatchObject({
     complete: false,
@@ -586,6 +632,28 @@ it("limits device work, includes a filtered device beyond the limit and counts l
     totals: { sessions: 0 },
   });
   expect(await db.herdrHistoryDay.count()).toBe(0);
+  const foreign = await db.project.create({
+    data: {
+      workspaceId: await createTeamWorkspace(db, userId),
+      name: "Elsewhere",
+      creationKey: randomUUID(),
+    },
+  });
+  for (const id of [foreign.id, randomUUID()]) {
+    expect(await read(detail + "&projectId=" + id)).toMatchObject({
+      complete: true,
+      truncated: false,
+      totals: { sessions: 0 },
+      groups: [],
+      lanes: [],
+    });
+  }
+  expect(await read(detail + "&projectId=" + projectId)).toMatchObject({
+    complete: true,
+    truncated: false,
+    totals: { sessions: 1 },
+    lanes: [{ streamId: first.streamId }],
+  });
   expect(await read(day + "&deviceId=" + deviceId)).toMatchObject({
     complete: true,
     truncated: false,

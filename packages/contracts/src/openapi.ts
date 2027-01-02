@@ -50,6 +50,7 @@ import {
   HerdrLinkInput,
   HerdrMonitoring,
   HerdrMonitoringQuery,
+  HerdrProjectMonitoring,
   HerdrMonitoringSummary,
   HerdrTargetOptions,
   HerdrTargetQuery,
@@ -389,7 +390,9 @@ const components = {
   HerdrAlertSummaryEnvelope: dataEnvelope(HerdrAlertSummary),
   ReadHerdrAlertsEnvelope: dataEnvelope(ReadHerdrAlerts),
   HerdrAlertPreferencesEnvelope: dataEnvelope(HerdrAlertPreferences),
-  HerdrMonitoringEnvelope: dataEnvelope(z.union([HerdrMonitoringSummary, HerdrMonitoring])),
+  HerdrMonitoringEnvelope: dataEnvelope(
+    z.union([HerdrMonitoringSummary, HerdrMonitoring, HerdrProjectMonitoring]),
+  ),
   HerdrTargetsEnvelope: dataEnvelope(HerdrTargetOptions),
   HerdrAssociationEnvelope: dataEnvelope(z.object({ id: HerdrId })),
   ReportReceiptEnvelope: dataEnvelope(ReportReceipt),
@@ -3458,7 +3461,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           operationId: "getHerdrHistory",
           summary: "Read Personal agent time by local day, week or month.",
           description:
-            "Only the Personal owner can read history. Weeks start on Monday. Dates can go back 13 months. Detail requires a day and retained receipts. A session counts once in totals and in full for each linked project.",
+            "Only the Personal owner can read history. Weeks start on Monday. Dates can go back 13 months. Detail requires a day and retained receipts. A session counts once in totals and in full for each linked project. With projectId, groups and lanes show only that project.",
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter, ...queryParameters(HerdrHistoryQuery.shape)],
           responses: {
@@ -3511,12 +3514,12 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           operationId: "getHerdrMonitoring",
           summary: "Read Herdr monitoring as the Personal workspace owner.",
           description:
-            "Current readings and observation history include the provider. Activity includes finishedTurns for each agent type and linked project. A finished turn is an observed change from Working to Done. Reads without Personal setup repair or session refresh. A missing workspace or membership gives 404. A member without the Owner role gets 403.",
+            "Use projectId alone for device status, readings with profiles and links for one project. This option excludes activity, alerts, history and suggestions. Current readings and observation history include the provider. Activity includes finishedTurns for each agent type and linked project. A finished turn is an observed change from Working to Done. Reads without Personal setup repair or session refresh. A missing workspace or membership gives 404. A member without the Owner role gets 403.",
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter, ...queryParameters(HerdrMonitoringQuery.shape)],
           responses: {
             "200": successResponse(
-              "Monitoring data or the device summary.",
+              "Monitoring data, the device summary or the project monitor.",
               "HerdrMonitoringEnvelope",
             ),
             ...HERDR_ERRORS,

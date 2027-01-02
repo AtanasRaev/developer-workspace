@@ -3,6 +3,8 @@ import {
   type HerdrMonitoring,
   type HerdrMonitoringQuery,
   type HerdrMonitoringSummary,
+  type HerdrProjectMonitoring,
+  herdrDeviceListLimit,
   herdrMonitoringHistoryLimit as historyLimit,
   herdrMonitoringLinkLimit,
 } from "@devws/contracts/herdr-monitoring";
@@ -37,22 +39,16 @@ function hasSlot(value: unknown) {
   );
 }
 
-async function listDeviceRows(
-  db: Prisma.TransactionClient,
-  { workspaceId, userId }: WorkspaceAccess,
-  checkedAt: Date,
-  { deviceId, deviceLimit }: HerdrMonitoringQuery,
-) {
-  return db.$queryRaw<
-    {
-      id: string;
-      streamId: string | null;
-      lastHeartbeatAt: Date | null;
-      freshness: Device["freshness"];
-      coverage: Device["coverage"];
-    }[]
-  >`
-    SELECT d.id, d."streamId", d."freshAt" AS "lastHeartbeatAt",
+type DeviceRow = {
+  id: string;
+  streamId: string | null;
+  lastHeartbeatAt: Date | null;
+  freshness: Device["freshness"];
+  coverage: Device["coverage"];
+};
+
+function deviceColumns(checkedAt: Date) {
+  return Prisma.sql`d.id, d."streamId", d."freshAt" AS "lastHeartbeatAt",
       CASE
         WHEN d."revokedAt" IS NOT NULL THEN 'revoked'
         WHEN d."freshAt" > ${checkedAt}::timestamptz - interval '90 seconds' THEN 'online'
@@ -68,7 +64,17 @@ async function listDeviceRows(
             OR d."freshAt" IS NULL OR d."freshAt" <= ${checkedAt}::timestamptz - interval '90 seconds'
             THEN 'stale'
         ELSE 'current'
-      END AS coverage
+      END AS coverage`;
+}
+
+async function listDeviceRows(
+  db: Prisma.TransactionClient,
+  { workspaceId, userId }: WorkspaceAccess,
+  checkedAt: Date,
+  { deviceId, deviceLimit }: HerdrMonitoringQuery,
+) {
+  return db.$queryRaw<DeviceRow[]>`
+    SELECT ${deviceColumns(checkedAt)}
     FROM "HerdrDevice" d
     WHERE d."workspaceId" = ${workspaceId}::uuid AND d."userId" = ${userId}::uuid
         AND (${deviceId ?? null}::uuid IS NULL OR d.id = ${deviceId ?? null}::uuid)
@@ -77,7 +83,7 @@ async function listDeviceRows(
   `;
 }
 
-function deviceStatus(device: Awaited<ReturnType<typeof listDeviceRows>>[number]) {
+function deviceStatus(device: DeviceRow) {
   return { ...device, lastHeartbeatAt: device.lastHeartbeatAt?.toISOString() ?? null };
 }
 
@@ -87,7 +93,7 @@ async function listDevices(
   checkedAt: Date,
   associations: Awaited<ReturnType<typeof listAssociations>>,
   query: HerdrMonitoringQuery,
-  devices: Awaited<ReturnType<typeof listDeviceRows>>,
+  devices: DeviceRow[],
 ) {
   const { workspaceId } = access;
   const { olderAlerts, newerAlerts, deviceLimit } = query;
@@ -257,6 +263,24 @@ async function listDevices(
   return { items, truncated, restartedAlerts };
 }
 
+function displayAssociations(
+  associations: Awaited<ReturnType<typeof listAssociations>>,
+  profiles: boolean,
+) {
+  return associations.map(
+    ({ id, agent, target, label, projectColor, projectIcon, archived, origin, firstStreamId }) => ({
+      ...(profiles && firstStreamId ? { origin, firstStreamId } : {}),
+      id,
+      agent,
+      target,
+      label,
+      projectColor,
+      projectIcon,
+      archived,
+    }),
+  );
+}
+
 async function loadHerdrMonitoring(
   principal: Principal,
   requestedWorkspaceId: string,
@@ -287,28 +311,7 @@ async function loadHerdrMonitoring(
         devices: devices.items,
         ...(query.deviceLimit === undefined ? {} : { devicesTruncated: devices.truncated }),
         associationsTruncated: links.length > associations.length,
-        associations: associations.map(
-          ({
-            id,
-            agent,
-            target,
-            label,
-            projectColor,
-            projectIcon,
-            archived,
-            origin,
-            firstStreamId,
-          }) => ({
-            ...(query.profiles && firstStreamId ? { origin, firstStreamId } : {}),
-            id,
-            agent,
-            target,
-            label,
-            projectColor,
-            projectIcon,
-            archived,
-          }),
-        ),
+        associations: displayAssociations(associations, !!query.profiles),
       };
       const linkAgentTypes = includeLinkTypes
         ? Object.fromEntries(
@@ -355,6 +358,123 @@ export async function getHerdrMonitoringSummary(
         checkedAt: checkedAt.toISOString(),
         devices: rows.slice(0, deviceLimit).map(deviceStatus),
         devicesTruncated: rows.length > deviceLimit,
+      };
+    },
+    { isolationLevel: "RepeatableRead" },
+  );
+}
+
+type ProjectReading = HerdrProjectMonitoring["devices"][number]["readings"][number];
+
+async function projectDevices(
+  db: Prisma.TransactionClient,
+  { workspaceId, userId }: WorkspaceAccess,
+  checkedAt: Date,
+  projectId: string,
+) {
+  // Collapse multiple targets before either limit. A legacy reading can reuse
+  // a durable session ID, so only a reading with a slot can join the run.
+  const rows = await db.$queryRaw<
+    (DeviceRow & {
+      value: unknown;
+      firstStreamId: string | null;
+      assignmentRevision: number | null;
+      releasedAt: Date | null;
+      profile: ProjectReading["profile"];
+    })[]
+  >`
+    WITH linked AS MATERIALIZED (
+      SELECT DISTINCT "deviceId","agentSessionId","streamId" FROM "HerdrAssociation"
+      WHERE "workspaceId"=${workspaceId}::uuid AND "userId"=${userId}::uuid AND "projectId"=${projectId}::uuid
+    ), agents AS MATERIALIZED (
+      SELECT l."deviceId", l."agentSessionId", a."latestReading" AS value,
+        s."firstStreamId", s."assignmentRevision", s."releasedAt", s."profileId"
+      FROM linked l
+      JOIN "HerdrCoverage" c ON c."workspaceId"=${workspaceId}::uuid AND c."deviceId"=l."deviceId"
+      JOIN "HerdrAgentState" a ON a."workspaceId"=c."workspaceId" AND a."deviceId"=l."deviceId"
+        AND a."agentSessionId"=l."agentSessionId"::text
+      LEFT JOIN "HerdrAgentSession" s ON a."latestReading" ? 'slotId'
+        AND s."workspaceId"=c."workspaceId" AND s."deviceId"=l."deviceId" AND s."agentSessionId"=l."agentSessionId"
+      WHERE l."streamId"=CASE WHEN a."latestReading" ? 'slotId' THEN s."firstStreamId" ELSE c."streamId" END
+    ), devices AS (
+      SELECT ${deviceColumns(checkedAt)}, d."createdAt"
+      FROM "HerdrDevice" d
+      WHERE d."workspaceId"=${workspaceId}::uuid AND d."userId"=${userId}::uuid
+        AND d.id IN (SELECT "deviceId" FROM agents)
+      ORDER BY d."createdAt" DESC, d.id LIMIT ${herdrDeviceListLimit + 1}
+    )
+    SELECT d.id, d."streamId", d."lastHeartbeatAt", d.freshness, d.coverage,
+      a.value, a."firstStreamId", a."assignmentRevision", a."releasedAt",
+      CASE WHEN p.id IS NOT NULL THEN jsonb_build_object('id',p.id,'name',p.name,'role',p.role) END AS profile
+    FROM devices d
+    CROSS JOIN LATERAL (
+      SELECT * FROM agents WHERE "deviceId"=d.id ORDER BY "agentSessionId" LIMIT ${agentLimit + 1}
+    ) a
+    LEFT JOIN "HerdrAgentProfile" p ON p."workspaceId"=${workspaceId}::uuid AND p."userId"=${userId}::uuid AND p.id=a."profileId"
+    ORDER BY d."createdAt" DESC, d.id, a."agentSessionId"
+  `;
+  const devices = new Map<string, HerdrProjectMonitoring["devices"][number]>();
+  for (const { value, firstStreamId, assignmentRevision, releasedAt, profile, ...status } of rows) {
+    let device = devices.get(status.id);
+    if (!device) {
+      device = { ...deviceStatus(status), readings: [], readingsTruncated: false };
+      devices.set(status.id, device);
+    }
+    if (device.coverage === "awaitingBaseline") continue;
+    if (device.readings.length === agentLimit) {
+      device.readingsTruncated = true;
+      continue;
+    }
+    for (const reading of readings([value]))
+      device.readings.push({
+        ...reading,
+        profile,
+        ...(firstStreamId && assignmentRevision !== null
+          ? { firstStreamId, assignmentRevision, releasedAt: releasedAt?.toISOString() ?? null }
+          : {}),
+      });
+  }
+  return {
+    devices: [...devices.values()].slice(0, herdrDeviceListLimit),
+    devicesTruncated: devices.size > herdrDeviceListLimit,
+  };
+}
+
+export function getHerdrProjectMonitoring(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  projectId: string,
+): Promise<HerdrProjectMonitoring> {
+  return getDb().$transaction(
+    async (db) => {
+      const access = await requirePersonalWorkspaceOwner(principal, requestedWorkspaceId, db);
+      const [clock] = await db.$queryRaw<
+        [{ checkedAt: Date }]
+      >`SELECT statement_timestamp() AS "checkedAt"`;
+      const { devices, devicesTruncated } = await projectDevices(
+        db,
+        access,
+        clock.checkedAt,
+        projectId,
+      );
+      const links = await listAssociations(db, access, {
+        projectId,
+        details: true,
+        limit: herdrMonitoringLinkLimit + 1,
+        sessions: devices.flatMap((device) =>
+          device.readings.map(({ agentSessionId, firstStreamId }) => ({
+            deviceId: device.id,
+            agentSessionId,
+            firstStreamId: firstStreamId ?? device.streamId!,
+          })),
+        ),
+      });
+      return {
+        checkedAt: clock.checkedAt.toISOString(),
+        devices,
+        devicesTruncated,
+        associations: displayAssociations(links.slice(0, herdrMonitoringLinkLimit), true),
+        associationsTruncated: links.length > herdrMonitoringLinkLimit,
       };
     },
     { isolationLevel: "RepeatableRead" },

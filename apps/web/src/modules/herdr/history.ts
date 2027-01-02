@@ -140,6 +140,7 @@ async function currentLinks(
   { workspaceId, userId }: WorkspaceAccess,
   deviceId: string,
   rows: Row[],
+  projectId?: string,
 ) {
   const identities = new Map(rows.map((row) => [keyOf(row), row]));
   if (!identities.size) return new Map<string, Links>();
@@ -160,7 +161,7 @@ async function currentLinks(
         'role',p.role,'archived',p."archivedAt" IS NOT NULL) END AS profile
     FROM jsonb_to_recordset(${JSON.stringify(input)}::jsonb) h(key text,"streamId" uuid,"agentSessionId" uuid)
     JOIN "HerdrDevice" d ON d.id=${deviceId}::uuid AND d."workspaceId"=${workspaceId}::uuid AND d."userId"=${userId}::uuid
-    ${historyLinks()}
+    ${historyLinks("api", projectId)}
   `;
   return new Map(
     links.map(({ key, projects, profile, releasedAt }) => [
@@ -358,7 +359,7 @@ async function readDevice(
   access: WorkspaceAccess,
   device: Device,
   range: Calendar,
-  detail: boolean,
+  { detail, projectId }: Query,
   output: ReturnType<typeof report>,
 ) {
   const { workspaceId } = access;
@@ -380,13 +381,14 @@ async function readDevice(
     access,
     deviceId,
     saved.flatMap((day) => day.sessions),
+    projectId,
   );
   for (const day of saved) {
     const date = isoDate(day.date);
     if (!day.complete) output.missing(date, "tooLarge");
     else {
       const replay =
-        detail && (await hasReceipt(db, scope, day.startAt, day.endAt))
+        detail === "true" && (await hasReceipt(db, scope, day.startAt, day.endAt))
           ? await calculateDay(db, day, now, device.revokedAt)
           : null;
       output.include(device, date, day.sessions, links, replay);
@@ -430,7 +432,7 @@ async function readDevice(
         device,
         date,
         replay.data,
-        await currentLinks(db, access, deviceId, replay.data),
+        await currentLinks(db, access, deviceId, replay.data, projectId),
         replay,
       );
   }
@@ -453,7 +455,14 @@ export async function readHistory(principal: Principal, id: string, query: Query
   const db = getDb();
   const { workspaceId, userId } = await requirePersonalWorkspaceOwner(principal, id);
   if (query.date) await calendar(db, userId, query);
-  const scope = { workspaceId, userId, id: query.deviceId };
+  const scope = {
+    workspaceId,
+    userId,
+    id: query.deviceId,
+    associations: query.projectId
+      ? { some: { workspaceId, userId, projectId: query.projectId } }
+      : undefined,
+  };
   const deviceQuery = {
     where: scope,
     orderBy: [{ revokedAt: { sort: "desc", nulls: "first" } }, { id: "asc" }],
@@ -474,7 +483,7 @@ export async function readHistory(principal: Principal, id: string, query: Query
       const output = report(query, range, devices.length > 20);
       const current = devices.slice(0, 20).sort((a, b) => a.id.localeCompare(b.id));
       for (const device of current) {
-        await readDevice(tx, access, device, range, query.detail === "true", output);
+        await readDevice(tx, access, device, range, query, output);
         output.finishDevice();
       }
       return output.result();
