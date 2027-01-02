@@ -11,6 +11,7 @@ import { newProject, openCreatedProject } from "./support/new-project";
 import type { Locator, Page } from "@playwright/test";
 import { E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
+import { pressEnabled } from "./support/press-enabled";
 
 test.use({ viewport: { width: 320, height: 640 } });
 
@@ -54,7 +55,7 @@ async function add(section: Locator, url: string, label: string) {
 }
 
 async function edit(section: Locator, url: string, label: string) {
-  await section.getByRole("button", { name: "Edit link", exact: true }).press("Enter");
+  await pressEnabled(section.getByRole("button", { name: "Edit link", exact: true }));
   const field = section.getByLabel("GitHub URL");
   await expect(field).toBeFocused();
   await field.fill(url);
@@ -64,7 +65,7 @@ async function edit(section: Locator, url: string, label: string) {
 
 async function remove(section: Locator, url: string, page?: Page) {
   const remove = section.getByRole("button", { name: "Remove link", exact: true });
-  await remove.press("Enter");
+  await pressEnabled(remove);
   const cancel = section.getByRole("button", { name: "Cancel", exact: true });
   await expect(cancel).toBeFocused();
   await cancel.press("Enter");

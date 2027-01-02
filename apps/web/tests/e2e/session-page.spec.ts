@@ -365,13 +365,14 @@ test("Edit sends changes only, keeps a stale draft and never repeats an uncertai
   await message.fill("Keep during session reload");
   await page.keyboard.press("Escape");
   await checkDraftSignOut(page);
-  await reload.click();
+  await link(page, "Atlas mobile").click();
   await expect.poll(() => dialogs).toEqual(["beforeunload", "beforeunload"]);
   await feedback.click();
   await expect(message).toHaveValue("Keep during session reload");
   await message.clear();
-  await page.keyboard.press("Escape");
   expect(await canLeave(page)).toBe(false);
+  await message.fill("Reload with feedback");
+  await page.keyboard.press("Escape");
   await reload.click();
   await expect(page.getByText(long)).toBeVisible();
   expect(await read()).toMatchObject({ revision: 4, description: long });

@@ -1,5 +1,6 @@
 "use client";
 
+import { changeDocument } from "@/components/app/work-history/use-leave-warning";
 import { useHydrated } from "@/components/app/use-hydrated";
 import { apiFetch } from "@/lib/api/client";
 import { type FormEvent, useEffect, useState } from "react";
@@ -44,7 +45,7 @@ export function TimesheetCsvForm({ action }: { action: string }) {
 
     try {
       const response = await apiFetch(`${action}?${query}`);
-      if (response.status === 401) return location.replace("/sign-in");
+      if (response.status === 401) return changeDocument("replace", "/sign-in");
       if (!response.ok) {
         const body = (await response.json()) as { error?: { code?: string; message?: string } };
         setError(

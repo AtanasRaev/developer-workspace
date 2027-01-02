@@ -1,4 +1,5 @@
 "use client";
+import { changeDocument } from "@/components/app/work-history/use-leave-warning";
 import { apiFetch } from "@/lib/api/client";
 import { useState } from "react";
 import { buttonVariants } from "@/components/ui/button";
@@ -19,7 +20,7 @@ export function Download({ workspaceId }: { workspaceId?: string }) {
     setMessage("Preparing export…");
     try {
       const response = await apiFetch(path, { cache: "no-store", redirect: "error" });
-      if (response.status === 401) return window.location.replace("/sign-in");
+      if (response.status === 401) return changeDocument("replace", "/sign-in");
       if (response.status === 400 && (await response.json()).error?.code === "DATA_EXPORT_LIMIT")
         return setMessage("The export exceeds 4 MB or 20,000 records.");
       if (!response.ok || response.headers.get("content-type") !== "application/zip")

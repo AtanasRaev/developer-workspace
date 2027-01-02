@@ -1,5 +1,6 @@
 "use client";
 
+import { changeDocument } from "@/components/app/work-history/use-leave-warning";
 import { apiFetch } from "@/lib/api/client";
 
 import { useEffect, useState, useSyncExternalStore } from "react";
@@ -12,7 +13,7 @@ async function setHidden(hidden: boolean) {
     body: JSON.stringify({ hidden }),
   });
   if (response.status === 401) {
-    if (hidden) location.replace("/sign-in");
+    if (hidden) changeDocument("replace", "/sign-in");
     return false;
   }
   const result = await response.json();

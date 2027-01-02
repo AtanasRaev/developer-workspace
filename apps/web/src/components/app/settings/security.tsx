@@ -1,4 +1,5 @@
 "use client";
+import { changeDocument } from "@/components/app/work-history/use-leave-warning";
 import { sessionChanged } from "@/lib/account-events";
 import { apiFetch } from "@/lib/api/client";
 import {
@@ -119,7 +120,7 @@ export function Security({ email }: { email: string }) {
     close();
     const { rows, expired } = latest.current;
     if (!Object.values(rows).some((result) => result && result.kind !== "refused")) {
-      if (!event) window.location.replace("/sign-in");
+      if (!event) changeDocument("replace", "/sign-in");
       return;
     }
     event?.preventDefault();
@@ -137,7 +138,7 @@ export function Security({ email }: { email: string }) {
       signal: AbortSignal.timeout(10_000),
     }).catch(() => null);
     if (session?.status === 401 && dialog.current && shouldRedirectOnExpiry())
-      window.location.replace("/sign-in");
+      changeDocument("replace", "/sign-in");
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -188,7 +189,7 @@ export function Security({ email }: { email: string }) {
       close();
       if (action === "password") void checkSession();
       if (action === "here") sessionChanged();
-      if (action === "here" && !latest.current.expired) window.location.replace("/sign-in");
+      if (action === "here" && !latest.current.expired) changeDocument("replace", "/sign-in");
       return;
     }
 
@@ -198,7 +199,7 @@ export function Security({ email }: { email: string }) {
     detail.current = controller;
     if (latest.current.expired) return expire();
     if (response.status === 401) {
-      if (shouldRedirectOnExpiry()) window.location.replace("/sign-in");
+      if (shouldRedirectOnExpiry()) changeDocument("replace", "/sign-in");
       return;
     }
     setIssue(message);

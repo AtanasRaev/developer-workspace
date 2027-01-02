@@ -1,4 +1,5 @@
 "use client";
+import { changeDocument } from "@/components/app/work-history/use-leave-warning";
 import type { HerdrAlert, HerdrAlertsQuery } from "@devws/contracts/herdr-alerts";
 import { useCallback, useContext, useRef, useState } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -364,7 +365,7 @@ export function AgentAlerts(props: Props) {
       if (document.hidden) setStale(true);
       else await check();
     } catch (error) {
-      if (error instanceof DirectoryError && error.status === 404) location.reload();
+      if (error instanceof DirectoryError && error.status === 404) changeDocument("reload");
       else setResult("unknown");
     }
   }
@@ -435,7 +436,7 @@ export function AgentAlerts(props: Props) {
                 onFocus={() => setFocused(true)}
                 onBlur={() => setFocused(false)}
                 onClick={() => {
-                  if (offer) location.assign(first);
+                  if (offer) changeDocument("assign", first);
                 }}
               >
                 Show latest

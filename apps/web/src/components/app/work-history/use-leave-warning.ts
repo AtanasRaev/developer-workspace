@@ -1,6 +1,6 @@
 import { useCallback, useId, useLayoutEffect } from "react";
 
-const entries = new Set<string>();
+const entries = new Map<string, "form" | "feedback">();
 const listeners = new Set<() => void>();
 
 export function hasLeaveWarnings() {
@@ -33,23 +33,52 @@ export function confirmDiscard(question = "Discard?") {
   return window.confirm(LEAVE_WARNING + " " + question);
 }
 
-export function useLeaveWarning(edited: boolean) {
+// The browser can dispatch beforeunload in a later task. If the document stays
+// open, restore the warning on the next interaction or after one second.
+let resumeWarnings: (() => void) | undefined;
+
+function pauseWarnings() {
+  const controller = new AbortController();
+  const resume = () => {
+    controller.abort();
+    window.clearTimeout(timer);
+    resumeWarnings = undefined;
+    if (entries.size) window.addEventListener("beforeunload", warn);
+  };
+  const timer = window.setTimeout(resume, 1000);
+  for (const event of ["keydown", "pointerdown", "input"]) {
+    window.addEventListener(event, resume, { capture: true, signal: controller.signal });
+  }
+  resumeWarnings = resume;
+  window.removeEventListener("beforeunload", warn);
+}
+
+export function changeDocument(
+  ...[action, target]: ["assign" | "replace", string | URL] | ["reload", owner?: string]
+) {
+  // A form can reload its own values. Other form drafts still need a question.
+  const owner = action === "reload" ? target : undefined;
+  const protect = [...entries].some(([id, kind]) => kind === "form" && id !== owner);
+  resumeWarnings?.();
+  if (!protect && entries.size) pauseWarnings();
+  if (action === "reload") location.reload();
+  else if (action === "replace") location.replace(target);
+  else location.assign(target);
+}
+
+export function useLeaveWarning(edited: boolean, { feedback = false } = {}) {
   const entry = useId();
   useLayoutEffect(() => {
     if (!edited) return;
-    entries.add(entry);
-    if (entries.size === 1) window.addEventListener("beforeunload", warn);
+    entries.set(entry, feedback ? "feedback" : "form");
+    window.addEventListener("beforeunload", warn);
     for (const update of listeners) update();
     return () => {
       entries.delete(entry);
       if (!entries.size) window.removeEventListener("beforeunload", warn);
       for (const update of listeners) update();
     };
-  }, [edited, entry]);
+  }, [edited, entry, feedback]);
 
-  return useCallback(() => {
-    // A form can reload its own values. Other drafts still need a question.
-    if (entries.size === 1 && entries.has(entry)) window.removeEventListener("beforeunload", warn);
-    location.reload();
-  }, [entry]);
+  return useCallback(() => changeDocument("reload", entry), [entry]);
 }

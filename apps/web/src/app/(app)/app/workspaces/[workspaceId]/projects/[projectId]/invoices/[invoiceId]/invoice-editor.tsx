@@ -7,7 +7,11 @@ import { Input } from "@/components/ui/input";
 import { useFinanceDenial, SavedNotice } from "@/components/app/finance-feedback";
 import { change } from "@/components/app/invoices/invoice-change";
 import { checkInvoice, snapshot, type Detail } from "@/components/app/invoices/invoice-read";
-import { confirmDiscard, useLeaveWarning } from "@/components/app/work-history/use-leave-warning";
+import {
+  changeDocument,
+  confirmDiscard,
+  useLeaveWarning,
+} from "@/components/app/work-history/use-leave-warning";
 import { SAVE_NO_SCRIPT } from "@/components/app/resource-mutation";
 import { useHydrated } from "@/components/app/use-hydrated";
 import { DraftDueDate } from "../draft-due-date";
@@ -183,7 +187,7 @@ export function InvoiceEditor({ initial, endpoint, list, zone, today }: Props) {
         setDue(result.draft.dueDate ?? "");
         setNotice({ message: "Draft saved." });
       } else {
-        window.location.reload();
+        changeDocument("reload");
       }
     } finally {
       setAction(null);

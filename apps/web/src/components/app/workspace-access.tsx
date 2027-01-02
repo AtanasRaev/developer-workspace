@@ -1,5 +1,6 @@
 "use client";
 
+import { changeDocument } from "@/components/app/work-history/use-leave-warning";
 import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 
@@ -45,13 +46,13 @@ export function clearPrivatePage(reload: boolean, changed = false) {
       "",
       location.pathname,
     );
-    location.reload();
+    changeDocument("reload");
     return;
   }
   // Keep the reload limit on this history entry, even if the API still denies access.
   if (history.state?.workspaceAccessReloaded) return "retry";
   history.replaceState({ ...history.state, workspaceAccessReloaded: true }, "");
-  location.reload();
+  changeDocument("reload");
 }
 
 // The frame also holds private data, including the workspace and account names.
@@ -72,7 +73,7 @@ export function WorkspaceAccess({ children }: { children: ReactNode }) {
           {notice}
         </p>
         {retry && (
-          <button type="button" onClick={() => location.reload()}>
+          <button type="button" onClick={() => changeDocument("reload")}>
             Retry
           </button>
         )}

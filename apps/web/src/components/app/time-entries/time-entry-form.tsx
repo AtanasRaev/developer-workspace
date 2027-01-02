@@ -1,5 +1,6 @@
 "use client";
 
+import { changeDocument } from "@/components/app/work-history/use-leave-warning";
 import { useHydrated } from "@/components/app/use-hydrated";
 import { useRecovery } from "../use-recovery";
 import { WORK_DESCRIPTION_LIMIT } from "@devws/contracts/work-description-values";
@@ -227,7 +228,7 @@ export function TimeEntryForm({
   }, [notice]);
 
   useLayoutEffect(() => {
-    if (!projects && notice?.href) location.assign(notice.href);
+    if (!projects && notice?.href) changeDocument("assign", notice.href);
   }, [projects, notice]);
 
   function invalidate(field: Field, message: string) {

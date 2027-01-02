@@ -1,5 +1,6 @@
 "use client";
 
+import { changeDocument } from "@/components/app/work-history/use-leave-warning";
 import { useLayoutEffect } from "react";
 import { useProjectVisibility } from "@/components/app/overview/visibility";
 export { useProjectVisibility };
@@ -52,7 +53,7 @@ export function SettingsBookmark({ settings }: { settings: string }) {
   useLayoutEffect(() => {
     if (!settings) return;
     function follow() {
-      if (hasSettingsBookmark()) location.replace(settings + location.hash);
+      if (hasSettingsBookmark()) changeDocument("replace", settings + location.hash);
     }
     follow();
     window.addEventListener("hashchange", follow);
