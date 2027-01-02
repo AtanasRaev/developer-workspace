@@ -162,6 +162,7 @@ export function Projects({
     tracking ? [tracking, ...ordered.filter((p) => p.id !== tracking.id)] : ordered
   ).slice(0, 5);
   if (!list.length) return <p className="px-5 py-4">No active projects.</p>;
+  const authors = "Open pull requests by all authors";
   const columns =
     "grid min-w-0 grid-cols-2 items-center gap-2 px-3 @min-[40rem]:grid-cols-[1.4fr_0.8fr_1fr_1.5fr_4.25rem_1fr_1.1fr]";
   const label = "block text-[0.6875rem] text-muted-foreground @min-[40rem]:sr-only";
@@ -174,13 +175,14 @@ export function Projects({
             columns +
             " hidden min-h-8 border-b bg-muted/40 text-[0.6875rem] text-muted-foreground @min-[40rem]:grid"
           }
-          aria-hidden="true"
         >
           <span>Project</span>
           <span>Status</span>
           <span>Tasks done</span>
           <span>Repository</span>
-          <span className="text-right">Open PRs</span>
+          <span title={authors} aria-description={authors} className="text-right">
+            Open PRs
+          </span>
           <span className="text-right">This month</span>
           <span className="text-right">Last activity</span>
         </div>
@@ -257,15 +259,17 @@ export function Projects({
                 )}
               </span>
               <span className="tabular-nums @min-[40rem]:text-right">
-                <span className={label}>Open PRs</span>
+                <span title={authors} aria-description={authors} className={label}>
+                  Open PRs
+                </span>
                 {!github ? (
                   <Placeholder />
                 ) : activity?.status === "read" ? (
                   activity.openPullRequests
                 ) : !activity && github.value && !repo ? (
-                  "-"
+                  <span className="text-muted-foreground">–</span>
                 ) : (
-                  "Unknown"
+                  <span className="text-muted-foreground">Unknown</span>
                 )}
               </span>
               <span className="tabular-nums @min-[40rem]:text-right">

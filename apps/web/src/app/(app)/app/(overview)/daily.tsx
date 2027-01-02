@@ -47,12 +47,14 @@ function ShowAll({
   expanded,
   show,
   className = "",
+  agents = false,
 }: {
   count: number;
   limit: number;
   expanded: boolean;
   show: (value: boolean) => void;
   className?: string;
+  agents?: boolean;
 }) {
   if (count <= limit) return null;
   return (
@@ -66,7 +68,7 @@ function ShowAll({
       aria-expanded={expanded}
       onClick={() => show(!expanded)}
     >
-      {expanded ? "Show fewer" : "Show all " + count}
+      {expanded ? "Show fewer" : "Show all " + count + (agents ? " agents" : "")}
     </button>
   );
 }
@@ -452,7 +454,11 @@ export function Daily({
         </div>
         <div className="flex items-center justify-between @min-[32rem]:block">
           {agentTitleRow}
-          {counts && <span className="text-[0.6875rem] text-muted-foreground">{counts}</span>}
+          {counts && (
+            <span className="text-[0.6875rem] text-muted-foreground @min-[32rem]:relative @min-[32rem]:-top-1">
+              {counts}
+            </span>
+          )}
         </div>
         <div
           ref={ref}
@@ -526,6 +532,7 @@ export function Daily({
           ))}
         <ShowAll
           className={expanded ? "col-span-full" : "@min-[32rem]:hidden"}
+          agents
           count={sessions.length}
           limit={summaryLimit}
           expanded={all}
@@ -547,7 +554,7 @@ export function Daily({
       {missing && (
         <p>
           Some intervals are unavailable.{" "}
-          <button type="button" className="underline" onClick={retry}>
+          <button type="button" className="min-h-6 underline" onClick={retry}>
             Try again
           </button>
         </p>
@@ -562,7 +569,7 @@ export function Daily({
               showAll(date);
             }}
           >
-            Show all {sessions.length}
+            Show all {sessions.length} agents
           </button>
         ) : (
           <span className="hidden max-w-28 truncate @min-[46rem]:block" title={zone}>

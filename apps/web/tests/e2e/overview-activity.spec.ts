@@ -146,7 +146,7 @@ test("ten overlapping records and simultaneous agents use separate rows and excl
   await button(page, "Show all 11").press("Enter");
   await expect(work.getByRole("listitem")).toHaveCount(11);
   await area.getByRole("button", { name: "Show fewer" }).press("Enter");
-  await expect(button(page, "Show all 6")).toBeVisible();
+  await expect(button(page, "Show all 6 agents")).toBeVisible();
   await expect(area.getByText("Idle or finished")).toHaveCount(0);
   await expect(area.getByRole("link").and(page.locator("li a"))).toHaveCount(0);
   await openDay(page);
@@ -194,7 +194,15 @@ test("ten overlapping records and simultaneous agents use separate rows and excl
   await area.getByRole("button", { name: "Try again", exact: true }).press("Enter");
   await expect(link).toContainText("01:00:00 – 01:30:00 · 02:30:00 – 03:00:00");
   await expect(savedBlocks).toHaveCount(11);
-  await expect(chart.locator("foreignObject")).toHaveCount(0);
+  for (const rect of await savedBlocks.all()) {
+    const size = Number(await rect.getAttribute("width")) + 1;
+    const block = rect.locator("..");
+    await expect(block.locator("foreignObject")).toHaveCount(size >= 40 ? 1 : 0);
+    expect(
+      await rect.evaluate((el) => getComputedStyle(el).fill !== getComputedStyle(el).color),
+    ).toBe(true);
+    await expect(block.locator("title")).toContainText("Coastal survey");
+  }
   await expect(chart.locator("line")).toHaveCount(1);
   const blocks = await savedBlocks.evaluateAll((nodes) =>
     nodes.map((el) => el.getBoundingClientRect().toJSON()),
@@ -767,7 +775,7 @@ test("Havana keeps server totals when the browser omits the second midnight hour
     await expect(
       area
         .locator("svg:has(rect),svg:has(path)")
-        .and(area.locator("svg:not(button svg,h3 svg,[data-key] svg)")),
+        .and(area.locator("svg:not(button svg,h3 svg,[data-key] svg,a[href$='/github'] svg)")),
     ).toHaveCount(0);
   }
 });
@@ -1427,7 +1435,8 @@ test("ordered agents share five rows, project colors and exact gaps at both widt
   await expect(first.locator('[title*="No observations"]')).toHaveCount(3);
   await expect(first.locator('[title*="Agent 7 · Coast · Working"]')).toHaveCount(1);
   await expect(first.locator('[title*="Idle"],[title*="Done"]')).toHaveCount(0);
-  await expect(button(page, "Show all 11")).toBeVisible();
+  await expect(area.getByText("1 running", { exact: true })).toHaveCSS("top", "-4px");
+  await expect(button(page, "Show all 11 agents")).toBeVisible();
   await expect(area.getByText("Idle or finished")).toBeVisible();
   for (const width of [1180, 1200, 1440]) {
     await page.setViewportSize({ width, height: 960 });
@@ -1451,7 +1460,7 @@ test("ordered agents share five rows, project colors and exact gaps at both widt
   const pair = tracks.nth(1).locator("[title]");
   await expect(pair).toHaveCount(2);
   expect((await pair.first().boundingBox())!.y).toBe((await pair.last().boundingBox())!.y);
-  await button(page, "Show all 11").press("Enter");
+  await button(page, "Show all 11 agents").press("Enter");
   await expect(tracks).toHaveCount(12);
   await expect(tracks.locator('[title*="No observations"]')).toHaveCount(14);
   await expect(tracks.last().locator("[title]").first()).toHaveAttribute(
@@ -1468,7 +1477,7 @@ test("ordered agents share five rows, project colors and exact gaps at both widt
   await toggle.click();
   await expect(tracks).toHaveCount(0);
   await expect(list.getByRole("listitem")).toHaveCount(5);
-  await button(page, "Show all 11").click();
+  await button(page, "Show all 11 agents").click();
   await expect(list.getByRole("listitem")).toHaveCount(11);
   await expectNoHorizontalScroll(page);
   await toggle.click();

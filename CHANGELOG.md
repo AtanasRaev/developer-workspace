@@ -23,8 +23,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Overview
 
-- **Daily activity** shows commits and pull request events for the connected GitHub account. Select **Show details** for links and limits. **Projects** shows **Open PRs** for all authors. The minute update makes no GitHub request for this data.
-- The closed **AI agents** chart uses up to three rows. Working and waiting sessions have priority. On a phone, **You** shows the running interval and saved work. **Show all** gives the full row count.
+- **Daily activity** shows commits and pull request events for the connected GitHub account. The symbol for a group shows the event type with the highest priority and the event count. **Incomplete** identifies partial results. Select **Show details** for links and limits. **Projects** shows **Open PRs** for all authors. The minute update makes no GitHub request for this data.
+- The closed **AI agents** chart uses up to three rows. Working and waiting sessions have priority. On a phone, **You** shows the running interval and saved work. **Show all** gives the agent count. Narrow work blocks keep the project border and show the name if space permits.
 - The timer keeps its layout when you open the dialog or keep a draft. The header keeps **Log time** and **New project** together.
 
 - The current day shows the running interval. Only saved intervals contribute to the totals. A change to the selected day keeps the current figures.

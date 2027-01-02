@@ -58,6 +58,10 @@ test("the saved day groups nearby events and keeps all links and project counts"
     "Open PRs2",
   ]);
   await expect(counts(page).first()).toHaveCSS("text-align", "right");
+  const authors = "Open pull requests by all authors";
+  const heading = page.getByText("Open PRs", { exact: true }).first();
+  await expect(heading).toHaveAttribute("title", authors);
+  await expect(heading).toHaveAccessibleDescription(authors);
   const group = area
     .getByRole("button", { name: /GitHub events/ })
     .filter({ hasText: "2" })
@@ -71,6 +75,10 @@ test("the saved day groups nearby events and keeps all links and project counts"
   await expect(area.getByRole("button", { name: /Update dashboard/ })).toHaveCSS("color", color);
   expect((await area.locator("..").boundingBox())!.height).toBe(254);
   await expect(group).toHaveAttribute("title", /Fix preview[\s\S]*PR merged/);
+  await expect(group).toHaveAccessibleName(/PR merged × 1, Commit × 1/);
+  expect(await group.locator("path").getAttribute("d")).toBe(
+    await area.getByText("PR merged", { exact: true }).locator("path").getAttribute("d"),
+  );
   await group.press("Enter");
   const events = area.getByRole("list", { name: "GitHub events" }).getByRole("link");
   await expect(events).toHaveCount(11);
@@ -131,7 +139,9 @@ test("no connection, partial results, missing permission and a failed read keep 
   await expect(area.getByText(/GitHub permission is missing/)).toBeVisible();
   await retry(page).press("Enter");
   await expect(counts(page)).toHaveText("Open PRs1");
-  await expect(area).toContainText("Unknown");
+  await expect(area).toContainText("Incomplete · Try again");
+  expect((await retry(page).boundingBox())!.height).toBeGreaterThanOrEqual(24);
+  await expect(area).not.toContainText("Unknown");
   for (const reason of [
     "Some commits may be missing.",
     "Some branches were not read.",
@@ -150,7 +160,11 @@ test("no connection, partial results, missing permission and a failed read keep 
     "href",
     p.path + "/github",
   );
-  await expect(counts(page)).toHaveText("Open PRs-");
+  await expect(counts(page)).toHaveText("Open PRs–");
+  await expect(counts(page).getByText("–")).toHaveClass(/text-muted-foreground/);
+  const connect = area.getByRole("link", { name: "Connect GitHub" });
+  await expect(connect.locator("svg")).toBeVisible();
+  await expect(connect).toHaveCSS("text-decoration-line", "none");
   expect(calls).toBe(5);
 });
 

@@ -1,5 +1,6 @@
 import type { GitHubActivity } from "@devws/contracts";
 import { historyLabels } from "@/components/app/herdr-labels";
+import { link } from "@/components/app/overview/blocks";
 import { Icon } from "@/components/ui/icon";
 import { color } from "./activity-data";
 import type { available } from "./read";
@@ -101,6 +102,16 @@ export function activity(result: GitHubResult | undefined, choices: Choices) {
 type Activity = ReturnType<typeof activity>;
 type Time = (value: string) => string;
 
+function groupLabel(items: Activity["events"]) {
+  const kinds = (["merged", "opened", "commit"] as const)
+    .map((type) => ({ type, count: items.filter((row) => row.event.type === type).length }))
+    .filter((kind) => kind.count);
+  return {
+    type: kinds[0]!.type,
+    label: kinds.map(({ type, count }) => symbols[type][0] + " × " + count).join(", "),
+  };
+}
+
 function marks(events: Activity["events"], width: number, fraction: (t: number) => number) {
   const groups: { left: number; start: number; items: Activity["events"] }[] = [];
   events.forEach((row, index) => {
@@ -135,7 +146,12 @@ export function GitHubLane({
   const linked = result?.value?.projects.length;
   const partial = issues.length > 0;
   const again = (
-    <button type="button" aria-label="Try again for GitHub" className="underline" onClick={retry}>
+    <button
+      type="button"
+      aria-label="Try again for GitHub"
+      className="-my-1 min-h-6 underline"
+      onClick={retry}
+    >
       Try again
     </button>
   );
@@ -150,7 +166,13 @@ export function GitHubLane({
           title={linked && !partial ? summary : undefined}
           className="block truncate text-[0.65625rem] leading-4 text-muted-foreground"
         >
-          {partial ? <>Unknown · {again}</> : result?.error ? "Unknown" : linked ? summary : null}
+          {partial ? (
+            <>Incomplete · {again}</>
+          ) : result?.error ? (
+            "Unknown"
+          ) : linked ? (
+            summary
+          ) : null}
         </span>
       </div>
       <div className="relative flex min-h-9 min-w-0 items-center text-muted-foreground">
@@ -161,9 +183,7 @@ export function GitHubLane({
             {result.error} {again}
           </span>
         ) : !linked ? (
-          <a className="underline" href={connect}>
-            Connect GitHub
-          </a>
+          link(connect, "Connect GitHub")
         ) : (
           <>
             {events.length && width ? (
@@ -171,6 +191,7 @@ export function GitHubLane({
                 <div className="w-full border-t" />
                 {marks(events, width, fraction).map(({ left, start, items }) => {
                   const { tone, event } = items[0]!;
+                  const group = items.length > 1 ? groupLabel(items) : undefined;
                   const title = items
                     .map((row) => time(row.event.time) + " · " + row.name + " · " + row.label)
                     .join("\n");
@@ -181,8 +202,12 @@ export function GitHubLane({
                       style={{ left }}
                       title={title}
                       aria-label={
-                        items.length > 1
-                          ? items.length + " GitHub events · " + time(event.time)
+                        group
+                          ? items.length +
+                            " GitHub events · " +
+                            group.label +
+                            " · " +
+                            time(event.time)
                           : title
                       }
                       className={
@@ -196,7 +221,12 @@ export function GitHubLane({
                         );
                       }}
                     >
-                      {items.length > 1 ? items.length : <SymbolIcon type={event.type} />}
+                      <SymbolIcon type={group?.type ?? event.type} />
+                      {group && (
+                        <span className="absolute -top-0.5 right-0 min-w-2.5 rounded-full bg-card text-[9px] leading-2.5">
+                          {items.length}
+                        </span>
+                      )}
                     </button>
                   );
                 })}
