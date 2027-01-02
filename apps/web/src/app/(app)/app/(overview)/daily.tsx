@@ -3,13 +3,13 @@ import type { HerdrHistory, HistoryLane } from "@devws/contracts/herdr-history";
 import {
   axis,
   deviceChoice,
-  formatFigure,
   historyLabels,
   strip,
   durations,
 } from "@/components/app/herdr-history-data";
 import { LaneChart } from "@/components/app/history-charts";
-import { duration } from "@/components/app/time-entries/duration";
+import { shortDuration, shortTime } from "@/lib/display";
+import { CardHeader } from "./card-header";
 import { shortHerdrId } from "@/components/app/herdr-format";
 import { agentNames } from "@/components/app/herdr-agent-labels";
 import { Dot, type Palette } from "./project-paint";
@@ -20,15 +20,8 @@ import { CalendarControl } from "./calendar-control";
 
 type Scale = ReturnType<typeof axis>;
 function clock(zone: string, scale: Scale) {
-  const format = new Intl.DateTimeFormat("en-GB", {
-    timeZone: zone,
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
-    timeZoneName: scale.dayMs !== 86400000 ? "shortOffset" : undefined,
-  });
-  return (time: string | number) => format.format(new Date(time));
+  return (time: string | number) =>
+    shortTime(time, zone, scale.dayMs === 86400000 ? "second" : "offset");
 }
 
 function laneKey(lane: HistoryLane) {
@@ -96,7 +89,9 @@ function Saved({
   if (!day.rows.length) return <p>No saved work on this day.</p>;
   return (
     <div className="contents" ref={ref}>
-      <p className="text-xs text-muted-foreground">Saved work · {duration(day.seconds)}</p>
+      <p className="text-xs text-muted-foreground">
+        Saved work · {shortDuration(day.seconds, "exact")}
+      </p>
       <Rows {...rows}>
         {timeline.rows.map(({ item, name, title, intervals, cut }) => {
           const { id, kind, project, inRangeSeconds } = item;
@@ -118,7 +113,9 @@ function Saved({
                 <span className="wrap-anywhere">
                   <strong className="font-medium">{name}</strong> · {title}
                 </span>
-                <span className="font-medium tabular-nums">{duration(inRangeSeconds)}</span>
+                <span className="font-medium tabular-nums">
+                  {shortDuration(inRangeSeconds, "exact")}
+                </span>
                 {!timeline.mismatch && (
                   <span className="col-span-2 col-start-2 text-muted-foreground tabular-nums">
                     {intervals.length
@@ -165,7 +162,10 @@ function Observations({
           <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
             {durations.map(([key, name, tone]) => (
               <span key={key} className={key === "noData" ? "text-muted-foreground" : tone}>
-                {label(key, name)} · {formatFigure(totals, `${key}Ms`, !complete)}
+                {label(key, name)} ·{" "}
+                {!complete && !totals[`${key}Ms`]
+                  ? "Unknown"
+                  : shortDuration(totals[`${key}Ms`] / 1000, "exact")}
               </span>
             ))}
           </div>
@@ -249,14 +249,13 @@ export function Daily({
     <section
       data-slot="card"
       aria-labelledby="daily"
-      className="@container min-w-0 rounded-xl border bg-card p-4 shadow-sm"
+      className="@container min-w-0 rounded-xl border bg-card px-4 pb-4 shadow-sm"
     >
-      <header className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="daily" className="text-base font-semibold">
-          Daily activity
-        </h2>
-        <CalendarControl value={date} max={today} unit="day" choose={choose} />
-      </header>
+      <div className="-mx-4">
+        <CardHeader id="daily" title="Daily activity">
+          <CalendarControl value={date} max={today} unit="day" choose={choose} />
+        </CardHeader>
+      </div>
       <p className="my-2 text-xs text-muted-foreground">
         {zone}
         {timeline.mismatch

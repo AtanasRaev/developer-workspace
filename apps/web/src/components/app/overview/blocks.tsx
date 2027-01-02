@@ -1,3 +1,4 @@
+import { Icon } from "@/components/ui/icon";
 import { Component, createRef, type ReactNode } from "react";
 // Capture the focused control before React removes it. A refresh elsewhere
 // must leave the current focus alone.
@@ -17,8 +18,13 @@ export class Blocks extends Component<{ children: ReactNode }> {
     _state: unknown,
     previous: ReturnType<Blocks["getSnapshotBeforeUpdate"]>,
   ) {
-    if (!previous || previous.control.isConnected || document.activeElement !== document.body)
+    if (!previous || document.activeElement !== document.body) return;
+    // Moving a keyed row can detach a focused link and immediately reinsert it.
+    if (previous.control.isConnected) {
+      if (previous.control instanceof HTMLElement && previous.control.closest("[data-project-row]"))
+        previous.control.focus({ preventScroll: true });
       return;
+    }
     const heading = previous.heading?.isConnected
       ? previous.heading
       : document.querySelector<HTMLElement>(previous.timer ? "#project-timer" : "main h1");
@@ -39,8 +45,8 @@ export class Blocks extends Component<{ children: ReactNode }> {
 
 export function link(href: string, label: string) {
   return (
-    <a className="text-sm text-muted-foreground hover:underline" href={href}>
-      {label} <span aria-hidden="true">→</span>
+    <a className="inline-flex items-center gap-2 text-muted-foreground hover:underline" href={href}>
+      {label} <Icon name="arrow" className="size-3.5" />
     </a>
   );
 }

@@ -1,15 +1,34 @@
 import { Temporal } from "@js-temporal/polyfill";
 
-export function shortDuration(seconds: number) {
+export function shortDuration(
+  seconds: number,
+  mode: "short" | "exact" | "axis" | "timer" = "short",
+) {
+  if (mode === "timer") {
+    return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+      .map((n) => String(n).padStart(2, "0"))
+      .join(":");
+  }
+  if (mode === "axis" && seconds % 3600 === 0) return seconds / 3600 + "h";
   if (seconds === 0) return "0m";
-  if (seconds < 60) return "<1m";
+  if (seconds < 60 && mode === "short") return "<1m";
   const minutes = Math.floor(seconds / 60);
-  return minutes < 60
-    ? minutes + "m"
-    : Math.floor(minutes / 60) + "h " + String(minutes % 60).padStart(2, "0") + "m";
+  const parts: string[] = [];
+  if (minutes >= 60) {
+    parts.push(Math.floor(minutes / 60) + "h", String(minutes % 60).padStart(2, "0") + "m");
+  } else if (minutes) parts.push(minutes + "m");
+  const remainder = Math.floor(seconds) % 60;
+  if (mode !== "short" && remainder) parts.push(remainder + "s");
+  return parts.join(" ") || "<1s";
 }
 
-export function money(amount: string, currency: string, figure = false) {
+export function money(
+  amount: string,
+  currency: string,
+  mode: "received" | "figure" | "exact" = "received",
+) {
+  if (mode === "exact") return amount + " " + currency;
+  const figure = mode === "figure" || !/\.\d*[1-9]/.test(amount);
   const format = new Intl.NumberFormat("en-US", {
     style: "currency",
     currency,
@@ -19,7 +38,19 @@ export function money(amount: string, currency: string, figure = false) {
   return (format.format as (value: number | string) => string)(amount);
 }
 
-export function shortDay(date: string, today: string) {
+export function weekLabel(weekday: number) {
+  return ["Mon", "Mon–Tue", "Mon–Wed", "Mon–Thu", "Mon–Fri", "Mon–Sat", "Mon–Sun"][weekday - 1];
+}
+
+export function monthLabel(value: string, short = false) {
+  return Temporal.PlainDate.from(value.slice(0, 7) + "-01").toLocaleString("en-US", {
+    month: short ? "short" : "long",
+    year: short ? undefined : "numeric",
+  });
+}
+
+export function shortDay(date: string, today: string, full = false) {
+  if (full) return Temporal.PlainDate.from(date).toLocaleString("en-US", { dateStyle: "full" });
   return Temporal.PlainDate.from(date).toLocaleString("en-US", {
     month: "short",
     day: "numeric",
@@ -27,11 +58,35 @@ export function shortDay(date: string, today: string) {
   });
 }
 
-export function shortTime(instant: string, zone: string) {
-  return Temporal.Instant.from(instant)
-    .toZonedDateTimeISO(zone)
-    .toPlainTime()
-    .toString({ smallestUnit: "minute" });
+export function shortTime(
+  instant: string | number,
+  zone: string,
+  mode: "minute" | "second" | "offset" | "millisecond" = "minute",
+) {
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: zone,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    second: mode === "minute" ? undefined : "2-digit",
+    fractionalSecondDigits: mode === "millisecond" ? 3 : undefined,
+    timeZoneName: mode === "offset" ? "shortOffset" : undefined,
+  }).format(new Date(instant));
+}
+
+export function observationTime(instant: string, now: string, zone: string) {
+  const local = Temporal.Instant.from(instant).toZonedDateTimeISO(zone);
+  const today = Temporal.Instant.from(now).toZonedDateTimeISO(zone).toPlainDate().toString();
+  return (
+    shortDay(local.toPlainDate().toString(), today) +
+    " · " +
+    shortTime(instant, zone, "millisecond") +
+    " " +
+    zone +
+    " (" +
+    local.offset +
+    ")"
+  );
 }
 
 export function relativeDay(date: string, today: string) {
@@ -48,5 +103,12 @@ export function lastSeen(instant: string, now: string, zone: string) {
   if (date !== today) return relativeDay(date, today);
   const minutes = Math.floor((current.epochMilliseconds - observed.epochMilliseconds) / 60000);
   if (minutes < 0 || minutes >= 60) return shortTime(instant, zone);
-  return minutes === 0 ? "Just now" : minutes + "m ago";
+  return minutes === 0 ? "just now" : minutes + "m ago";
+}
+
+export function projectShare(seconds: number, total: number) {
+  const rounded = ((100 * seconds) / total).toFixed(1);
+  if (rounded === "0.0" && seconds > 0) return "<0.1%";
+  if (rounded === "100.0" && seconds < total) return ">99.9%";
+  return rounded + "%";
 }

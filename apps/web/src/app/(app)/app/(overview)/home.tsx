@@ -1,4 +1,6 @@
 "use client";
+import { money as amount, shortDay } from "@/lib/display";
+import { CardHeader } from "./card-header";
 import { Icon } from "@/components/ui/icon";
 import { PageHead } from "@/components/app/shell/page-head";
 
@@ -23,9 +25,7 @@ function focusMessage(node: HTMLParagraphElement | null) {
   node?.focus();
 }
 
-const panel = "min-w-0 min-h-[18.5rem] rounded-xl border bg-card";
-const header =
-  "flex flex-wrap items-center justify-between min-h-13 gap-2 border-b px-4 py-2 [&>a]:text-xs";
+const panel = "min-w-0 min-h-[18.5rem] rounded-xl border bg-card [&>header]:border-b";
 export function Home({
   workspaceId,
   zone,
@@ -39,7 +39,10 @@ export function Home({
   >;
 }) {
   const ready = useHydrated();
-  const { period, results, refresh, publish, more, picked, choose } = useHome(workspaceId, zone);
+  const { period, results, timerPending, refresh, publish, more, picked, choose } = useHome(
+    workspaceId,
+    zone,
+  );
   const base = "/app/workspaces/" + workspaceId;
   const [dialog, open] = useState(false);
   const [created, confirm] = useState<Created | "recent">();
@@ -47,6 +50,8 @@ export function Home({
   const [confirmedProject, recordProject] = useState<string>();
   const trigger = useRef<HTMLButtonElement>(null);
   const timer = results.timer?.value;
+  const running =
+    !timerPending && !results.timer?.error && timer?.state === "running" ? timer : undefined;
   const projects = results.projects?.value;
   const work = results.work?.value;
   const month = picked.month || period.from.slice(0, 7);
@@ -101,10 +106,7 @@ export function Home({
               dateTime={period.today}
               suppressHydrationWarning
             >
-              {new Date(period.today).toLocaleDateString("en-US", {
-                timeZone: "UTC",
-                dateStyle: "full",
-              })}
+              {shortDay(period.today, period.today, true)}
             </time>
             <a
               href={base + "/time/new"}
@@ -209,7 +211,7 @@ export function Home({
                     rate:
                       rate && rate.id === timer.projectId
                         ? rate.rate
-                          ? rate.rate.amount + " " + rate.rate.currency + " per hour"
+                          ? amount(rate.rate.amount, rate.rate.currency, "exact") + " per hour"
                           : "No rate"
                         : "Unknown",
                   }}
@@ -239,19 +241,20 @@ export function Home({
         </div>
         <section data-slot="card" className="relative min-w-0 py-3" aria-label="Time and earnings">
           <h2 className="sr-only">Time and earnings</h2>
-          {results.work && status("work")}
-          {results.money && status("money")}
+
           {(!results.work || !results.money) && (
             <p className="sr-only" role="status">
               Loading figures…
             </p>
           )}
           <Figures
+            retryMoney={() => void refresh(["money"])}
+            retryWork={() => void refresh(["work"])}
             loadingWork={!results.work}
             loadingMoney={!results.money}
             work={work}
             saved={!picked.day ? results.saved?.value : undefined}
-            active={!results.timer?.error && timer?.state === "running"}
+            active={!!running}
             money={money}
             period={period}
             base={base}
@@ -265,37 +268,27 @@ export function Home({
           max={period.from.slice(0, 7)}
           choose={(value) => choose("month", value)}
           model={model}
-          status={
-            picked.month ? (
-              status("previous")
-            ) : results.work?.error ? (
-              <p>Retry tracked time in Time and earnings.</p>
-            ) : !work ? (
-              <p>Loading monthly work…</p>
-            ) : null
-          }
+          retry={() => void refresh([picked.month ? "previous" : "work"])}
+          error={results[picked.month ? "previous" : "work"]?.error}
         />
         <div className="grid min-w-0 grid-cols-1 gap-4 @min-[64rem]:grid-cols-[minmax(0,2.18fr)_minmax(0,1fr)]">
           <section data-slot="card" aria-labelledby="recent-projects" className={panel}>
-            <header className={header}>
-              <h2 id="recent-projects" className="text-sm font-semibold">
-                Projects
-              </h2>
+            <CardHeader id="recent-projects" title="Projects">
               {link(base + "/projects", "View all projects")}
-            </header>
+            </CardHeader>
             {status("projects")}
             {results.details?.error && status("details")}
             {projects && !results.projects?.error && (
-              <Projects loading={!results.work} {...{ projects, work, period, details, base }} />
+              <Projects
+                loading={!results.work}
+                {...{ projects, work, period, details, base, running }}
+              />
             )}
           </section>
           <section data-slot="card" aria-labelledby="live-agents" className={panel}>
-            <header className={header}>
-              <h2 id="live-agents" className="text-sm font-semibold">
-                AI agents
-              </h2>
+            <CardHeader id="live-agents" title="AI agents">
               {link(base + "/herdr-monitoring", "Open AI agents")}
-            </header>
+            </CardHeader>
             {status("agents")}
             {agents && <Sessions zone={period.zone} agents={agents} base={base} />}
           </section>

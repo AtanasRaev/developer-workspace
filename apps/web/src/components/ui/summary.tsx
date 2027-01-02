@@ -25,7 +25,7 @@ export function Figure({
   loading: boolean;
 }) {
   return (
-    <div className="flex min-w-0 flex-wrap content-start items-center gap-1 px-2 @max-[36rem]:last:col-span-2 @min-[36rem]:px-3">
+    <div className="flex min-w-0 flex-wrap content-start items-center gap-x-1.5 gap-y-1 px-2 @max-[36rem]:last:col-span-2 @min-[36rem]:px-3">
       <dt className="flex w-full items-center gap-2 text-xs text-muted-foreground">
         <Icon name={icon} className="size-3.5" />
         {label}

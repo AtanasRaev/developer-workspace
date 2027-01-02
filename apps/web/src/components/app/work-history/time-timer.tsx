@@ -9,6 +9,7 @@ import { useWorkAccess } from "./work-access";
 export { matchesTimerAccess } from "./work-access";
 import { useHydrated } from "../use-hydrated";
 import { BillableCheckbox } from "../time-entries/billable-checkbox";
+import { shortDuration } from "@/lib/display";
 import { useElapsed } from "../time-entries/use-elapsed";
 import { hasElapsed, sameDetails, useTimer } from "../time-entries/use-timer";
 import { confirmDiscard, useLeaveWarning } from "./use-leave-warning";
@@ -40,7 +41,7 @@ function fields(base: TimerSnapshot): Draft {
 
 function Clock({ snapshot }: { snapshot: TimerSnapshot }) {
   const seconds = useElapsed(snapshot);
-  const parts = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60];
+
   return (
     <div>
       <p
@@ -48,7 +49,7 @@ function Clock({ snapshot }: { snapshot: TimerSnapshot }) {
         aria-label="Elapsed work"
         className="font-mono text-2xl font-semibold tabular-nums"
       >
-        {parts.map((n) => String(n).padStart(2, "0")).join(":")}
+        {shortDuration(seconds, "timer")}
       </p>
       <p className="text-xs text-muted-foreground">Pauses excluded</p>
     </div>

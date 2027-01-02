@@ -1,11 +1,11 @@
 import { useHydrated } from "@/components/app/use-hydrated";
-import { shortDuration, shortDay } from "@/lib/display";
+import { shortDuration, shortDay, projectShare, monthLabel } from "@/lib/display";
 import { Icon } from "@/components/ui/icon";
-import { useState, type ReactNode } from "react";
+import { useState, useRef, useLayoutEffect } from "react";
 import { Dot, paint, type Palette } from "./project-paint";
 import { BarChart } from "@/components/app/bar-chart";
-import { duration } from "@/components/app/time-entries/duration";
-import { type monthly, timeScale, projectShare, segmentSizes } from "./activity-data";
+import { CardHeader } from "./card-header";
+import { type monthly, timeScale, segmentSizes } from "./activity-data";
 import { useReport } from "./use-report";
 import { CalendarControl } from "./calendar-control";
 
@@ -46,7 +46,8 @@ function Bars({
             {
               tone,
               fill: paint(id ? paints.get(id) : undefined, "-bar"),
-              x: i * 40 + 5,
+              x: i * 40 + 7,
+              top: !heights.slice(index + 1).some(Boolean),
               y: bottom,
               height: height - 1.5,
             },
@@ -63,15 +64,13 @@ function Bars({
             className="-my-2 flex h-40 flex-col-reverse justify-between text-right leading-4"
           >
             {ticks.map((n) => (
-              <span key={n}>
-                {n % 3600 === 0 ? n / 3600 + "h" : n % 60 === 0 ? shortDuration(n) : n + "s"}
-              </span>
+              <span key={n}>{shortDuration(n, "axis")}</span>
             ))}
           </div>
           <div className="relative [&>svg]:h-36">
             <BarChart
               bars={bars}
-              width={30}
+              width={26}
               count={calendar.length}
               baseline={160}
               lines={ticks.length - 1}
@@ -87,11 +86,13 @@ function Bars({
                 const tip =
                   day &&
                   [
-                    label + " · " + duration(day.seconds),
+                    label + " · " + shortDuration(day.seconds, "exact"),
                     ...series.flatMap((item) =>
-                      item.values[i] ? [item.label + " · " + duration(item.values[i]!)] : [],
+                      item.values[i]
+                        ? [item.label + " · " + shortDuration(item.values[i]!, "exact")]
+                        : [],
                     ),
-                    "Week in this month · " + duration(week),
+                    "Week in this month · " + shortDuration(week, "exact"),
                   ].join("\n");
                 return (
                   <button
@@ -118,7 +119,11 @@ function Bars({
                     <span
                       className={
                         "absolute top-full left-1/2 mt-1 w-max -translate-x-1/2 rounded-sm px-0.5 leading-4 whitespace-nowrap " +
-                        (i === current ? "bg-accent font-semibold text-accent-foreground" : "")
+                        (i === current
+                          ? "bg-accent font-semibold text-accent-foreground"
+                          : date > today
+                            ? "text-[light-dark(#706e81,#90909f)]"
+                            : "")
                       }
                     >
                       {i + 1}
@@ -145,22 +150,24 @@ function Bars({
       <details>
         <summary
           data-row="values"
-          className="w-fit cursor-pointer rounded-md text-[0.6875rem] leading-4 text-muted-foreground"
+          className="min-h-6 w-fit cursor-pointer rounded-md py-1 text-[0.6875rem] leading-4 text-muted-foreground"
         >
           Daily values
         </summary>
-        <p className="text-xs">Total time · {duration(model.total)}</p>
+        <p className="text-xs">Total time · {shortDuration(model.total, "exact")}</p>
         <ul className="grid gap-1 py-2 text-xs">
           {series.map(({ id, tone, label, seconds }, i) => (
             <li
               key={i}
-              className="flex max-w-full min-w-0 items-center gap-1 @max-[19rem]:grid @max-[19rem]:w-full @max-[19rem]:grid-cols-[auto_minmax(0,1fr)]"
+              className="flex max-w-full min-w-0 items-center gap-1 @max-[21rem]:grid @max-[21rem]:w-full @max-[21rem]:grid-cols-[auto_minmax(0,1fr)]"
             >
               <Dot tone={tone} project={id ? paints.get(id) : undefined} />
               <span className="min-w-0 flex-1 truncate" title={label}>
                 {label}
               </span>
-              <span className="shrink-0 @max-[19rem]:col-span-2">· {duration(seconds)}</span>
+              <span className="shrink-0 @max-[21rem]:col-span-2">
+                {shortDuration(seconds, "exact")}
+              </span>
             </li>
           ))}
         </ul>
@@ -185,12 +192,12 @@ function Bars({
                   {series.map(({ label, values }, n) =>
                     values[i] ? (
                       <p key={n}>
-                        {label} · {duration(values[i]!)}
+                        {label} · {shortDuration(values[i]!, "exact")}
                       </p>
                     ) : null,
                   )}
                 </td>
-                <td className="py-2">{duration(seconds)}</td>
+                <td className="py-2">{shortDuration(seconds, "exact")}</td>
               </tr>
             ))}
           </tbody>
@@ -218,8 +225,8 @@ function Ring({ model: { total, projects }, paints }: { model: Model; paints: Pa
     offset += share;
   }
   return (
-    <div className="grid min-w-0 items-center gap-2 @min-[19rem]:grid-cols-[6.9rem_minmax(0,1fr)]">
-      <div className="mx-auto grid w-28 max-w-full place-items-center gap-2">
+    <div className="grid min-w-0 items-center gap-2 px-4 pb-3 @min-[21rem]:grid-cols-[clamp(6.875rem,34cqw,10.625rem)_minmax(0,1fr)]">
+      <div className="mx-auto grid w-full max-w-[10.625rem] place-items-center gap-2">
         <svg
           className="col-start-1 row-start-1 aspect-square w-full -rotate-90"
           viewBox="0 0 100 100"
@@ -243,7 +250,7 @@ function Ring({ model: { total, projects }, paints }: { model: Model; paints: Pa
             );
           })}
         </svg>
-        <strong className="col-start-1 max-w-24 text-center text-sm @min-[10rem]:row-start-1">
+        <strong className="col-start-1 max-w-24 text-center text-sm @min-[10rem]:row-start-1 @min-[28rem]:text-lg">
           {shortDuration(total)}
           <span className="block text-xs font-normal text-muted-foreground">Total time</span>
         </strong>
@@ -252,13 +259,16 @@ function Ring({ model: { total, projects }, paints }: { model: Model; paints: Pa
         {projects.map(({ id, label, tone, seconds }, i) => (
           <li
             key={i}
-            className="flex min-h-11 min-w-0 items-center gap-1 @max-[19rem]:grid @max-[19rem]:grid-cols-[auto_minmax(0,1fr)]"
+            className="flex min-h-11 min-w-0 items-center gap-1 @max-[21rem]:grid @max-[21rem]:grid-cols-[auto_minmax(0,1fr)]"
           >
-            <Dot tone={tone} project={id ? paints.get(id) : undefined} />
+            <Dot square tone={tone} project={id ? paints.get(id) : undefined} />
             <span className="min-w-0 flex-1 truncate" title={label}>
               {label}
             </span>
-            <span className="tabular-nums @max-[19rem]:col-span-2" title={duration(seconds)}>
+            <span
+              className="tabular-nums @max-[21rem]:col-span-2"
+              title={shortDuration(seconds, "exact")}
+            >
               {shortDuration(seconds)}{" "}
               <span className="ml-1 text-[0.6875rem] text-muted-foreground">
                 {projectShare(seconds, total)}
@@ -272,7 +282,7 @@ function Ring({ model: { total, projects }, paints }: { model: Model; paints: Pa
 }
 
 const card =
-  "@container grid min-h-[16rem] min-w-0 grid-cols-1 grid-rows-[auto_1fr] gap-2 rounded-xl border bg-card px-4 py-3";
+  "@container grid min-h-[16.375rem] min-w-0 grid-cols-1 grid-rows-[auto_1fr] rounded-xl border bg-card";
 export function Monthly({
   value,
   select,
@@ -281,7 +291,8 @@ export function Monthly({
   model,
   today,
   paints,
-  status,
+  retry,
+  error,
 }: {
   value: string;
   select: (date: string) => void;
@@ -290,23 +301,71 @@ export function Monthly({
   model?: Model;
   today: string;
   paints: Palette;
-  status: ReactNode;
+  retry: () => void;
+  error?: string;
 }) {
   const ready = useHydrated();
   const [billing, setBilling] = useState(false);
 
-  const label = new Date(value + "-01").toLocaleDateString("en-US", {
-    timeZone: "UTC",
-    month: "long",
-    year: "numeric",
-  });
+  const label = monthLabel(value);
+  const failure = error && (
+    <p className="place-self-center px-4">
+      {error}{" "}
+      <button className="min-h-6 underline" type="button" onClick={retry}>
+        Try again
+      </button>
+    </p>
+  );
+  const trigger = useRef<HTMLButtonElement>(null);
+  const picker = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const button = trigger.current!;
+    const menu = picker.current!;
+    function place() {
+      if (!menu.matches(":popover-open")) return;
+      const rect = button.getBoundingClientRect();
+      const below = window.innerHeight - rect.bottom - 8;
+      const above = rect.top - 8;
+      const up = below < menu.scrollHeight + 2 && above > below;
+      menu.style.maxHeight = Math.max(0, up ? above : below) + "px";
+      menu.style.top = (up ? rect.top - menu.offsetHeight - 4 : rect.bottom + 4) + "px";
+      menu.style.left =
+        Math.max(
+          4,
+          Math.min(rect.right, document.documentElement.clientWidth - 4) - menu.offsetWidth,
+        ) + "px";
+    }
+    const observer = new ResizeObserver(place);
+    observer.observe(button);
+    observer.observe(button.closest("main")!);
+    observer.observe(menu);
+    menu.addEventListener("toggle", place);
+    window.addEventListener("scroll", place, true);
+    window.addEventListener("resize", place);
+    return () => {
+      observer.disconnect();
+      menu.removeEventListener("toggle", place);
+      window.removeEventListener("scroll", place, true);
+      window.removeEventListener("resize", place);
+    };
+  }, []);
   return (
     <div className="grid min-w-0 grid-cols-1 gap-4 @min-[64rem]:grid-cols-[minmax(0,2.18fr)_minmax(0,1fr)]">
       <section data-slot="card" className={card} aria-labelledby="bars">
-        <header className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <h2 className="mr-auto text-sm font-semibold" id="bars">
-            Work activity
-          </h2>
+        <CardHeader id="bars" title="Work activity">
+          {billing && model && (
+            <ul
+              aria-label="Billing legend"
+              className="flex flex-wrap gap-2 text-[0.6875rem] text-muted-foreground"
+            >
+              {model.billing.map(({ label, tone }) => (
+                <li key={label} className="flex items-center gap-1">
+                  <span className={"size-1.5 rounded-full bg-current " + tone} />
+                  {label}
+                </li>
+              ))}
+            </ul>
+          )}
           <div
             className="flex rounded-md border bg-background p-0.5"
             role="group"
@@ -325,8 +384,9 @@ export function Monthly({
               </button>
             ))}
           </div>
-          <div className="relative">
+          <div className="relative @max-[28rem]:ml-auto">
             <button
+              ref={trigger}
               type="button"
               className="flex items-center gap-1 rounded-md py-1 text-muted-foreground"
               popoverTarget="month-picker"
@@ -336,9 +396,10 @@ export function Monthly({
               <Icon name="down" className="size-3.5" />
             </button>
             <div
+              ref={picker}
               id="month-picker"
               popover="auto"
-              className="m-auto max-h-[90vh] max-w-[95vw] rounded-xl border bg-popover p-3 text-foreground shadow-lg"
+              className="fixed inset-auto m-0 max-w-[calc(100vw-8px)] overflow-auto rounded-xl border bg-popover p-3 text-foreground shadow-lg"
             >
               <CalendarControl value={value} max={max} choose={choose} unit="month" />
               <div className="mt-3 grid grid-cols-3 gap-1">
@@ -356,29 +417,23 @@ export function Monthly({
                         event.currentTarget.closest<HTMLElement>("[popover]")?.hidePopover();
                       }}
                     >
-                      {new Date(date + "-01").toLocaleDateString("en-US", {
-                        timeZone: "UTC",
-                        month: "short",
-                      })}
+                      {monthLabel(date, true)}
                     </button>
                   );
                 })}
               </div>
             </div>
           </div>
-        </header>
-        <div className="grid min-w-0 content-center">
-          {status}
+        </CardHeader>
+        <div className="grid min-h-[13rem] min-w-0 content-center px-4 pb-2 @max-[35rem]:min-h-[14rem]">
+          {failure || (!model && <p className="place-self-center">Loading monthly work…</p>)}
           <Bars key={value} {...{ today, paints, select }} model={model} billing={billing} />
         </div>
       </section>
-      <section data-slot="card" className={card + " self-start px-3!"} aria-labelledby="ring">
-        <header className="flex min-h-8 flex-wrap items-center justify-between gap-1">
-          <h2 className="text-sm font-semibold" id="ring">
-            Time by project
-          </h2>
-          <span className="text-xs text-muted-foreground">{label.split(" ")[0]}</span>
-        </header>
+      <section data-slot="card" className={card + " self-start"} aria-labelledby="ring">
+        <CardHeader id="ring" title="Time by project">
+          <span className="text-muted-foreground">{label.split(" ")[0]}</span>
+        </CardHeader>
         {model ? (
           model.total ? (
             <Ring paints={paints} model={model} />
@@ -386,7 +441,7 @@ export function Monthly({
             <p className="place-self-center text-muted-foreground">No project time this month.</p>
           )
         ) : (
-          <p>See Work activity for the status of this month.</p>
+          failure || <p className="place-self-center">Loading…</p>
         )}
       </section>
     </div>

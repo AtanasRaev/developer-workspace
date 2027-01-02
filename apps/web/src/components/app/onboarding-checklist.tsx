@@ -44,17 +44,20 @@ export function OnboardingChecklist({
       <h2 id="get-started" tabIndex={-1} className="font-semibold">
         Get started
       </h2>
-      <span className="flex items-center gap-2 text-xs text-muted-foreground">
+      <span className="flex items-center gap-2 text-xs text-muted-foreground max-sm:order-1">
         <ProgressBar done={done} total={required.length} />
         {done} of {required.length} required
       </span>
       {next && (
-        <a className="text-accent-foreground hover:underline" href={next.href}>
+        <a className="text-accent-foreground hover:underline max-sm:order-2" href={next.href}>
           {next.action}
         </a>
       )}
-      <details className="group ml-auto contents" open={requested || !next}>
-        <summary className="cursor-pointer rounded-md text-xs text-muted-foreground">
+      <details
+        className="order-last contents open:[&::details-content]:contents"
+        open={requested || !next}
+      >
+        <summary className="min-h-6 cursor-pointer rounded-md py-1 text-xs text-muted-foreground max-sm:order-2">
           Show details
         </summary>
         <div className="order-last grid w-full gap-3 border-t py-2">
@@ -80,13 +83,15 @@ export function OnboardingChecklist({
           </ol>
         </div>
       </details>
-      <DismissOnboarding
-        restore={restore}
-        dismiss={() => {
-          checklistDisplay("reset");
-          hide(true);
-        }}
-      />
+      <div className="ml-auto">
+        <DismissOnboarding
+          restore={restore}
+          dismiss={() => {
+            checklistDisplay("reset");
+            hide(true);
+          }}
+        />
+      </div>
     </section>
   );
 }

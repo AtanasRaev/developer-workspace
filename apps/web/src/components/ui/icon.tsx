@@ -26,6 +26,8 @@ const paths = {
   menu: "M3 5h18M3 12h18M3 19h18",
   check: "m5 12 4 4L19 6",
   plus: "M5 12h14M12 5v14",
+  arrow: "M3 12h18m-7-7 7 7-7 7",
+  warning: "M10.3 4a2 2 0 0 1 3.4 0l8.4 14.5a2 2 0 0 1-1.7 3H3.6a2 2 0 0 1-1.7-3Z M12 9v5m0 3v.2",
   down: "m5 9 7 7 7-7",
   close: "M5 5l14 14M19 5 5 19",
   switch: "m8 8 4-4 4 4m-8 8 4 4 4-4",

@@ -1,12 +1,12 @@
 import { liveRows } from "@/components/app/herdr-live-rows";
 import { agentNames, states, tones } from "@/components/app/herdr-agent-labels";
 import { Placeholder } from "@/components/app/overview/metrics";
-import { duration } from "@/components/app/time-entries/duration";
+import { workSessionLabel } from "@/components/app/herdr-format";
 import { ProjectMark } from "@/components/ui/project-mark";
 import { SummaryTable, ProgressBar } from "@/components/ui/summary";
 import { Icon } from "@/components/ui/icon";
 import { historyLabels } from "@/components/app/herdr-labels";
-import { lastSeen, relativeDay, shortDuration } from "@/lib/display";
+import { observationTime, lastSeen, relativeDay, shortDuration } from "@/lib/display";
 import { available, recent, type Period, type Data } from "./read";
 
 const stateIcons = {
@@ -34,7 +34,7 @@ export function Sessions({
         to see AI agent sessions.
       </p>
     );
-  const { rows } = liveRows(agents, new Map());
+  const { rows, projects: rowProjects } = liveRows(agents, new Map());
 
   const items = rows.filter((r) => r.current).slice(0, 5);
   return (
@@ -44,8 +44,21 @@ export function Sessions({
           {items.map((row) => {
             const type = agentNames[row.type];
             const name = row.name === "Unassigned" ? type : type + " · " + row.name;
+            const observed = observationTime(row.observedAt, agents.checkedAt, zone);
             const links = row.targets
-              .map((t) => t.label + (t.archived ? " · Archived" : ""))
+              .map(({ target, label, archived }) => {
+                if (target.type === "workSession") {
+                  const { project, timestamp } = workSessionLabel(label);
+                  label = project + " · " + observationTime(timestamp, agents.checkedAt, zone);
+                } else if (target.type === "task") {
+                  const project = rowProjects.get(target.projectId);
+                  label =
+                    project && label.startsWith(project + " / ")
+                      ? project + " · " + label.slice(project.length + 3)
+                      : label.replace(" / ", " · ");
+                }
+                return label + (archived ? " · Archived" : "");
+              })
               .join(" · ");
             const meta = row.name + " · " + type + " · " + row.session;
             return (
@@ -70,18 +83,17 @@ export function Sessions({
                       </span>
                       <time
                         dateTime={row.observedAt}
-                        title={"Last observation · " + row.observedAt}
+                        title={"Last observation · " + observed}
                         className="block text-muted-foreground"
                       >
-                        <span className="sr-only">Last observation </span>
-                        {lastSeen(row.observedAt, agents.checkedAt, zone)}
+                        Seen {lastSeen(row.observedAt, agents.checkedAt, zone)}
                       </time>
                     </span>
                   </summary>
                   <div className="pb-2 text-muted-foreground">
                     {meta}
                     {links && <p>{links}</p>}
-                    <p>Last observation · {row.observedAt}</p>
+                    <p>Last observation · {observed}</p>
                   </div>
                 </details>
               </li>
@@ -107,6 +119,7 @@ export function Projects({
   projects,
   details,
   loading,
+  running,
 }: {
   base: string;
   work?: Data["work"];
@@ -114,20 +127,34 @@ export function Projects({
   projects: Data["projects"];
   details?: Data["details"];
   loading: boolean;
+  running?: Extract<Data["timer"], { state: "running" }>;
 }) {
   const rows = work ? recent(work, period) : [];
   const known = available(projects, details);
-  const labels = historyLabels(known);
+  // A running project can be outside both the search page and the work report.
+  const tracking =
+    running && !rows.some((row) => row.id === running.projectId && row.archived)
+      ? (known.find((p) => p.id === running.projectId) ?? {
+          id: running.projectId,
+          name: running.projectName,
+          color: running.projectColor,
+          icon: running.projectIcon,
+        })
+      : undefined;
+  const labels = historyLabels(tracking ? [...known, tracking] : known);
   const first = rows
     .filter((row) => !row.archived)
     .flatMap((row) => known.filter((p) => p.id === row.id));
-  const list = [
+  const ordered = [
     ...first,
     ...projects.items.filter(
       (p) =>
         !first.includes(p) && !p.archivedAt && !rows.some((row) => row.id === p.id && row.archived),
     ),
-  ].slice(0, 5);
+  ];
+  const list = (
+    tracking ? [tracking, ...ordered.filter((p) => p.id !== tracking.id)] : ordered
+  ).slice(0, 5);
   if (!list.length) return <p className="px-5 py-4">No active projects.</p>;
   const columns =
     "grid min-w-0 grid-cols-2 items-center gap-2 px-3 @min-[40rem]:grid-cols-[1.55fr_0.8fr_1fr_1.5fr_1fr_1.1fr]";
@@ -147,21 +174,28 @@ export function Projects({
           <span>Status</span>
           <span>Tasks done</span>
           <span>Repository</span>
-          <span>This month</span>
+          <span className="text-right">This month</span>
           <span className="text-right">Last activity</span>
         </div>
       }
     >
       {list.map((p) => {
         const row = rows.find((r) => r.id === p.id);
-        const counts = "taskStatusCounts" in p ? p.taskStatusCounts : null;
+        const item = projects.items.find((item) => item.id === p.id);
+        const counts = item?.taskStatusCounts;
         const total = counts && Object.values(counts).reduce((a, b) => a + b, 0);
-        const repo = "repository" in p ? p.repository : undefined;
+        const repo = item?.repository;
         const unknown = !work || (!row && work.otherProjects.length > 0);
         const last = row?.last;
-        const exact = duration(row?.seconds ?? 0);
+        const savedDay = unknown
+          ? "Unknown"
+          : last
+            ? relativeDay(last, period.today)
+            : "No work in 62 days";
+        const rounded = shortDuration(row?.seconds ?? 0);
+        const exact = shortDuration(row?.seconds ?? 0, "exact");
         return (
-          <li key={p.id}>
+          <li key={p.id} data-project-row="">
             <a
               className={columns + " group min-h-[47px] py-2 hover:bg-muted @min-[40rem]:py-1"}
               href={base + "/projects/" + p.id}
@@ -178,7 +212,12 @@ export function Projects({
                 {counts && total ? (
                   <span className="flex flex-wrap items-center gap-1">
                     <ProgressBar done={counts.DONE} total={total} />
-                    {counts.DONE} of {total}
+                    <span aria-hidden="true">
+                      {counts.DONE} / {total}
+                    </span>
+                    <span className="sr-only">
+                      {counts.DONE} of {total} tasks completed
+                    </span>
                   </span>
                 ) : counts ? (
                   "No tasks"
@@ -201,12 +240,12 @@ export function Projects({
                 ) : repo === undefined ? (
                   "Unknown"
                 ) : repo === null ? (
-                  "Unlinked"
+                  <span className="text-muted-foreground">Unlinked</span>
                 ) : (
                   "Needs attention"
                 )}
               </span>
-              <span>
+              <span className="text-right tabular-nums">
                 <span className={label}>This month</span>
                 {loading ? (
                   <Placeholder />
@@ -214,25 +253,38 @@ export function Projects({
                   "Unknown"
                 ) : (
                   <span title={exact}>
-                    <span className="group-focus-visible:hidden">
-                      {shortDuration(row?.seconds ?? 0)}
-                    </span>
-                    <span className="sr-only group-focus-visible:not-sr-only">{exact}</span>
+                    {rounded === exact ? (
+                      exact
+                    ) : (
+                      <>
+                        <span aria-hidden="true" className="group-focus-visible:hidden">
+                          {rounded}
+                        </span>
+                        <span className="sr-only group-focus-visible:not-sr-only">{exact}</span>
+                      </>
+                    )}
                   </span>
                 )}
               </span>
               <span className="@min-[40rem]:text-right">
                 <span className={label}>Last activity</span>
-                {loading ? (
+                {tracking?.id === p.id ? (
+                  <span title={loading ? undefined : "Last saved work · " + savedDay}>
+                    <span className="text-success">Tracking now</span>
+                    {!loading && (
+                      <span className="sr-only group-focus-visible:not-sr-only group-focus-visible:block">
+                        Last saved work · {savedDay}
+                      </span>
+                    )}
+                  </span>
+                ) : loading ? (
                   <Placeholder />
-                ) : unknown ? (
-                  "Unknown"
                 ) : last ? (
                   <time dateTime={last} title={last}>
-                    {relativeDay(last, period.today)}
+                    {savedDay}
                   </time>
                 ) : (
-                  "No work in 62 days"
+                  savedDay
                 )}
               </span>
             </a>

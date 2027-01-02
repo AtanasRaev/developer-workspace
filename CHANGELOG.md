@@ -24,7 +24,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 ### Overview
 
 - Personal **Overview** shows the date, compact figures and the next required step. The checklist closes when all required steps are complete. **Show checklist** in **Settings** opens it again.
-- Select a month or a day in **Work activity**. Open **Daily values** for exact times. **Projects** shows task completion and repository status. **AI agents** shows saved links and the time of the last observation.
+- Select a month or a day in **Work activity**. Open **Daily values** for exact times. **Billable** has a color key. **Projects** shows task completion and repository status. The project with a running timer comes first. **AI agents** shows saved links and the time of the last observation in your time zone.
 
 - Personal **Overview** shows your timer, saved work, monthly earnings, recent projects and current AI agent sessions. Use **Team** in the sidebar or the workspace switch to open a Team.
 - **Daily activity** shows saved work and AI agent observations on the same time scale. Separate rows show overlapping work. Patterns identify projects that have the same color. **Work activity** and **Time by project** show the same month. You can group daily time by billing decision.

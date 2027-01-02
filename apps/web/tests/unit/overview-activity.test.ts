@@ -1,3 +1,4 @@
+import { projectShare } from "@/lib/display";
 import { describe, expect, it } from "vitest";
 import type { DailyWork } from "@devws/contracts";
 import { axis } from "@/components/app/herdr-history-data";
@@ -7,7 +8,6 @@ import {
   intervalSeconds,
   monthly,
   monthDates,
-  projectShare,
   segmentSizes,
   timeScale,
 } from "@/app/(app)/app/(overview)/activity-data";

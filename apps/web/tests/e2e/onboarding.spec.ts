@@ -135,7 +135,16 @@ test("a new verified user completes the core checklist and can hide and show it"
     page.getByRole("region", { name: "Get started" }).locator("summary").press("Enter");
   await expect(checklist).toBeHidden();
   await expect(page.getByText("1 of 4 required")).toBeVisible();
-  await openSteps();
+  const card = page.getByRole("region", { name: "Get started" });
+  for (const expanded of [false, true]) {
+    if (expanded) await openSteps();
+    const box = (await card.boundingBox())!;
+    const hide = (await card.getByRole("button", { name: "Hide checklist" }).boundingBox())!;
+    expect(box.x + box.width - hide.x - hide.width).toBeCloseTo(17, 0);
+    expect(hide.y - box.y).toBeLessThan(16);
+    expect((await card.locator("summary").boundingBox())!.height).toBeGreaterThanOrEqual(24);
+    if (expanded) expect((await checklist.boundingBox())!.width).toBeCloseTo(box.width - 34, 0);
+  }
   await expect(done).toHaveCount(1);
 
   await (await navigation(page)).getByRole("link", { name: "Team", exact: true }).press("Enter");
