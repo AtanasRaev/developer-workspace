@@ -1,0 +1,232 @@
+@reference "../../../app/globals.css";
+
+[data-project-directory] {
+  container-type: inline-size;
+}
+[data-project-directory] .page-tabs a[aria-current] span {
+  @apply bg-accent text-accent-foreground;
+}
+.project-tools summary[data-selected="true"] {
+  @apply border-primary bg-accent text-accent-foreground;
+}
+.project-tools .workspace-menu,
+.project-actions .workspace-menu {
+  margin: 0;
+  font-size: 13px;
+}
+:is(.project-tools, .project-actions) .menu-list {
+  position: absolute;
+  inset: 100% 0 auto auto;
+  width: min(13rem, 80vw);
+  max-height: 50dvh;
+  padding: 4px;
+  gap: 0;
+}
+:is(.project-tools, .project-actions) .menu-list [aria-current] {
+  @apply bg-accent text-accent-foreground;
+}
+.project-period .menu-list {
+  left: 0;
+  right: auto;
+}
+.project-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+@container (width < 94rem) {
+  .project-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@container (width < 67rem) {
+  .project-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (width < 44rem) {
+  .project-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container (width < 34rem) {
+  .project-filter .menu-list {
+    left: auto;
+    right: 0;
+  }
+  .project-tools > div:last-child {
+    width: 100%;
+    justify-content: space-between;
+    gap: 4px;
+  }
+  .project-tools summary {
+    padding-inline: 6px;
+    gap: 4px;
+  }
+}
+@container (width < 21rem) {
+  :is(.project-tools, .project-actions) .menu-list {
+    width: min(11rem, 78vw);
+  }
+  .project-tools > div:last-child {
+    justify-content: start;
+  }
+  .project-tools .menu-list {
+    left: 0;
+    right: auto;
+  }
+  .project-tools .project-filter .menu-list {
+    left: auto;
+    right: 0;
+  }
+}
+.project-emblem {
+  background: color-mix(in srgb, currentColor 11%, transparent);
+}
+.project-basis {
+  @apply mb-0.5 flex items-center gap-1 text-xs font-normal text-muted-foreground;
+}
+.project-avatar {
+  @apply relative grid size-[29px] place-items-center rounded-full border-2 border-card bg-accent text-[10px] font-medium text-accent-foreground;
+}
+.project-avatar:first-child {
+  @apply bg-success/15 text-success;
+}
+.project-avatar:nth-child(2) {
+  @apply bg-warning/15 text-warning;
+}
+[data-project-directory] .completion > svg {
+  height: 5px;
+  background-color: light-dark(#dedde9, #343440);
+}
+[data-project-directory] .completion > svg rect {
+  fill: currentColor;
+}
+.project-grid .completion > svg {
+  width: 100%;
+  margin-top: 8px;
+}
+[data-project-directory] .completion > div,
+[data-project-directory] .completion dl,
+.project-table .completion .project-hint {
+  @apply text-muted-foreground;
+}
+[data-project-directory] .completion b {
+  @apply font-semibold text-foreground;
+}
+.project-hint {
+  position: relative;
+  display: inline-flex;
+  max-width: 100%;
+  vertical-align: middle;
+  border-radius: 3px;
+}
+.project-hint .hint-text {
+  @apply sr-only;
+}
+.project-hint:is(:hover, :focus):not([data-hide]) .hint-text {
+  @apply not-sr-only absolute top-full left-0 z-10 rounded-md bg-foreground px-2 py-1 text-xs font-normal text-background shadow-lg;
+  width: max-content;
+  max-width: min(16rem, 65vw);
+  overflow-wrap: anywhere;
+}
+.project-hint.right .hint-text {
+  left: auto !important;
+  right: 0;
+}
+.project-hint.center .hint-text {
+  left: 50% !important;
+  transform: translateX(-50%);
+}
+.project-table :is(td, th) {
+  padding: 0 12px;
+}
+.project-table th {
+  @apply h-9 bg-muted font-medium text-muted-foreground;
+}
+.project-table th:first-child {
+  border-top-left-radius: 9px;
+}
+.project-table th:last-child {
+  border-top-right-radius: 9px;
+  width: 5rem;
+}
+.project-table th:nth-child(3) {
+  width: 18%;
+}
+.project-table thead:has(th:nth-child(7)) th:nth-child(2) {
+  width: 17%;
+}
+.project-table thead:has(th:nth-child(6)) th:nth-child(4) {
+  width: 14%;
+}
+.project-table th:nth-child(5):not(:last-child) {
+  width: 19%;
+}
+.project-table th a {
+  @apply flex items-center gap-1.5 hover:text-foreground;
+}
+.project-table td {
+  @apply h-[46px] border-t;
+}
+.project-table .completion > svg {
+  width: 36%;
+}
+.project-table .project-actions {
+  width: fit-content;
+  margin-inline: auto;
+}
+.project-table .project-label {
+  display: none;
+}
+@container (width < 68rem) {
+  .project-table,
+  .project-table tbody {
+    display: block;
+  }
+  .project-table thead {
+    display: none;
+  }
+  .project-table tr {
+    display: grid;
+    padding: 12px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+  }
+  .project-table tr + tr {
+    @apply border-t;
+  }
+  .project-table td {
+    grid-column: 1/-1;
+    padding: 0;
+    height: auto;
+    border: none;
+  }
+  .project-table td:first-child {
+    grid-column: 1;
+  }
+  .project-table td:last-child {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .project-table .project-label {
+    @apply mb-1 block font-medium text-muted-foreground;
+  }
+  .project-table .completion > svg {
+    width: 25%;
+  }
+  .project-table .project-hint.right .hint-text,
+  .project-hint.center .hint-text {
+    left: 0 !important;
+    right: auto;
+    transform: none;
+  }
+}
+@container (width < 44rem) {
+  .project-hint:is(:hover, :focus):not([data-hide]) .hint-text {
+    position: fixed;
+    inset: auto 8px 8px 8px !important;
+    max-width: none;
+    width: auto;
+    transform: none;
+  }
+}

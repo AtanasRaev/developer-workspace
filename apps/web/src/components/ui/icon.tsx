@@ -54,6 +54,9 @@ const paths = {
   help: "M2 12a10 10 0 1 0 20 0 10 10 0 1 0-20 0 M9 9a3 3 0 1 1 5 2q-2 1-2 3m0 3v.2",
   feedback: "M3 4h18v13H9l-6 4zM7 9h10M7 13h6",
   exit: "M11 4H4v16h7M9 12h13m-5-5 5 5-5 5",
+  filter: "M2 4h20l-8 9v8l-4-2v-6z",
+  sort: "M7 3v18m-4-14 4-4 4 4M17 3v18m-4-4 4 4 4-4",
+  list: "M8 5h13M8 12h13M8 19h13M3 5h1M3 12h1M3 19h1",
   search: "M3 10a7 7 0 1 0 14 0 7 7 0 1 0-14 0 M15 15l6 6",
 };
 export type IconName = keyof typeof paths;

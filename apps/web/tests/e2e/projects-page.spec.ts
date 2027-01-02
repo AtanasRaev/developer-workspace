@@ -1,5 +1,5 @@
 import { leaveWarning } from "./support/unsaved-sign-out";
-import { openTeamProjects, openPersonal } from "./support/overview";
+import { navigation, openTeamProjects, openPersonal } from "./support/overview";
 import { editProject, projectTab, changeProjectState } from "./support/new-project";
 import { controlDeadline } from "./support/deadline";
 import { readFile } from "node:fs/promises";
@@ -8,7 +8,7 @@ import { BASE_URL, E2E_USERS, serverLogFile } from "./support/env";
 import { expect, expectNoHorizontalScroll, signUp, test } from "./support/fixtures";
 import { newProject, openCreatedProject } from "./support/new-project";
 import { scanAccessibility } from "./support/scan-accessibility";
-import { seedDirectory } from "./support/test-db";
+import { withTestDatabase, seedDirectory } from "./support/test-db";
 
 function gate() {
   let resolve!: () => void;
@@ -63,6 +63,12 @@ async function views(page: Page, role: string) {
   await page.setViewportSize(desktop);
   for (const view of ["Grid", "List"]) {
     await link(page, view).click();
+    await expect(link(page, view)).toHaveAttribute("aria-current", "page");
+    const backgrounds = await main(page)
+      .getByRole("navigation", { name: "View" })
+      .getByRole("link")
+      .evaluateAll((links) => links.map((a) => getComputedStyle(a).backgroundColor));
+    expect(backgrounds[0]).not.toBe(backgrounds[1]);
     await expect(
       view === "List" ? page.getByRole("table", { name: "Projects" }) : grid(page),
     ).toBeVisible();
@@ -70,7 +76,7 @@ async function views(page: Page, role: string) {
     await page.setViewportSize(mobile);
     if (view === "List" && role !== "personal") {
       const row = page.getByRole("row").filter({ hasText: orbit });
-      await expect(row.getByText("Shared status", { exact: true })).toBeVisible();
+      await expect(row.getByText("Working members", { exact: true })).toBeVisible();
     }
     await inspect(page, role + "-" + view + "-360");
     await page.setViewportSize(desktop);
@@ -115,9 +121,13 @@ test("Personal projects render without scripts, page, sort and search without ex
   }
   await page.goto(path);
   await expect(link(page, "Active 13")).toBeVisible();
+  await expect(main(page)).toContainText("12 of 13 projects");
   const tiles = grid(page).getByRole("listitem");
   await expect(tiles).toHaveCount(12);
   await expect(tiles.first()).toContainText("2 / 4 · 50%");
+  await expect(tiles.first().locator("svg rect")).toHaveCount(1);
+  await expect(tiles.first().locator("svg rect")).toHaveAttribute("width", "50");
+  await expect(menu(page, "Tracked time")).toContainText("This month");
   await expect(tiles.first()).toContainText("Synthetic/Repo · Needs attention");
   await expect(main(page)).not.toContainText("Shared status");
   await button(page, "Show more").click();
@@ -262,6 +272,8 @@ test("Team roles share status while only the Owner receives time and budgets", a
     await page.goto(path);
     const tile = grid(page).getByRole("listitem").first();
     await expect(tile).toContainText("Jamie River · Working");
+    await expect(tile.locator(".project-avatar")).toHaveText(["JR"]);
+    await expect(link(page, "Clients")).toHaveCount(0);
     await expect(main(page).getByText("Completed sessions only")).toBeVisible();
     await expect(main(page)).toContainText("Others may also be working.");
     for (const period of ["Today", "This week", "This month", "All time"]) {
@@ -289,7 +301,12 @@ test("Team roles share status while only the Owner receives time and budgets", a
       expect(body).toContain(orbit);
       expect(body).not.toMatch(reports);
     }
-    await guest.goto(path + "?period=allTime#create-project-name");
+    await guest.goto(path + "?filter=budget&period=allTime#create-project-name");
+    await expect(menu(guest, "Filter")).toHaveAttribute("aria-label", "Filter: All projects");
+    await expect(guest).not.toHaveURL(/filter=/);
+    await menu(guest, "Filter").click();
+    await expect(link(guest, "With budget")).toHaveCount(0);
+    await guest.keyboard.press("Escape");
     await expect(grid(guest)).toContainText("Jamie River · Paused");
     await expect(main(guest)).not.toContainText(reports);
     await expect(menu(guest, "Tracked time")).toHaveCount(0);
@@ -318,6 +335,36 @@ test("Team roles share status while only the Owner receives time and budgets", a
     expect(privateReads).toEqual([]);
     await expect(main(guest)).not.toContainText(reports);
 
+    await guest.route(
+      "**/work-status/shared",
+      async (route) => {
+        const response = await route.fetch();
+        const json = await response.json();
+        const visible = json.data.find(
+          (item: { project: { id: string } | null }) => item.project?.id === id,
+        );
+        expect(visible).toBeTruthy();
+        json.data.push(
+          ...["Lee Lake", "Kim Rose", "Jo Green", "Sam Gray"].map((name) => ({
+            ...visible,
+            name,
+            userId: crypto.randomUUID(),
+          })),
+          { ...visible, userId: crypto.randomUUID(), name: "Hidden project", project: null },
+        );
+        await route.fulfill({ response, json });
+      },
+      { times: 1 },
+    );
+    await main(guest).getByRole("searchbox").fill("dashboard");
+    const visibleRow = guest.getByRole("row").filter({ hasText: orbit });
+    await expect(visibleRow.locator(".project-avatar")).toHaveText(["JR", "LL", "KR", "+2"]);
+    await expect(visibleRow).not.toContainText("Hidden project");
+    await visibleRow.locator(".project-hint").filter({ hasText: "+2" }).focus();
+    await expect(
+      visibleRow.locator(".hint-text").filter({ hasText: "Jo Green · Paused, Sam Gray · Paused" }),
+    ).toBeInViewport();
+
     const members = path.replace("/app/", "/api/v1/").replace("/projects", "/members");
     async function transfer(owner: Page) {
       const { userId, membershipVersion } = (
@@ -333,7 +380,7 @@ test("Team roles share status while only the Owner receives time and budgets", a
       ).toBe(true);
     }
     for (let n = 1; n <= 7; n++) await addProject(page, path, "Poster " + n);
-    for (const action of ["Show more", "search", "edit", "no matches"]) {
+    for (const action of ["Show more", "search", "edit", "no matches", "budget filter"]) {
       // The access boundary allows one automatic reload per history entry.
       await page.goto("/app");
       await page.goto(path);
@@ -344,7 +391,10 @@ test("Team roles share status while only the Owner receives time and budgets", a
         (r) => r.request().isNavigationRequest() && new URL(r.url()).pathname === path,
       );
       const extra: string[] = [];
-      if (action === "edit") await button(page, "Save changes").click();
+      if (action === "budget filter") {
+        await menu(page, "Filter").click();
+        await link(page, "With budget").click();
+      } else if (action === "edit") await button(page, "Save changes").click();
       else if (action === "search") await main(page).getByRole("searchbox").fill("Orbit");
       else if (action === "no matches") {
         const release = gate();
@@ -373,6 +423,8 @@ test("Team roles share status while only the Owner receives time and budgets", a
       await expect(menu(page, "Tracked time")).toHaveCount(0);
       await menu(page, "Actions for " + orbit).click();
       await expect(main(page).locator("details[open] button")).toHaveCount(0);
+      await expect(menu(page, "Filter")).toHaveAttribute("aria-label", "Filter: All projects");
+      await expect(page).not.toHaveURL(/filter=/);
       await transfer(guest);
     }
   } finally {
@@ -894,5 +946,177 @@ test("a search timeout allows a retry and report timeouts leave the other fields
     await finished.promise;
     await expect(link(page, "Canvas")).toHaveCount(0);
     await expect(grid(page)).toContainText("No budget");
+  }
+});
+
+test("filter, completion and repository order keep focus, history and the private search", async ({
+  page,
+}) => {
+  await page.setViewportSize(desktop);
+  const path = await projects(page, E2E_USERS.directoryChoices);
+  const id = path.split("/")[3]!;
+  const projectsByName = await Promise.all(
+    ["Map", "Ocean", "Sky"].map((name) => addProject(page, path, name)),
+  );
+  await withTestDatabase(async (db) => {
+    for (const [index, name] of ["Acme/Tools", "Beacon/Tools"].entries()) {
+      await db.query(
+        `INSERT INTO "ProjectGitHubRepository" ("workspaceId","projectId",revision,binding,"repositoryId",name,url,"verifiedAt")
+ VALUES ($1,$2,1,$3,$4,$5,$6,now())`,
+        [
+          id,
+          projectsByName[index]!,
+          "a".repeat(64),
+          String(index + 1),
+          name,
+          "https://github.com/" + name,
+        ],
+      );
+    }
+    await db.query(
+      `INSERT INTO "Task" (id,"workspaceId","projectId","creationKey",title,type,status,"updatedAt")
+ VALUES (gen_random_uuid(),$1,$2,gen_random_uuid(),'Work','BUG','IN_PROGRESS',now())`,
+      [id, projectsByName[0]!],
+    );
+  });
+  await page.goto(path + "?period=week");
+  await expect(menu(page, "Tracked time")).toContainText("This week");
+  for (const name of ["Acme/Tools", "Beacon/Tools"])
+    await expect(grid(page).getByText(name, { exact: true })).toBeVisible();
+  await expect(
+    grid(page).getByRole("listitem").filter({ hasText: "Map" }).locator("rect"),
+  ).toHaveAttribute("width", "0");
+  const filter = menu(page, "Filter");
+  const choose = async (name: string) => {
+    await filter.press("Enter");
+    await link(page, name).press("Enter");
+    await expect(filter).toBeFocused();
+    await expect(filter).toContainText(name);
+  };
+  const paused = gate(),
+    release = gate();
+  await page.route("**/projects/search", async (route) => {
+    if (route.request().postDataJSON().filter === "open-tasks") {
+      paused.resolve();
+      await release.promise;
+    }
+    await route.continue();
+  });
+  await choose("With open tasks");
+  await paused.promise;
+  await choose("With repository");
+  await expect(link(page, "Active 2")).toBeVisible();
+  release.resolve();
+  await expect(grid(page)).toContainText("Ocean");
+  await link(page, "List").click();
+  const header = page.getByRole("columnheader", { name: /^Repository/ });
+  await header.getByRole("link").press("Enter");
+  await expect(header.getByRole("link")).toBeFocused();
+  await expect(header).toHaveAttribute("aria-sort", "ascending");
+  await expect(page.getByRole("row").nth(1)).toContainText("Map");
+  await header.getByRole("link").press("Enter");
+  await expect(header).toHaveAttribute("aria-sort", "descending");
+  await expect(page.getByRole("row").nth(1)).toContainText("Ocean");
+  await page
+    .getByRole("columnheader", { name: /Task completion/ })
+    .getByRole("link")
+    .press("Enter");
+  await expect(page.getByRole("row").nth(1)).toContainText("Map");
+  await expect(page.getByRole("columnheader").getByRole("link")).toHaveCount(3);
+  const saved = page.url();
+  await page.goBack();
+  await expect(filter).toContainText("With open tasks");
+  await expect(link(page, "Active 1")).toBeVisible();
+  await page.goto(saved);
+  await expect(filter).toContainText("With repository");
+  await expect(menu(page, "Tracked time")).toContainText("This week");
+  await expect(link(page, "Active 2")).toBeVisible();
+  const search = main(page).getByRole("searchbox");
+  await search.fill("Sky");
+  await expect(button(page, "Show all projects")).toBeVisible();
+  expect(page.url()).toBe(saved);
+  await button(page, "Show all projects").click();
+  await expect(search).toHaveValue("");
+  await expect(main(page)).toContainText("3 of 3 projects");
+});
+
+test("the dialog keeps the selected record after a refusal or a lost reply", async ({ page }) => {
+  const path = await projects(page, E2E_USERS.directoryWrites);
+  const api = path.replace("/app/", "/api/v1/");
+  const other = await addProject(page, path, "Garden");
+  const id = await addProject(page, path, "Garden");
+  await page.goto(path);
+  const dialog = page.getByRole("dialog");
+  const peers = await page.context().newPage();
+  await peers.goto(path);
+  await act(page, "Garden", "Archive");
+  await expect(dialog).toContainText(id);
+  await act(peers, "Garden", "Edit");
+  await peers.getByLabel("Project name").fill("Garden tools");
+  await button(peers, "Save changes").click();
+  await expect(link(peers, "Garden tools")).toBeVisible();
+  await button(page, "Archive project").click();
+  await expect(dialog.getByRole("alert")).toContainText("changed elsewhere");
+  await button(page, "Reload projects").click();
+  await expect(link(page, "Garden tools")).toBeVisible();
+  for (const kind of ["Edit", "Archive", "Restore"]) {
+    const edit = kind === "Edit",
+      restore = kind === "Restore";
+    if (restore) await link(page, "Archived 1").click();
+    const name = edit ? "Garden tools" : "Tools";
+    await act(page, name, kind);
+    await expect(dialog).toContainText(id);
+    if (edit) await dialog.getByLabel("Project name").fill("Tools");
+    const save = button(page, edit ? "Save changes" : kind + " project");
+    await page.route(api + "/" + id, (route) => route.fulfill({ status: 429 }), { times: 1 });
+    await save.press("Enter");
+    await expect(dialog.getByRole("alert")).toContainText("Request limit reached");
+    await page.route(
+      api + "/" + id,
+      async (route) => {
+        expect((await route.fetch()).ok()).toBe(true);
+        await route.abort();
+      },
+      { times: 1 },
+    );
+    await save.press("Enter");
+    await expect(dialog.getByRole("alert")).toContainText("could not confirm");
+    await expect(dialog).toContainText(id);
+    if (edit) await expect(dialog.getByLabel("Project name")).toHaveValue("Tools");
+    if (edit) page.once("dialog", (d) => d.accept());
+    await button(page, "Reload projects").click();
+    await expect(dialog).not.toBeVisible();
+    const result = (await (await page.request.get(api + "/" + id)).json()).data;
+    expect(result.name).toBe("Tools");
+    expect(!!result.archivedAt).toBe(kind === "Archive");
+  }
+  await link(page, "Active 2").click();
+  await expect(link(page, "Garden")).toHaveAttribute("href", path + "/" + other);
+  await expect(link(page, "Tools")).toHaveAttribute("href", path + "/" + id);
+});
+
+test("Owner opens Clients through Finances in both workspaces", async ({ page }) => {
+  await signUp(page, E2E_USERS.directoryClients);
+  await openPersonal(page, "Projects");
+  for (const team of [false, true]) {
+    if (team) {
+      await page.goto("/app/teams");
+      await page.getByLabel("Team workspace name").fill("Atlas Studio");
+      await page.getByRole("button", { name: "Create team workspace" }).click();
+      await expect(page).toHaveURL(/\/team$/);
+    }
+    const root = new URL(page.url()).pathname.replace(/\/(projects|team)$/, "");
+    await (
+      await navigation(page)
+    )
+      .getByRole("link", { name: "Finances", exact: true })
+      .press("Enter");
+    await expect(page).toHaveURL(root + "/finances");
+    await page
+      .getByRole("navigation", { name: "Finance views" })
+      .getByRole("link", { name: "Clients" })
+      .press("Enter");
+    await expect(page).toHaveURL(root + "/clients");
+    await expect(page.locator("summary").filter({ hasText: "New client" })).toBeVisible();
   }
 });

@@ -1,3 +1,4 @@
+import { Menu as SharedMenu } from "@/components/ui/menu";
 import type { ReactNode } from "react";
 import { isGitHubRepositoryName } from "@devws/contracts/github-repository-values";
 import type { Action, Project } from "./directory";
@@ -60,16 +61,30 @@ export function Actions({
   manage?: (kind: Exclude<Action["kind"], "create">) => void;
 }) {
   const repo = project.repository;
+  function choose(button: HTMLButtonElement, kind: Exclude<Action["kind"], "create">) {
+    const menu = button.closest("details")!;
+    menu.open = false;
+    menu.querySelector("summary")?.focus();
+    manage?.(kind);
+  }
   return (
-    <Menu
-      title={"Actions for " + project.name}
-      button={
-        <span aria-hidden="true" className="tracking-wider">
-          •••
-        </span>
+    <SharedMenu
+      label={"Actions for " + project.name}
+      summary={
+        <summary
+          aria-label={"Actions for " + project.name}
+          className="flex size-8 list-none items-center justify-center rounded-md text-muted-foreground hover:bg-muted"
+        >
+          <span aria-hidden="true" className="tracking-wider">
+            •••
+          </span>
+        </summary>
       }
     >
       <a href={path + "/" + project.id}>Open project</a>
+      {project.shared?.length === 0 && (
+        <span className="p-2 text-xs text-muted-foreground">No shared status</span>
+      )}
       {repo?.status === "connected" && repo.name && isGitHubRepositoryName(repo.name) && (
         <a href={"https://github.com/" + repo.name} target="_blank" rel="noreferrer">
           Open on GitHub
@@ -77,22 +92,28 @@ export function Actions({
       )}
       {manage &&
         (project.archivedAt ? (
-          <button className="[@media(scripting:none)]:hidden" onClick={() => manage("restore")}>
+          <button
+            className="[@media(scripting:none)]:hidden"
+            onClick={(e) => choose(e.currentTarget, "restore")}
+          >
             Restore project
           </button>
         ) : (
           <>
-            <button className="[@media(scripting:none)]:hidden" onClick={() => manage("edit")}>
+            <button
+              className="[@media(scripting:none)]:hidden"
+              onClick={(e) => choose(e.currentTarget, "edit")}
+            >
               Edit project
             </button>
             <button
               className="text-destructive [@media(scripting:none)]:hidden"
-              onClick={() => manage("archive")}
+              onClick={(e) => choose(e.currentTarget, "archive")}
             >
               Archive project
             </button>
           </>
         ))}
-    </Menu>
+    </SharedMenu>
   );
 }

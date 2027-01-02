@@ -17,7 +17,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
-import { Tabs, EmptyState } from "@/components/ui/surfaces";
+import { Tabs } from "@/components/ui/surfaces";
 import { useDirectory } from "../use-directory";
 
 import { useHydrated } from "../use-hydrated";
@@ -27,6 +27,7 @@ import {
   directoryControls,
   projectDetails,
   query,
+  filters,
   periods,
   sorts,
   type Action,
@@ -34,8 +35,9 @@ import {
   type Project,
   type Reports,
 } from "./directory";
-import { Grid, ProjectTable } from "./results";
-import { Menu } from "./menus";
+import { Grid, ProjectTable, Footer } from "./results";
+import { Menu } from "@/components/ui/menu";
+import "./projects.css";
 import { workspaceDenied } from "./workspace-denied";
 import { ProjectDialog, type Created } from "./project-dialog";
 
@@ -51,15 +53,15 @@ export function ProjectDirectory({ workspace: { id, team, owner }, initial, firs
   const deny = useWorkspaceDenial();
   const accessDenied = useContext(AccessDenied);
   const [controls, setControls] = useState(initial);
-  const { list, sort, archived, period } = controls;
+  const { list, sort, archived, period, filter } = controls;
   const [created, setCreated] = useState<Created>();
   const [action, open] = useState<Action>();
   const [search, setSearch] = useState({ text: "" });
   const { text } = search;
   const heading = useRef<HTMLHeadingElement>(null);
   const request = useMemo(
-    () => ({ first, archived, sort, search }),
-    [first, archived, sort, search],
+    () => ({ first, archived, sort, filter, search }),
+    [first, archived, sort, filter, search],
   );
 
   const api = "/api/v1/workspaces/" + id + "/";
@@ -86,9 +88,13 @@ export function ProjectDirectory({ workspace: { id, team, owner }, initial, firs
     function fromAddress() {
       if (location.pathname !== path) return;
       clearOnRestore();
-      setControls(
-        directoryControls(Object.fromEntries(new URLSearchParams(location.search)), owner),
-      );
+      const params = new URLSearchParams(location.search);
+      const next = directoryControls(Object.fromEntries(params), owner);
+      if (params.has("filter") && !next.filter) {
+        params.delete("filter");
+        history.replaceState(null, "", path + (params.size ? "?" + params : "") + location.hash);
+      }
+      setControls(next);
     }
     fromAddress();
     window.addEventListener("popstate", fromAddress);
@@ -96,7 +102,8 @@ export function ProjectDirectory({ workspace: { id, team, owner }, initial, firs
   }, [path, owner]);
 
   function select(next: Controls) {
-    history.replaceState(null, "", address(path, next));
+    if (filter !== next.filter) history.pushState(null, "", address(path, next));
+    else history.replaceState(null, "", address(path, next));
     setControls(next);
   }
 
@@ -124,7 +131,10 @@ export function ProjectDirectory({ workspace: { id, team, owner }, initial, firs
         signal,
       });
       if (!response.ok) {
-        await deny(response, signal);
+        if (response.status === 403 && controls.filter === "budget" && !signal.aborted) {
+          history.replaceState(null, "", address(path, { ...controls, filter: undefined }));
+          accessDenied?.("Checking access…");
+        } else await deny(response, signal);
         throw new Error("Search failed");
       }
       return (await response.json()).data;
@@ -203,6 +213,11 @@ export function ProjectDirectory({ workspace: { id, team, owner }, initial, firs
         onClick={(event) => {
           if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
           event.preventDefault();
+          const menu = event.currentTarget.closest("details");
+          if (menu) {
+            menu.open = false;
+            menu.querySelector("summary")?.focus({ preventScroll: true });
+          }
           select(next);
         }}
       >
@@ -212,61 +227,64 @@ export function ProjectDirectory({ workspace: { id, team, owner }, initial, firs
   }
   function choices<Type extends string>(
     labels: Record<Type, string>,
-    field: "sort" | "period",
+    field: "sort" | "period" | "filter",
     choice: Type,
   ) {
+    const title = { sort: "Sort", period: "Tracked time", filter: "Filter" }[field];
     return (
-      <Menu
-        alignStart={field === "period"}
-        title={(field === "sort" ? "Sort: " : "Tracked time: ") + labels[choice]}
-        button={
-          <>
-            {labels[choice]} <Icon name="down" className="size-3" />
-          </>
-        }
-      >
-        {(Object.keys(labels) as Type[]).map((key) => (
-          <Fragment key={key}>{link({ [field]: key }, key === choice, labels[key])}</Fragment>
-        ))}
-      </Menu>
+      <div className={"project-" + field}>
+        <Menu
+          label={title}
+          summary={
+            <summary
+              aria-label={title + ": " + labels[choice]}
+              data-selected={field === "filter" && !!filter}
+              className="flex min-h-[34px] list-none items-center gap-2 rounded-md border bg-card px-2.5 hover:bg-muted"
+            >
+              <Icon
+                name={field === "period" ? "calendar" : field}
+                className="size-4 text-muted-foreground"
+              />
+              {choice === "all" ? "Filter" : labels[choice]}
+              {field !== "filter" && (
+                <Icon name="down" className="size-3.5 text-muted-foreground" />
+              )}
+            </summary>
+          }
+        >
+          {(Object.keys(labels) as Type[]).map((key) =>
+            key === "budget" && !owner ? null : (
+              <Fragment key={key}>
+                {link({ [field]: key === "all" ? undefined : key }, key === choice, labels[key])}
+              </Fragment>
+            ),
+          )}
+        </Menu>
+      </div>
     );
   }
-  const Results = list ? ProjectTable : Grid;
   const waiting = state === "loading" || state === "invalid" || state === "error";
   const count = (other: boolean) => (waiting ? "…" : other ? page.other : page.total);
   const viewClass =
-    "flex items-center gap-1.5 rounded-md px-3 py-1.5 hover:text-foreground aria-current:bg-card aria-current:text-accent-foreground aria-current:shadow-sm";
+    "flex items-center gap-1.5 rounded px-3 py-1 hover:text-foreground aria-[current=page]:bg-border aria-[current=page]:text-foreground aria-[current=page]:shadow-sm [&_svg]:size-4";
   return (
     <main
       onClickCapture={created || state === "changed" ? clearNotice : undefined}
       data-project-directory
       id="main-content"
       tabIndex={-1}
-      className="grid min-w-0 grid-cols-1 gap-5"
+      className="grid min-w-0 grid-cols-1 gap-4"
     >
       <PageHead
         title="Projects"
         headingRef={heading}
         actions={
-          <>
-            {owner && (
-              <>
-                <a
-                  href={path.replace(/projects$/, "clients")}
-                  className="flex items-center gap-2 hover:underline"
-                >
-                  <Icon name="clients" />
-                  Clients
-                </a>
-                {!archived && (
-                  <Button disabled={!ready} onClick={() => open({ kind: "create" })}>
-                    <Icon name="plus" />
-                    New project
-                  </Button>
-                )}
-              </>
-            )}
-          </>
+          owner &&
+          !archived && (
+            <Button disabled={!ready} onClick={() => open({ kind: "create" })}>
+              <Icon name="plus" /> New project
+            </Button>
+          )
         }
       />
       <Tabs label="Project lists">
@@ -276,7 +294,7 @@ export function ProjectDirectory({ workspace: { id, team, owner }, initial, firs
           <>
             <Icon name="folders" />
             Active{" "}
-            <span className="rounded-full bg-muted px-2 py-0.5 text-xs">{count(archived)}</span>
+            <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs">{count(archived)}</span>
           </>,
         )}
         {link(
@@ -285,15 +303,12 @@ export function ProjectDirectory({ workspace: { id, team, owner }, initial, firs
           <>
             <Icon name="archive" />
             Archived{" "}
-            <span className="rounded-full bg-muted px-2 py-0.5 text-xs">{count(!archived)}</span>
+            <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs">{count(!archived)}</span>
           </>,
         )}
       </Tabs>
-      <div className="flex min-w-0 flex-wrap items-center gap-3 text-sm">
-        <nav
-          aria-label="View"
-          className="flex rounded-lg bg-muted p-1 font-medium text-muted-foreground"
-        >
+      <div className="project-tools flex min-w-0 flex-wrap items-center gap-2.5 text-[13px]">
+        <nav aria-label="View" className="flex rounded-lg border p-[3px] text-muted-foreground">
           {link(
             { list: false },
             !list,
@@ -307,18 +322,19 @@ export function ProjectDirectory({ workspace: { id, team, owner }, initial, firs
             { list: true },
             list,
             <>
-              <Icon name="menu" />
+              <Icon name="list" />
               List
             </>,
             viewClass,
           )}
         </nav>
-        <label className="relative min-w-0 grow basis-60">
+        <label className="relative w-[245px] min-w-0 max-sm:order-last max-sm:w-full">
           <Icon name="search" className="absolute top-2.5 left-3 size-4 text-muted-foreground" />
           <Input
             type="search"
-            className="pl-9"
-            placeholder="Search by name or repository"
+            className="h-[34px] border-border bg-card pl-9 text-sm"
+            placeholder="Search projects…"
+            title="Search by name or repository"
             aria-label="Search projects"
             autoComplete="off"
             disabled={!ready}
@@ -329,21 +345,12 @@ export function ProjectDirectory({ workspace: { id, team, owner }, initial, firs
             }}
           />
         </label>
-        <div className="ml-auto flex flex-wrap justify-end gap-2">
-          {period && (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs text-muted-foreground">Completed sessions only</span>
-              {choices(periods, "period", period)}
-            </div>
-          )}
+        {choices(filters, "filter", filter ?? "all")}
+        <div className="ml-auto flex flex-wrap justify-end gap-2.5">
+          {period && choices(periods, "period", period)}
           {choices(sorts, "sort", sort)}
         </div>
       </div>
-      {team && (
-        <p className="text-sm text-muted-foreground">
-          Only people who share their status and project appear here. Others may also be working.
-        </p>
-      )}
       {created && (
         <p
           role="status"
@@ -361,17 +368,58 @@ export function ProjectDirectory({ workspace: { id, team, owner }, initial, firs
         </p>
       )}
       {state === "changed" && <p role="status">The list changed. It starts from the beginning.</p>}
-      {state === "invalid" ? (
-        <p role="status">Enter 2 to 100 characters to search.</p>
-      ) : state === "error" ? (
-        <div role="alert">
-          Projects unavailable. <Button onClick={retry}>Try again</Button>
+      {list && (
+        <ProjectTable
+          items={waiting ? [] : page.items}
+          team={team}
+          path={path}
+          period={period}
+          open={open}
+          sort={sort}
+          link={link}
+        />
+      )}
+      {waiting || !page.items.length ? (
+        <div className="grid min-h-[219px] place-content-center justify-items-center gap-3 rounded-xl border border-dashed p-4 text-center text-sm text-muted-foreground">
+          {state === "invalid" ? (
+            <p role="status">Enter 2 to 100 characters to search.</p>
+          ) : state === "error" ? (
+            <div role="alert">
+              Projects unavailable. <Button onClick={retry}>Try again</Button>
+            </div>
+          ) : state === "loading" ? (
+            <p role="status">Loading…</p>
+          ) : (
+            <>
+              <Icon name="folders" className="size-7" />
+              <p role="status">
+                {filter || text.trim()
+                  ? "No matching projects. Try a different name or repository."
+                  : archived
+                    ? "No archived projects."
+                    : owner
+                      ? "No active projects. Create a project to add tasks and track time."
+                      : "No active projects. Ask the workspace owner to create a project."}
+              </p>
+              {(filter || text.trim()) && (
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    select({ ...controls, filter: undefined });
+                    setSearch({ text: "" });
+                    heading.current?.focus();
+                  }}
+                >
+                  Show all projects
+                </Button>
+              )}
+            </>
+          )}
         </div>
-      ) : state === "loading" ? (
-        <p role="status">Loading…</p>
-      ) : page.items.length ? (
+      ) : (
         <>
-          <Results items={page.items} team={team} path={path} period={period} open={open} />
+          {!list && <Grid items={page.items} team={team} path={path} period={period} open={open} />}
+          <Footer count={page.items.length} total={page.total} team={team} owner={owner} />
           {page.nextCursor && (
             <Button
               className="justify-self-center"
@@ -383,18 +431,7 @@ export function ProjectDirectory({ workspace: { id, team, owner }, initial, firs
             </Button>
           )}
         </>
-      ) : (
-        <EmptyState>
-          {text.trim()
-            ? "No matching projects. Try a different name or repository."
-            : archived
-              ? "No archived projects."
-              : owner
-                ? "No active projects. Create a project to add tasks and track time."
-                : "No active projects. Ask the workspace owner to create a project."}
-        </EmptyState>
       )}
-
       {action && (
         <ProjectDialog
           action={action}
@@ -413,7 +450,12 @@ export function ProjectDirectory({ workspace: { id, team, owner }, initial, firs
             if (typeof mode === "object") setCreated(mode);
             else heading.current?.focus();
             if (mode !== "reload") {
-              const next: Controls = { ...controls, archived: false, sort: "updated" };
+              const next: Controls = {
+                ...controls,
+                filter: undefined,
+                archived: false,
+                sort: "updated",
+              };
               select(next);
             }
             setSearch({ text: mode === "reload" ? text : "" });

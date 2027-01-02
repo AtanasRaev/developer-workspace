@@ -6,6 +6,9 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Projects (Implemented)
 
+- Use filters and sortable headings on **Projects**. Tracked time starts with **This month**. Check exact time and budget values in the hints. The progress bar counts completed tasks only.
+- In a Team, the initials show only members who share their status and project. Open **Finances** to manage **Clients**.
+
 - Filter the project search by repository or open tasks. The Owner can also filter by budget. Sort by repository name or task completion.
 
 ### Application frame

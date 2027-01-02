@@ -1,3 +1,12 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { Grid } from "@/components/app/projects/results";
+import {
+  address,
+  directoryControls,
+  query,
+  type Project,
+} from "@/components/app/projects/directory";
 import { beforeEach, expect, it, vi } from "vitest";
 import { workspaceDenied } from "@/components/app/projects/workspace-denied";
 import { ApiError } from "@/lib/api/errors";
@@ -96,4 +105,76 @@ it.each([
 ] as const)("checks browser report access for %i %s", async (status, code, denied) => {
   const response = Response.json({ error: { code } }, { status });
   expect(await workspaceDenied(response)).toBe(denied);
+});
+
+it("keeps the selected period and filter in the address, without the search text", () => {
+  expect(directoryControls({}, true).period).toBe("month");
+  for (const filter of ["budget", "repository", "no-repository", "open-tasks"]) {
+    const params = { filter, period: "week", archived: "true", sort: "-completion", view: "list" };
+    const controls = directoryControls(params, true);
+    expect(query(controls, " Map ")).toMatchObject({
+      text: "Map",
+      filter,
+      sort: "-completion",
+      archived: "only",
+    });
+    expect(
+      Object.fromEntries(
+        new URL(address("/projects", controls), "https://example.test").searchParams,
+      ),
+    ).toEqual(params);
+    expect(directoryControls(params, false).filter).toBe(filter === "budget" ? undefined : filter);
+  }
+  expect(directoryControls({ filter: "private" }, true).filter).toBeUndefined();
+});
+
+it("shows exact values with short figures and distinguishes incomplete budget data", () => {
+  const budget = {
+    used: "5573.75",
+    budget: { amount: "6800.00", currency: "EUR" as const },
+    otherCurrencies: [],
+    unratedSeconds: 0,
+    usagePercent: "81.97",
+  };
+  function tile(values: Partial<Project>) {
+    const item: Project = {
+      id: "00000000-0000-4000-8000-000000000001",
+      revision: 0,
+      createdAt: "",
+      updatedAt: "",
+      name: "Studio",
+      color: "purple",
+      icon: "layers",
+      repository: null,
+      archivedAt: null,
+      taskStatusCounts: { TODO: 6, IN_PROGRESS: 4, DONE: 14 },
+      ...values,
+    };
+    return renderToStaticMarkup(
+      createElement(Grid, {
+        items: [item],
+        team: false,
+        path: "/projects",
+        period: "month",
+        open: () => {},
+      }),
+    );
+  }
+  const html = tile({ budget, tracked: { month: 141310, allTime: 141310, week: 0, today: 0 } });
+  for (const label of [
+    "39h 15m",
+    "39 h 15 min 10 s",
+    "€5,573.75 / €6,800",
+    "Lifetime budget · 82.0%",
+    "5573.75 / 6800.00 EUR · 81.97%",
+  ])
+    expect(html).toContain(label);
+  expect(tile({ budget: { ...budget, usagePercent: null } })).toContain("Usage unavailable");
+  expect(tile({ budget: { ...budget, unratedSeconds: 15 } })).toContain("Unpriced time: 15 s");
+  expect(
+    tile({ budget: { ...budget, otherCurrencies: [{ currency: "USD", amount: "2.00" }] } }),
+  ).toContain("Excluded from usage: 2.00 USD");
+  expect(tile({ budget: null })).toContain("No budget");
+  expect(tile({ budget: "loading", tracked: "loading" }).match(/Loading…/g)).toHaveLength(2);
+  expect(tile({}).match(/Unavailable/g)).toHaveLength(2);
 });

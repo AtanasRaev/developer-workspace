@@ -599,12 +599,13 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
         main.getByRole("link", { name: "Grid" }),
         main.getByRole("link", { name: "List", exact: true }),
         main.getByRole("searchbox"),
+        main.locator('summary[aria-label^="Filter"]'),
         main.locator('summary[aria-label^="Tracked time"]'),
         main.locator('summary[aria-label^="Sort"]'),
         main.getByRole("link", { name: projectName, exact: true }),
         main.locator('summary[aria-label^="Actions for"]').first(),
       ],
-      main.getByRole("link", { name: "Clients", exact: true }),
+      page.locator(".connection-status summary").last(),
     );
     await launch.press("Enter");
     const dialog = page.getByRole("dialog", { name: "New project" });
