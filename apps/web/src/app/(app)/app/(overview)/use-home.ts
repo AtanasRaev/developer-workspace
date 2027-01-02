@@ -10,7 +10,7 @@ import { readers, recent, type Data } from "./read";
 import { activityMinimum } from "./activity-data";
 
 type Key = keyof Data;
-const primary: Key[] = ["timer", "projects", "agents", "work", "money"];
+const primary: Key[] = ["timer", "projects", "agents", "work", "money", "today"];
 
 export function useHome(workspaceId: string, zone: string) {
   const api = "/api/v1/workspaces/" + workspaceId;
@@ -90,6 +90,7 @@ export function useHome(workspaceId: string, zone: string) {
             error:
               "Could not load " +
               {
+                today: "saved work",
                 saved: "saved work",
                 observations: "agent history",
                 previous: "monthly work",
@@ -124,7 +125,13 @@ export function useHome(workspaceId: string, zone: string) {
   function publish(snapshot: Data["timer"]) {
     if (!mounted.current) return;
     const before = values.current.timer;
-    if (before && before.revision > snapshot.revision) return;
+    if (
+      before &&
+      (before.revision > snapshot.revision ||
+        (before.revision === snapshot.revision &&
+          Date.parse(before.serverNow) > Date.parse(snapshot.serverNow)))
+    )
+      return;
     const changed =
       before && (before.revision !== snapshot.revision || !sameDetails(before, snapshot));
 
@@ -136,12 +143,9 @@ export function useHome(workspaceId: string, zone: string) {
       delete values.current.work;
       active.current.rate?.abort();
       const keys: Key[] = ["timer", "work", "money"];
-      if (
-        !selection.current.day &&
-        (snapshot.state === "idle" || snapshot.revision > before.revision + 1)
-      ) {
-        clear(["saved"]);
-        keys.push("saved");
+      if (snapshot.state === "idle" || snapshot.revision > before.revision + 1) {
+        clear(["today"]);
+        keys.push("today");
       }
       void refresh(keys);
     } else void rate();
@@ -170,13 +174,13 @@ export function useHome(workspaceId: string, zone: string) {
       if (month >= next.from.slice(0, 7)) month = "";
       selection.current = { day, month };
       show(selection.current);
-      const dated: Key[] = ["work", "money"];
-      if (!day || changedZone) dated.push("saved", "observations");
+      const dated: Key[] = ["work", "money", "today"];
+      if (!day || changedZone) dated.push("observations");
+      if (day && changedZone) dated.push("saved");
       if (month && changedZone) dated.push("previous");
       clear([...dated, "details"]);
       keys = [...new Set([...keys, ...dated])];
-    } else if (keys === primary && !selection.current.day)
-      keys = [...keys, "saved", "observations"];
+    } else if (keys === primary && !selection.current.day) keys = [...keys, "observations"];
     const day = selection.current.day || next.today;
     const selectedMonth = selection.current.month;
     if (keys.includes("work") || keys.includes("projects")) active.current.details?.abort();
@@ -220,9 +224,12 @@ export function useHome(workspaceId: string, zone: string) {
             });
             break;
           case "saved":
-            return run("saved", async (source) => {
-              const result = await source.saved(day);
-              if (activeTimer && day === next.today) await timer;
+            if (selection.current.day) return run("saved", (source) => source.saved(day));
+            return;
+          case "today":
+            return run("today", async (source) => {
+              const result = await source.saved(next.today);
+              if (activeTimer) await timer;
               return result;
             });
           case "observations":

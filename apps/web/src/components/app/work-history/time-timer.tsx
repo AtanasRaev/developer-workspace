@@ -66,6 +66,8 @@ export function stoppedWithoutWork(before: TimerSnapshot, after: TimerSnapshot) 
   );
 }
 
+const iconButton =
+  "inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground";
 const changedElsewhere = "The timer changed elsewhere. Check the current timer.";
 export function TimeTimer({
   workspaceId,
@@ -81,6 +83,7 @@ export function TimeTimer({
   refresh?: () => void;
   home?: {
     publish: (value: TimerSnapshot) => void;
+    setUnconfirmed: (value: boolean) => void;
     recordSession: (id: string) => void;
     rate: string;
     rateLabel?: string;
@@ -239,7 +242,12 @@ export function TimeTimer({
     (detached ||
       (editing &&
         (draft.base.revision !== snapshot.revision || !sameDetails(draft.base, snapshot))));
-  const locked = !ready || timer.disabled || !!retry;
+  const uncertain = timer.disabled || !!retry;
+  const setUnconfirmed = home?.setUnconfirmed;
+  useLayoutEffect(() => {
+    setUnconfirmed?.(uncertain);
+  }, [setUnconfirmed, uncertain]);
+  const locked = !ready || uncertain;
   const feedback = issue?.message || notice;
   useLeaveWarning(edited);
   const modal = open && !home?.failed;
@@ -256,6 +264,11 @@ export function TimeTimer({
       message.current?.focus();
     }
   }, [pending, feedback, draft, snapshot, modal]);
+  function closeDialog() {
+    if (pending || retry) return;
+    if (!edited) setDraft(undefined);
+    show(false);
+  }
   function act(send: () => void) {
     focus.current = true;
     setNotice("");
@@ -341,7 +354,7 @@ export function TimeTimer({
         </p>
       )}
       {(home || ((active || detached) && draft)) && (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className={home ? "contents" : "flex flex-wrap items-center gap-2"}>
           {active && (
             <Button disabled={locked || detached || !dirty} onClick={saveDetails}>
               Save details
@@ -361,14 +374,19 @@ export function TimeTimer({
           >
             Cancel
           </Button>
-          {active && dirty && <p id="timer-unsaved">Save or cancel your details first.</p>}
+          {active && dirty && (
+            <p className="basis-full" id="timer-unsaved">
+              Save or cancel your details first.
+            </p>
+          )}
         </div>
       )}
     </>
   );
   const toggle = active && (
     <Button
-      className={home ? "min-h-10 flex-1 text-xs" : undefined}
+      variant={modal ? "outline" : "default"}
+      className={modal ? "mr-auto bg-muted" : home ? "min-h-10 flex-1 text-xs" : undefined}
       disabled={locked}
       onClick={() => act(() => change(snapshot.state === "running" ? "pause" : "resume"))}
     >
@@ -406,15 +424,13 @@ export function TimeTimer({
     <button
       type="button"
       ref={reload}
-      className={
-        home
-          ? "min-h-6 w-fit text-muted-foreground underline-offset-4 hover:underline"
-          : "w-fit text-muted-foreground underline underline-offset-4"
-      }
+      aria-label="Reload timer"
+      title={home ? "Reload timer" : undefined}
+      className={home ? iconButton : "w-fit text-muted-foreground underline underline-offset-4"}
       disabled={!ready || pending}
       onClick={() => act(() => void execute())}
     >
-      Reload timer
+      {home ? <Icon name="refresh" className="size-4" /> : "Reload timer"}
     </button>
   );
   function editDetails() {
@@ -434,7 +450,7 @@ export function TimeTimer({
   );
   if (home) {
     const running = snapshot.state === "running";
-    const canStart = !!projects.length || !!draft;
+    const canStart = !!projects.length || edited;
     return (
       <section
         ref={region}
@@ -458,28 +474,18 @@ export function TimeTimer({
             ) : (
               <strong className="text-sm">Ready to track</strong>
             )}
-            {!modal && (
-              <div
-                className={
-                  active
-                    ? "justify-self-end @max-[20rem]:row-start-3 @max-[20rem]:justify-self-start"
-                    : "justify-self-end"
-                }
-              >
-                {reloadButton}
-              </div>
-            )}
+            <div className="justify-self-end">{!modal && reloadButton}</div>
             {active && (
               <>
                 <a
-                  className="col-span-2 min-w-0 text-sm font-semibold hover:underline @max-[20rem]:col-span-1 [&_[title]]:line-clamp-1"
+                  className="col-span-2 min-w-0 text-sm font-semibold hover:underline [&_[title]]:line-clamp-1"
                   href={`/app/workspaces/${workspaceId}/projects/${snapshot.projectId}/time-entries`}
                 >
                   {mark}
                 </a>
-                <div className="col-span-2 -mt-2 flex items-center justify-between gap-1 @max-[20rem]:contents">
+                <div className="col-span-2 -mt-2 flex items-center justify-between gap-1">
                   <span
-                    className="truncate @max-[20rem]:col-span-2"
+                    className="truncate"
                     title={[snapshot.task?.title, snapshot.description].filter(Boolean).join(" · ")}
                   >
                     {snapshot.task?.title || snapshot.description || "No description"}
@@ -487,14 +493,18 @@ export function TimeTimer({
                   <button
                     ref={edit}
                     type="button"
-                    className="min-h-6 shrink-0 justify-self-end text-muted-foreground hover:underline"
+                    className={
+                      edited ? "min-h-6 shrink-0 text-muted-foreground hover:underline" : iconButton
+                    }
+                    aria-label={edited ? "Continue draft" : "Edit details"}
+                    title={edited ? undefined : "Edit details"}
                     disabled={pending || (locked && !draft)}
                     onClick={() => {
-                      if (!draft) editDetails();
+                      if (!edited) editDetails();
                       show(true);
                     }}
                   >
-                    {draft ? "Continue draft" : "Edit details"}
+                    {edited ? "Continue draft" : <Icon name="pencil" className="size-4" />}
                   </button>
                 </div>
               </>
@@ -523,7 +533,7 @@ export function TimeTimer({
           ) : (
             <>
               <p className="text-sm text-muted-foreground">
-                {draft ? "Unsent timer details" : "No active session"}
+                {edited ? "Unsent timer details" : "No active session"}
               </p>
               {home.loading && !draft ? (
                 <p>Loading projects…</p>
@@ -535,7 +545,7 @@ export function TimeTimer({
                   onClick={() => show(true)}
                 >
                   <Icon name="play" className="size-4 fill-current" />
-                  {draft ? "Continue draft" : "Start session"}
+                  {edited ? "Continue draft" : "Start session"}
                 </Button>
               ) : (
                 <p>
@@ -556,21 +566,16 @@ export function TimeTimer({
           aria-label={active ? "Edit details" : "Start session"}
           onCancel={(event) => {
             event.preventDefault();
-            if (!pending && !retry) show(false);
+            closeDialog();
           }}
         >
           {modal && (
-            <div className="grid gap-4 text-sm">
-              <h2 className="font-semibold">{active ? "Edit details" : "Start session"}</h2>
+            <div className="relative grid grid-cols-1 gap-4 text-sm">
+              <h2 className="pr-9 font-semibold">{active ? "Edit details" : "Start session"}</h2>
               {active && (
                 <div>
                   {mark}
-                  <p>
-                    {snapshot.task?.title ?? "No task"} · {snapshot.description ?? "No description"}
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    Pauses excluded · Saved rate · {home.rate}
-                  </p>
+                  <p className="text-xs text-muted-foreground">Saved rate · {home.rate}</p>
                 </div>
               )}
               {form}
@@ -579,15 +584,30 @@ export function TimeTimer({
                   Load more timer projects
                 </button>
               )}
-              <div className="flex flex-wrap items-center gap-2">
+              {active && stale && (
+                <p>
+                  Current timer · {snapshot.task?.title ?? "No task"} ·{" "}
+                  {snapshot.description ?? "No description"}
+                </p>
+              )}
+              <div className="flex flex-wrap items-start justify-end gap-2">
                 {active ? toggle : start}
                 {draftControls}
-                <Button variant="outline" disabled={pending || !!retry} onClick={() => show(false)}>
-                  Close
-                </Button>
               </div>
-              {reloadButton}
-              {feedbackPanel}
+              <div className="flex flex-wrap items-center gap-2 empty:hidden [&>p]:min-w-0 [&>p]:flex-1">
+                {(issue || stale || notice === changedElsewhere) && reloadButton}
+                {feedbackPanel}
+              </div>
+              <button
+                type="button"
+                className={iconButton + " absolute -top-1 right-0"}
+                aria-label="Close"
+                title="Close and keep draft"
+                disabled={pending || !!retry}
+                onClick={closeDialog}
+              >
+                <Icon name="close" />
+              </button>
             </div>
           )}
         </Dialog>

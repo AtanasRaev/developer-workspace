@@ -191,7 +191,7 @@ test("shows a stopped interval across the Sofia offset change and in Kathmandu",
   await expect(end).toHaveText("2024-10-27 06:45:01 UTC+05:45");
 });
 
-test("keeps the Overview timer inline and refreshes the mounted Team timer project", async ({
+test("puts the Overview project below the timer state at 320 px and refreshes the mounted Team timer project", async ({
   page,
 }) => {
   const personal = await openProjects(page, E2E_USERS.timerRefresh);
@@ -205,18 +205,10 @@ test("keeps the Overview timer inline and refreshes the mounted Team timer proje
     .getByRole("region", { name: "Your timer", exact: true })
     .getByRole("link", { name: "Short" });
   await expect(link).toBeVisible();
-  expect
-    .soft(
-      await link.evaluate((element) => {
-        const state = document.createRange();
-        state.selectNodeContents(element.closest("[data-timer]")!.querySelector("strong")!);
-        return (
-          state.getBoundingClientRect().bottom >
-          element.querySelector("svg")!.getBoundingClientRect().top
-        );
-      }),
-    )
-    .toBe(true);
+  const state = (await page.getByText("Active session", { exact: true }).boundingBox())!;
+  const project = (await link.boundingBox())!;
+  expect(project.y).toBeGreaterThanOrEqual(state.y + state.height);
+  expect(project.x).toBe(state.x);
 
   await page.goto("/app/teams");
   await page.getByLabel("Team workspace name").fill("Timer team");

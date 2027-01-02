@@ -57,6 +57,10 @@ test("a new account can use the checklist, Log time and New project from the key
   await expect(metric(page, "Worked this month")).toHaveText("0m");
   await expect(main(page).locator(".page-head time")).toHaveText("Tuesday, June 23, 2026");
   await expect(main(page)).toContainText("No active projects.");
+  await expect(timer(page).getByRole("link")).toHaveCount(0);
+  await expect(timer(page)).toContainText("Select New project to create a project.");
+  await expect(button(page, "AI agents")).toBeDisabled();
+  await expect(main(page).getByText("Idle or finished")).toHaveCount(0);
   await expect(main(page).getByRole("link", { name: "Enroll a Herdr device" })).toHaveAttribute(
     "href",
     /herdr-devices$/,
@@ -78,6 +82,22 @@ test("a new account can use the checklist, Log time and New project from the key
     ),
   ).toBeCloseTo(17 / 24, 2);
   await capture(page, "new");
+  for (const width of [320, 360, 375, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const header = main(page).locator(".page-head");
+    const box = async (selector: string) => (await header.locator(selector).boundingBox())!;
+    const title = await box("h1"),
+      status = await box(".connection-status"),
+      date = await box("time");
+    const log = await box(".page-actions a"),
+      create = await box(".page-actions button");
+    expect(status.x).toBeGreaterThan(title.x + title.width);
+    expect(status.y + status.height / 2).toBeCloseTo(title.y + title.height / 2, 0);
+    expect(date.y).toBeGreaterThanOrEqual(status.y + status.height);
+    expect(log.y).toBeGreaterThanOrEqual(date.y + date.height);
+    expect(create.y).toBe(log.y);
+    await expectNoHorizontalScroll(page);
+  }
   await main(page).getByRole("link", { name: "Log time" }).press("Enter");
   await expect(page).toHaveURL(/\/time\/new$/);
   await page.goBack();
@@ -253,6 +273,15 @@ test("saved time agrees with Time, Finances and Projects while active work stays
   await day.getByRole("button", { name: "Show details" }).press("Enter");
   await day.getByRole("button", { name: "Show all 7" }).click();
   await expect(day).toContainText("1 running · 5 waiting");
+  const figures = main(page).getByRole("region", { name: "Time and earnings" });
+  await expect(figures).toContainText("7 records · 1 active");
+  await expect(figures).not.toContainText("Loading");
+  const original = await figures.innerText();
+  await button(page, "Previous day").click();
+  await expect(day).not.toContainText("Loading saved work");
+  expect(await figures.innerText()).toBe(original);
+  await button(page, "Next day").click();
+  await day.getByRole("button", { name: "Show all 7" }).click();
   await expect(day).toContainText("Archived · Archived");
   await expect(day).toContainText("Older work");
   await expect(day).toContainText("Saved work · 28m");
@@ -267,7 +296,9 @@ test("saved time agrees with Time, Finances and Projects while active work stays
     await expect(metric(page, label)).toHaveText("28m");
   await expect(metric(page, "Billable this month")).toHaveText("18m");
   await expect(main(page)).toContainText("64.3%");
-  const figures = main(page).getByRole("region", { name: "Time and earnings" });
+  const summary = (await figures.locator("summary").boundingBox())!;
+  const chart = (await main(page).getByRole("region", { name: "Work activity" }).boundingBox())!;
+  expect(chart.y - summary.y - summary.height).toBe(16);
   await expect(figures.getByRole("link", { name: /Set rate/ })).toHaveAttribute(
     "href",
     p.root + "/finances",
@@ -629,6 +660,10 @@ test("timer drafts survive navigation and retries preserve each change", async (
     await button(page, name).press("Enter");
     await expect(timer(page).getByRole("alert")).toContainText("Check the current timer");
     await expect(button(page, name)).toBeEnabled();
+    if (name === "Save details" || name === "Start timer")
+      await expect(
+        page.getByRole("dialog").getByRole("button", { name: "Reload timer" }),
+      ).toBeVisible();
     await button(page, name).press("Enter");
     await expect(timer(page).getByRole("alert")).toContainText("did not confirm");
     await button(page, "Retry timer change").press("Enter");
@@ -1572,6 +1607,11 @@ test("the session dialog keeps drafts and stops only the selected project", asyn
   await expect(button(page, "Start session")).toBeFocused();
   await press("Start session");
   await project.selectOption(p.id);
+  await project.selectOption("");
+  await press("Close");
+  await expect(button(page, "Start session")).toBeVisible();
+  await press("Start session");
+  await project.selectOption(p.id);
   const choice = await project.locator("option:checked").innerText();
   expect(choice).toMatch(/^Beacon · /);
   await press("Select task");
@@ -1595,8 +1635,29 @@ test("the session dialog keeps drafts and stops only the selected project", asyn
   await expect(timer(page)).toContainText("Check maps");
   expect(starts).toEqual([p.id]);
   await expect(timer(page).getByRole("timer")).not.toHaveText("00:00:00");
+  for (const name of ["Edit details", "Reload timer"]) {
+    const icon = button(page, name);
+    await expect(icon).toHaveAttribute("title", name);
+    const box = (await icon.boundingBox())!;
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(24);
+  }
   await press("Edit details");
   await expect(description).toBeFocused();
+  await expect(button(page, "Reload timer")).toHaveCount(0);
+  await expect(button(page, "Close")).toHaveAttribute("title", "Close and keep draft");
+  await press("Close");
+  await expect(button(page, "Continue draft")).toHaveCount(0);
+  await page.setViewportSize({ width: 320, height: 844 });
+  const projectLink = (await timer(page).getByRole("link").boundingBox())!;
+  const active = (await timer(page).getByText("Active session").boundingBox())!;
+  expect(projectLink.y).toBeGreaterThanOrEqual(active.y + active.height);
+  expect(projectLink.x).toBe(active.x);
+  await press("Edit details");
+  await description.fill("Temporary");
+  await description.fill("First route");
+  await page.keyboard.press("Escape");
+  await expect(button(page, "Edit details")).toBeVisible();
+  await press("Edit details");
   await description.fill("Second route");
   await page.getByRole("dialog").getByRole("button", { name: "Pause" }).press("Enter");
   await expect(description).toHaveValue("Second route");

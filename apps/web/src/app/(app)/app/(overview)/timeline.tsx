@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { TimerSnapshot } from "@devws/contracts";
 import type { HistoryLane } from "@devws/contracts/herdr-history";
 import { axis, historyLabels } from "@/components/app/herdr-history-data";
 import { shortDuration } from "@/lib/display";
@@ -13,21 +14,38 @@ export function useTimeline(
   zone: string,
   day?: SavedDay,
   lanes: HistoryLane[] = [],
+  running?: TimerSnapshot,
 ) {
+  const bounds = axis(date, zone, []);
+  const since = running?.runningSince;
   const [stamp, setStamp] = useState(() => Date.now());
   useEffect(() => {
     if (date !== today) return;
     const update = () => setStamp(Date.now());
     const first = setTimeout(update, 0);
-    const timer = setInterval(update, 30000);
+    const midnight = setTimeout(update, Math.max(0, bounds.end - Date.now()));
+    const timer = setInterval(update, since ? 10000 : 30000);
     return () => {
       clearTimeout(first);
+      clearTimeout(midnight);
       clearInterval(timer);
     };
-  }, [date, today]);
-  const bounds = axis(date, zone, []);
+  }, [date, today, since, bounds.end]);
   const extended = axis(date, zone, lanes).extended;
-  const labels = historyLabels(day?.rows.map(({ item }) => item.project) ?? []);
+  const now = date === today && stamp >= bounds.start && stamp < bounds.end ? stamp : undefined;
+  const projects = day?.rows.map(({ item }) => item.project) ?? [];
+  const startTime = since ? Math.max(Date.parse(since), bounds.start) : undefined;
+  const live =
+    running?.state === "running" && now !== undefined && startTime !== undefined && startTime <= now
+      ? {
+          project: { id: running.projectId, name: running.projectName },
+          title: running.task?.title || running.description || "",
+          intervals: [
+            { start: new Date(startTime).toISOString(), end: new Date(now).toISOString() },
+          ],
+        }
+      : undefined;
+  const labels = historyLabels(live ? [...projects, live.project] : projects);
   const rows = (day?.rows ?? [])
     .map(({ item, spans }) => {
       const intervals = clip(spans ?? [], bounds);
@@ -48,7 +66,6 @@ export function useTimeline(
     .sort((a, b) => a.first - b.first);
 
   // Use elapsed hours from local midnight so a repeated hour has its own column.
-  const now = date === today && stamp >= bounds.start && stamp < bounds.end ? stamp : undefined;
   let early = bounds.end,
     late = bounds.start;
   function include(t: number) {
@@ -68,6 +85,7 @@ export function useTimeline(
       }
       for (const mark of lane.marks) include(Date.parse(mark.time));
     }
+  if (live) include(startTime!);
   if (early > late) {
     early = bounds.start;
     late = bounds.end;
@@ -88,6 +106,7 @@ export function useTimeline(
     mismatch: rows.some((row) => row.mismatch) && !!day?.rows.every((row) => row.spans),
     extended,
     rows,
+    live: live && { ...live, name: labels.get(live.project.id)! },
     now,
     fraction,
     ticks,
@@ -98,15 +117,27 @@ export function useTimeline(
 
 export type Timeline = ReturnType<typeof useTimeline>;
 
-function layout({ rows, fraction }: Timeline, width: number) {
+function layout({ rows, live, fraction }: Timeline, width: number) {
   const ends: number[] = [];
-  const blocks = rows.flatMap((row) => {
+  // Only the drawing uses the open interval. Reports use the saved rows.
+  const drawing = rows.map(({ item, name, title, intervals }) => ({
+    project: item.project,
+    name,
+    title,
+    intervals,
+    running: false,
+  }));
+  const blocks = [...drawing, ...(live ? [{ ...live, running: true }] : [])].flatMap((row) => {
     if (!row.intervals.length) return [];
     const spans = row.intervals.map((span) => {
       const { start, end } = span;
-      const x = Math.min(width - 3, width * fraction(Date.parse(start)));
-      const size = Math.max(3, width * fraction(Date.parse(end)) - x - 2);
-      return { x, size, start, end, seconds: intervalSeconds(span) };
+      const right = width * fraction(Date.parse(end));
+      const x = Math.max(
+        0,
+        Math.min((row.running ? right : width) - 3, width * fraction(Date.parse(start))),
+      );
+      const size = Math.max(3, right - x - (row.running ? 0 : 2));
+      return { x, size, start, end, seconds: row.running ? undefined : intervalSeconds(span) };
     });
     // Reserve the entire session, including its pauses, on one track.
     let track = ends.findIndex((end) => end <= spans[0]!.x);
@@ -153,7 +184,7 @@ export function TimelineChart({
       ref={ref}
       className="h-[5.75rem] overflow-y-auto"
       role="group"
-      aria-label="Saved intervals"
+      aria-label={timeline.live ? "Work intervals" : "Saved intervals"}
       tabIndex={height > 64 ? 0 : undefined}
     >
       {width > 0 && (
@@ -183,40 +214,45 @@ export function TimelineChart({
             );
           })}
           {blocks.map(({ x, size, seconds, start, end, track, row, wide }, i) => {
-            const p = paints.get(row.item.project.id)!;
+            const p = paints.get(row.project.id)!;
             const y = 28 + offsets[track]!;
             return (
-              <g key={i} className={p.tone}>
+              <g key={i} className={p.tone} data-running={row.running || undefined}>
                 <title>
                   {[
                     row.name,
                     row.title,
                     time(Date.parse(start)) + " – " + time(Date.parse(end)),
-                    shortDuration(seconds, "exact"),
-                  ].join(" · ")}
+                    seconds === undefined ? "Running" : shortDuration(seconds, "exact"),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </title>
+                {/* SVG centers its stroke on the edge. Keep it inside the interval. */}
                 <rect
+                  transform="translate(.5 .5)"
                   x={x}
                   y={y}
-                  width={size}
-                  height={heights[track]}
+                  width={Math.max(3, size - 1)}
+                  height={heights[track]! - 1}
                   rx="4"
+                  stroke="currentColor"
+                  strokeWidth="1"
                   fill={paint(p)}
-                  fillOpacity={wide ? 0.18 : 1}
+                  className={
+                    wide && !p.pattern
+                      ? "fill-[color-mix(in_srgb,currentColor_18%,theme(colors.card))]"
+                      : undefined
+                  }
                 />
-                {wide && (
-                  <polyline
-                    points={`${x + 1.5},${y + 2} ${x + 1.5},${y + 58}`}
-                    stroke="currentColor"
-                    strokeWidth="3"
-                  />
-                )}
                 {wide && (
                   <foreignObject x={x + 5} y={y} width={size - 5} height={60}>
                     <div className="h-full py-1.5 text-[10.5px] leading-4">
                       <div className="truncate text-[11px] font-semibold">{row.name}</div>
                       <div className="truncate text-foreground">{row.title}</div>
-                      <div className="truncate">{shortDuration(seconds)}</div>
+                      <div className="truncate">
+                        {seconds === undefined ? "Running" : shortDuration(seconds)}
+                      </div>
                     </div>
                   </foreignObject>
                 )}
@@ -226,7 +262,7 @@ export function TimelineChart({
           {xNow !== undefined && (
             <>
               <path
-                d={`M${Math.max(0, Math.min(width - 40, xNow - 20))} 0h40v19h-40Z`}
+                d={`M${Math.max(0, Math.min(width - 40, xNow - 20))} 4q0-4 4-4h32q4 0 4 4v11q0 4-4 4h-32q-4 0-4-4Z`}
                 className="fill-primary"
               />
               <text

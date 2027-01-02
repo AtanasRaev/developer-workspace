@@ -17,6 +17,7 @@ import type { HerdrHistory } from "@devws/contracts/herdr-history";
 
 export type Period = ReturnType<typeof month>;
 export type Data = {
+  today: SavedDay;
   saved: SavedDay;
   observations: HerdrHistory | null;
   previous: DailyWork;

@@ -1,13 +1,6 @@
 import { useState, type ReactNode } from "react";
-import type { HerdrHistory, HistoryLane } from "@devws/contracts/herdr-history";
-import {
-  axis,
-  deviceChoice,
-  historyLabels,
-  strip,
-  durations,
-} from "@/components/app/herdr-history-data";
-import { LaneChart } from "@/components/app/history-charts";
+import type { HerdrHistory } from "@devws/contracts/herdr-history";
+import { axis, deviceChoice, historyLabels, durations } from "@/components/app/herdr-history-data";
 import { shortDuration, shortTime } from "@/lib/display";
 import { CardHeader } from "./card-header";
 import { shortHerdrId } from "@/components/app/herdr-format";
@@ -18,7 +11,15 @@ import type { SavedDay } from "./activity-reads";
 import { useReport } from "./use-report";
 import { useHydrated } from "@/components/app/use-hydrated";
 import { Icon } from "@/components/ui/icon";
-import { AgentTrack, Legend, currentCounts, agentTitle } from "./agent-tracks";
+import {
+  AgentTrack,
+  AgentStrip,
+  Legend,
+  currentCounts,
+  prepareAgents,
+  useTrackWidth,
+  type AgentRow,
+} from "./agent-tracks";
 import type { Data } from "./read";
 import { CalendarControl } from "./calendar-control";
 
@@ -26,10 +27,6 @@ type Scale = ReturnType<typeof axis>;
 function clock(zone: string, scale: Scale) {
   return (time: string | number) =>
     shortTime(time, zone, scale.dayMs === 86400000 ? "second" : "offset");
-}
-
-function laneKey(lane: HistoryLane) {
-  return [lane.device.id, lane.streamId, lane.agentSessionId].join("/");
 }
 
 function useRows(limit: number, keys: string[]) {
@@ -141,18 +138,23 @@ function Saved({
 
 function Observations({
   history,
+  sessions,
   scale,
   time,
 }: {
   history?: HerdrHistory | null;
+  sessions: AgentRow[];
   scale: Timeline;
   time: ReturnType<typeof clock>;
 }) {
   const ref = useReport();
-  const rows = useRows(5, history?.lanes?.map(laneKey) ?? []);
+  const rows = useRows(
+    5,
+    sessions.map((row) => row.key),
+  );
   if (!history) return null;
-  const { totals, lanes = [], complete, truncated } = history;
-  const devices = historyLabels(lanes.map((lane) => deviceChoice(lane.device)));
+  const { totals, complete, truncated } = history;
+  const devices = historyLabels(sessions.map(({ lane }) => deviceChoice(lane.device)));
   const label = (key: string, name: string) => (key === "waiting" ? "Waiting" : name);
   const available = history.detailAvailable && !scale.extended;
   return (
@@ -182,31 +184,33 @@ function Observations({
             </p>
           ) : (
             <Rows {...rows}>
-              {lanes.map((lane) => (
-                <li className="grid min-w-0 gap-1 py-1.5 wrap-anywhere" key={laneKey(lane)}>
-                  <details>
-                    <summary data-row={laneKey(lane)} className="cursor-pointer text-xs">
-                      {lane.profile && lane.profile.name + " · "}
-                      {lane.agentType ? agentNames[lane.agentType] : "Agent"} ·{" "}
-                      {devices.get(lane.device.id)} · {shortHerdrId(lane.agentSessionId)}
-                    </summary>
-                    <ul className="text-xs">
-                      {lane.intervals.map(({ start, end, state }, i) => (
-                        <li key={i}>
-                          {label(state, durations.find(([s]) => s === state)![1])} · {time(start)} –{" "}
-                          {time(end)}
-                        </li>
-                      ))}
-                      {lane.marks.map(({ time: at, kind }, i) => (
-                        <li key={i}>
-                          {kind === "finished" ? "Finished" : "Attention"} · {time(at)}
-                        </li>
-                      ))}
-                    </ul>
-                  </details>
-                  <LaneChart grid={scale.grid} paths={strip(lane, scale.position).paths} />
-                </li>
-              ))}
+              {sessions.map((row) => {
+                const { lane, key } = row;
+                return (
+                  <li className="grid min-w-0 gap-1 py-1.5 wrap-anywhere" key={key}>
+                    <details>
+                      <summary data-row={key} className="cursor-pointer text-xs">
+                        {lane.profile && lane.profile.name + " · "}
+                        {lane.agentType ? agentNames[lane.agentType] : "Agent"} ·{" "}
+                        {devices.get(lane.device.id)} · {shortHerdrId(lane.agentSessionId)}
+                      </summary>
+                      <ul className="text-xs">
+                        {row.exact.map(({ start, end, label }, i) => (
+                          <li key={i}>
+                            {label} · {time(start)} – {time(end)}
+                          </li>
+                        ))}
+                        {lane.marks.map(({ time: at, kind }, i) => (
+                          <li key={i}>
+                            {kind === "finished" ? "Finished" : "Attention"} · {time(at)}
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                    <AgentStrip row={row} scale={scale} />
+                  </li>
+                );
+              })}
             </Rows>
           )}
         </>
@@ -222,6 +226,7 @@ export function Daily({
   zone,
   choose,
   saved,
+  running,
   history,
   agents,
   workStatus,
@@ -235,6 +240,7 @@ export function Daily({
   zone: string;
   choose: (date: string) => void;
   saved?: SavedDay;
+  running?: Data["timer"];
   agents?: Data["agents"];
   history?: HerdrHistory | null;
   workStatus: ReactNode;
@@ -248,6 +254,7 @@ export function Daily({
     zone,
     saved,
     history?.detailAvailable ? history.lanes : undefined,
+    running,
   );
   const scale = timeline.bounds;
   const time = clock(zone, scale);
@@ -257,6 +264,16 @@ export function Daily({
     history?.detailAvailable && !timeline.extended && !timeline.mismatch
       ? (history.lanes ?? [])
       : [];
+  const { ref, width } = useTrackWidth();
+  const sessions = prepareAgents(
+    lanes,
+    date === today ? agents : undefined,
+    width,
+    timeline.fraction,
+  );
+  const [allFor, showAll] = useState("");
+  const all = allFor === date;
+  const visible = expanded && all ? sessions : sessions.slice(0, 5);
   const observed = history?.days[0]?.observed;
   const counts = date === today && observed && currentCounts(agents);
   const missing = saved?.rows.some((row) => !row.spans);
@@ -291,7 +308,10 @@ export function Daily({
         aria-expanded={expanded && !!lanes.length}
         disabled={!lanes.length}
         type="button"
-        onClick={() => expand(!expanded)}
+        onClick={() => {
+          expand(!expanded);
+          showAll("");
+        }}
       >
         <Icon name="bot" className="size-3.5" /> AI agents{" "}
         {lanes.length > 0 && (
@@ -311,6 +331,11 @@ export function Daily({
           <CalendarControl value={date} max={today} unit="day" choose={choose} />
         </CardHeader>
       </div>
+      {timeline.live && (
+        <p className="sr-only">
+          {timeline.live.name} · {timeline.live.title} · Running
+        </p>
+      )}
       {timeline.mismatch && (
         <p>
           The chart is hidden because your browser and the server use different rules for this day’s
@@ -332,14 +357,36 @@ export function Daily({
               <TimelineChart {...{ timeline, paints, time }} />
             </div>
           )}
-          <div className="absolute inset-x-0 top-2 text-muted-foreground @min-[32rem]:top-8">
-            {workStatus ?? (saved && !saved.rows.length && <p>No saved work on this day.</p>)}
+          <div
+            className={
+              timeline.live
+                ? "text-muted-foreground"
+                : "absolute inset-x-0 top-2 text-muted-foreground @min-[32rem]:top-8"
+            }
+          >
+            {workStatus ??
+              (!timeline.live && saved && !saved.rows.length && <p>No saved work on this day.</p>)}
           </div>
           <ul
-            aria-label="Saved work"
-            tabIndex={timeline.rows.length > 4 ? 0 : undefined}
+            aria-label={timeline.live ? "Work intervals" : "Saved work"}
+            tabIndex={timeline.rows.length + Number(!!timeline.live) > 4 ? 0 : undefined}
             className="my-2 grid h-[12.75rem] min-w-0 content-start gap-1 overflow-y-auto @min-[32rem]:hidden"
           >
+            {timeline.live && (
+              <li className="flex min-w-0 items-center gap-2 rounded bg-muted p-2">
+                <span>
+                  <Dot
+                    tone={paints.get(timeline.live.project.id)!.tone}
+                    project={paints.get(timeline.live.project.id)}
+                  />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <strong className="block truncate">{timeline.live.name}</strong>
+                  <span className="block truncate">{timeline.live.title}</span>
+                </div>
+                Running
+              </li>
+            )}
             {timeline.rows.map((row) => (
               <li
                 key={row.item.id}
@@ -364,33 +411,53 @@ export function Daily({
           {agentTitleRow}
           {counts && <span className="text-[0.6875rem] text-muted-foreground">{counts}</span>}
         </div>
-        <div className="relative grid min-h-12 min-w-0 items-center text-muted-foreground @max-[32rem]:min-h-26 [&>p]:p-0">
+        <div
+          ref={ref}
+          className="relative grid min-h-12 min-w-0 grid-cols-1 items-center text-muted-foreground @max-[32rem]:min-h-26 [&>p]:p-0"
+        >
           {agentMessage}
-          {lanes.length > 0 && (
-            <div className={details ? "" : "@max-[32rem]:hidden"}>
-              <AgentTrack {...{ lanes, timeline, time }} />
-            </div>
-          )}
-          {lanes.length > 0 && (
-            <ul
-              aria-label="Agent sessions"
-              className="my-1 grid h-24 content-start gap-1 overflow-y-auto @min-[32rem]:hidden"
-              tabIndex={0}
-            >
-              {lanes.flatMap((lane) =>
-                lane.intervals.map(({ start, end, state }, i) => (
-                  <li key={laneKey(lane) + "/" + i} className="flex min-w-0 justify-between gap-1">
-                    <strong className="truncate">{agentTitle(lane)}</strong>
-                    <span>
-                      {state === "waiting" ? "Waiting" : durations.find(([s]) => s === state)![1]}
-                    </span>
-                    <span className="shrink-0">
-                      {time(start).slice(0, 5)} – {time(end).slice(0, 5)}
-                    </span>
+          {sessions.length > 0 && (
+            <>
+              <div className="@max-[32rem]:hidden">
+                <AgentTrack rows={sessions} time={time} />
+              </div>
+              <ul
+                aria-label="Agent sessions"
+                className={
+                  "my-1 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] content-start gap-1 @min-[32rem]:hidden " +
+                  (expanded ? "" : "h-24 overflow-y-auto")
+                }
+                tabIndex={expanded ? undefined : 0}
+              >
+                {visible.map(({ key, name, pieces, lane }) => (
+                  <li
+                    key={key}
+                    className="col-span-3 grid grid-cols-subgrid items-baseline gap-y-1"
+                  >
+                    <strong className="truncate text-foreground" title={name}>
+                      {name}
+                    </strong>
+                    {pieces.length ? (
+                      pieces.map(({ start, end, label }, i) => (
+                        <div className="contents" key={i}>
+                          <span className="col-start-2">{label}</span>
+                          <span className="text-right tabular-nums">
+                            {time(start).slice(0, 5)} – {time(end).slice(0, 5)}
+                          </span>
+                        </div>
+                      ))
+                    ) : (
+                      <span className="col-span-2">See event details</span>
+                    )}
+                    {expanded && (
+                      <span className="col-span-3 truncate border-b pb-1">
+                        {lane.projects?.map((p) => p.name).join(", ") || lane.device.name}
+                      </span>
+                    )}
                   </li>
-                )),
-              )}
-            </ul>
+                ))}
+              </ul>
+            </>
           )}
           {!timeline.mismatch && now !== undefined && (
             <i
@@ -401,23 +468,33 @@ export function Daily({
           )}
         </div>
         {expanded &&
-          lanes.map((lane) => (
-            <div key={laneKey(lane)} className="contents">
-              <div className="min-w-0 border-t px-2 text-[0.6875rem] @min-[32rem]:h-10 @min-[32rem]:pt-1">
-                <strong className="block truncate">{agentTitle(lane)}</strong>
+          visible.map((row) => (
+            <div key={row.key} className="hidden @min-[32rem]:contents">
+              <div className="h-10 min-w-0 border-t px-2 pt-1 text-[0.6875rem]">
+                <strong className="block truncate">{row.name}</strong>
                 <span className="block truncate text-muted-foreground">
-                  {lane.projects?.map((p) => p.name).join(", ") || lane.device.name}
+                  {row.lane.projects?.map((p) => p.name).join(", ") || row.lane.device.name}
                 </span>
               </div>
               <div className="min-w-0 border-t">
-                {lane.intervals.length ? (
-                  <AgentTrack lanes={[lane]} {...{ timeline, time }} single />
+                {row.pieces.length ? (
+                  <AgentTrack rows={[row]} time={time} single />
                 ) : (
                   <span>See event details</span>
                 )}
               </div>
             </div>
           ))}
+        {expanded && sessions.length > 5 && (
+          <button
+            type="button"
+            className="w-fit rounded py-1 font-medium text-primary hover:underline"
+            aria-expanded={all}
+            onClick={() => showAll(all ? "" : date)}
+          >
+            {all ? "Show fewer" : "Show all " + sessions.length}
+          </button>
+        )}
       </div>
       {missing && (
         <p>
@@ -429,7 +506,7 @@ export function Daily({
       )}
       <div className="mt-6 flex flex-wrap items-center justify-between gap-2 text-[0.6875rem] text-muted-foreground">
         <span>{zone}</span>
-        <Legend />
+        <Legend thin={sessions.some((row) => row.pieces.some((p) => p.thin))} />
         <button
           type="button"
           disabled={!ready}
@@ -451,7 +528,13 @@ export function Daily({
           <p className="text-xs text-muted-foreground">
             Agent time is separate from your work. Blank areas have no observations.
           </p>
-          <Observations key={"agents-" + date} history={history} scale={timeline} time={time} />
+          <Observations
+            key={"agents-" + date}
+            history={history}
+            sessions={sessions}
+            scale={timeline}
+            time={time}
+          />
         </div>
       </div>
     </section>

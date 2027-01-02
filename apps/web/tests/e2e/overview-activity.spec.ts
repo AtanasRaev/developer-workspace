@@ -31,7 +31,7 @@ function gate() {
   return { wait, open };
 }
 
-test("ten overlapping records and simultaneous agents use separate rows and omit pauses and the live timer", async ({
+test("ten overlapping records and simultaneous agents use separate rows and exclude the live timer from saved work", async ({
   page,
 }) => {
   const p = await personal(page);
@@ -139,9 +139,11 @@ test("ten overlapping records and simultaneous agents use separate rows and omit
   await expect(region(page, "Your timer")).toContainText("Active session");
   const area = daily(page);
   await expect(area).toContainText("Saved work · 19h 00m");
+  await expect(area.getByText("Idle or finished")).toHaveCount(0);
   await expect(area.getByRole("link")).toHaveCount(0);
   await openDay(page);
   const agentsToggle = area.getByRole("button", { name: "AI agents" });
+  await page.setViewportSize({ width: 1440, height: 900 });
   const tracks = area.getByRole("group", { name: "Agent intervals" });
   await expect(tracks).toHaveCount(1);
   await agentsToggle.press("Enter");
@@ -158,7 +160,10 @@ test("ten overlapping records and simultaneous agents use separate rows and omit
   await agentsToggle.press("Space");
   await expect(tracks).toHaveCount(1);
   await expect(agentsToggle).toBeFocused();
+  await page.setViewportSize({ width: 360, height: 800 });
   const chart = area.locator("svg:has(rect)");
+  const savedBlocks = chart.locator("g:not([data-running]) > rect");
+  await expect(chart.locator("[data-running]")).toHaveCount(1);
   await expect(area.getByRole("link")).toHaveCount(6);
   await expect(area.getByRole("link").first()).toContainText("Check maps");
   const expand = area.getByRole("button", { name: "Show all 10" });
@@ -175,21 +180,21 @@ test("ten overlapping records and simultaneous agents use separate rows and omit
   await expect(link).toContainText(
     "Only the total is shown because the intervals are unavailable.",
   );
-  await expect(chart.locator("rect")).toHaveCount(9);
+  await expect(savedBlocks).toHaveCount(9);
   await area.getByRole("button", { name: "Try again" }).press("Enter");
   await expect(link).toContainText("01:00:00 – 01:30:00 · 02:30:00 – 03:00:00");
-  await expect(chart.locator("rect")).toHaveCount(11);
+  await expect(savedBlocks).toHaveCount(11);
   await expect(chart.locator("foreignObject")).toHaveCount(0);
   await expect(chart.locator("line")).toHaveCount(1);
-  const blocks = await chart
-    .locator("rect")
-    .evaluateAll((nodes) => nodes.map((el) => el.getBoundingClientRect().toJSON()));
+  const blocks = await savedBlocks.evaluateAll((nodes) =>
+    nodes.map((el) => el.getBoundingClientRect().toJSON()),
+  );
   expect(new Set(blocks.map((b) => b.y)).size).toBe(10);
   expect(blocks[0].y).toBe(blocks[1].y);
   expect(blocks[0].right).toBeLessThan(blocks[1].left);
   expect(blocks.every((b) => b.width >= 3)).toBe(true);
   await fewer.press("Enter");
-  await expect(chart.locator("rect")).toHaveCount(11);
+  await expect(savedBlocks).toHaveCount(11);
   await expand.press("Enter");
   await expect(area.getByRole("link", { name: /Route 1/ })).toHaveAttribute(
     "href",
@@ -315,10 +320,12 @@ test("rapid day changes discard late replies and an old selection makes no autom
   await page.clock.install({ time: new Date("2026-10-15T12:00Z") });
   const pending = gate(),
     seen = gate();
-  let reads = 0;
+  let reads = 0,
+    todayReads = 0;
   await page.route(p.api + "/work-history/search", async (route) => {
-    reads++;
     const { from } = route.request().postDataJSON();
+    if (from === "2026-10-15") todayReads++;
+    else reads++;
     if (from === "2026-10-14") {
       seen.open();
       await pending.wait;
@@ -401,6 +408,7 @@ test("rapid day changes discard late replies and an old selection makes no autom
   await fresh;
   await expect(daily(page)).toContainText("Survey 2026-10-13");
   expect(reads).toBe(n);
+  expect(todayReads).toBe(2);
   await day(page).fill("2024-01-01");
   await expect(daily(page)).toContainText("last 13 months");
   await expect(daily(page)).toContainText("Survey 2024-01-01");
@@ -1200,4 +1208,248 @@ test("adjacent seconds and simultaneous work stay visible on an eight-hour scale
   expect(new Set(blocks.map((b) => b.y)).size).toBe(3);
   await openDay(page);
   await expect(daily(page).getByRole("link").and(page.locator("li a"))).toHaveCount(3);
+});
+
+test("only today's confirmed running interval grows and all totals exclude it", async ({
+  page,
+}) => {
+  const p = await personal(page);
+  await setE2eTimeZone(owner.email, "UTC");
+  await page.clock.install({ time: new Date("2026-10-15T12:15:00Z") });
+  await page.setViewportSize({ width: 1440, height: 940 });
+  let state = "running",
+    revision = 1;
+  let since = "2026-10-15T10:00:00Z";
+  const api = p.api + "/timer";
+  await page.route(api, (route) => {
+    if (route.request().method() === "PATCH") {
+      const { action } = route.request().postDataJSON();
+      state = action === "pause" ? "paused" : action === "stop" ? "idle" : "running";
+      revision++;
+    }
+    const idle = state === "idle";
+    return route.fulfill({
+      json: {
+        data: {
+          state,
+          revision,
+          serverNow: "2026-10-15T12:15:00Z",
+          runningSince: state === "running" ? since : null,
+          recordedSeconds: 0,
+          projectId: idle ? null : p.id,
+          projectName: idle ? null : "Coastal survey",
+          projectColor: idle ? null : "mint",
+          task: idle ? null : { id: p.id, title: "Check maps" },
+          description: null,
+        },
+      },
+    });
+  });
+  await page.goto("/app");
+  const area = daily(page);
+  const live = area.locator("[data-running]");
+  const block = live.locator("rect");
+  await expect(live.locator("foreignObject")).toHaveText("Coastal surveyCheck mapsRunning");
+  await expect(live).toHaveClass(/086c54/);
+  await expect(block).toHaveAttribute("stroke", "currentColor");
+  await expect(block).toHaveAttribute("rx", "4");
+  await expect(block).not.toHaveCSS("fill", "rgb(0, 0, 0)");
+  const width = async () => Number(await block.getAttribute("width"));
+  const first = await width();
+  await page.clock.fastForward(30000);
+  await expect.poll(width).toBeGreaterThan(first);
+  await expect(area).toContainText("0m");
+  const figures = region(page, "Time and earnings");
+  await expect(figures).toContainText("0 records · 1 active");
+  await expect(figures.locator("dd:nth-of-type(1)")).toHaveText([
+    "0m",
+    "0m",
+    "0m",
+    "0m",
+    "No amounts reported",
+  ]);
+  await expect(ring(page)).toContainText("No project time");
+  await button(page, "Previous day").click();
+  await expect(live).toHaveCount(0);
+  await expect(figures).toContainText("0 records · 1 active");
+  await button(page, "Next day").click();
+  await expect(live).toHaveCount(1);
+  await page.route(api, (route) => route.fulfill({ status: 503, json: {} }), { times: 1 });
+  await button(page, "Reload timer").click();
+  await expect(region(page, "Your timer")).toContainText("Could not read the timer");
+  await expect(live).toHaveCount(0);
+  await button(page, "Reload timer").click();
+  await expect(live).toHaveCount(1);
+  await page.route(api, (route) => route.fulfill({ status: 503, json: {} }), { times: 1 });
+  await resume(page);
+  await expect(page.getByText("Could not load the timer.", { exact: false })).toBeVisible();
+  await expect(live).toHaveCount(0);
+  await button(page, "Try again").click();
+  await expect(live).toHaveCount(1);
+  const delayed = gate(),
+    seen = gate();
+  await page.route(
+    api,
+    async (route) => {
+      seen.open();
+      await delayed.wait;
+      await route.fulfill({
+        json: {
+          data: {
+            state: "running",
+            revision: 1,
+            projectId: p.id,
+            projectName: "Old",
+            runningSince: since,
+            serverNow: since,
+            recordedSeconds: 0,
+            task: null,
+            description: null,
+          },
+        },
+      });
+    },
+    { times: 1 },
+  );
+  await resume(page);
+  await seen.wait;
+  await expect(live).toHaveCount(0);
+  await button(page, "Pause").click();
+  await expect(button(page, "Resume")).toBeVisible();
+  delayed.open();
+  await expect(live).toHaveCount(0);
+  since = "2026-10-15T11:10:00Z";
+  await button(page, "Resume").click();
+  await expect(live.locator("title")).toContainText("11:10:00");
+  await page.clock.setSystemTime(new Date("2026-10-16T00:01:00Z"));
+  await page.clock.fastForward(10000);
+  await expect(live).toHaveCount(0);
+  await resume(page);
+  await expect(day(page)).toHaveValue("2026-10-16");
+  await expect(block).toHaveAttribute("x", "0");
+  await button(page, "Stop").click();
+  await expect(button(page, "Start session")).toBeVisible();
+  await expect(live).toHaveCount(0);
+});
+
+test("ordered agents share five rows, project colors and exact gaps at both widths", async ({
+  page,
+}) => {
+  const p = await personal(page);
+  await setE2eTimeZone(owner.email, "UTC");
+  await page.clock.install({ time: new Date("2026-10-15T12:15:00Z") });
+  const date = "2026-10-15";
+  const at = (m: number) => new Date(Date.parse(date + "T08:00Z") + 60000 * m).toISOString();
+  const id = randomUUID(),
+    streamId = randomUUID();
+  const lanes = Array.from({ length: 11 }, (_, i) => ({
+    agentSessionId: randomUUID(),
+    streamId,
+    agentType: "codex",
+    profile: { name: "Agent " + i },
+    device: { id, name: "Studio" },
+    marks: [],
+    projects: i ? [{ id: p.id, name: "Coast", color: "mint" }] : [],
+    intervals: [
+      { start: at(0), end: at(1), state: "noData" },
+      { start: at(1), end: at(31 + i), state: i === 9 ? "done" : i === 8 ? "idle" : "working" },
+      { start: at(31 + i), end: at(75 + i), state: "noData" },
+    ],
+  }));
+  await page.route(p.api + "/herdr-monitoring?profiles=true", (route) =>
+    route.fulfill({
+      json: {
+        data: {
+          checkedAt: at(255),
+          associations: [],
+          devices: [
+            {
+              id,
+              streamId,
+              coverage: "current",
+              activity: { byProject: [] },
+              readings: [
+                {
+                  agentSessionId: lanes[0]!.agentSessionId,
+                  agentType: "codex",
+                  status: "working",
+                  observedAt: at(255),
+                },
+              ],
+            },
+          ],
+        },
+      },
+    }),
+  );
+  await page.route(p.api + "/herdr-history?*", (route) =>
+    route.fulfill({
+      json: {
+        data: {
+          timeZone: "UTC",
+          from: date,
+          to: date,
+          complete: true,
+          detailAvailable: true,
+          days: [{ observed: true }],
+          lanes,
+          totals: {
+            workingMs: 18660000,
+            waitingMs: 0,
+            idleMs: 2280000,
+            doneMs: 2340000,
+            noDataMs: 29700000,
+          },
+        },
+      },
+    }),
+  );
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.goto("/app");
+  const area = daily(page);
+  const tracks = area.getByRole("group", { name: "Agent intervals" });
+  const toggle = area.getByRole("button", { name: "AI agents" });
+  const first = tracks.first();
+  await expect(first.locator("[title]").first()).toHaveAttribute("title", /Agent 0 · Working/);
+  await expect(first.locator("[title]").first()).toHaveClass(/text-muted-foreground/);
+  await expect(first.locator('[title*="No observations"]')).toHaveCount(11);
+  await expect(area.getByText("Idle or finished")).toBeVisible();
+  await toggle.press("Enter");
+  await expect(tracks).toHaveCount(6);
+  await expect(tracks.nth(2).locator("[title]").first()).toHaveAttribute(
+    "title",
+    /Agent 10 · Coast/,
+  );
+  await expect(tracks.nth(2).locator("[title]").first()).toHaveClass(/086c54/);
+  await expect(tracks.nth(3).locator("[title]").first()).toHaveCSS("height", "3px");
+  await expect(tracks.nth(4).locator("[title]").first()).toHaveCSS("height", "3px");
+  const pair = tracks.nth(1).locator("[title]");
+  await expect(pair).toHaveCount(2);
+  expect((await pair.first().boundingBox())!.y).toBe((await pair.last().boundingBox())!.y);
+  await button(page, "Show all 11").press("Enter");
+  await expect(tracks).toHaveCount(12);
+  await expect(tracks.last().locator("[title]").first()).toHaveAttribute(
+    "title",
+    /Agent 1 · Coast/,
+  );
+  await toggle.click();
+  await page.setViewportSize({ width: 320, height: 844 });
+  const list = area.getByRole("list", { name: "Agent sessions" });
+  await expect(list.locator("strong")).toHaveText(
+    [0, 10, 9, 8, 7].map((i) => "Codex · Agent " + i),
+  );
+  await expect(list.getByText("No observations")).toHaveCount(5);
+  await toggle.click();
+  await expect(tracks).toHaveCount(0);
+  await expect(list.getByRole("listitem")).toHaveCount(5);
+  await button(page, "Show all 11").click();
+  await expect(list.getByRole("listitem")).toHaveCount(11);
+  await expectNoHorizontalScroll(page);
+  await toggle.click();
+  await openDay(page);
+  await expect(area.locator("summary")).toHaveCount(5);
+  await expect(area.locator("summary").first()).toContainText("Agent 0");
+  await expect(area.locator("summary").nth(1)).toContainText("Agent 10");
+  await area.locator("summary").first().click();
+  await expect(area.getByText("No observations · 08:00:00 – 08:01:00").first()).toBeVisible();
 });

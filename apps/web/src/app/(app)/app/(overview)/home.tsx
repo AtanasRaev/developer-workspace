@@ -49,15 +49,20 @@ export function Home({
   const [savedSession, recordSession] = useState<string>();
   const [confirmedProject, recordProject] = useState<string>();
   const trigger = useRef<HTMLButtonElement>(null);
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  const dayKey = picked.day ? "saved" : "today";
+  const saved = results[dayKey]?.value;
   const timer = results.timer?.value;
   const running =
-    !timerPending && !results.timer?.error && timer?.state === "running" ? timer : undefined;
+    !timerPending && !unconfirmed && !results.timer?.error && timer?.state === "running"
+      ? timer
+      : undefined;
   const projects = results.projects?.value;
   const work = results.work?.value;
   const month = picked.month || period.from.slice(0, 7);
   const report = picked.month ? results.previous?.value : work;
   const model = report && monthly(report, month);
-  const paints = palette(model?.projects, results.saved?.value?.rows);
+  const paints = palette(model?.projects, saved?.rows, running);
   const money = results.money?.value;
   const agents = results.agents?.value;
   const details = results.details?.value;
@@ -73,6 +78,7 @@ export function Home({
           {(
             {
               money: "earnings",
+              today: "saved work",
               saved: "saved work",
               observations: "agent history",
               previous: "monthly work",
@@ -95,14 +101,14 @@ export function Home({
     <main
       id="main-content"
       tabIndex={-1}
-      className="@container grid min-w-0 grid-cols-1 gap-5 [&_.page-context>span]:sr-only [&_.page-head_.page-actions]:contents! [&_.page-head_.page-context]:order-first [&_.page-head_.page-context]:flex-none! [&_.page-head_h1]:max-w-full!"
+      className="@container grid min-w-0 grid-cols-1 gap-5 [&_.page-context>span]:sr-only max-sm:[&_.page-head_.connection-status]:ml-auto [&_.page-head_.page-actions]:contents! [&_.page-head_.page-context]:order-first [&_.page-head_.page-context]:flex-none! [&_.page-head_h1]:max-w-full!"
     >
       <PageHead
         title="Overview"
         actions={
           <>
             <time
-              className="-order-1 mr-auto border-l pl-4 text-[13px] text-muted-foreground max-sm:basis-full max-sm:border-none max-sm:pl-0"
+              className="-order-1 mr-auto border-l pl-4 text-[13px] text-muted-foreground max-sm:order-none max-sm:basis-full max-sm:border-none max-sm:pl-0"
               dateTime={period.today}
               suppressHydrationWarning
             >
@@ -201,6 +207,7 @@ export function Home({
                   initial={timer}
                   home={{
                     publish,
+                    setUnconfirmed,
                     more: projects?.nextCursor ? more : undefined,
                     failed: !!results.timer?.error,
                     rateLabel:
@@ -226,22 +233,23 @@ export function Home({
           </div>
           <Daily
             paints={paints}
-            retry={() => void refresh(["saved"])}
+            retry={() => void refresh([dayKey])}
             base={base}
             today={period.today}
             date={picked.day || period.today}
             zone={period.zone}
             choose={(day) => choose("day", day)}
-            saved={results.saved?.value}
+            saved={saved}
+            running={running}
             history={results.observations?.value}
             agents={agents}
-            workStatus={status("saved")}
+            workStatus={status(dayKey)}
             agentStatus={status("observations")}
           />
         </div>
         <section
           data-slot="card"
-          className="relative min-w-0 py-3 @min-[64rem]:-mb-3 @min-[64rem]:pt-1 @min-[64rem]:pb-0"
+          className="relative min-w-0 pt-3 @min-[64rem]:pt-1"
           aria-label="Time and earnings"
         >
           <h2 className="sr-only">Time and earnings</h2>
@@ -251,13 +259,14 @@ export function Home({
               Loading figures…
             </p>
           )}
+          {picked.day && results.today?.error && status("today")}
           <Figures
             retryMoney={() => void refresh(["money"])}
             retryWork={() => void refresh(["work"])}
             loadingWork={!results.work}
             loadingMoney={!results.money}
             work={work}
-            saved={!picked.day ? results.saved?.value : undefined}
+            saved={results.today?.value}
             active={!!running}
             money={money}
             period={period}
