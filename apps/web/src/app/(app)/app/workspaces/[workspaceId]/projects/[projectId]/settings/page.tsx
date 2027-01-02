@@ -1,4 +1,4 @@
-import { ProjectHead } from "../project-head";
+import { renderProjectHead } from "../project-head";
 import { ProjectSettings } from "./project-settings";
 import { ListProjectRatesQuery, ProjectCurrency } from "@devws/contracts";
 import type { Metadata } from "next";
@@ -64,7 +64,7 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
         cursor={query.data.cursor}
         {...{ workspaceId, preferredCurrency, pagePath }}
       >
-        <ProjectHead {...{ principal, project, workspace }} current="Settings" />
+        {await renderProjectHead({ principal, project, workspace, current: "Settings" })}
       </ProjectSettings>
     </main>
   );

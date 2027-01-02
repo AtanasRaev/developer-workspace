@@ -270,6 +270,16 @@ body:has(> #account-retry) > :not(#account-retry) {
   margin-inline: calc(-1 * var(--spacing-gutter));
 }
 
+@media print {
+  .cost-report .page-head {
+    display: block;
+    min-height: 0;
+  }
+  .cost-report .page-head :is(.page-actions, .connection-status, .page-context > span) {
+    display: none;
+  }
+}
+
 .page-actions {
   @apply flex max-w-full flex-wrap items-center gap-3 text-sm;
 }

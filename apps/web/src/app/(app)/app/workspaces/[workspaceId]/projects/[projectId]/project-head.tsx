@@ -25,7 +25,7 @@ export function projectTasks({ project, workspace }: Detail) {
   });
 }
 
-export async function ProjectHead({
+export async function renderProjectHead({
   principal,
   project,
   workspace,

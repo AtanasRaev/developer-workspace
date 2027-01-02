@@ -1,4 +1,4 @@
-import { ProjectHead } from "../project-head";
+import { renderProjectHead } from "../project-head";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { buttonVariants } from "@/components/ui/button";
@@ -28,7 +28,7 @@ export default async function ReceivedReportsPage({
 
   return (
     <main id="main-content" tabIndex={-1} className="grid min-w-0 gap-4">
-      <ProjectHead {...{ principal, project, workspace }} current="Reports" />
+      {await renderProjectHead({ principal, project, workspace, current: "Reports" })}
       <h2 className="text-lg font-semibold">Received reports</h2>
       {items.length > 0 ? (
         <ul

@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { Overview } from "./overview/overview";
-import { ProjectHead, projectTasks } from "./project-head";
+import { renderProjectHead, projectTasks } from "./project-head";
 import type { Metadata } from "next";
 import { requirePageSession } from "@/lib/page-session";
 import { loadProjectPage } from "../page-data";
@@ -43,7 +43,7 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
         }}
         tasksPath={projectTasks({ workspace, project })}
       >
-        <ProjectHead {...{ principal, project, workspace }} current="Overview" />
+        {await renderProjectHead({ principal, project, workspace, current: "Overview" })}
       </Overview>
     </main>
   );

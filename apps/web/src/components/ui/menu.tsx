@@ -60,7 +60,15 @@ export function Menu({
   return (
     <details
       ref={menu}
-      onToggle={(event) => onToggle?.(event.currentTarget.open)}
+      onToggle={({ currentTarget }) => {
+        onToggle?.(currentTarget.open);
+        // A fixed phone menu can cover the summary that opened it.
+        if (currentTarget.open && currentTarget.querySelector("summary:focus-visible")) {
+          const list = currentTarget.querySelector<HTMLElement>(".menu-list")!;
+          if (getComputedStyle(list).position === "fixed" && matchMedia("(width < 64rem)").matches)
+            list.focus({ preventScroll: true });
+        }
+      }}
       className="workspace-menu relative my-4 text-sm"
       onAuxClick={(event) => {
         if (

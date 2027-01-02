@@ -160,6 +160,38 @@ test("the frame has one heading and the correct destination for Owners and Membe
         }
       }
     }
+    const base = "/app/workspaces/" + personal + "/";
+    const project = base + "projects/" + projects[personal]!.projectId;
+    const plain = await browser.newPage({
+      javaScriptEnabled: false,
+      baseURL: BASE_URL,
+      storageState: await page.context().storageState(),
+    });
+    try {
+      for (const suffix of ["", "/settings", "/reports", "/time-entries", "/github"]) {
+        await plain.goto(project + suffix);
+        await expect(plain.getByRole("heading", { level: 1 })).toBeVisible();
+        await expect(plain.locator(".page-context")).toContainText("P".repeat(200));
+      }
+    } finally {
+      await plain.close();
+    }
+    await page.goto(base + "development-cost-report");
+    await page.emulateMedia({ media: "print" });
+    await expect(page.getByRole("heading", { name: "Finances", exact: true })).toBeVisible();
+    await expect(page.locator(".page-actions")).toBeHidden();
+    await expect(page.locator(".connection-status")).toBeHidden();
+    await page.emulateMedia({ media: "screen" });
+    await page.setViewportSize({ width: 320, height: 844 });
+    await page.goto(base + "time/new");
+    await page.evaluate(() => (document.documentElement.style.fontSize = "200%"));
+    await expectNoHorizontalScroll(page);
+    const connection = page.locator(".connection-status summary").first();
+    await connection.press("Enter");
+    await expect(page.getByRole("group", { name: "GitHub connections" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(connection).toBeFocused();
+
     // Remove the Member after both tabs get the count. Only one has opened the list.
     const projectId = projects[team]!.projectId;
     await seedGitHubRepository(projectId, true, "frameOwner");
@@ -234,8 +266,11 @@ test("the frame has one heading and the correct destination for Owners and Membe
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 800 });
       if (width === 390) await page.locator("#open-menu").click();
-      await page.locator(".sidebar-profile summary").click();
+      const opener = page.locator(".sidebar-profile summary");
+      if (width === 390) await opener.press("Enter");
+      else await opener.click();
       const profile = page.getByRole("group", { name: "Profile options" });
+      if (width === 390) await expect(profile).toBeFocused();
       const signOut = profile.getByRole("button", { name: "Sign out" });
       await expect(signOut).toBeEnabled();
       await expect(signOut).toHaveCSS("display", "flex");
@@ -246,6 +281,8 @@ test("the frame has one heading and the correct destination for Owners and Membe
       );
       await page.keyboard.press("Escape");
       const feedback = await menuItem(page, "Send feedback");
+      if (width === 390)
+        await expect(page.getByRole("group", { name: "Help options" })).toBeFocused();
       await expect(page.getByRole("group", { name: "Help options" }).getByRole("link")).toHaveText([
         "Get started",
         "My feedback",

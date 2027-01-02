@@ -39,7 +39,7 @@ export default async function DevelopmentCostReportPage({
       current="development-cost-report"
     />
   );
-  const layout = "grid min-w-0 grid-cols-1 gap-5 text-sm wrap-anywhere";
+  const layout = "cost-report grid min-w-0 grid-cols-1 gap-5 text-sm wrap-anywhere";
   if (!period)
     return (
       <main id="main-content" tabIndex={-1} className={layout}>

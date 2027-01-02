@@ -26,13 +26,13 @@ export function PageHead({ title, across, parent, headingRef, actions, simple }:
   const label = across ? "Across workspaces" : workspace?.name;
   return (
     <header className="page-head">
-      <div className="page-context flex min-w-0 flex-1 items-center gap-4">
+      <div className="page-context flex min-w-0 flex-1 items-center gap-4 max-lg:gap-y-1 max-lg:has-[a]:flex-wrap">
         {parent ? (
           <>
             <a
               aria-label={parent.accessible ?? "Back to " + parent.label}
               href={parent.href}
-              className="flex shrink-0 items-center gap-2 text-sm text-muted-foreground hover:underline"
+              className="flex max-w-full min-w-0 items-center gap-2 text-sm wrap-anywhere text-muted-foreground hover:underline lg:shrink-0"
             >
               <Icon name={parent.icon} />
               {parent.label}
