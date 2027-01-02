@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type {
   AllWorkHistory,
+  WorkIntervals,
+  WorkDays,
   DailyWork,
   DevelopmentCostReport,
   ProjectCurrency,
@@ -844,6 +846,12 @@ it("counts 23 and 25 hours, a missing midnight, a skipped day and the correct se
     const result = await daily({ from: date, to: date });
     expect(result).toMatchObject({ timeZone: timezone, timeZoneFallback: false, totals: [total] });
     expect(result.projects.flatMap((p) => p.days)).toEqual(hours ? [total] : []);
+    const range = { from: date, to: date };
+    expect((await all(owner.cookie, { ...range, view: "days" })).totals).toEqual([total]);
+    const intervals = await all(owner.cookie, { ...range, view: "intervals" });
+    expect(intervals.items.map((i) => [i.date, i.seconds])).toEqual(
+      hours ? [[date, total.seconds]] : [],
+    );
   }
   expect(
     (await daily({ from: "2011-12-29", to: "2011-12-31" })).totals.map((d) => d.seconds),
@@ -888,7 +896,7 @@ it("requires both daily dates, accepts 92 days, rejects 93 and reports UTC fallb
 });
 
 it("orders 101 projects by seconds, name and ID and includes the last project in daily totals", async () => {
-  const { id, daily, scope } = await fixture(true);
+  const { id, daily, scope, owner } = await fixture(true);
   const member = await createSignedInUser(db, "worker@example.com");
   const timerUserId = member.userId;
   await db.workspaceMember.create({
@@ -919,6 +927,7 @@ it("orders 101 projects by seconds, name and ID and includes the last project in
   expect(result.projects.map((p) => p.id)).toEqual([scope.projectId, ids[99], ...ids.slice(0, 98)]);
   expect(result.otherProjects).toEqual([workDay(day.from, 0, 2, 0)]);
   expect(result.totals).toEqual([workDay(day.from, 0, 200, 3)]);
+  expect(await all(owner.cookie, { ...day, view: "days" })).toMatchObject(result);
   const filtered = await daily({ ...day, projectId: ids[98]! });
   expect(filtered.totals).toEqual(result.otherProjects);
   expect(filtered.otherProjects).toEqual([]);
@@ -1220,7 +1229,10 @@ function readAll(cookie: string, query: Query, extraHeaders: Record<string, stri
   });
 }
 
-async function all(cookie: string, query: Query = day): Promise<AllWorkHistory> {
+function all(cookie: string, query: Query & { view: "intervals" }): Promise<WorkIntervals>;
+function all(cookie: string, query: Query & { view: "days" }): Promise<WorkDays>;
+function all(cookie: string, query?: Query): Promise<AllWorkHistory>;
+async function all(cookie: string, query: Query = day) {
   const response = await readAll(cookie, query);
   const body = await response.json();
   expect(response.status, JSON.stringify(body.error)).toBe(200);
@@ -1562,6 +1574,8 @@ it("refuses cursors on role, version, rejoin, removal and transfer before readin
   await db.workspaceMember.update({ where, data: { membershipVersion: randomUUID() } });
   await rejected(member.cookie, versioned.nextCursor!);
   await db.workspaceMember.update({ where, data: { membershipVersion } });
+  const intervals = { ...selected, view: "intervals" as const };
+  const page = await all(owner.cookie, intervals);
   const previousOwner = await all(owner.cookie, { ...selected, billable: false });
   const response = await apiRequest(transfer, `/workspaces/${id}/members`, {
     params: { id },
@@ -1571,6 +1585,7 @@ it("refuses cursors on role, version, rejoin, removal and transfer before readin
     body: JSON.stringify({ userId: member.userId, membershipVersion }),
   });
   expect(response.status).toBe(200);
+  await rejected(owner.cookie, page.nextCursor!, intervals);
   await rejected(owner.cookie, previousOwner.nextCursor!, { ...selected, billable: false });
   await rejected(member.cookie, versioned.nextCursor!);
   expect((await all(owner.cookie, selected)).items).toEqual([]);
@@ -1700,4 +1715,140 @@ it("requires both ownership checks and excludes invalid Personal memberships", a
       user === owner ? 403 : 404,
     );
   }
+});
+
+it("splits matched work at midnight and leaves a pause across midnight for every filter", async () => {
+  const { owner, scope, task } = await fixture();
+  const second = await project(await createTeamWorkspace(db, owner.userId));
+  const detail = { taskId: task.id, description: "Design" };
+  const { id } = await session(scope, detail);
+  const link = { completedSessionId: id };
+  await entry(scope, -86410, -5, link, [[-5]]);
+  await entry(scope, 5, 10, { ...link, billable: null });
+  const manual = await entry(second.scope, -4, 86410, { description: "Manual" });
+  await entry(scope, 20, 30, {}, [[30, "USD", "1"]]);
+  const range = { from: "2025-01-01", to: day.to };
+  const filters: Query[] = [
+    {},
+    { workspaceId: scope.workspaceId },
+    { projectId: second.scope.projectId },
+    { taskId: task.id },
+    { q: "design" },
+    { q: "manual" },
+    { missingRate: true },
+    { billable: true },
+    { billable: false },
+    { q: "über", missingRate: true },
+    day,
+  ];
+  for (const filter of filters) {
+    const query = { ...range, ...filter };
+    const list = await all(owner.cookie, query);
+    const intervals = await all(owner.cookie, { ...query, view: "intervals" });
+    const days = await all(owner.cookie, { ...query, view: "days" });
+    expect([intervals.scope, days.scope]).toEqual(["owned", "owned"]);
+    const sum = (rows: { seconds: number }[]) => rows.reduce((n, r) => n + r.seconds, 0);
+    for (const rows of [intervals.items, days.totals, days.projects.flatMap((p) => p.days)])
+      expect(sum(rows)).toBe(list.totals.inRangeSeconds);
+    for (const d of days.totals)
+      expect(sum(intervals.items.filter((i) => i.date === d.date))).toBe(d.seconds);
+    const owned = list.totals.owned!;
+    for (const key of ["billableSeconds", "nonBillableSeconds", "undecidedSeconds"] as const)
+      expect(days.totals.reduce((n, d) => n + d[key]!, 0)).toBe(owned[key]);
+    if (!Object.keys(filter).length) {
+      expect(intervals.items).toMatchObject([
+        {
+          kind: "session",
+          id,
+          task: { id: task.id },
+          description: "Design",
+          billable: true,
+          startedAt: at(-86400).toISOString(),
+          endedAt: at(-5).toISOString(),
+        },
+        {
+          kind: "entry",
+          id: manual.id,
+          workspace: { id: second.scope.workspaceId },
+          project: { id: second.scope.projectId },
+          description: "Manual",
+          seconds: 4,
+          endedAt: at(0).toISOString(),
+        },
+        {
+          id: manual.id,
+          date: day.from,
+          startedAt: at(0).toISOString(),
+          seconds: 86400,
+          billable: false,
+        },
+        { id, billable: null, startedAt: at(5).toISOString(), seconds: 5 },
+        { kind: "entry", billable: true, seconds: 10 },
+      ]);
+      expect(days.projects.map((p) => p.workspace.id)).toEqual([
+        scope.workspaceId,
+        second.scope.workspaceId,
+      ]);
+    }
+  }
+});
+
+it("pages equal interval starts across workspaces and binds the view and memberships", async () => {
+  const { owner, scope, read } = await fixture();
+  const other = await project(await createTeamWorkspace(db, owner.userId));
+  const data = Array.from({ length: 51 }, (_, i) => ({
+    ...(i % 2 ? scope : other.scope),
+    id: randomUUID(),
+    creationKey: randomUUID(),
+    startsAt: at(0),
+    endsAt: at(10),
+    billable: false,
+  }));
+  await db.timeEntry.createMany({ data });
+  const query = { ...day, view: "intervals" as const };
+  const first = await all(owner.cookie, query);
+  const cursor = first.nextCursor!;
+  const last = await all(owner.cookie, { ...query, cursor });
+  expect(first.items).toHaveLength(50);
+  expect(last.nextCursor).toBeNull();
+  expect([...first.items, ...last.items].map((i) => i.id)).toEqual(data.map((e) => e.id).sort());
+  for (const filter of [day, { ...day, view: "days" }, { ...query, q: "changed" }])
+    expect((await readAll(owner.cookie, { ...filter, cursor })).status).toBe(400);
+  await createTeamWorkspace(db, owner.userId);
+  expect(
+    (await (await readAll(owner.cookie, { ...query, cursor })).json()).error.details[0].code,
+  ).toBe("work_access_changed");
+  expect((await readAll(owner.cookie, { ...day, view: "unknown" })).status).toBe(400);
+  for (const view of ["days", "intervals"]) {
+    expect((await read({ ...day, view })).status).toBe(400);
+    expect((await readAll(owner.cookie, { ...day, view, to: "2025-02-12" })).status).toBe(200);
+    expect((await readAll(owner.cookie, { ...day, view, to: "2025-02-13" })).status).toBe(400);
+  }
+});
+
+it("excludes recorded work in unowned Teams from both views", async () => {
+  const { owner, scope } = await fixture(true);
+  const user = await createSignedInUser(db, "recorder@example.com");
+  const timerUserId = user.userId;
+  await entry(scope, 0, 10, { timerUserId });
+  for (const role of ["MEMBER", "ADMIN", "VIEWER"] as const) {
+    const workspaceId = await createTeamWorkspace(db, owner.userId, [
+      { userId: timerUserId, role },
+    ]);
+    const team = await project(workspaceId);
+    await entry(team.scope, 0, 10, { timerUserId });
+    for (const view of ["intervals", "days"])
+      expect((await readAll(user.cookie, { ...day, view, workspaceId })).status).toBe(403);
+  }
+  expect((await all(user.cookie)).totals.rows).toBe(3);
+  expect((await all(user.cookie, { ...day, view: "intervals" })).items).toEqual([]);
+  expect(await all(user.cookie, { ...day, view: "days" })).toMatchObject({
+    projects: [],
+    otherProjects: [],
+    totals: [{ seconds: 0 }],
+  });
+  for (const view of ["intervals", "days"])
+    expect(
+      (await readAll(user.cookie, { ...day, view, workspaceId: scope.workspaceId })).status,
+    ).toBe(404);
 });

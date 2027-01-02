@@ -1,4 +1,4 @@
-import { AllWorkHistory, SearchAllWorkHistoryInput } from "@devws/contracts";
+import { WorkHistoryResult, SearchAllWorkHistoryInput } from "@devws/contracts";
 import { getExplicitRouteFallbackHandlers } from "@/lib/api/fallback";
 import { apiHandler } from "@/lib/api/handler";
 import { searchAllWorkHistory } from "@/modules/time-tracking/work-history";
@@ -10,7 +10,7 @@ export const POST = apiHandler({
   auth: true,
   readOnlySession: true,
   body: SearchAllWorkHistoryInput,
-  response: AllWorkHistory,
+  response: WorkHistoryResult,
   async handle({ principal, body }) {
     return { data: await searchAllWorkHistory(principal, body) };
   },

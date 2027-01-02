@@ -85,12 +85,11 @@ function dayGroups(starts: number[], end: Prisma.Sql) {
   ) d)`;
 }
 
-export function workHistorySql(
+export function matchedWork(
   scope: WorkScope,
   query: SearchWorkHistoryInput,
   range: { start: Date; end: Date },
-  { dayStarts, owner, members }: { dayStarts?: number[]; owner: boolean; members: boolean },
-  after?: CursorKey,
+  { owner, members, billingTotals }: { owner: boolean; members: boolean; billingTotals: boolean },
 ) {
   const start = sql`to_timestamp(${range.start.getTime() / 1000}::double precision)`;
   const end = sql`to_timestamp(${range.end.getTime() / 1000}::double precision)`;
@@ -98,32 +97,6 @@ export function workHistorySql(
   const overlaps = sql`${start} < ${end} AND e."startsAt" < ${end} AND e."endsAt" > ${start}`;
   const clipped = sql`date_part('epoch', least(e."endsAt", ${end}) - greatest(e."startsAt", ${start}))`;
   const { billable, missingRate, projectId } = query;
-  const order = sql`"endedAt" DESC, id DESC, session DESC`;
-  const rowPrices = prices(
-    sql`(
-    SELECT e.id, e."workspaceId", e.billable FROM "TimeEntry" e WHERE h.session AND e."workspaceId" = h."workspaceId"
-      AND e."projectId" = h."projectId" AND e."completedSessionId" = h.id
-    UNION ALL
-    SELECT e.id, e."workspaceId", e.billable FROM "TimeEntry" e WHERE NOT h.session AND e."workspaceId" = h."workspaceId" AND e.id = h.id
-  ) e`,
-    sql`extract(epoch FROM p."endsAt" - p."startsAt")`,
-    empty,
-  );
-  // Without a row filter, each overlapping Owner entry contributes exactly once.
-  const filtered = query.q || query.taskId || missingRate || billable !== undefined;
-  const totalPrices = prices(
-    sql`visible e`,
-    sql`extract(epoch FROM least(p."endsAt", ${end}) - greatest(p."startsAt", ${start}))`,
-    sql`AND e.owner AND ${overlaps} AND p."startsAt" < ${end} AND p."endsAt" > ${start}
-      ${
-        filtered
-          ? sql`AND (coalesce(e."completedSessionId",e.id), e."completedSessionId" IS NOT NULL)
-        IN (SELECT id, session FROM matched)`
-          : empty
-      }`,
-    dayStarts !== undefined,
-  );
-
   // The snapshot tells us which checks can be omitted. The statement still
   // requires a live Owner membership for every unrestricted entry.
   const checkRecorder = members && billable === undefined && !missingRate;
@@ -135,8 +108,8 @@ export function workHistorySql(
     ? sql`JOIN memberships a ON e."workspaceId"=a.id
       WHERE (a.owner OR (a.team AND e."timerUserId"=${user}))`
     : sql`WHERE e."workspaceId" ${scope.workspaceId ? sql`=` : sql`IN`} (SELECT id FROM memberships WHERE owner)`;
-  const billingTotals = dayStarts && owner;
-  return sql`
+
+  const matched = sql`
     WITH ${workAccess(scope)}, visible AS NOT MATERIALIZED (
       SELECT e.*, ${checkRecorder ? sql`a.owner` : sql`true`} AS owner,
         CASE WHEN ${overlaps} THEN ${clipped} END AS clipped
@@ -201,7 +174,59 @@ export function workHistorySql(
         ${query.q || query.taskId ? sql`AND e.owner ${details(sql`e`, query)}` : empty}
         ${billable !== undefined ? sql`AND e.billable = ${billable}` : empty}
         ${missingRate ? sql`AND ${missing}` : empty}
-    ), page AS (
+    )`;
+  // Without a row filter, each overlapping Owner entry contributes exactly once.
+  const filtered = query.q || query.taskId || missingRate || billable !== undefined;
+  const matches = filtered
+    ? sql`AND (coalesce(e."completedSessionId",e.id), e."completedSessionId" IS NOT NULL)
+        IN (SELECT id, session FROM matched)`
+    : empty;
+  return { matched, start, end, overlaps, matches };
+}
+
+export function historyJoins(owner: boolean, across: boolean) {
+  return sql`
+      FROM page h ${across ? sql`JOIN memberships a ON a.id=h."workspaceId"` : empty}
+      JOIN "Project" pr ON pr."workspaceId"=h."workspaceId" AND pr.id=h."projectId"
+      LEFT JOIN "CompletedTimerSession" s ON h.session AND s."workspaceId"=h."workspaceId" AND s.id=h.id
+      ${owner ? sql`LEFT JOIN "TimeEntry" e ON h.owner AND NOT h.session AND e."workspaceId"=h."workspaceId" AND e.id=h.id` : empty}
+      LEFT JOIN "Task" t ON t."workspaceId"=h."workspaceId" AND t.id=${owner ? sql`coalesce(s."taskId",e."taskId")` : sql`s."taskId"`}`;
+}
+
+export function workHistorySql(
+  scope: WorkScope,
+  query: SearchWorkHistoryInput,
+  range: { start: Date; end: Date },
+  { dayStarts, owner, members }: { dayStarts?: number[]; owner: boolean; members: boolean },
+  after?: CursorKey,
+) {
+  const billingTotals = !!dayStarts && owner;
+  const { matched, start, end, overlaps, matches } = matchedWork(scope, query, range, {
+    owner,
+    members,
+    billingTotals,
+  });
+  const order = sql`"endedAt" DESC, id DESC, session DESC`;
+  const rowPrices = prices(
+    sql`(
+    SELECT e.id, e."workspaceId", e.billable FROM "TimeEntry" e WHERE h.session AND e."workspaceId" = h."workspaceId"
+      AND e."projectId" = h."projectId" AND e."completedSessionId" = h.id
+    UNION ALL
+    SELECT e.id, e."workspaceId", e.billable FROM "TimeEntry" e WHERE NOT h.session AND e."workspaceId" = h."workspaceId" AND e.id = h.id
+  ) e`,
+    sql`extract(epoch FROM p."endsAt" - p."startsAt")`,
+    empty,
+  );
+  const totalPrices = prices(
+    sql`visible e`,
+    sql`extract(epoch FROM least(p."endsAt", ${end}) - greatest(p."startsAt", ${start}))`,
+    sql`AND e.owner AND ${overlaps} AND p."startsAt" < ${end} AND p."endsAt" > ${start}
+      ${matches}`,
+    dayStarts !== undefined,
+  );
+
+  return sql`
+    ${matched}, page AS (
       SELECT * FROM matched
       ${after ? sql`WHERE ("endedAt", id, session) < (${after.instant}::timestamptz, ${after.id}::uuid, ${after.flag})` : empty}
       ORDER BY ${order} LIMIT 51
@@ -217,11 +242,7 @@ export function workHistorySql(
           'prices',${rowPrices}) ELSE '{}'::jsonb END`
             : sql`'{}'::jsonb`
         } AS finance
-      FROM page h ${dayStarts ? sql`JOIN memberships a ON a.id=h."workspaceId"` : empty}
-      JOIN "Project" pr ON pr."workspaceId"=h."workspaceId" AND pr.id=h."projectId"
-      LEFT JOIN "CompletedTimerSession" s ON h.session AND s."workspaceId"=h."workspaceId" AND s.id=h.id
-      ${owner ? sql`LEFT JOIN "TimeEntry" e ON h.owner AND NOT h.session AND e."workspaceId"=h."workspaceId" AND e.id=h.id` : empty}
-      LEFT JOIN "Task" t ON t."workspaceId"=h."workspaceId" AND t.id=${owner ? sql`coalesce(s."taskId",e."taskId")` : sql`s."taskId"`}
+      ${historyJoins(owner, !!dayStarts)}
     )
     SELECT (SELECT json_agg((to_jsonb(items)-'finance') || finance ORDER BY ${order}) FROM items) AS items
       ${

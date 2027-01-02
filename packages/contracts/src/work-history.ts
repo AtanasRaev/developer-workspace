@@ -1,3 +1,4 @@
+import { DailyWork, DAILY_WORK_MAX_PROJECTS } from "./daily-work";
 import { ProjectDisplay } from "./project-display.ts";
 import { z } from "zod";
 import { ProjectId, ProjectName } from "./project-values";
@@ -66,7 +67,8 @@ export type WorkHistory = z.infer<typeof WorkHistory>;
 
 export const SearchAllWorkHistoryInput = SearchWorkHistoryInput.extend({
   workspaceId: z.uuid().optional(),
-});
+  view: z.enum(["intervals", "days"]).optional(),
+}).refine(({ view, cursor }) => view !== "days" || cursor === undefined, { path: ["cursor"] });
 export type SearchAllWorkHistoryInput = z.infer<typeof SearchAllWorkHistoryInput>;
 
 const historyWorkspace = z.object({ id: z.uuid(), name: z.string() });
@@ -96,3 +98,52 @@ export const AllWorkHistory = WorkHistory.extend({
   totalsKey: z.base64url(),
 });
 export type AllWorkHistory = z.infer<typeof AllWorkHistory>;
+
+export const WORK_VIEW_MAX_DAYS = 42;
+const ownedRange = WorkHistory.pick({
+  from: true,
+  to: true,
+  timeZone: true,
+  timeZoneFallback: true,
+}).extend({
+  scope: z.literal("owned"),
+});
+const interval = WorkHistoryRow.pick({
+  kind: true,
+  id: true,
+  project: true,
+  task: true,
+  description: true,
+  startedAt: true,
+  endedAt: true,
+}).extend({
+  date: TimeSummaryDate,
+  workspace: historyWorkspace,
+  seconds: z.int().positive(),
+  billable: z.boolean().nullable(),
+});
+export const WorkIntervals = ownedRange.extend({
+  view: z.literal("intervals"),
+  items: z.array(interval).max(50),
+  nextCursor: WorkHistory.shape.nextCursor,
+});
+export type WorkIntervals = z.infer<typeof WorkIntervals>;
+
+const workDays = z.array(DailyWork.shape.totals.element).max(WORK_VIEW_MAX_DAYS);
+export const WorkDays = ownedRange.extend({
+  view: z.literal("days"),
+  totals: workDays.min(1),
+  projects: z
+    .array(
+      DailyWork.shape.projects.element.extend({
+        workspace: historyWorkspace,
+        days: workDays,
+      }),
+    )
+    .max(DAILY_WORK_MAX_PROJECTS),
+  otherProjects: workDays,
+});
+export type WorkDays = z.infer<typeof WorkDays>;
+
+export const WorkHistoryResult = z.union([AllWorkHistory, WorkIntervals, WorkDays]);
+export type WorkHistoryResult = z.infer<typeof WorkHistoryResult>;
