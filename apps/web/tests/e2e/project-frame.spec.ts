@@ -1,3 +1,4 @@
+import { checkDraftSignOut, leaveWarning } from "./support/unsaved-sign-out";
 import { paths, personal, team } from "./support/project-pages";
 import { randomUUID } from "node:crypto";
 import type { BrowserContext, Page, Route } from "@playwright/test";
@@ -165,9 +166,7 @@ test("Settings warns once on each exit and clears secrets and drafts across acco
     await projectSettings(page);
     await expect(secret(page)).toHaveCount(0);
     await budget(page).fill("12435");
-    await button(page, "Sign out").click();
-    await expect(page.getByText("Unsaved project settings will be lost.")).toBeVisible();
-    await button(page, "Stay").click();
+    await checkDraftSignOut(page);
     for (const action of [
       () => projectTab(page, "Overview").click(),
       () => page.getByRole("link", { name: "Back to projects" }).click(),
@@ -196,7 +195,7 @@ test("Settings warns once on each exit and clears secrets and drafts across acco
     page.once("dialog", (prompt) => prompt.accept());
     await page.keyboard.press("Escape");
     await button(page, "Archive project").click();
-    await expect(page.getByRole("dialog")).toContainText("discard your unsaved changes");
+    await expect(page.getByRole("dialog")).toContainText(leaveWarning);
     await page.keyboard.press("Escape");
     await expect(budget(page)).toHaveValue("12435");
     await button(second, "Sign out").click();
@@ -486,10 +485,16 @@ for (const mode of [403, 409, 429, 503, "lost"] as const) {
     await page.getByLabel("Project name").fill("New project name");
     await write("Save changes", "PATCH");
     await expect(page.getByLabel("Project name")).toHaveValue("New project name");
+    if (mode === 503) {
+      const question = page.waitForEvent("dialog");
+      await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+      expect((await question).message()).toContain(leaveWarning);
+    }
     if (lost) await expect(page.getByRole("heading", { level: 1 })).toHaveText("New project name");
     await load();
     await page.getByLabel("Client", { exact: true }).selectOption(clientId);
     await write("Save client", "PATCH");
+    if (mode === 503) await checkDraftSignOut(page);
     await load();
     await expect(page.getByLabel("Client", { exact: true })).toHaveValue(lost ? clientId : "");
     await page.getByLabel("Hourly rate", { exact: true }).fill("45");
@@ -500,6 +505,18 @@ for (const mode of [403, 409, 429, 503, "lost"] as const) {
     );
     await budget(page).fill("945");
     await write("Save budget", "PATCH");
+    if (lost) {
+      await expect(button(page, "Clear budget")).toBeEnabled();
+      await expect(budget(page)).toHaveValue("945");
+      expect(
+        await page.evaluate(() =>
+          window.dispatchEvent(new Event("beforeunload", { cancelable: true })),
+        ),
+      ).toBe(true);
+      await budget(page).fill("935");
+      await checkDraftSignOut(page);
+      await expect(budget(page)).toHaveValue("935");
+    }
     await load();
     await expect(budget(page)).toHaveValue(lost ? "945.00" : "");
     if (!lost) {
@@ -1120,6 +1137,7 @@ test("New task requires both choices for an Admin, a missing project or an archi
     await expect(button(tab, "Create task")).toBeDisabled();
     await project.selectOption(id);
     await expect(button(tab, "Create task")).toBeEnabled();
+    tab.once("dialog", (dialog) => dialog.accept());
     await button(tab, "Cancel").click();
     await expect(opener).toBeFocused();
   }

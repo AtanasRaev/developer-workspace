@@ -1,3 +1,4 @@
+import { checkDraftSignOut } from "./support/unsaved-sign-out";
 import { randomUUID } from "node:crypto";
 import type { APIResponse, Page } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
@@ -278,9 +279,7 @@ test("unsent selection survives sign out, tabs, Back and reload, history checks 
   await page.goto(list);
   await page.getByRole("link", { name: "Prepare invoice" }).click();
   await boxes(page).first().check();
-  await page.getByRole("button", { name: "Sign out" }).click();
-  await expect(page.getByText(/lose your invoice selection/)).toBeVisible();
-  await page.getByRole("button", { name: "Stay" }).click();
+  await checkDraftSignOut(page);
   for (const act of [
     () => page.getByRole("link", { name: "Budgets", exact: true }).click(),
     () => page.getByRole("link", { name: "Back to invoices" }).click(),

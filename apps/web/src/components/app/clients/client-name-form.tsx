@@ -1,14 +1,15 @@
 "use client";
 
+import { useHydrated } from "@/components/app/use-hydrated";
 import type { ClientItem } from "@devws/contracts";
 import { ClientId, ClientName } from "@devws/contracts/client-values";
-import { type FormEvent, useId, useState } from "react";
+import { type FormEvent, useId, useState, useLayoutEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MutationFeedback, useApiMutation } from "../resource-mutation";
 import { useFinanceDenial } from "../finance-feedback";
-import { useLeaveWarning } from "../work-history/use-leave-warning";
+import { changeDocument, useLeaveWarning } from "../work-history/use-leave-warning";
 
 export function ClientNameForm({
   pagePath,
@@ -25,7 +26,12 @@ export function ClientNameForm({
   onSaved: (item: ClientItem) => void;
   clearNotice: () => void;
 }) {
+  const ready = useHydrated();
   const [dirty, setDirty] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    setDirty(input.current?.value !== (client?.name ?? ""));
+  }, [client?.name]);
   const deny = useFinanceDenial("client");
   const fieldId = useId();
   const descriptionId = `${fieldId}-description`;
@@ -44,9 +50,9 @@ export function ClientNameForm({
       onWorkspaceDenied: () => deny("denied"),
     },
   );
-  useLeaveWarning(dirty, "The unsaved client name will be lost.");
+  useLeaveWarning(dirty);
   const endpoint = `/api/v1/workspaces/${workspaceId}/clients`;
-  const disabled = pending || issue?.kind === "unknown";
+  const disabled = !ready || pending || issue?.kind === "unknown";
 
   function saveName(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -92,7 +98,7 @@ export function ClientNameForm({
             : issue
         }
         reloadLabel="Reload clients"
-        onReload={() => location.reload()}
+        onReload={() => changeDocument("reload")}
         pending={pending}
         reloadOnUnknown
       />
@@ -104,6 +110,7 @@ export function ClientNameForm({
         ) : null}
         <Label htmlFor={fieldId}>{client ? "Client name" : "New client name"}</Label>
         <Input
+          ref={input}
           id={fieldId}
           name="name"
           defaultValue={client?.name}

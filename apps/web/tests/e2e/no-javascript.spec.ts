@@ -1,13 +1,14 @@
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { type Page, request as playwrightRequest } from "@playwright/test";
+import { beforeReady } from "./support/before-ready";
 import { BASE_URL, E2E_USERS, serverLogFile } from "./support/env";
 import { capturedMail, deleteCapturedMail, expect, SESSION_COOKIE, test } from "./support/fixtures";
 import { countSessions, countUsers, deleteE2eUsers } from "./support/test-db";
 
 /**
  * A native form submission (scripts off, or before hydration) must fail safely: the browser sends
- * a POST to the page itself, Next.js renders the page again and does not read the body. No
+ * a POST to the page itself. Next.js renders the page again. The app ignores the body. No
  * account, no session, and the credentials are not in a URL, a response header, a response body or
  * the server log.
  */
@@ -24,6 +25,7 @@ const SENSITIVE = [
   encodeURIComponent(USER.email),
   PASSWORD,
   encodeURIComponent(PASSWORD),
+  "test-token",
 ];
 
 function expectNoCredentials(text: string, label: string): void {
@@ -65,29 +67,80 @@ function recordTraffic(page: Page): {
 const POST_TIMEOUT_MS = 15_000;
 
 interface FormCase {
-  path: "/sign-up" | "/sign-in";
+  path: string;
+  api: string;
   submitLabel: string;
-  fill: (page: Page) => Promise<void>;
+  fields: Record<string, string>;
+  link?: string;
 }
 
 const FORMS: FormCase[] = [
   {
     path: "/sign-up",
+    api: "sign-up/email",
     submitLabel: "Create account",
-    fill: async (page) => {
-      await page.getByLabel("Name").fill(USER.name);
-      await page.getByLabel("Email").fill(USER.email);
-    },
+    fields: { name: USER.name, email: USER.email },
   },
   {
     path: "/sign-in",
+    api: "sign-in/email",
     submitLabel: "Sign in",
-    fill: async (page) => {
-      await page.getByLabel("Email").fill(USER.email);
-      await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
-    },
+    fields: { email: USER.email, password: PASSWORD },
+  },
+  {
+    path: "/check-your-email",
+    api: "send-verification-email",
+    submitLabel: "Resend verification email",
+    fields: { email: USER.email },
+  },
+  {
+    path: "/forgot-password",
+    api: "request-password-reset",
+    submitLabel: "Send reset link",
+    fields: { email: USER.email },
+  },
+  {
+    path: "/reset-password",
+    api: "reset-password",
+    submitLabel: "Reset password",
+    fields: { newPassword: PASSWORD },
+    link: "reset",
+  },
+  {
+    path: "/verify-email",
+    api: "verify-email",
+    submitLabel: "Set password",
+    fields: { name: USER.name, newPassword: PASSWORD },
+    link: "verification",
   },
 ];
+
+function address(form: FormCase) {
+  return form.path + (form.link ? "#token=test-token" : "");
+}
+
+async function checkNotice(page: Page, form: FormCase) {
+  await expect(
+    page.getByText(`Open your ${form.link} link in a browser with JavaScript enabled.`),
+  ).toBeVisible();
+  await expect(page.locator("form")).toHaveCount(0);
+}
+
+async function fill(page: Page, form: FormCase) {
+  for (const [name, value] of Object.entries(form.fields)) {
+    await page.locator(`input[name="${name}"]`).fill(value);
+  }
+}
+
+async function earlyEnter(page: Page, form: FormCase) {
+  await expect(page.getByRole("button", { name: form.submitLabel, exact: true })).toBeDisabled();
+  await fill(page, form);
+  await page.keyboard.press("Enter");
+  for (const [name, value] of Object.entries(form.fields)) {
+    await expect(page.locator(`input[name="${name}"]`)).toHaveValue(value);
+  }
+  expectNoCredentials(await page.title(), "page title");
+}
 
 /** Creates the account through the API in a separate request context (no browser cookie). */
 async function createAccount(): Promise<void> {
@@ -126,10 +179,15 @@ async function expectNoScriptNotice(page: Page): Promise<void> {
 /** Fills the form, submits it natively and checks that the submission failed safely. */
 async function submitNatively(page: Page, form: FormCase): Promise<void> {
   const traffic = recordTraffic(page);
-  const first = await page.goto(form.path);
+  const first = await page.goto(address(form));
   expect(first?.status()).toBe(200);
-  await expectNoScriptNotice(page);
-  await form.fill(page);
+  if (form.link) {
+    await expect(page.getByRole("button", { name: form.submitLabel })).toBeEnabled();
+    await fill(page, form);
+  } else {
+    await expectNoScriptNotice(page);
+    await earlyEnter(page, form);
+  }
 
   const [response] = await Promise.all([
     page
@@ -143,7 +201,8 @@ async function submitNatively(page: Page, form: FormCase): Promise<void> {
             'Check method="post" and action on the form (src/components/auth/auth-form.tsx).',
         );
       }),
-    page.getByRole("button", { name: form.submitLabel }).click(),
+    page.waitForEvent("framenavigated", (frame) => frame === page.mainFrame()),
+    page.locator("form").evaluate((element: HTMLFormElement) => element.submit()),
   ]);
   await page.waitForLoadState("load");
 
@@ -152,7 +211,7 @@ async function submitNatively(page: Page, form: FormCase): Promise<void> {
   expect(sent.url()).toBe(`${BASE_URL}${form.path}`);
   expect(sent.headers()["content-type"]).toBe("application/x-www-form-urlencoded");
   const fields = new URLSearchParams(sent.postData() ?? "");
-  expect(fields.get("email")).toBe(USER.email);
+  expect(Object.fromEntries(fields)).toEqual(form.fields);
   expect(fields.get("password")).toBe(form.path === "/sign-in" ? PASSWORD : null);
 
   // Next.js rendered the page again: no redirect, the same URL, the Content Security Policy.
@@ -162,14 +221,17 @@ async function submitNatively(page: Page, form: FormCase): Promise<void> {
   expect(page.url()).toBe(`${BASE_URL}${form.path}`);
   const body = await response.text();
   expectNoCredentials(body, "response body");
-  expect(body).toContain(`<noscript>`);
-  expect(body).toContain(NO_SCRIPT_MESSAGE);
-  await expect(page.getByLabel("Email")).toHaveValue("");
-  const password = page.getByLabel("Password", { exact: true });
-  if (form.path === "/sign-in") await expect(password).toHaveValue("");
-  else await expect(password).toHaveCount(0);
-  await expectNoScriptNotice(page);
-
+  expectNoCredentials(await page.title(), "response title");
+  if (form.link) await expect(page.locator("form")).toHaveCount(0);
+  else {
+    expect(body).toContain(`<noscript>`);
+    expect(body).toContain(NO_SCRIPT_MESSAGE);
+    await expect(page.getByLabel("Email")).toHaveValue("");
+    const password = page.getByLabel("Password", { exact: true });
+    if (form.path === "/sign-in") await expect(password).toHaveValue("");
+    else await expect(password).toHaveCount(0);
+    await expectNoScriptNotice(page);
+  }
   for (const url of traffic.urls) expectNoCredentials(url, "request URL");
   for (const location of traffic.locations) expectNoCredentials(location, "Location header");
   const headerBlocks = await Promise.all(traffic.headers);
@@ -193,7 +255,7 @@ for (const mode of ["scripts off", "before hydration"] as const) {
     } else {
       // Scripts are on, but the app scripts do not load. React never hydrates the form.
       test.beforeEach(async ({ page }) => {
-        await page.route("**/_next/static/**/*.js", (route) => route.abort());
+        await page.route("**/_next/static/**/*.js*", (route) => route.abort());
       });
     }
 
@@ -212,8 +274,49 @@ for (const mode of ["scripts off", "before hydration"] as const) {
       expect((await context.cookies()).some((c) => c.name === SESSION_COOKIE)).toBe(false);
     });
 
+    for (const form of FORMS.slice(2)) {
+      test(form.path, async ({ page }) => {
+        if (form.link) {
+          await page.goto(address(form));
+          await checkNotice(page, form);
+        } else await submitNatively(page, form);
+      });
+    }
+
     test.afterAll(async () => {
       await deleteE2eUsers([USER.email]);
     });
+  });
+}
+
+for (const form of FORMS) {
+  if (form.link)
+    test(`${form.path} protects a direct native POST after activation`, async ({ page }) => {
+      await submitNatively(page, form);
+    });
+
+  test(`${form.path} accepts Enter once as soon as the form is ready`, async ({ page }) => {
+    const button = page.getByRole("button", { name: form.submitLabel, exact: true });
+    const sends: string[] = [];
+    await page.route("**/api/auth/**", async (route) => {
+      const request = route.request();
+      sends.push(request.method() + " " + new URL(request.url()).pathname);
+      expect(request.postDataJSON()).toEqual(
+        form.link ? { ...form.fields, token: "test-token" } : form.fields,
+      );
+      await route.fulfill({ status: 400, json: {} });
+    });
+    let position: Awaited<ReturnType<typeof button.boundingBox>> | undefined;
+    await beforeReady(page, address(form), async () => {
+      if (form.link) return checkNotice(page, form);
+      await earlyEnter(page, form);
+      position = await button.boundingBox();
+    });
+    await expect(button).toBeEnabled();
+    if (form.link) await fill(page, form);
+    else expect(await button.boundingBox()).toEqual(position);
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("alert").and(page.locator("#auth-form-error"))).toBeFocused();
+    expect(sends).toEqual(["POST /api/auth/" + form.api]);
   });
 }

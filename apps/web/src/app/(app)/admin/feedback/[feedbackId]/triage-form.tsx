@@ -1,5 +1,7 @@
 "use client";
 
+import { changeDocument } from "@/components/app/work-history/use-leave-warning";
+import { useHydrated } from "@/components/app/use-hydrated";
 import { apiFetch } from "@/lib/api/client";
 import type { AdminFeedbackDetail } from "@devws/contracts";
 import {
@@ -15,6 +17,7 @@ type TriageValues = Pick<AdminFeedbackDetail, "status" | "adminNote" | "updatedA
 
 export function TriageForm({ item }: { item: TriageValues & { id: string } }) {
   const notice = useRef<HTMLParagraphElement>(null);
+  const ready = useHydrated();
   const [saved, setSaved] = useState<TriageValues>(item);
   const [status, setStatus] = useState(item.status);
   const [adminNote, setAdminNote] = useState(item.adminNote ?? "");
@@ -47,7 +50,7 @@ export function TriageForm({ item }: { item: TriageValues & { id: string } }) {
         },
         body: JSON.stringify({ status: nextStatus, adminNote: nextNote }),
       });
-      if (response.status === 401) return location.replace("/sign-in");
+      if (response.status === 401) return changeDocument("replace", "/sign-in");
       if (response.ok) {
         const { data }: { data: AdminFeedbackDetail } = await response.json();
         setSaved(data);
@@ -85,7 +88,7 @@ export function TriageForm({ item }: { item: TriageValues & { id: string } }) {
           const value = FEEDBACK_STATUSES.find((status) => status === event.target.value);
           if (value) setStatus(value);
         }}
-        disabled={pending}
+        disabled={!ready || pending}
         className="min-h-8 rounded-md border border-input bg-background px-2"
       >
         {FEEDBACK_STATUSES.map((value) => (
@@ -99,6 +102,7 @@ export function TriageForm({ item }: { item: TriageValues & { id: string } }) {
           name="adminNote"
           value={adminNote}
           onChange={(event) => setAdminNote(event.target.value)}
+          disabled={!ready}
           readOnly={pending}
           rows={4}
           aria-invalid={noteTooLong || undefined}
@@ -115,7 +119,7 @@ export function TriageForm({ item }: { item: TriageValues & { id: string } }) {
           {result.message}
         </p>
       )}
-      <Button type="submit" disabled={pending || noteTooLong}>
+      <Button type="submit" disabled={!ready || pending || noteTooLong}>
         {pending ? "Saving…" : "Save feedback"}
       </Button>
     </form>

@@ -1,5 +1,11 @@
 "use client";
 
+import { useHydrated } from "@/components/app/use-hydrated";
+import {
+  changeDocument,
+  confirmDiscard,
+  useLeaveWarning,
+} from "@/components/app/work-history/use-leave-warning";
 import type { TaskAssignee, TaskItem } from "@devws/contracts";
 import { MAX_TASK_REVISION } from "@devws/contracts/task-values";
 import {
@@ -12,25 +18,10 @@ import {
 } from "react";
 import { Button } from "@/components/ui/button";
 import { MutationFeedback, SAVE_NO_SCRIPT, useApiMutation } from "../resource-mutation";
-import { sameTabLink } from "../same-tab-link";
 import { archiveNotice } from "./archive";
 import { TaskAssignmentForm } from "./task-assignment-form";
 import { INVALID_MESSAGES, readTaskFields, TaskInputs, type TaskFields } from "./task-fields";
 import { TaskStatusForm } from "./task-status-form";
-
-function followLink(event: MouseEvent) {
-  const link = sameTabLink(event);
-  if (!link) return;
-  event.preventDefault();
-  event.stopPropagation();
-  location.assign(link.href);
-}
-
-function reloadTask() {
-  // A client navigation would leave the document reload pending.
-  document.addEventListener("click", followLink, true);
-  location.reload();
-}
 
 function changedFields(task: TaskFields, values: TaskFields) {
   // Native controls remove title line breaks and normalize textarea line endings.
@@ -90,7 +81,9 @@ export function TaskDetails({
   const active = !projectArchived && !task.archivedAt;
   const mine = memberId && task.assignee?.userId === memberId;
   const canEdit = task.revision < MAX_TASK_REVISION;
-  const disabled = pending || blocked || issue?.kind === "unknown";
+  const ready = useHydrated();
+  useLeaveWarning(!!draft);
+  const disabled = !ready || pending || blocked || issue?.kind === "unknown";
   const archiveBlocked = active && !!draft;
 
   const restore = useEffectEvent((event: PageTransitionEvent) => {
@@ -106,7 +99,6 @@ export function TaskDetails({
   useLayoutEffect(() => {
     const current = form.current;
     function leave() {
-      document.removeEventListener("click", followLink, true);
       request.current?.abort();
       current?.reset();
     }
@@ -206,7 +198,7 @@ export function TaskDetails({
         pending={pending}
         reloadLabel="Reload task"
         reloadOnUnknown
-        onReload={reloadTask}
+        onReload={() => changeDocument("reload")}
       />
       <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_19rem] lg:items-start">
         {summary}
@@ -296,7 +288,6 @@ export function TaskDetails({
               method="post"
               action={pagePath}
               noValidate
-              onChange={() => setDraft(draft ?? task)}
               onSubmit={update}
               className="grid min-w-0 gap-4"
             >
@@ -306,7 +297,8 @@ export function TaskDetails({
               <TaskInputs
                 key={(draft ?? task).revision}
                 task={draft ?? task}
-                disabled={pending}
+                onEdit={(changed) => setDraft(changed ? (draft ?? task) : undefined)}
+                disabled={!ready || pending}
                 invalidField={invalid}
               />
               <div className="flex flex-wrap justify-end gap-2">
@@ -315,6 +307,7 @@ export function TaskDetails({
                   variant="outline"
                   disabled={disabled}
                   onClick={() => {
+                    if (draft && !confirmDiscard("Discard your task details?")) return;
                     form.current?.reset();
                     setDraft(undefined);
                     setInvalid(undefined);

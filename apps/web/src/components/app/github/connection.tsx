@@ -1,4 +1,5 @@
 "use client";
+import { changeDocument } from "@/components/app/work-history/use-leave-warning";
 import type {
   GitHubRepositoryState as State,
   GitHubFlow,
@@ -324,7 +325,7 @@ export function Connection({
         }
         if (!data.authorizeUrl?.startsWith("https://github.com/login/oauth/authorize?"))
           throw new Error();
-        location.assign(data.authorizeUrl);
+        changeDocument("assign", data.authorizeUrl);
         return;
       }
       if (input.action === "preview") {

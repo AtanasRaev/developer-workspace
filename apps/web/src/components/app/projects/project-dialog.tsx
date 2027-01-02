@@ -3,7 +3,7 @@ import { directoryReader } from "../directory-read";
 import { ProjectName } from "@devws/contracts/project-values";
 import { useContext, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
-import { useLeaveWarning } from "../work-history/use-leave-warning";
+import { confirmDiscard, useLeaveWarning } from "../work-history/use-leave-warning";
 import { ChangeDialog } from "./change-dialog";
 import { ProjectFields, useProjectFields } from "./project-fields";
 import { AccessDenied } from "../workspace-access";
@@ -24,10 +24,8 @@ export function ProjectDialog({
   action,
   path,
   team,
-  warnOnDiscard = false,
   close: onClose,
 }: {
-  warnOnDiscard?: boolean;
   action: Action;
   path: string;
   team: boolean;
@@ -58,10 +56,9 @@ export function ProjectDialog({
     onClose(mode);
   }
 
-  const warn = warnOnDiscard && fields.dirty;
-  useLeaveWarning(warn);
+  useLeaveWarning(fields.dirty);
   function dismiss() {
-    if (warn && !window.confirm("Discard your project details?")) return;
+    if (fields.dirty && !confirmDiscard("Discard your project details?")) return;
     close(attempt ? "recent" : submission === "idle" ? "cancel" : "reload");
   }
 

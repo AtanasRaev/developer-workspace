@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { ageGitHubE2eTimer } from "./support/test-db";
 import { E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
+import { pressEnabled } from "./support/press-enabled";
 
 test.use({ viewport: { width: 320, height: 640 } });
 
@@ -45,6 +46,7 @@ test("issues a control token by keyboard, uses it to pause a timer, and issues a
   const token = await secretField.inputValue();
   expect(token.startsWith("dwst_")).toBe(true);
   await hide.press("Enter");
+  await expect(create).toBeFocused();
   await expect(secretField).toHaveCount(0);
 
   const cli = await playwright.request.newContext({ baseURL: projectUrl.origin });
@@ -73,7 +75,7 @@ test("issues a control token by keyboard, uses it to pause a timer, and issues a
     await expectPageCsp(page, await page.goto(`${projectUrl.pathname}/time-entries`));
     const timer = page.getByRole("region", { name: "Project timer" });
     await expect(timer.getByRole("status")).toHaveText("Timer paused.");
-    await timer.getByRole("button", { name: "Stop timer" }).press("Enter");
+    await pressEnabled(timer.getByRole("button", { name: "Stop timer" }));
     await expect(timer.getByRole("status")).toHaveText("No unfinished timer.");
     await expect(page.getByRole("list", { name: "Completed timer sessions" })).toContainText(
       "Branch feature/<tag>/❤\\u{FE0F}",

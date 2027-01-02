@@ -16,7 +16,7 @@ import { roles, nameRefusal } from "./herdr-name-labels";
 import { AgentTabs, readSummary, type Summary } from "./herdr-navigation";
 import { useHerdrVisibility } from "./use-herdr-visibility";
 import { useHydrated } from "./use-hydrated";
-import { useLeaveWarning } from "./work-history/use-leave-warning";
+import { LEAVE_WARNING, useLeaveWarning } from "./work-history/use-leave-warning";
 import { AccessDenied, useWorkspaceDenial } from "./workspace-access";
 
 type Snapshot = {
@@ -423,7 +423,7 @@ export function AgentNames({ initial, workspaceId, userId }: Props) {
             )}
             {discard ? (
               <div className={control}>
-                Discard your changes?
+                {LEAVE_WARNING} Discard your changes?
                 <Button
                   variant="outline"
                   ref={focusInput}

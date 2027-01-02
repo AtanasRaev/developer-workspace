@@ -7,7 +7,11 @@ import { Input } from "@/components/ui/input";
 import { useFinanceDenial, SavedNotice } from "@/components/app/finance-feedback";
 import { change } from "@/components/app/invoices/invoice-change";
 import { checkInvoice, snapshot, type Detail } from "@/components/app/invoices/invoice-read";
-import { useLeaveWarning } from "@/components/app/work-history/use-leave-warning";
+import {
+  changeDocument,
+  confirmDiscard,
+  useLeaveWarning,
+} from "@/components/app/work-history/use-leave-warning";
 import { SAVE_NO_SCRIPT } from "@/components/app/resource-mutation";
 import { useHydrated } from "@/components/app/use-hydrated";
 import { DraftDueDate } from "../draft-due-date";
@@ -16,7 +20,6 @@ import { InvoiceHeading, InvoiceLines } from "./invoice-document";
 import { InvoicePayments } from "./invoice-payments";
 
 type Props = { initial: Detail; endpoint: string; list: string; zone: string; today: string };
-const warning = "You will lose your unsaved invoice changes.";
 
 // A temporary selection change keeps Chromium from grouping insertText with adjacent typing.
 function endTypingGroup(input: HTMLInputElement) {
@@ -25,6 +28,40 @@ function endTypingGroup(input: HTMLInputElement) {
   const away = start > 0 ? start - 1 : 1;
   input.setSelectionRange(away, away);
   input.setSelectionRange(start, end, direction ?? "none");
+}
+
+// insertText can leave the old scroll offset. Measure the insertion point
+// with the same text direction, including runs in the opposite direction.
+function revealCaret(input: HTMLInputElement) {
+  const end = input.selectionEnd;
+  if (end === null || input.scrollWidth <= input.clientWidth) return;
+  const style = getComputedStyle(input);
+  const rtl = style.direction === "rtl";
+  if (end === input.value.length) {
+    input.scrollLeft = rtl ? -input.scrollWidth : input.scrollWidth;
+    return;
+  }
+  const mirror = document.createElement("span");
+  Object.assign(mirror.style, {
+    position: "fixed",
+    visibility: "hidden",
+    whiteSpace: "pre",
+    font: style.font,
+    letterSpacing: style.letterSpacing,
+    direction: style.direction,
+  });
+  const text = document.createTextNode(input.value);
+  mirror.append(text);
+  document.body.append(mirror);
+  const range = document.createRange();
+  range.setStart(text, end);
+  range.collapse(true);
+  const box = mirror.getBoundingClientRect();
+  const x = range.getBoundingClientRect().left - (rtl ? box.right : box.left);
+  mirror.remove();
+  const width = input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  const left = input.scrollLeft - (rtl ? width : 0);
+  if (x < left || x > left + width) input.scrollLeft = x + (rtl ? width / 2 : -width / 2);
 }
 
 function pasteLine(event: ClipboardEvent<HTMLInputElement>) {
@@ -48,11 +85,7 @@ function pasteLine(event: ClipboardEvent<HTMLInputElement>) {
   if (document.execCommand("insertText", false, line)) {
     event.preventDefault();
     endTypingGroup(input);
-    // Keep Chromium's native scroll position inside a line. At the end, reveal the last character.
-    if (input.selectionEnd === input.value.length) {
-      input.scrollLeft =
-        getComputedStyle(input).direction === "rtl" ? -input.scrollWidth : input.scrollWidth;
-    }
+    revealCaret(input);
   }
 }
 
@@ -79,10 +112,10 @@ export function InvoiceEditor({ initial, endpoint, list, zone, today }: Props) {
   });
   const dateChanged = due !== (invoice.dueDate ?? "");
   const dirty = dateChanged || lines.length > 0;
-  useLeaveWarning(dirty, warning);
+  useLeaveWarning(dirty);
   const busy = useRef(false);
   function reset(saved: Detail) {
-    if (dirty && !window.confirm(warning)) return;
+    if (dirty && !confirmDiscard()) return;
     setInvoice(saved);
     setDue(saved.dueDate ?? "");
     setEdits({});
@@ -154,7 +187,7 @@ export function InvoiceEditor({ initial, endpoint, list, zone, today }: Props) {
         setDue(result.draft.dueDate ?? "");
         setNotice({ message: "Draft saved." });
       } else {
-        window.location.reload();
+        changeDocument("reload");
       }
     } finally {
       setAction(null);

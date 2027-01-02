@@ -41,7 +41,7 @@ export default async function InvoicePickerPage({
     ...projects.map((p) => ({ ...p, archived: !!p.archivedAt })),
     { id: projectId, name: projectName, archived },
   ]);
-  const clientLabels = client && historyLabels([...clients, client]);
+  const clientLabels = client && historyLabels([...clients, client], "client");
   // Pages use stable IDs. Only the visible rows follow work time.
   entries.sort((a, b) => b.startsAt.localeCompare(a.startsAt) || b.id.localeCompare(a.id));
   const { local, timeZoneFallback } = localCalendar(clock.now, clock.timezone);

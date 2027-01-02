@@ -1,3 +1,4 @@
+import { checkDraftSignOut } from "./support/unsaved-sign-out";
 import { randomUUID } from "node:crypto";
 import type { Browser, Page } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
@@ -453,9 +454,7 @@ test("Typed text survives navigation cancellation and disappears after sign-out 
     await page.goto("/app/teams");
     const field = page.getByLabel("Team workspace name");
     await field.fill("Aspen Park");
-    await button(page, "Sign out").click();
-    await expect(page.getByText("Your Team name will be lost.")).toBeVisible();
-    await button(page, "Stay").click();
+    await checkDraftSignOut(page);
     for (const action of [
       () => page.getByRole("link", { name: "Incoming invitations" }).click(),
       () => page.evaluate(() => history.back()),
@@ -996,14 +995,16 @@ for (const storage of ["blocked", "full", "ignored"]) {
       "Stay on this page and retry. If you leave, check My teams before you create this Team again.",
     );
     await expect(alert(page)).not.toContainText(/reload/i);
-    await button(page, "Sign out").click();
-    await expect(
-      page.getByText(
-        "Stay here to retry. If you leave, check My teams before you create this Team again.",
-        { exact: true },
-      ),
-    ).toBeVisible();
-    await button(page, "Stay").click();
+    await checkDraftSignOut(page);
+    const cancel = page.waitForEvent("dialog").then(async (question) => {
+      await question.dismiss();
+      expect(question.message()).toBe(
+        "The change may already be saved. Stay on this page and retry. If you leave, check My teams before you create this Team again. Discard this Team name?",
+      );
+    });
+    await button(page, "Cancel").click();
+    await cancel;
+    await expect(page.getByLabel("Team workspace name")).toHaveValue("North Studio");
     await button(page, "Retry creation").click();
     await expect(page).toHaveURL(/\/team$/);
     expect(keys).toHaveLength(2);

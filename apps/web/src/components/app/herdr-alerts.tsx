@@ -1,4 +1,5 @@
 "use client";
+import { changeDocument } from "@/components/app/work-history/use-leave-warning";
 import type { HerdrAlert, HerdrAlertsQuery } from "@devws/contracts/herdr-alerts";
 import { useCallback, useContext, useRef, useState } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -11,6 +12,7 @@ import { DirectoryError, directoryReader } from "./directory-read";
 import { agentNames, agentPath } from "./herdr-agent-labels";
 import { shortHerdrId } from "./herdr-format";
 import { AgentTabs, readSummary, type Summary } from "./herdr-navigation";
+import { useHydrated } from "./use-hydrated";
 import { useHerdrVisibility } from "./use-herdr-visibility";
 import { AccessDenied } from "./workspace-access";
 
@@ -67,6 +69,7 @@ export function InvalidAlerts({ path, userId }: { path: string; userId: string }
 }
 
 function AlertFilters({ controls, devices, profiles, first }: Props) {
+  const ready = useHydrated();
   const withoutAgent = new URLSearchParams(first.split("?")[1]);
   withoutAgent.delete("agentSessionId");
   const [custom, setCustom] = useState(controls.period === "custom");
@@ -157,7 +160,9 @@ function AlertFilters({ controls, devices, profiles, first }: Props) {
         )}
       </div>
       <div className="flex flex-wrap items-center gap-4">
-        <Button type="submit">Apply filters</Button>
+        <Button type="submit" disabled={!ready}>
+          Apply filters
+        </Button>
         <a href={first.split("?")[0]} className="underline underline-offset-4">
           Clear filters
         </a>
@@ -360,7 +365,7 @@ export function AgentAlerts(props: Props) {
       if (document.hidden) setStale(true);
       else await check();
     } catch (error) {
-      if (error instanceof DirectoryError && error.status === 404) location.reload();
+      if (error instanceof DirectoryError && error.status === 404) changeDocument("reload");
       else setResult("unknown");
     }
   }
@@ -431,7 +436,7 @@ export function AgentAlerts(props: Props) {
                 onFocus={() => setFocused(true)}
                 onBlur={() => setFocused(false)}
                 onClick={() => {
-                  if (offer) location.assign(first);
+                  if (offer) changeDocument("assign", first);
                 }}
               >
                 Show latest

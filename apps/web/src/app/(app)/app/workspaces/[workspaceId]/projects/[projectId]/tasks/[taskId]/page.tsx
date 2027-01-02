@@ -5,7 +5,6 @@ import { address } from "@/components/app/task-directory/query";
 import { Status } from "@/components/app/task-directory/results";
 import { TaskDetails } from "@/components/app/tasks/task-details";
 import type { Metadata } from "next";
-import Link from "next/link";
 import { ManualLinksSection } from "@/components/app/manual-links/manual-links-section";
 import { Saved } from "@/components/app/github/saved";
 import { Remove } from "@/components/app/github/remove";
@@ -75,12 +74,12 @@ export default async function TaskPage({ params }: TaskPageProps) {
         projectId={projectId}
         archived={!!project.archivedAt}
       />
-      <Link
+      <a
         href={listPath}
         className="w-fit text-sm font-medium text-accent-foreground hover:underline"
       >
         <span aria-hidden="true">← </span>Back to tasks
-      </Link>
+      </a>
       <header className="grid gap-2 text-sm">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 font-medium">
           <span className="flex min-w-0 items-center gap-2">

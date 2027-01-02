@@ -1,3 +1,4 @@
+import { changeDocument } from "@/components/app/work-history/use-leave-warning";
 import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { AccessDenied } from "@/components/app/workspace-access";
 import { Failure, message } from "@/components/app/github/request";
@@ -62,7 +63,7 @@ export function useOverview(scope: Scope) {
       },
       (value) => {
         if (key === "project" && "archivedAt" in value && !!value.archivedAt !== archived) {
-          location.reload();
+          changeDocument("reload");
           return;
         }
         set((previous) => ({ ...previous, [key]: { value } }));

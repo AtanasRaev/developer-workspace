@@ -11,6 +11,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { MutationFeedback, SAVE_NO_SCRIPT, useApiMutation } from "../resource-mutation";
 import { useHydrated } from "../use-hydrated";
+import { UNKNOWN_RESULT } from "./use-leave-warning";
 import { useWorkPage } from "./work-page-access";
 import { TimerTask, WorkDescription, type DescriptionField } from "./timer-task";
 import type { WorkAccess } from "./work-access";
@@ -68,7 +69,9 @@ export function SessionDetails({
   const { issue, setIssue, blocked, pending, refresh, submit } = useApiMutation((data) => data, {
     timeout: 30000,
     unknownMessage:
-      "We could not confirm the change. Reload the session to see the result. You will lose unsaved entries.",
+      "We could not confirm the change. " +
+      UNKNOWN_RESULT +
+      " Reload the session to see the result.",
   });
   const locked = blocked || issue?.kind === "unknown" || issue?.kind === "rejected";
   const edited =

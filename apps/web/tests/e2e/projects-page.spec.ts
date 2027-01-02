@@ -1,3 +1,4 @@
+import { leaveWarning } from "./support/unsaved-sign-out";
 import { openTeamProjects, openPersonal } from "./support/overview";
 import { editProject, projectTab, changeProjectState } from "./support/new-project";
 import { controlDeadline } from "./support/deadline";
@@ -27,6 +28,13 @@ const button = (page: Page, name: string) => page.getByRole("button", { name, ex
 const menu = (page: Page, label: string) =>
   main(page).locator('summary[aria-label^="' + label + '"]');
 const grid = (page: Page) => main(page).getByRole("list", { name: "Projects" });
+// Exercise cached returns independently of links that now load a new document.
+async function openInRouter(page: Page, name: string, href: string) {
+  await expect(link(page, name)).toHaveAttribute("href", href);
+  await page.evaluate((path) => Reflect.get(window, "next").router.push(path), href);
+  await expect(page).toHaveURL(href);
+}
+
 async function projects(page: Page, user: { name: string; email: string }, team = false) {
   await signUp(page, user);
   if (team) {
@@ -423,7 +431,12 @@ test("Owner creates with a mark, edits, handles a conflict, archives and restore
   await expect(dialog).toContainText("changed elsewhere");
   await expect(dialog).toContainText("Saved name: Studio design");
   await expect(name).toHaveValue("Outdated");
+  const discard = page.waitForEvent("dialog").then(async (question) => {
+    await question.accept();
+    expect(question.message()).toBe(leaveWarning + " Discard your project details?");
+  });
   await button(page, "Reload projects").click();
+  await discard;
   await act(page, "Studio design", "Edit");
   await name.fill("Archive demo");
   await dialog.getByRole("group", { name: "Icon" }).getByRole("radio", { name: "Default" }).check();
@@ -431,6 +444,10 @@ test("Owner creates with a mark, edits, handles a conflict, archives and restore
   await button(page, "Save changes").click();
   await link(page, "Archive demo").click();
   await expect(page).toHaveURL(path + "/" + result.id);
+  await page.goBack();
+  await expect(link(page, "Archive demo")).toBeVisible();
+  await expect(link(page, "Studio design")).toHaveCount(0);
+  await openInRouter(page, "Archive demo", path + "/" + result.id);
   const historyRead = gate();
   await page.route(
     api + "/search",
@@ -542,6 +559,7 @@ test("Leaving an unconfirmed change reloads the list and both counts", async ({ 
     await expect(dialog.getByRole("alert")).toHaveText(
       "We could not confirm that the project was created. Reload the projects. If it was saved, it is first in the list.",
     );
+    page.once("dialog", (dialog) => dialog.accept());
     if (exit === "Escape") await page.keyboard.press("Escape");
     else await button(page, exit!).click();
     await expect(link(page, "Active " + (index + 1))).toHaveAttribute("aria-current", "page");
@@ -645,6 +663,7 @@ test("Cancel and Escape refresh a project archived elsewhere after an edit confl
     await name.fill("   ");
     await button(page, "Save changes").click();
     await expect(alert).toBeFocused();
+    page.once("dialog", (dialog) => dialog.accept());
     await button(page, "Cancel").click();
     await act(page, "Canvas", "Edit");
     expect(reads).toBe(0);
@@ -744,7 +763,7 @@ for (const scenario of ["without search", "with search", "after a newer rename"]
     const id = await addProject(page, path, "Canvas");
     await addProject(page, path, "Other");
     await page.goto(path);
-    await link(page, "Canvas").click();
+    await openInRouter(page, "Canvas", path + "/" + id);
     const timer = page.getByRole("region", { name: "Project timer" });
     await timer.getByRole("button", { name: "Start timer" }).click();
     await expect(timer.getByRole("status")).toHaveText("Timer running.");

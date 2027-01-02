@@ -1,3 +1,4 @@
+import { leaveWarning } from "./support/unsaved-sign-out";
 import { openPersonal } from "./support/overview";
 import {
   projectSettings,
@@ -20,6 +21,7 @@ import {
   signUp,
   test,
 } from "./support/fixtures";
+import { pressEnabled } from "./support/press-enabled";
 
 test.use({ viewport: { width: 320, height: 640 } });
 
@@ -115,7 +117,7 @@ test("creates, edits, completes, reopens, and reads archived tasks at 320 px", a
   await page.getByRole("link", { name: "Back to tasks" }).press("Enter");
   await expect(taskRow).toContainText("In progress");
   await taskLink.press("Enter");
-  await page.getByRole("button", { name: "Archive task" }).press("Enter");
+  await pressEnabled(page.getByRole("button", { name: "Archive task" }));
   await expect(page.getByText("Archived task", { exact: true })).toBeVisible();
   await expect(edit).toHaveCount(0);
   await expect(page.getByText("Archived. Find this task in Archived.")).toBeFocused();
@@ -137,7 +139,7 @@ test("creates, edits, completes, reopens, and reads archived tasks at 320 px", a
   await page.goto("/app/tasks?tab=archived&project=" + projectId);
   await expect(taskRow).toBeVisible();
   await taskLink.press("Enter");
-  await page.getByRole("button", { name: "Restore task" }).press("Enter");
+  await pressEnabled(page.getByRole("button", { name: "Restore task" }));
   await expect(status).toHaveValue("IN_PROGRESS");
   await expect(page.getByText("Restored.")).toBeFocused();
   await page.getByRole("link", { name: "Back to tasks" }).press("Enter");
@@ -167,6 +169,7 @@ test("creates, edits, completes, reopens, and reads archived tasks at 320 px", a
   await expect(dialog.getByRole("combobox", { name: "Project", exact: true })).toHaveValue("");
   await fillNewTask(page, "Cannot create here");
   await expect(create).toBeDisabled();
+  page.once("dialog", (dialog) => dialog.accept());
   await page.keyboard.press("Escape");
   await expect(opener).toBeFocused();
   await taskLink.press("Enter");
@@ -251,6 +254,7 @@ test("reloads the winning task edit after a stale save", async ({ page }) => {
   await expect(alert).toBeFocused();
   await expect(title).toHaveValue("Prepare the release notes");
   await expect(description).toHaveValue("Keep these notes");
+  page.once("dialog", (dialog) => dialog.accept());
   await cancel.press("Enter");
   await expect(archive).toBeEnabled();
   await expect(title).toHaveValue("Original task");
@@ -258,6 +262,7 @@ test("reloads the winning task edit after a stale save", async ({ page }) => {
   await expect(page.getByText("Edits canceled.")).toBeFocused();
 
   await title.fill("Discard this too");
+  page.once("dialog", (dialog) => dialog.accept());
   await cancel.press("Enter");
   await expect(archive).toBeEnabled();
   await expect(page.getByText("Edits canceled.")).toBeFocused();
@@ -303,6 +308,7 @@ test("reloads the winning task edit after a stale save", async ({ page }) => {
   await expect(save).toBeDisabled();
   await expect(cancel).toBeDisabled();
   await captureTask(page, "conflict");
+  page.once("dialog", (dialog) => dialog.accept());
   await reloadTask(page);
   await expect(page.getByRole("heading", { level: 1, name: "Other tab edit" })).toBeVisible();
   await expect(title).toHaveValue("Other tab edit");
@@ -357,6 +363,7 @@ test("reloads the winning task edit after a stale save", async ({ page }) => {
   await expect(description).toHaveValue("Check headings and links.");
   await expect(save).toBeDisabled();
   await expect(cancel).toBeDisabled();
+  page.once("dialog", (dialog) => dialog.accept());
   await reloadTask(page);
   await expect(save).toBeEnabled();
   await expect(description).toHaveValue("Check headings and links.");
@@ -372,6 +379,7 @@ test("reloads the winning task edit after a stale save", async ({ page }) => {
   await save.press("Enter");
   await expect(alert).toBeFocused();
   await expect(title).toHaveValue("Newer entry");
+  page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("link", { name: "Back to tasks" }).press("Enter");
   await expect(page.getByRole("link", { name: "Prepare the release notes" })).toBeVisible();
   await page.goBack();
@@ -413,6 +421,7 @@ test("keeps the original create key and creates one task when the response is lo
   expect(response.request().postDataJSON().creationKey).toBe(firstKey);
   expect(response.status()).toBe(409);
 
+  page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Cancel" }).press("Enter");
   await expect(page.getByRole("link", { name: title, exact: true })).toHaveCount(1);
 });
@@ -474,7 +483,7 @@ test("task details show current Team rights, handle a competing claim and keep a
     await assign.press("Enter");
     await expect(owner.getByText("Assigned to Kim Park.")).toBeFocused();
     await expect(picker).toHaveValue(me.id);
-    await button("Take task").press("Enter");
+    await pressEnabled(button("Take task"));
     await expect(main.getByRole("alert")).toBeFocused();
     await expect(main.getByRole("alert")).toContainText("conflict");
     await reloadTask(page);
@@ -487,6 +496,7 @@ test("task details show current Team rights, handle a competing claim and keep a
     await owner.route("**/tasks/*/assignee", (route) => route.abort(), { times: 1 });
     await assign.press("Enter");
     await expect(owner.getByRole("main").getByRole("alert")).toContainText("could not confirm");
+    owner.once("dialog", (dialog) => dialog.accept());
     await reloadTask(owner);
     await expect(picker).toHaveValue(me.id);
     await expect(assign).toBeDisabled();
@@ -495,7 +505,7 @@ test("task details show current Team rights, handle a competing claim and keep a
     await assign.press("Enter");
     await expect(owner.getByText("Task is unassigned.")).toBeFocused();
     await page.reload();
-    await button("Take task").press("Enter");
+    await pressEnabled(button("Take task"));
     await expect(main.getByText("Assigned to Kim Park.")).toBeFocused();
     await expect(main.getByText("Shared with everyone in Atlas Studio.")).toBeVisible();
     await expect(button("Archive task")).toHaveCount(0);
@@ -522,6 +532,8 @@ test("task details show current Team rights, handle a competing claim and keep a
     await expect(button("Take task")).toBeVisible();
     await owner.getByLabel("Description").fill("Private pending text");
     await owner.getByRole("button", { name: "Sign out" }).click();
+    await expect(owner.getByText(leaveWarning, { exact: true })).toBeVisible();
+    await owner.getByRole("button", { name: "Sign out anyway" }).click();
     await expect(owner).toHaveURL("/sign-in");
     await signIn(owner, E2E_USERS.taskDraft.email);
     await expect(owner).toHaveURL("/app");
@@ -536,7 +548,7 @@ test("task details show current Team rights, handle a competing claim and keep a
       4,
     );
     await captureTask(page, "personal");
-    await button("Archive task").press("Enter");
+    await pressEnabled(button("Archive task"));
     await expect(button("Restore task")).toBeEnabled();
     await expect(main.getByRole("link", { name: /github.com/ })).toHaveCount(4);
     await expect(main.getByRole("button")).toHaveText(["Restore task"]);
@@ -580,6 +592,7 @@ for (const name of ["Back to tasks", "Tasks"]) {
     const delayed = new Promise<Route>((resolve) => {
       hold = resolve;
     });
+    page.once("dialog", (dialog) => dialog.accept());
     await page.route(page.url(), hold, { times: 1 });
     // Keep focus on the link. Locator actions wait for pending navigation.
     await page
@@ -608,6 +621,7 @@ for (const name of ["Back to tasks", "Tasks"]) {
 test("Reload task opens sign-in when the session ends after a conflict", async ({ page }) => {
   await causeTaskConflict(page);
   await page.context().clearCookies();
+  page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Reload task" }).press("Enter");
   await expect(page).toHaveURL(/\/sign-in/);
 });
@@ -625,7 +639,7 @@ test("Reload task hides Team data after the Owner removes the Member", async ({
     const team = await seedTaskPages("taskDraft");
     await page.goto("/app/tasks?tab=team&team=" + team.workspaceId);
     await page.getByRole("link", { name: "Check sign-in" }).press("Enter");
-    await page.getByRole("button", { name: "Take task" }).press("Enter");
+    await pressEnabled(page.getByRole("button", { name: "Take task" }));
     await expect(page.getByText("Assigned to Kim Park.")).toBeFocused();
     await page.getByLabel("Change status").selectOption("DONE");
     await page.route("**/tasks/*/status", (route) => route.abort(), { times: 1 });

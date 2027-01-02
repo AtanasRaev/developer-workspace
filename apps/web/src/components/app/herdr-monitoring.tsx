@@ -182,7 +182,7 @@ function LinkForm({
             <span role="alert">Use up to {herdrTargetSearchMaxLength} characters.</span>
           )}
         </label>
-        <Button type="submit" variant="outline" className="w-fit">
+        <Button type="submit" disabled={!ready} variant="outline" className="w-fit">
           Search
         </Button>
       </form>
@@ -272,6 +272,7 @@ function LinkForm({
         <Button
           type="submit"
           className="w-fit aria-disabled:bg-muted aria-disabled:text-muted-foreground"
+          disabled={!ready}
           aria-disabled={!agent || !target || pending}
         >
           Link agent session

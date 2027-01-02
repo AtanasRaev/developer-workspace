@@ -41,7 +41,7 @@ export default async function InvoicesPage({
   const path = `/app/workspaces/${workspaceId}`;
   const { projects, clients } = await financeChoices(principal, workspaceId);
   const projectLabels = historyLabels(projects.map((p) => ({ ...p, archived: !!p.archivedAt })));
-  const clientLabels = historyLabels(clients);
+  const clientLabels = historyLabels(clients, "client");
   const filters = invoiceFilters(await searchParams);
   const header = (
     <FinanceHeader workspaceId={workspaceId} userId={principal.userId} current="invoices" />

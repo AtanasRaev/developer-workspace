@@ -1,7 +1,7 @@
 "use client";
 
 import { SUPPORTED_PROJECT_CURRENCIES } from "@devws/contracts/project-values";
-import type { ReactNode } from "react";
+import { useRef, useLayoutEffect, type ReactNode } from "react";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
@@ -21,11 +21,20 @@ export function Filters({
   setSearch: (value: string) => void;
   label: string;
 }) {
+  const input = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    if (input.current) setSearch(input.current.value);
+  }, [setSearch]);
   return (
     <div className="flex flex-wrap items-end gap-3">
       <label className="grid min-w-0 flex-auto gap-1 font-medium">
         {label}
-        <Input type="search" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <Input
+          ref={input}
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
       </label>
       {children}
       {path && (

@@ -1,3 +1,4 @@
+import { responseBeforeNavigation } from "./support/response-before-navigation";
 import { projectTab } from "./support/new-project";
 import {
   addGitHubMember,
@@ -998,7 +999,7 @@ test("Branch attachments on task and session survive disconnect and allow offlin
   await expect(page).toHaveURL(project);
   await expect(summary).toContainText("Not connected");
   await expect(summary).not.toContainText("Synthetic/Repo");
-  expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentId);
+  expect(await page.evaluate(() => performance.timeOrigin)).not.toBe(documentId);
   for (const path of paths) {
     await page.goto(path);
     await expect(page.getByText(sha)).toBeVisible();
@@ -1389,7 +1390,7 @@ test("Shows invisible branch characters and sends the original name. Checks a re
   await expect(dialog.getByRole("button", { name: "Confirm remove" })).toBeVisible();
 });
 
-test("Back restores the project summary after connect, choice and check in the same document", async ({
+test("Back restores the project summary after connect, choice and check in a new document", async ({
   page,
 }) => {
   const workspace = await prepareGitHubWorkspace(page);
@@ -1444,7 +1445,7 @@ test("Back restores the project summary after connect, choice and check in the s
     await expect(page.getByRole("heading", { name: "Recent commits" })).toBeVisible();
     await expect(summary).toContainText(pilot.name);
     await expect(summary).toContainText("Connected");
-    expect(await page.evaluate(() => performance.timeOrigin)).toBe(start);
+    expect(await page.evaluate(() => performance.timeOrigin)).not.toBe(start);
     const disconnect = await page.request.post(endpoint, {
       headers,
       data: { action: "disconnect", revision: 1 },
@@ -1729,9 +1730,11 @@ test("Browser history discards pending writes and reads the list on return", asy
     }
     await expect(page).toHaveURL(destination + "&page=1");
     await expect(dialog).toHaveCount(0);
-    await expect(page.getByRole("alert").filter({ hasNotText: /^GitHub · DevAxis$/ })).toHaveCount(
-      0,
-    );
+    // A new document can start with an empty Next.js route announcement.
+    await expect(
+      page.getByRole("alert").and(page.locator(":not(#__next-route-announcer__)")),
+    ).toHaveCount(0);
+    await expect(page.locator("#__next-route-announcer__")).toHaveText(/^(GitHub · DevAxis)?$/);
     await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
     await expect(page.getByText("Saved.", { exact: true })).toHaveCount(0);
     expect(issuePages).toEqual(["1"]);
@@ -2036,7 +2039,6 @@ for (const target of ["task", "Time", "manual PR", "repository", "GitHub", "disc
       const taskPath = project + "/tasks/" + taskId;
       const pulls = api + "/tasks/" + taskId + "/pull-request-links";
       if (target !== "repository" && target !== "manual PR") await seedGitHubRepository(id, true);
-      const documentNavigation = ["Time", "task", "manual PR", "repository"].includes(target);
       let from = "/app/tasks?tab=personal&project=" + id,
         to = taskPath;
       let endpoint = "**/github-attachments/*";
@@ -2152,9 +2154,7 @@ for (const target of ["task", "Time", "manual PR", "repository", "GitHub", "disc
       await committed.wait;
       if (target !== "repository" && target !== "disconnect") await saving(page);
       // Task details refresh the current document on a persisted pageshow.
-      const reloadDocument =
-        documentNavigation &&
-        (timing !== "restore" || target === "Time" || target === "repository");
+      const reloadDocument = timing !== "restore" || target === "Time" || target === "repository";
       let pages = 0;
       page.on("request", (request) => {
         if (
@@ -2241,9 +2241,7 @@ for (const target of ["task", "Time", "manual PR", "repository", "GitHub", "disc
             })
           ).status(),
         ).toBe(200);
-      if (documentNavigation)
-        expect(await page.evaluate(() => performance.timeOrigin)).not.toBe(origin);
-      else expect(await page.evaluate(() => performance.timeOrigin)).toBe(origin);
+      expect(await page.evaluate(() => performance.timeOrigin)).not.toBe(origin);
       await expect(dialog).toHaveCount(0);
       await expect(main.getByText("Link removed.")).toHaveCount(0);
     }
@@ -2706,12 +2704,14 @@ for (const loss of ["membership", "project", "session"] as const) {
               ? "/tasks"
               : "/tasks/" + id + "/pull-request-links/from-github";
         const denied = page.waitForResponse((response) => response.url().includes(api + endpoint));
-        if (source === "CI") await pending.continue();
+        let captured;
+        if (source === "CI") captured = await responseBeforeNavigation(pending);
         else if (source === "picker") await manage.click();
         else await add.click();
         const response = await denied;
         expect(response.status()).toBe(loss === "session" ? 401 : 404);
-        expect((await response.json()).error.code).toBe(
+        const body = captured ? captured.body : await response.json();
+        expect(body.error.code).toBe(
           loss === "session"
             ? "UNAUTHENTICATED"
             : loss === "membership"

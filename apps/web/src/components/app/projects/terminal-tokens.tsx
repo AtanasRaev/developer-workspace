@@ -35,6 +35,7 @@ export function TerminalTokens({
     if (revoked) status.current?.focus();
   }, [revoked]);
   const alert = useRef<HTMLParagraphElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
   const secretInput = useRef<HTMLInputElement>(null);
   const operation = useRef<AbortController | null>(null);
 
@@ -59,7 +60,8 @@ export function TerminalTokens({
     if (secret) secretInput.current?.focus();
   }, [secret]);
 
-  async function change(input: TokenChange) {
+  async function change(input: TokenChange, trigger?: HTMLButtonElement) {
+    if (trigger) opener.current = trigger;
     if (operation.current) return;
     const revoke = "id" in input;
     const controller = new AbortController();
@@ -112,7 +114,7 @@ export function TerminalTokens({
           <Button
             type="button"
             disabled={busy || pending}
-            onClick={(e) => e.detail < 2 && void change({ control: false })}
+            onClick={(e) => e.detail < 2 && void change({ control: false }, e.currentTarget)}
           >
             Create terminal token
           </Button>
@@ -120,7 +122,7 @@ export function TerminalTokens({
             type="button"
             variant="outline"
             disabled={busy || pending}
-            onClick={(e) => e.detail < 2 && void change({ control: true })}
+            onClick={(e) => e.detail < 2 && void change({ control: true }, e.currentTarget)}
           >
             Create timer control token
           </Button>
@@ -128,7 +130,7 @@ export function TerminalTokens({
             type="button"
             variant="outline"
             disabled={busy || pending}
-            onClick={(e) => e.detail < 2 && void change({ purpose: "TASK_READ" })}
+            onClick={(e) => e.detail < 2 && void change({ purpose: "TASK_READ" }, e.currentTarget)}
           >
             Create task read token
           </Button>
@@ -163,7 +165,15 @@ export function TerminalTokens({
             readOnly
             className="min-w-0 rounded-lg border border-input px-2 py-1 font-mono text-sm"
           />
-          <Button type="button" variant="outline" className="w-fit" onClick={() => setSecret(null)}>
+          <Button
+            type="button"
+            variant="outline"
+            className="w-fit"
+            onClick={() => {
+              setSecret(null);
+              opener.current?.focus();
+            }}
+          >
             Hide token
           </Button>
         </div>

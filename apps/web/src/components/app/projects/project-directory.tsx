@@ -1,6 +1,5 @@
 "use client";
 import { apiFetch } from "@/lib/api/client";
-import Link from "next/link";
 import type { ProjectSearch, SearchProjectsInput } from "@devws/contracts";
 import {
   Fragment,
@@ -351,12 +350,12 @@ export function ProjectDirectory({ workspace: { id, team, owner, name }, initial
           className="rounded-xl border bg-card p-4 text-sm"
         >
           {created.message}{" "}
-          <Link
+          <a
             className="font-medium text-accent-foreground underline"
             href={path + "/" + created.id}
           >
             Open project<span className="sr-only"> {created.name}</span>
-          </Link>
+          </a>
         </p>
       )}
       {state === "changed" && <p role="status">The list changed. It starts from the beginning.</p>}

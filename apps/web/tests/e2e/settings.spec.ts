@@ -212,6 +212,7 @@ test("display name uses the saved value and email verification follows the serve
   );
   await name.fill(" ");
   await expect(save).toBeDisabled();
+  page.once("dialog", (dialog) => dialog.accept());
   await button(page, "Cancel").click();
   await expect(name).toHaveValue(user.name);
   await name.fill("x".repeat(201));

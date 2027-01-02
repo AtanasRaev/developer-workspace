@@ -1,3 +1,4 @@
+import { checkDraftSignOut } from "./support/unsaved-sign-out";
 import { goBackAndSignOut } from "./support/go-back-and-sign-out";
 import { shortenPaste } from "./support/work-description";
 import { randomUUID } from "node:crypto";
@@ -348,6 +349,7 @@ test("Edit sends changes only, keeps a stale draft and never repeats an uncertai
   );
   await save.click();
   await expect(page.getByText(/We could not confirm the change/)).toBeFocused();
+  await checkDraftSignOut(page);
   await expect(page.getByRole("main")).not.toContainText(/details saved|cannot make/);
   await expect(input).toHaveValue(long);
   expect(await canLeave(page)).toBe(false);
@@ -357,6 +359,20 @@ test("Edit sends changes only, keeps a stale draft and never repeats an uncertai
     { revision: 2, description: "Keep these notes" },
     { revision: 3, description: long },
   ]);
+  const feedback = button(page, "Send feedback");
+  const message = page.getByRole("dialog").getByLabel("Message");
+  await feedback.click();
+  await message.fill("Keep during session reload");
+  await page.keyboard.press("Escape");
+  await checkDraftSignOut(page);
+  await link(page, "Atlas mobile").click();
+  await expect.poll(() => dialogs).toEqual(["beforeunload", "beforeunload"]);
+  await feedback.click();
+  await expect(message).toHaveValue("Keep during session reload");
+  await message.clear();
+  expect(await canLeave(page)).toBe(false);
+  await message.fill("Reload with feedback");
+  await page.keyboard.press("Escape");
   await reload.click();
   await expect(page.getByText(long)).toBeVisible();
   expect(await read()).toMatchObject({ revision: 4, description: long });
@@ -367,7 +383,7 @@ test("Edit sends changes only, keeps a stale draft and never repeats an uncertai
   await page.context().clearCookies();
   await save.click();
   await expect(page).toHaveURL(/\/sign-in/);
-  expect(dialogs).toEqual(["beforeunload"]);
+  expect(dialogs).toEqual(["beforeunload", "beforeunload"]);
 });
 
 test("Only the recorder edits Team work. Billing stays with the Owner", async ({

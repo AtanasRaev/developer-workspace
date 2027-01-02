@@ -1,5 +1,6 @@
 "use client";
 
+import { changeDocument } from "@/components/app/work-history/use-leave-warning";
 import { apiFetch } from "@/lib/api/client";
 import type { BillingSession } from "@devws/contracts";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -37,11 +38,11 @@ export function BillingActions({
     setMessage("");
     try {
       const response = await apiFetch(`/api/v1/account/billing/${action}`, { method: "POST" });
-      if (response.status === 401) return location.replace("/sign-in");
+      if (response.status === 401) return changeDocument("replace", "/sign-in");
       if (response.ok) {
         const { data } = (await response.json()) as { data?: Partial<BillingSession> };
         if (typeof data?.url === "string" && new URL(data.url).protocol === "https:") {
-          window.location.assign(data.url);
+          changeDocument("assign", data.url);
           return;
         }
       } else {

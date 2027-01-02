@@ -1,3 +1,4 @@
+import { changeDocument } from "@/components/app/work-history/use-leave-warning";
 import {
   useContext,
   useLayoutEffect,
@@ -130,7 +131,7 @@ export function useActions(
     if (access?.denied.current) return;
     if (destination && result.kind === "confirmed") {
       setPending(undefined);
-      location.assign(destination.href);
+      changeDocument("assign", destination.href);
       return;
     }
     if (result.kind === "expired" || result.kind === "denied") {

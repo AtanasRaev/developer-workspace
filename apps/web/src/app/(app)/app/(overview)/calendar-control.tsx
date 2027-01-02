@@ -1,3 +1,4 @@
+import { useHydrated } from "@/components/app/use-hydrated";
 import { useLayoutEffect, useRef } from "react";
 import { Temporal } from "@js-temporal/polyfill";
 import { Button } from "@/components/ui/button";
@@ -14,6 +15,7 @@ export function CalendarControl({
   choose: (value: string) => void;
   unit: "day" | "month";
 }) {
+  const ready = useHydrated();
   const day = unit === "day";
   const min = activityMinimum[unit];
   const field = useRef<HTMLInputElement>(null);
@@ -48,6 +50,7 @@ export function CalendarControl({
         ←
       </Button>
       <input
+        disabled={!ready}
         type={day ? "date" : "month"}
         aria-label={"Activity " + unit}
         className="h-8 min-w-0 rounded-md border bg-background px-1 text-sm @max-[16rem]:order-first @max-[16rem]:w-full"

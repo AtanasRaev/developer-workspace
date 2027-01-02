@@ -55,11 +55,9 @@ export function HerdrDevices({ initial, workspaceId, userId, children }: Props) 
   const deny = useContext(AccessDenied);
   const ready = useHydrated();
   const blocked = !ready || busy || failed;
-  useLeaveWarning(
-    !!issued && !credentialRevoked,
-    "Save the credential first. You cannot see it again after sign-out.",
-  );
-  useLeaveWarning(!!name || (!!edit && edit.name !== (edit.device.name ?? "")));
+  useLeaveWarning(!!issued && !credentialRevoked);
+  useLeaveWarning(!!name);
+  useLeaveWarning(!!edit && edit.name !== (edit.device.name ?? ""));
   useHerdrVisibility(userId, "", false, () => {});
   useLayoutEffect(() => {
     const abort = () => running.current?.abort();

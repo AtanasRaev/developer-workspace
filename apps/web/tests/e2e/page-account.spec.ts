@@ -9,7 +9,7 @@ import {
   exerciseDraft,
   type Accounts,
 } from "./support/account-switch";
-import { E2E_USERS } from "./support/env";
+import { BASE_URL, E2E_USERS } from "./support/env";
 import { signIn, expect, test } from "./support/fixtures";
 
 let data: Accounts;
@@ -100,8 +100,7 @@ for (const rate of [1, 4]) {
       const destination = page.getByRole("link", { name: "Back to tasks" });
       await expect(destination).toBeVisible();
       await expect(page.getByRole("button", { name: "Send feedback" })).toBeEnabled();
-      // Finish the initial task prefetch under the original account. A prefetch
-      // after the switch would clear the frame before the click we need to test.
+      // Finish the initial requests under the original account.
       await page.waitForLoadState("networkidle");
       await watchDocument(page);
       // Detect even a brief error while the new document loads.
@@ -143,7 +142,9 @@ for (const rate of [1, 4]) {
       await check;
       try {
         await expect(page.locator("#page-account")).toHaveAttribute("data-user-id", data.owner);
-        await destination.click();
+        // Exercise the router guard directly. The link now loads a document.
+        const href = await destination.getAttribute("href");
+        await page.evaluate((path) => Reflect.get(window, "next").router.push(path), href);
         const request = await navigation;
         expect(request.isNavigationRequest()).toBe(false);
         expect(request.headers()["x-expected-user-id"]).toBe(data.owner);
@@ -157,6 +158,32 @@ for (const rate of [1, 4]) {
     },
   );
 }
+
+test("Back to tasks loads only the new account after a switch", async ({ page, context }) => {
+  await context.addCookies(data.cookies);
+  // A Team list can legitimately include the first account in the member filter.
+  const title = "Personal route draft";
+  const created = await page.request.post(data.project.replace("/app/", "/api/v1/") + "/tasks", {
+    headers: { origin: BASE_URL },
+    data: { creationKey: crypto.randomUUID(), title, type: "BUG" },
+  });
+  expect(created.status()).toBe(201);
+  await page.goto(data.project + "/tasks/" + (await created.json()).data.id);
+  await expect(page.getByLabel("Title", { exact: true })).toHaveValue(title);
+  await expect(page.locator("#page-account")).toHaveAttribute("data-user-id", data.owner);
+  await watchDocument(page);
+  await context.addCookies(data.memberCookies);
+  const request = page.waitForRequest(
+    (r) => r.isNavigationRequest() && new URL(r.url()).pathname === "/app/tasks",
+  );
+  await page.getByRole("link", { name: "Back to tasks" }).click();
+  await request;
+  await expect(page.locator("#page-account")).toHaveAttribute("data-user-id", data.member);
+  expect(await page.evaluate(() => sessionStorage.getItem("mixed"))).toBeNull();
+  expect(await page.content()).not.toContain(data.name);
+  expect(await page.content()).not.toContain(title);
+  await expectNoDraft(page);
+});
 
 test("One invisible account check covers a return with an open dialog", async ({
   page,
@@ -223,7 +250,11 @@ test("Back while sending feedback cancels the first send before a retry", async 
   await send();
   const request = await first;
   await expect(page.getByRole("button", { name: "Sending…" })).toBeVisible();
-  await page.goBack();
+  const question = page.waitForEvent("dialog").then(async (dialog) => {
+    await dialog.accept();
+    expect(dialog.type()).toBe("beforeunload");
+  });
+  await Promise.all([page.goBack(), question]);
   await expect(page.getByText("Show invoice totals", { exact: true })).toBeVisible();
   const saved = page.getByText(text, { exact: true });
   await expect(saved).toHaveCount(0);

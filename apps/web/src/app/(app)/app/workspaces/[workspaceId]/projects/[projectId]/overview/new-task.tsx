@@ -2,7 +2,6 @@ import { useContext, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { TaskDialog } from "@/components/app/task-directory/task-dialog";
 import { writeTask, repeatMessage } from "@/components/app/task-directory/change";
-import { useLeaveWarning } from "@/components/app/work-history/use-leave-warning";
 import { AccessDenied } from "@/components/app/workspace-access";
 import type { Scope } from "./read";
 
@@ -25,16 +24,13 @@ export function NewTask({
   const deny = useContext(AccessDenied);
   const button = useRef<HTMLButtonElement>(null);
   const [destination, open] = useState<{ workspaceId: string; id: string; name: string }>();
-  const [dirty, edit] = useState(false);
   const [notice, setNotice] = useState<{ text: string; href?: string }>();
-  useLeaveWarning(dirty, "Unsaved task details will be lost.");
   function finish() {
-    edit(false);
     open(undefined);
     button.current?.focus();
   }
   return (
-    <div onChangeCapture={() => edit(true)}>
+    <div>
       <Button
         ref={button}
         variant="outline"
@@ -62,7 +58,6 @@ export function NewTask({
           initialWorkspace={workspaceId}
           workspaces={[{ id: workspaceId, name: team ? workspaceName : "Personal" }]}
           close={(uncertain) => {
-            if (dirty && !window.confirm("Discard your task details?")) return;
             finish();
             if (uncertain) {
               setNotice({ text: "The task may already exist. Check the task list." });

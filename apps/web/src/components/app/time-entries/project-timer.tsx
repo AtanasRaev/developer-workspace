@@ -1,5 +1,6 @@
 "use client";
 
+import { useHydrated } from "@/components/app/use-hydrated";
 import type { TeamTimerSnapshot, TimerSnapshot } from "@devws/contracts";
 import { hasElapsed, useTimer } from "./use-timer";
 import { useElapsed } from "./use-elapsed";
@@ -40,10 +41,11 @@ export function ProjectTimer({
     retry,
     execute,
     change,
-    disabled,
+    disabled: blocked,
     billable,
     setBillable,
   } = useTimer({ workspaceId, initial, canBill, team, overview });
+  const disabled = !useHydrated() || blocked;
   const active = snapshot.state !== "idle";
   const otherProject = active && snapshot.projectId !== projectId;
   // A project edit can refresh the display without changing the timer revision.

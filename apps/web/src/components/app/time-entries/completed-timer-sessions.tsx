@@ -61,7 +61,6 @@ export function CompletedTimerSessions({
                   </a>
                 </p>
                 <SessionLinks
-                  documentLink
                   item={item}
                   timeZone={timeZone}
                   apiBase={apiBase}
@@ -96,7 +95,6 @@ export function CompletedTimerSessions({
 }
 
 export function SessionLinks({
-  documentLink,
   item,
   timeZone,
   apiBase,
@@ -105,7 +103,6 @@ export function SessionLinks({
   attachments,
   rights,
 }: {
-  documentLink?: boolean;
   item: CompletedTimerSessionItem;
   timeZone: string;
   apiBase: string;
@@ -173,7 +170,6 @@ export function SessionLinks({
         <p className="text-muted-foreground">No pull request linked.</p>
       )}
       <Saved
-        documentLink={documentLink}
         stoppedAt={stoppedAt}
         list={attachments}
         path={apiBase + "/completed-timer-sessions/" + id}

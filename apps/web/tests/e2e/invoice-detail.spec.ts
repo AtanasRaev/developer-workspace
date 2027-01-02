@@ -1,3 +1,4 @@
+import { checkDraftSignOut, leaveWarning } from "./support/unsaved-sign-out";
 import type { RecordInvoicePaymentInput } from "@devws/contracts";
 import { goBackAndSignOut } from "./support/go-back-and-sign-out";
 import { randomUUID } from "node:crypto";
@@ -158,6 +159,7 @@ test("unknown draft changes, date refusal, title reset, finalization and discard
   await page.route(api, lose, { times: 1 });
   await press(page, "Save changes");
   await expect(page.getByText(/result is unknown/)).toBeVisible();
+  await checkDraftSignOut(page);
   await press(page, "Check again");
   await expect(page.getByText("New text", { exact: true })).toBeVisible();
   await expect(line(page)).toHaveValue("New text");
@@ -295,9 +297,7 @@ test("unsaved line text survives Cancel, Sign out, tabs, Back and reload and acc
   const { path, api } = await make();
   await page.goto(path);
   await line(page).fill("Work in progress");
-  await button(page, "Sign out").click();
-  await expect(page.getByText(/lose your unsaved invoice/)).toBeVisible();
-  await press(page, "Stay");
+  await checkDraftSignOut(page);
   for (const act of [
     () => press(page, "Cancel"),
     () => page.getByRole("link", { name: "Budgets", exact: true }).click(),
@@ -509,8 +509,14 @@ test("cancel ends a lost payment operation and equal payments get separate rows"
     if (lost) {
       await expect(page.getByRole("dialog").getByRole("alert")).toContainText("unknown");
       await expect(page.getByRole("dialog").getByRole("alert")).toBeFocused();
-      page.once("dialog", (d) => d.dismiss());
+      const question = page.waitForEvent("dialog").then(async (dialog) => {
+        await dialog.dismiss();
+        expect(dialog.message()).toBe(
+          "The change may already be saved. Check the history before you record a payment again.",
+        );
+      });
       await press(page, "Cancel");
+      await question;
       await expect(page.getByRole("dialog")).toBeVisible();
       page.once("dialog", (d) => d.accept());
       await press(page, "Cancel");
@@ -603,26 +609,30 @@ test("a multiline paste keeps the caret in view inside a narrow English or Hebre
       "תיעוד מלא של תהליך העבודה\nומסירת התוצאות הסופיות ללקוח",
     ],
   ] as const) {
-    await field.fill(original);
-    await field.evaluate((input: HTMLInputElement) => input.setSelectionRange(45, 45));
-    await page.evaluate((value) => navigator.clipboard.writeText(value), paste);
-    await page.keyboard.press("Control+v");
-    await expect(field).toHaveValue(
-      original.slice(0, 45) + paste.replace("\n", " ") + original.slice(45),
-    );
-    await expect(field).toHaveCSS("direction", direction);
-    await expect(field).toBeFocused();
-    expect(await field.evaluate((input: HTMLInputElement) => input.selectionStart)).toBe(
-      45 + paste.length,
-    );
-    // Chromium scrolls on an arrow key if the caret was outside the field.
-    const offset = () => field.evaluate((input) => input.scrollLeft);
-    const before = await offset();
-    expect(direction === "rtl" ? -before : before).toBeGreaterThan(0);
-    await page.keyboard.press(direction === "ltr" ? "ArrowRight" : "ArrowLeft");
-    expect.soft(await offset(), direction).toBe(before);
-    await page.keyboard.press("Control+z");
-    await expect(field).toHaveValue(original);
+    for (const position of [0, 45]) {
+      await field.fill(original);
+      await field.press("Home");
+      for (let i = 0; i < position; i++)
+        await page.keyboard.press(direction === "ltr" ? "ArrowRight" : "ArrowLeft");
+      await page.evaluate((value) => navigator.clipboard.writeText(value), paste);
+      await page.keyboard.press("Control+v");
+      await expect(field).toHaveValue(
+        original.slice(0, position) + paste.replace("\n", " ") + original.slice(position),
+      );
+      await expect(field).toHaveCSS("direction", direction);
+      await expect(field).toBeFocused();
+      expect(await field.evaluate((input: HTMLInputElement) => input.selectionStart)).toBe(
+        position + paste.length,
+      );
+      // Chromium scrolls on an arrow key if the caret was outside the field.
+      const offset = () => field.evaluate((input) => input.scrollLeft);
+      const before = await offset();
+      expect(direction === "rtl" ? -before : before).toBeGreaterThan(0);
+      await page.keyboard.press(direction === "ltr" ? "ArrowRight" : "ArrowLeft");
+      expect.soft(await offset(), direction).toBe(before);
+      await page.keyboard.press("Control+z");
+      await expect(field).toHaveValue(original);
+    }
   }
 });
 
@@ -890,6 +900,7 @@ test("Escape in Date received asks once and keeps the open payment usable", asyn
     await expect(amount).toHaveValue("10");
     await expect(date).toHaveValue("2025-03-10");
     expect(questions).toHaveLength(count);
+    expect(questions.at(-1)).toContain(leaveWarning);
   }
   await amount.fill("20");
   await page.route(api + "/payments", lose, { times: 1 });

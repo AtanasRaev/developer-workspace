@@ -5,7 +5,11 @@ import { TeamWorkspaceName } from "@devws/contracts/workspace-values";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
-import { useLeaveWarning } from "@/components/app/work-history/use-leave-warning";
+import {
+  confirmDiscard,
+  UNKNOWN_RESULT,
+  useLeaveWarning,
+} from "@/components/app/work-history/use-leave-warning";
 import { useHydrated } from "@/components/app/use-hydrated";
 import { Feedback, openTeam, useTeamChanges, workspaces } from "@/components/app/teams/change";
 import { isId } from "@/components/app/directory-read";
@@ -25,12 +29,7 @@ export function CreateTeam({ userId }: { userId: string }) {
   const [attempt, setAttempt] = useState<{ key: string; creationKey: string; stored: boolean }>();
   const ready = useHydrated();
   const temporary = attempt?.stored === false;
-  useLeaveWarning(
-    !!name,
-    temporary
-      ? "Stay here to retry. If you leave, check My teams before you create this Team again."
-      : "Your Team name will be lost.",
-  );
+  useLeaveWarning(!!name);
   function reset(key: string) {
     try {
       sessionStorage.removeItem(key);
@@ -121,7 +120,11 @@ export function CreateTeam({ userId }: { userId: string }) {
             variant="outline"
             className="w-fit"
             onClick={() => {
-              if (confirm("Discard this Team name?")) {
+              if (
+                temporary
+                  ? window.confirm(UNKNOWN_RESULT + " " + stay + " Discard this Team name?")
+                  : confirmDiscard("Discard this Team name?")
+              ) {
                 reset(attempt.key);
                 setName("");
                 change.setError("");

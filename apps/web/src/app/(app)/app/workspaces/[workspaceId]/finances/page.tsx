@@ -43,7 +43,7 @@ export default async function FinancesPage({
   const { local } = localCalendar(clock.now, clock.timezone);
   const period = financePeriod(await searchParams, local.toPlainDate());
   const projectLabels = historyLabels(projects.map((p) => ({ ...p, archived: !!p.archivedAt })));
-  const clientLabels = historyLabels(clients);
+  const clientLabels = historyLabels(clients, "client");
   const invalid = (
     <main id="main-content" tabIndex={-1} className={layout}>
       {header}

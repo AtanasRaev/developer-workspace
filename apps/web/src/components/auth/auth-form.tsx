@@ -1,5 +1,6 @@
 "use client";
 
+import { useHydrated } from "@/components/app/use-hydrated";
 import { useRouter } from "next/navigation";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { Alert } from "@/components/ui/alert";
@@ -35,11 +36,8 @@ interface AuthFormProps {
 /**
  * Sends one request at a time. An alert receives focus when the request fails.
  *
- * Without JavaScript (scripts off, or a submission before hydration), the browser submits the
- * form natively. `method="post"` keeps the values out of the URL. The target is the page itself,
- * as a URL-encoded body: Next.js renders the page again and does not read the body (no server
- * action). Thus no account and no session are created (docs/security.md, "Forms without
- * JavaScript").
+ * The disabled submit button blocks early Enter. Even a direct native POST goes to the
+ * page itself and keeps the fields out of the URL (docs/security.md).
  */
 export function AuthForm({
   pagePath,
@@ -51,6 +49,7 @@ export function AuthForm({
   pendingLabel,
   children,
 }: AuthFormProps) {
+  const ready = useHydrated();
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [answer, setAnswer] = useState<AuthResult | null>(null);
@@ -128,7 +127,7 @@ export function AuthForm({
           {error.message}
         </Alert>
       ) : null}
-      <Button type="submit" size="lg" disabled={pending}>
+      <Button type="submit" size="lg" disabled={!ready || pending}>
         {pending ? pendingLabel : submitLabel}
       </Button>
     </form>

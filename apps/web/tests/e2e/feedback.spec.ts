@@ -1,3 +1,5 @@
+import { checkDraftSignOut } from "./support/unsaved-sign-out";
+import { beforeReady } from "./support/before-ready";
 import type { Page } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
@@ -14,6 +16,63 @@ test("the public beta notice has the nonce policy and accessible content", async
   await expect(page.getByRole("heading", { name: "Beta notice" })).toBeVisible();
   expect(await scanAccessibility(page)).toEqual([]);
   await expectPageCsp(page, response);
+});
+
+test("Back and Sign out protect unsent feedback even after the dialog closes", async ({ page }) => {
+  await signUp(page, E2E_USERS.feedbackDraft);
+  await page.goto("/app/settings");
+  await page.goto("/app/settings/feedback");
+  await page.goBack();
+  await expect(page).toHaveURL("/app/settings");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const open = button("Send feedback");
+  const dialog = page.getByRole("dialog", { name: "Send feedback" });
+  const message = dialog.getByLabel("Message");
+  const draft = "Keep this message";
+  await open.click();
+  await message.fill(draft);
+  for (const closed of [false, true]) {
+    if (closed) await page.keyboard.press("Escape");
+    const back = () => page.evaluate(() => history.back());
+    const attempts = closed
+      ? [
+          back,
+          () => page.evaluate(() => history.forward()),
+          () => page.evaluate(() => location.reload()),
+          () => page.close({ runBeforeUnload: true }),
+        ]
+      : [back];
+    for (const leave of attempts) {
+      const question = page.waitForEvent("dialog", { timeout: 3000 }).then(async (prompt) => {
+        await prompt.dismiss();
+        expect(prompt.type()).toBe("beforeunload");
+      });
+      await Promise.all([question, leave()]);
+      await expect(page).toHaveURL("/app/settings");
+    }
+    if (closed) {
+      await checkDraftSignOut(page);
+      await open.click();
+    }
+    await expect(message).toHaveValue(draft);
+  }
+  await message.clear();
+  await page.keyboard.press("Escape");
+  const questions: string[] = [];
+  page.on("dialog", async (prompt) => {
+    questions.push(prompt.type());
+    await prompt.accept();
+  });
+  await page.reload();
+  expect(questions).toEqual([]);
+  await open.click();
+  await message.fill(draft);
+  await dialog.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(dialog.getByRole("status")).toHaveText("Feedback sent.");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await button("Sign out").click();
+  await expect(page).toHaveURL("/sign-in");
+  expect(questions).toEqual([]);
 });
 
 test("Escape, Cancel and the client timeout abort a pending feedback request", async ({ page }) => {
@@ -409,8 +468,9 @@ test("feedback fields keep astral characters and block submission above their li
 
   await setE2ePlatformRole("ADMIN", user.email);
   const detailPath = `/admin/feedback/${item.id}`;
-  await page.goto(detailPath);
   const note = page.getByLabel("Admin note");
+  await beforeReady(page, detailPath, () => expect(note).toBeDisabled());
+  await expect(note).toBeEnabled();
   const save = page.getByRole("button", { name: "Save feedback" });
   const maxNote = "🧭".repeat(1000);
   const patches: string[] = [];

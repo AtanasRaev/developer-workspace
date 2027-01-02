@@ -1,3 +1,5 @@
+import { checkDraftSignOut } from "./support/unsaved-sign-out";
+import { beforeReady } from "./support/before-ready";
 import { randomUUID } from "node:crypto";
 import type { Browser, Page, Route } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
@@ -103,7 +105,11 @@ test("Members, details and Sharing support keyboard input, both themes and narro
       await page.emulateMedia({ colorScheme });
       for (const width of [360, 1440]) {
         await page.setViewportSize({ width, height: width === 360 ? 800 : 960 });
-        await page.goto(team);
+        if (width === 360 && colorScheme === "dark") {
+          const role = page.getByRole("combobox", { name: "Role", exact: true });
+          await beforeReady(page, team, () => expect(role).toBeDisabled());
+          await expect(role).toBeEnabled();
+        } else await page.goto(team);
         const mine = person(page, member.name);
         await expect(mine).toContainText("You");
         await expect(page.getByRole("link", { name: management })).toHaveCount(0);
@@ -1129,9 +1135,7 @@ test("Search survives refused navigation. Sign-out, Back, Forward and another ac
     await page.goto(team);
     const search = page.getByRole("searchbox");
     await search.fill(owner.name);
-    await page.getByRole("button", { name: "Sign out", exact: true }).click();
-    await expect(page.getByText("Your member search will be lost.")).toBeVisible();
-    await page.getByRole("button", { name: "Stay" }).click();
+    await checkDraftSignOut(page);
     for (const action of [
       () => page.getByRole("link", { name: "Sharing", exact: true }).press("Enter"),
       () => page.evaluate(() => history.back()),

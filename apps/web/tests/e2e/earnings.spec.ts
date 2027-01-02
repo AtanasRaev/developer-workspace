@@ -3,6 +3,7 @@ import { changeProjectState } from "./support/new-project";
 import { newProject, openCreatedProject } from "./support/new-project";
 import { E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
+import { pressEnabled } from "./support/press-enabled";
 import { addE2eUnreviewedEntry, setE2eTimeZone } from "./support/test-db";
 
 test.use({ viewport: { width: 320, height: 640 }, timezoneId: "America/Los_Angeles" });
@@ -36,7 +37,7 @@ test("classifies saved time, excludes unfinished work, and shows historical Earn
   await page.getByRole("link", { name: "Back to time entries" }).press("Enter");
   const timePath = new URL(page.url()).pathname;
   const timer = page.getByRole("region", { name: "Project timer" });
-  await timer.getByRole("button", { name: "Start timer" }).press("Enter");
+  await pressEnabled(timer.getByRole("button", { name: "Start timer" }));
   await expect(timer.getByRole("status")).toHaveText("Timer running.");
   const stopBillable = timer.getByRole("checkbox", { name: "Billable", exact: true });
   await expect(stopBillable).not.toBeChecked();

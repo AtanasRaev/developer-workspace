@@ -117,7 +117,6 @@ export function Home({
       )}
       {dialog && (
         <ProjectDialog
-          warnOnDiscard
           team={false}
           path={base + "/projects"}
           action={{ kind: "create" }}

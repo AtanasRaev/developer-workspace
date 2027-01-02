@@ -1,4 +1,5 @@
 "use client";
+import { changeDocument } from "@/components/app/work-history/use-leave-warning";
 import {
   useCallback,
   useContext,
@@ -187,7 +188,7 @@ export function openTeam(userId: string, id: string, result: "created" | "joined
     /* Navigation also works without storage. */
   }
   // Load a new document so the frame reads the new membership.
-  location.assign(new URL("/app/workspaces/" + id + "/team", location.origin));
+  changeDocument("assign", new URL("/app/workspaces/" + id + "/team", location.origin));
 }
 
 export function Arrival({ userId, workspaceId }: { userId: string; workspaceId: string }) {

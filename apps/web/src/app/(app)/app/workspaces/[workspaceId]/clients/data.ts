@@ -1,3 +1,4 @@
+import { listClients } from "@/modules/clients";
 import { ClientTotalsQuery } from "@devws/contracts";
 import { notFound } from "next/navigation";
 import { requirePageSession } from "@/lib/page-session";
@@ -20,5 +21,11 @@ export async function clientData(workspaceId: string, currency?: string | string
   const clients = new Map(
     totals?.rows.flatMap(({ client }) => (client ? [[client.id, client] as const] : [])),
   );
+  // The totals limit also switches the directory to pages. Equal names can
+  // occur on different pages, so keep the same set of choices as Settings.
+  if (!totals) {
+    for (const client of await loadProjectPage(() => listClients(principal, workspaceId)))
+      clients.set(client.id, client);
+  }
   return { principal, totals, clients, currency: query.data.currency };
 }

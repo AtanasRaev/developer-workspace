@@ -1,4 +1,5 @@
 "use client";
+import { changeDocument } from "@/components/app/work-history/use-leave-warning";
 import { useRouter } from "next/navigation";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
@@ -155,7 +156,7 @@ export function TokenList({ workspaceId, projects, tokens, hasMore }: PersonalTo
     setPending(false);
     if (outcome.kind === "expired") {
       close();
-      window.location.replace("/sign-in");
+      changeDocument("replace", "/sign-in");
       return;
     }
     if (outcome.kind === "issued" && input.current) {

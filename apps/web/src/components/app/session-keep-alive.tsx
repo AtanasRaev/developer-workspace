@@ -1,5 +1,6 @@
 "use client";
 
+import { changeDocument } from "@/components/app/work-history/use-leave-warning";
 import { CHECK_RECOVERY } from "./use-recovery";
 import { openChannel, sessionChanged } from "@/lib/account-events";
 import { createPortal, flushSync } from "react-dom";
@@ -25,7 +26,10 @@ import { clearPrivatePage } from "./workspace-access";
 // Some views already require a new document on restore. Let the frame
 // check the account first, before a form can ask about unsaved text.
 const reloads = new WeakMap<PageTransitionEvent, () => void>();
-export function reloadOnRestore(event: PageTransitionEvent, reload = () => location.reload()) {
+export function reloadOnRestore(
+  event: PageTransitionEvent,
+  reload = () => changeDocument("reload"),
+) {
   if (event.persisted) reloads.set(event, reload);
 }
 
@@ -117,7 +121,7 @@ export function AccountMarker({ userId, children }: { userId: string; children: 
             if (!withReturnCheck(request, shouldRedirectOnExpiry)) return;
             flushSync(() => setSignedOut(true));
             clearPrivatePage(false);
-            location.replace("/sign-in");
+            changeDocument("replace", "/sign-in");
           },
           () => {},
         );

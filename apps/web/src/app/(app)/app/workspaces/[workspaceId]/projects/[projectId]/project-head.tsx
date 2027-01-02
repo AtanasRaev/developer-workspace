@@ -74,7 +74,6 @@ export async function ProjectHead({
       label="Project sections"
       current={active}
       tabs={tabs}
-      clientLinks={current === "Overview" ? [path + "/github"] : current === "GitHub" ? [path] : []}
       heading={
         <header className="mb-2 grid min-w-0 gap-2 text-sm wrap-anywhere">
           {current !== "Settings" && current !== "Time" && current !== "Overview" && (

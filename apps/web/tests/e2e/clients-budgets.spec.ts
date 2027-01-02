@@ -1,3 +1,4 @@
+import { checkDraftSignOut, leaveWarning } from "./support/unsaved-sign-out";
 import { goBackAndSignOut } from "./support/go-back-and-sign-out";
 import { randomUUID } from "node:crypto";
 import type { Dialog, Page, Route } from "@playwright/test";
@@ -6,6 +7,7 @@ import { formatDuration } from "../../src/components/app/time-entries/duration";
 import { BASE_URL, E2E_USERS } from "./support/env";
 import { seed } from "./support/finance";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
+import { pressEnabled } from "./support/press-enabled";
 import { scanAccessibility } from "./support/scan-accessibility";
 import { withTestDatabase } from "./support/test-db";
 
@@ -194,7 +196,7 @@ test("Team client and budget figures agree with both reports and keep saved invo
     "3",
   ]);
   await page.getByLabel("Client name", { exact: true }).fill("Renamed");
-  await button(page, "Save client name").press("Enter");
+  await pressEnabled(button(page, "Save client name"));
   await expect(main.getByRole("heading", { name: "Renamed" })).toBeVisible();
   await expect(main).toContainText("Valley");
   await page.goto(clients + "/" + other);
@@ -306,8 +308,9 @@ test("Personal creation and rename keep confirmed names and never repeat an unkn
   await expect(link(page, "Quartz")).toBeVisible();
   expect(writes).toBe(2);
   await expect(main.getByRole("row").last()).toContainText("Unknown");
-  await savedNotice(page, "Client created.");
-  await expect(link(page, "Refresh figures")).toBeFocused();
+  await expect(main.getByRole("status")).toContainText("Client created.");
+  await expect(link(page, "Quartz")).toBeFocused();
+  await expect(link(page, "Refresh figures")).toBeVisible();
   await create.click();
   await expect(main.getByRole("status")).toHaveCount(0);
   await name.fill("Ocean");
@@ -321,9 +324,7 @@ test("Personal creation and rename keep confirmed names and never repeat an unkn
   await expect(name).toBeEnabled();
   await name.press("Enter");
   expect(writes).toBe(3);
-  await button(page, "Sign out").click();
-  await expect(page.getByText("The unsaved client name will be lost.")).toBeVisible();
-  await button(page, "Stay").click();
+  await checkDraftSignOut(page);
   await question(page, () => link(page, "Budgets").click());
   await question(page, () => button(page, "Reload clients").click());
   await expect(name).toHaveValue("Ocean");
@@ -346,8 +347,9 @@ test("Personal creation and rename keep confirmed names and never repeat an unkn
   await save.dblclick();
   await expect(main.getByRole("heading", { name: "Forest" })).toBeVisible();
   expect(writes).toBe(5);
-  await savedNotice(page, "Client name saved.");
-  await expect(link(page, "Refresh figures")).toBeFocused();
+  await expect(main.getByRole("status")).toContainText("Client name saved.");
+  await expect(main.getByRole("heading", { name: "Forest" })).toBeFocused();
+  await expect(link(page, "Refresh figures")).toBeVisible();
   await page.route("**/api/v1/workspaces/*/clients/*", loseAnswer, { times: 1 });
   await rename.fill("Lake");
   await expect(main.getByRole("status")).toHaveCount(0);
@@ -417,12 +419,15 @@ test("budget edits use the displayed revision, preserve drafts and recover from 
   page.on("dialog", answer);
   await amount.press("Escape");
   await expect(amount).toHaveValue("37");
-  expect(questions).toEqual(["Discard the unsaved budget?"]);
+  expect(questions).toEqual([leaveWarning + " Discard the unsaved budget?"]);
   await amount.fill("38");
   await amount.press("Escape");
   await expect(dialog).toHaveCount(0);
   page.off("dialog", answer);
-  expect(questions).toEqual(["Discard the unsaved budget?", "Discard the unsaved budget?"]);
+  expect(questions).toEqual([
+    leaveWarning + " Discard the unsaved budget?",
+    leaveWarning + " Discard the unsaved budget?",
+  ]);
   await expect(button(page, set)).toBeFocused();
   await button(page, set).press("Enter");
   await expect(amount).toHaveValue("");
@@ -791,8 +796,8 @@ test("both limits retain a way to manage records", async ({ page }) => {
   await button(page, "Create client").click();
   await expect(main).toContainText("more than 500 clients");
   await expect(main.getByRole("table")).toHaveCount(0);
-  await expect(main.getByRole("link", { name: /^Rowan \([\w-]{22}\)$/ })).toBeVisible();
-  await expect(main.getByRole("link", { name: /^Client 20 \([\w-]{22}\)$/ })).toHaveCount(1);
+  await expect(main.getByRole("link", { name: /^Rowan$/ })).toBeVisible();
+  await expect(main.getByRole("link", { name: /^Client 20$/ })).toHaveCount(1);
   await link(page, "First client page").click();
   await expect(main).toContainText("more than 500 clients");
   await expect(main.getByRole("table")).toHaveCount(0);
@@ -800,10 +805,10 @@ test("both limits retain a way to manage records", async ({ page }) => {
   await main.locator("summary").filter({ hasText: "New client" }).click();
   await page.getByLabel("New client name").fill("Elm");
   await button(page, "Create client").click();
-  await page.getByRole("link", { name: /^Elm \(/ }).click();
+  await page.getByRole("link", { name: /^Elm$/ }).click();
   await page.getByLabel("Client name", { exact: true }).fill("Fir");
   await button(page, "Save client name").click();
-  await expect(main.getByRole("heading", { name: /^Fir \(/ })).toBeVisible();
+  await expect(main.getByRole("heading", { name: /^Fir$/ })).toBeVisible();
   await link(page, "Budgets").click();
   await expect(main.getByRole("table").locator("tbody tr")).toHaveCount(500);
   await page.setViewportSize({ width: 360, height: 650 });

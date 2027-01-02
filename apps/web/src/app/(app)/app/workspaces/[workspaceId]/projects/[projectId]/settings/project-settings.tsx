@@ -9,7 +9,7 @@ import {
   SUPPORTED_PROJECT_CURRENCIES,
 } from "@devws/contracts/project-values";
 
-import { useContext, useRef, useState, useEffect, type ReactNode } from "react";
+import { useMemo, useContext, useRef, useState, useEffect, type ReactNode } from "react";
 import { Panel, Row } from "@/components/app/settings/panels";
 import { ChangeDialog } from "@/components/app/projects/change-dialog";
 import { hasSettingsBookmark, useProjectVisibility } from "../project-guard";
@@ -21,10 +21,14 @@ import {
 import { confirmed, type Saved, conflict, saveProject } from "./change";
 import { SAVE_NO_SCRIPT } from "@/components/app/resource-mutation";
 import { SavedNotice } from "@/components/app/finance-feedback";
-import { useLeaveWarning } from "@/components/app/work-history/use-leave-warning";
+import {
+  LEAVE_WARNING,
+  confirmDiscard,
+  useLeaveWarning,
+} from "@/components/app/work-history/use-leave-warning";
 import { AccessDenied } from "@/components/app/workspace-access";
 import { useHydrated } from "@/components/app/use-hydrated";
-import { clientLabel, NO_CLIENT_LABEL } from "@/components/app/clients/client-labels";
+import { clientLabels, NO_CLIENT_LABEL } from "@/components/app/clients/client-labels";
 import { ManualLinksSection } from "@/components/app/manual-links/manual-links-section";
 import { TerminalTokens } from "@/components/app/projects/terminal-tokens";
 import { Button } from "@/components/ui/button";
@@ -128,6 +132,7 @@ export function ProjectSettings({
     refuse,
   );
   const { project, currentRate, clients, repositoryLinks, terminalTokens } = saved;
+  const labels = useMemo(() => clientLabels(clients), [clients]);
   const fields = useProjectFields(project);
   const empty = { amount: "", currency: preferredCurrency ?? "" };
   const draft = {
@@ -137,7 +142,7 @@ export function ProjectSettings({
   };
   const [links, setLinks] = useState(false);
   const dirty = links || fields.dirty || Object.values(draft).some((d) => d.dirty);
-  const reload = useLeaveWarning(dirty, "Unsaved project settings will be lost.");
+  const reload = useLeaveWarning(dirty);
   const [question, ask] = useState<Dialog | ManualLinkItem>();
   const dialog = typeof question === "string" ? question : undefined;
   const removal = typeof question === "object" ? question : undefined;
@@ -261,7 +266,7 @@ export function ProjectSettings({
     );
   }
   function dismiss() {
-    if (fields.dirty && !window.confirm("Discard your changes to the project details?")) return;
+    if (fields.dirty && !confirmDiscard("Discard your changes to the project details?")) return;
     if (!removal) end();
     ask(undefined);
     fields.reset();
@@ -379,10 +384,7 @@ export function ProjectSettings({
                     disabled={busy}
                     onClick={(e) => {
                       if (e.detail > 1) return;
-                      if (
-                        !draft.budget.dirty ||
-                        window.confirm("Discard your changes and clear the budget?")
-                      )
+                      if (!draft.budget.dirty || confirmDiscard("Clear the budget?"))
                         void save("budget", true);
                     }}
                   >
@@ -455,7 +457,9 @@ export function ProjectSettings({
       <SavedHead
         value={{
           project,
-          client: client?.name ?? (project.clientId ? "Client unavailable" : undefined),
+          client:
+            (client && labels.get(client.id)) ??
+            (project.clientId ? "Client unavailable" : undefined),
         }}
       >
         {children}
@@ -471,7 +475,7 @@ export function ProjectSettings({
         </Row>
         {row(
           "client",
-          client ? clientLabel(client) : NO_CLIENT_LABEL,
+          client ? labels.get(client.id)! : NO_CLIENT_LABEL,
           <select
             aria-label="Client"
             className={selectClass}
@@ -482,7 +486,7 @@ export function ProjectSettings({
             <option value="">{NO_CLIENT_LABEL}</option>
             {clients.map((c) => (
               <option key={c.id} value={c.id}>
-                {clientLabel(c)}
+                {labels.get(c.id)}
               </option>
             ))}
           </select>,
@@ -585,7 +589,7 @@ export function ProjectSettings({
               {archived
                 ? "Restoring this project revokes its active tokens."
                 : "Stop all running and paused timers first. The project becomes read-only. Its tasks, time entries and repository history stay available. Restoring it revokes its active tokens."}{" "}
-              {dirty && "This will discard your unsaved changes."}
+              {dirty && LEAVE_WARNING}
             </p>
           )}
           {pending === "reading" && <p>Checking project…</p>}

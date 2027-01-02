@@ -1,5 +1,6 @@
 "use client";
 
+import { changeDocument, useLeaveWarning } from "./work-history/use-leave-warning";
 import { useRecovery } from "./use-recovery";
 import { apiFetch } from "@/lib/api/client";
 import {
@@ -85,6 +86,7 @@ function FeedbackDialog({
   const [closedWithUnknownResult, setClosedWithUnknownResult] = useState(false);
   // A refusal belongs to the draft, even when the dialog closes or a retry fails.
   const [messageText, setMessageText] = useState("");
+  useLeaveWarning(!!messageText, { feedback: true });
   const [open, setOpen] = useState(false);
   const message = useRef<HTMLTextAreaElement>(null);
   const recovery = useRecovery(refused && open, message);
@@ -193,7 +195,7 @@ function FeedbackDialog({
         }
         refreshFirstPage();
       } else if (response.status === 401) {
-        if (shouldRedirectOnExpiry()) return location.replace("/sign-in");
+        if (shouldRedirectOnExpiry()) return changeDocument("replace", "/sign-in");
         setRefused(true);
         setResult({
           kind: "error",

@@ -11,7 +11,7 @@ import { useHydrated } from "../use-hydrated";
 import { BillableCheckbox } from "../time-entries/billable-checkbox";
 import { useElapsed } from "../time-entries/use-elapsed";
 import { hasElapsed, sameDetails, useTimer } from "../time-entries/use-timer";
-import { useLeaveWarning } from "./use-leave-warning";
+import { confirmDiscard, useLeaveWarning } from "./use-leave-warning";
 import { TimerTask, WorkDescription, type DescriptionField } from "./timer-task";
 
 export type TimerProps = {
@@ -447,7 +447,7 @@ export function TimeTimer({
             variant="outline"
             disabled={pending || !!retry}
             onClick={() => {
-              if (home && edited && !window.confirm("Discard your timer details?")) return;
+              if (home && edited && !confirmDiscard("Discard your timer details?")) return;
               target.current = "edit";
               timer.dismiss();
               setDraft(undefined);

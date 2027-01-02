@@ -9,7 +9,7 @@ import { createDraft } from "@/components/app/invoices/invoice-change";
 import { SAVE_NO_SCRIPT } from "@/components/app/resource-mutation";
 import { formatDuration } from "@/components/app/time-entries/duration";
 import { useHydrated } from "@/components/app/use-hydrated";
-import { useLeaveWarning } from "@/components/app/work-history/use-leave-warning";
+import { changeDocument, useLeaveWarning } from "@/components/app/work-history/use-leave-warning";
 import { Button } from "@/components/ui/button";
 import { invoicePricing } from "@/modules/invoices/pricing";
 import { WorkTime, workTimeFormatter } from "../[invoiceId]/invoice-document";
@@ -109,14 +109,11 @@ export function InvoicePickerForm({
   const currencies = [...new Set(entries.map((entry) => entry.currency))];
   const path = project + "/invoices";
   const endpoint = path.replace(/^\/app/, "/api/v1");
-  useLeaveWarning(
-    !leaving && (!!selected.length || !!due),
-    "You will lose your invoice selection or draft due date.",
-  );
+  useLeaveWarning(!leaving && (!!selected.length || !!due));
 
   function navigate(url: string) {
     flushSync(() => setLeaving(true));
-    location.replace(url);
+    changeDocument("replace", url);
   }
   function recheck(message: string) {
     setNotice({ message });

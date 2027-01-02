@@ -155,7 +155,6 @@ export default async function SessionPage({
           GitHub
         </h2>
         <SessionLinks
-          documentLink
           {...link}
           timeZone={zone}
           apiBase={apiBase}

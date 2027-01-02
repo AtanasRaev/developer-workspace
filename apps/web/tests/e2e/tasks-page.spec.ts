@@ -1,3 +1,4 @@
+import { responseBeforeNavigation } from "./support/response-before-navigation";
 import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
 import { BASE_URL, E2E_USERS, serverLogFile } from "./support/env";
@@ -818,6 +819,7 @@ test("New task keeps Personal text, focuses each error and links to a filtered r
   await button(page, "New task").click();
   await fillTask(page, "Field research");
   await snapshot(page, "new-personal");
+  page.once("dialog", (dialog) => dialog.accept());
   await page.keyboard.press("Escape");
   await expect(button(page, "New task")).toBeFocused();
   await link(page, "Open task").click();
@@ -1121,7 +1123,14 @@ test("duplicate project choices and a lost creation reply keep the original dest
   await expect(dialog.getByLabel("Title")).toHaveValue(title);
   await expect(button(page, "Try again")).toBeEnabled();
   await expect(button(page, "Start a new task")).toBeEnabled();
+  const discard = page.waitForEvent("dialog").then(async (question) => {
+    await question.accept();
+    expect(question.message()).toBe(
+      "The change may already be saved. Check the task list before you create another task. Discard your task details?",
+    );
+  });
   await page.keyboard.press("Escape");
+  await discard;
   await expect(feedback(page)).toHaveText(
     "We could not confirm that the task was created. Check the list before you create it again.",
   );
@@ -1535,6 +1544,7 @@ test("a late session check preserves open text and redirects after a locked draf
       });
       await button(page, "Create task").click();
       await expect(button(page, "Try again")).toBeEnabled();
+      page.once("dialog", (dialog) => dialog.accept());
       await button(page, "Cancel").click();
       await expect(feedback(page)).toContainText("Check the list before you create it again.");
       await page.context().clearCookies();
@@ -1584,22 +1594,25 @@ for (const retry of [false, true])
       await signIn(second, member.email);
       await expect(second).toHaveURL("/app");
       const pending = gate();
-      await page.route(
-        "/api/v1/me",
-        async (route) => {
+      // Keep interception active while the task response replaces the document.
+      let first = true;
+      await page.route("/api/v1/me", async (route) => {
+        if (first) {
+          first = false;
           await pending.wait;
-          await route.continue();
-        },
-        { times: 1 },
-      );
+        }
+        await route.continue();
+      });
       const checking = page.waitForRequest("/api/v1/me");
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
       await checking;
-      const refused = page.waitForResponse(path);
-      await button(page, retry ? "Try again" : "Create task").click();
-      const response = await refused;
-      expect(response.status()).toBe(401);
-      expect((await response.json()).error.details[0].code).toBe("account_changed");
+      const { status, body } = await responseBeforeNavigation({
+        page,
+        path,
+        send: () => button(page, retry ? "Try again" : "Create task").click(),
+      });
+      expect(status).toBe(401);
+      expect(body.error.details[0].code).toBe("account_changed");
       await expect(page.getByRole("dialog")).toHaveCount(0);
       pending.release();
       await withTestDatabase(async (db) => {

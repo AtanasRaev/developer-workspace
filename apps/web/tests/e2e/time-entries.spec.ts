@@ -1,3 +1,5 @@
+import { responseBeforeNavigation } from "./support/response-before-navigation";
+import { checkDraftSignOut } from "./support/unsaved-sign-out";
 import { randomUUID } from "node:crypto";
 import { openPersonal } from "./support/overview";
 import { projectTab, changeProjectState } from "./support/new-project";
@@ -133,6 +135,7 @@ test("keeps one Kathmandu entry after a lost response and reloads a stale correc
   );
   await create.press("Enter");
   await expect(alert).toContainText("Retry to check the result.");
+  await checkDraftSignOut(page, true);
   await expect(start).toBeDisabled();
   await expect(end).toBeDisabled();
   expect(firstRequest).toEqual({
@@ -320,11 +323,13 @@ test("An empty form accepts text after archive and saves the edited entry after 
     await expect(page.getByRole("button", { name: "Start timer" })).toBeEnabled();
     await expect(open).toBeVisible();
     expect(refreshes).toEqual([]);
-    const created = page.waitForResponse(p.project + "/time-entries");
-    await save.click();
-    const response = await created;
-    expect(response.status()).toBe(201);
-    const entry = (await response.json()).data;
+    const { status, body } = await responseBeforeNavigation({
+      page,
+      path: p.project + "/time-entries",
+      send: () => save.click(),
+    });
+    expect(status).toBe(201);
+    const entry = body.data;
     expect(entry.description).toBe("Edited survey");
     await expect(page).toHaveURL(p.path + "/time-entries/" + entry.id);
     await expect(open).toHaveCount(0);
@@ -537,11 +542,13 @@ test("A save before Start reports the archive and keeps the entry editable throu
     expect(refreshes).toEqual([]);
     await expect(draft).toHaveValue("Updated notes");
     await expect(draft).toBeEditable();
-    const created = page.waitForResponse(p.project + "/time-entries");
-    await save.click();
-    const response = await created;
-    expect(response.status()).toBe(201);
-    await expect(page).toHaveURL(p.path + "/time-entries/" + (await response.json()).data.id);
+    const { status, body } = await responseBeforeNavigation({
+      page,
+      path: p.project + "/time-entries",
+      send: () => save.click(),
+    });
+    expect(status).toBe(201);
+    await expect(page).toHaveURL(p.path + "/time-entries/" + body.data.id);
     await expect(draft).toHaveValue("Updated notes");
     await expect(notice).toHaveCount(0);
   } finally {

@@ -4,7 +4,13 @@ import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { postAuth } from "@/modules/identity/auth-client";
 import { GENERIC_AUTH_ERROR } from "@/modules/identity/auth-errors";
-import { onWarningsChanged, signOutWarnings } from "./work-history/use-leave-warning";
+import {
+  changeDocument,
+  clearLeaveWarnings,
+  onWarningsChanged,
+  hasLeaveWarnings,
+  LEAVE_WARNING,
+} from "./work-history/use-leave-warning";
 import { AccessDenied } from "./workspace-access";
 import { useHydrated } from "./use-hydrated";
 
@@ -14,8 +20,7 @@ import { useHydrated } from "./use-hydrated";
  */
 export function SignOutButton({ children }: { children: React.ReactNode }) {
   const clearWorkspace = useContext(AccessDenied);
-  const [warnings, ask] = useState<string[]>([]);
-  const question = warnings.length > 0;
+  const [question, ask] = useState(false);
   const stay = useRef<HTMLButtonElement>(null);
   const ready = useHydrated();
   const [pending, setPending] = useState(false);
@@ -34,26 +39,25 @@ export function SignOutButton({ children }: { children: React.ReactNode }) {
     if (!question) return;
     stay.current?.focus();
     stay.current?.parentElement?.scrollIntoView({ block: "nearest" });
-    return onWarningsChanged(() => ask(signOutWarnings()));
+    return onWarningsChanged(() => ask(hasLeaveWarnings()));
   }, [question]);
 
   async function signOut(confirmed = false) {
     if (pending) return;
     setError(null);
-    const current = signOutWarnings();
-    if (!confirmed && current.length) {
-      ask(current);
+    if (!confirmed && hasLeaveWarnings()) {
+      ask(true);
       return;
     }
-    ask([]);
+    ask(false);
     setPending(true);
     const result = await postAuth("/api/auth/sign-out");
     if (result.ok) {
-      if (confirmed && clearWorkspace) {
-        // Unmount the forms and their leave warnings before the document changes.
-        clearWorkspace("Signing out…", <p>Signing out…</p>);
+      if (confirmed) {
+        clearLeaveWarnings();
+        clearWorkspace?.("Signing out…", <p>Signing out…</p>);
       }
-      location.replace("/sign-in");
+      changeDocument("replace", "/sign-in");
       return;
     }
     setError(
@@ -79,16 +83,12 @@ export function SignOutButton({ children }: { children: React.ReactNode }) {
       </Button>
       {question && (
         <div className="grid w-full gap-2 text-sm">
-          {warnings.map((warning) => (
-            <p role="alert" key={warning}>
-              {warning}
-            </p>
-          ))}
+          <p role="alert">{LEAVE_WARNING}</p>
           <Button
             ref={stay}
             variant="outline"
             onClick={() => {
-              ask([]);
+              ask(false);
               button.current?.focus();
             }}
           >

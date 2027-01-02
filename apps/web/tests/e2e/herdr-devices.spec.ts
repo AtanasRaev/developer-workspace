@@ -14,7 +14,7 @@ import {
   sendObservation,
   checkDeviceListDenied,
 } from "./support/enrollment";
-import { checkUnsavedSignOut } from "./support/unsaved-sign-out";
+import { checkDraftSignOut, checkUnsavedSignOut, leaveWarning } from "./support/unsaved-sign-out";
 
 test.use({ screenshot: "off" });
 test.use({ viewport: { width: 320, height: 640 } });
@@ -286,7 +286,7 @@ test("keeps a named credential in this document and asks before leaving", async 
   await checkReact(page);
   await button(page, "Open menu").click();
   await button(page, "Sign out").click();
-  await expect(page.getByText(/cannot see it again after sign-out/)).toBeVisible();
+  await expect(page.getByText(leaveWarning, { exact: true })).toBeVisible();
   await button(page, "Stay").click();
   await page.keyboard.press("Escape");
   const dialog = page.waitForEvent("dialog");
@@ -398,12 +398,16 @@ test("uses the last server list after each lost answer without repeating the cha
   await button(page, "Enroll device").press("Enter");
   await expect(page.getByText(/Revoke any new device/)).toBeInViewport();
   await expect(input).toHaveValue("Office");
+  await input.fill("Other desk");
+  await checkDraftSignOut(page, true);
+  await expect(input).toHaveValue("Other desk");
   await expect(field(page)).toHaveCount(0);
   await button(page, "Rename Office").press("Enter");
   await rename(page).fill("Desk");
   await button(page, "Save Office").press("Enter");
   const desk = row(page, "Desk");
   await expect(desk.getByRole("status")).toContainText("Office · The server did not confirm");
+  await checkDraftSignOut(page, true);
   await expect(button(page, "Save Office")).toBeDisabled();
   await button(page, "Cancel rename Office").press("Enter");
   await button(page, "Revoke device Desk").press("Enter");
@@ -427,7 +431,9 @@ async function expectRevoked(page: Page, name: string) {
   await expect(button(page, "Rename " + name)).toHaveCount(1);
 }
 
-test("updates all open sign-out warnings when the credential is hidden", async ({ page }) => {
+test("keeps one sign-out warning until both the credential and rename draft are gone", async ({
+  page,
+}) => {
   await setup(page, E2E_USERS.devicesWarnings);
   await page.setViewportSize({ width: 1440, height: 960 });
   await page.getByLabel("Device name (optional)").fill("West");
@@ -436,8 +442,8 @@ test("updates all open sign-out warnings when the credential is hidden", async (
   await button(page, "Rename West").press("Enter");
   await rename(page).fill("New West");
   await button(page, "Sign out").click();
-  const credential = page.getByText(/cannot see it again after sign-out/);
-  const draft = page.getByText("Unsaved entries will be lost.", { exact: true });
+  const credential = page.getByText(/Save the credential before you hide it, leave or sign out/);
+  const draft = page.getByText(leaveWarning, { exact: true });
   await expect(credential).toBeVisible();
   await expect(draft).toBeVisible();
   const old = await field(page).elementHandle();
@@ -668,6 +674,11 @@ test("shows the latest twenty checks, distinct labels, revoked names and weekly 
   await expect(button(page, "Rename Library")).toBeEnabled();
   await button(page, "Rename Library").press("Enter");
   await rename(page).fill("Old library");
+  await group.press("Enter");
+  await expect(rename(page)).toBeHidden();
+  await checkDraftSignOut(page, true);
+  await group.press("Enter");
+  await expect(rename(page)).toHaveValue("Old library");
   await button(page, "Save Library").press("Enter");
   await expect(row(page, "Old library")).toContainText("Revoked at");
   const history = page.getByRole("link", { name: "History Old library" });
