@@ -161,6 +161,10 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Work history (Implemented)
 
+<!-- api-breaking-change-approved: sha256:84f6275c3e0bed4b980b429513bbfcdc039b45d3b5508900e89e9c9744ba3fd8 The response union adds two optional views. Existing clients omit view and keep the same list. No migration is necessary. -->
+
+- `POST /api/v1/work-history/search` accepts `view: "intervals"` for saved work intervals and `view: "days"` for daily totals per project. Both views cover up to 42 local dates in owned workspaces.
+
 - Open **Time tracking** to search completed sessions and separate time entries. Filter by period or project. The totals cover the selected work in the period.
 - Team Members see only their own work. Owners see all workspace work, billing filters, earnings by currency and invoice links.
 - Owners can select **Week** for the calendar, daily entries and CSV export. Existing date links still open the calendar for Owners.
@@ -442,7 +446,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 - Task pull request and completed session lists now read the session without creating preferences. A manual GitHub check uses the latest saved visibility for confirmation.
 - If a PostgreSQL or Node.js pull from Docker Hub fails, CI tries ECR Public once with the same tag and digest. CI stops if it cannot verify the local digest.
-- CI runs four integration jobs, three E2E jobs, Compose and fast checks in parallel. Documentation-only pull requests run fast checks and keep the final `Verify` result.
+- CI runs four integration jobs, five E2E jobs, Compose and fast checks in parallel. Documentation-only pull requests run fast checks and keep the final `Verify` result.
 
 ### Fixed
 

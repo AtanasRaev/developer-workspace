@@ -209,7 +209,7 @@ jobs:
           echo "shard_${SHARD}=success" >> "$GITHUB_OUTPUT"
 
   e2e:
-    name: E2E ${{ matrix.shard }}/3
+    name: E2E ${{ matrix.shard }}/5
     needs: changes
     if: >-
       !cancelled() && (github.event_name != 'pull_request' ||
@@ -217,11 +217,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5]
     outputs:
       shard_1: ${{ steps.tests.outputs.shard_1 }}
       shard_2: ${{ steps.tests.outputs.shard_2 }}
       shard_3: ${{ steps.tests.outputs.shard_3 }}
+      shard_4: ${{ steps.tests.outputs.shard_4 }}
+      shard_5: ${{ steps.tests.outputs.shard_5 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
 
@@ -473,6 +475,8 @@ jobs:
           E2E_1: ${{ needs.e2e.outputs.shard_1 }}
           E2E_2: ${{ needs.e2e.outputs.shard_2 }}
           E2E_3: ${{ needs.e2e.outputs.shard_3 }}
+          E2E_4: ${{ needs.e2e.outputs.shard_4 }}
+          E2E_5: ${{ needs.e2e.outputs.shard_5 }}
           COMPOSE: ${{ needs.compose-smoke.result }}
         run: |
           set -euo pipefail
@@ -489,7 +493,7 @@ jobs:
             test "$output" = "$shard_output"
           done
           test "$E2E" = "$expected"
-          for output in "$E2E_1" "$E2E_2" "$E2E_3"; do
+          for output in "$E2E_1" "$E2E_2" "$E2E_3" "$E2E_4" "$E2E_5"; do
             test "$output" = "$shard_output"
           done
           test "$COMPOSE" = "$expected"

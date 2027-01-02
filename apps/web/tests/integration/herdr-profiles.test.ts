@@ -1171,22 +1171,40 @@ it("prevents a foreign profile or Team owner at both boundaries", async () => {
   expect(await db.herdrAgentSession.count()).toBe(0);
 });
 
+// Generate one sequence so that each case can run on its own with the original draws.
+function randomHistories() {
+  let seed = 637;
+  const draw = (n: number) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return Math.floor((seed / 2 ** 32) * n);
+  };
+  return Array.from({ length: 300 }, (_, trial) => ({
+    trial,
+    steps: Array.from({ length: 9 }, (_, step) => ({
+      slot: draw(2),
+      op: step === 0 ? 0 : draw(6),
+    })),
+  }));
+}
+
+const histories = randomHistories();
+it.each([0, 100, 200])(
+  "matches 100 independent random histories from trial %i (seed 637)",
+  checkHistories,
+  90000,
+);
+
 // A small reference with two slots and one profile. The reference derives
 // each expectation from the generated operation, never from a query result.
-it("matches 300 independent random histories (seed 637)", async () => {
+async function checkHistories(first: number) {
   const principal = {
     userId: owner.userId,
     authMethod: "session" as const,
     sessionId: randomUUID(),
   };
   const scope = { workspaceId: id, userId: owner.userId };
-  let seed = 637;
-  const draw = (n: number) => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return Math.floor((seed / 2 ** 32) * n);
-  };
   const counts = new Set<string>();
-  for (let trial = 0; trial < 300; trial++) {
+  for (const { trial, steps } of histories.slice(first, first + 100)) {
     const d = await db.herdrDevice.create({
       data: { ...scope, credentialDigest: Buffer.alloc(32) },
     });
@@ -1237,10 +1255,8 @@ it("matches 300 independent random histories (seed 637)", async () => {
     }
     await baseline(0);
     await baseline(1);
-    for (let step = 0; step < 9; step++) {
-      const slot = draw(2),
-        r = slots[slot]!.at(-1)!;
-      const op = step === 0 ? 0 : draw(6);
+    for (const [step, { slot, op }] of steps.entries()) {
+      const r = slots[slot]!.at(-1)!;
       const key = {
         ...identity(r),
         firstStreamId: r.firstStreamId,
@@ -1338,7 +1354,7 @@ it("matches 300 independent random histories (seed 637)", async () => {
     "restore",
     "start",
   ]);
-}, 90000);
+}
 
 it("shows the current link on the device and in profile history without transferring it to a successor", async () => {
   const device = await enrollDevice(id, owner);

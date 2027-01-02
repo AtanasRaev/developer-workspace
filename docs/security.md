@@ -380,7 +380,7 @@ Send the search text in the POST body. This keeps it out of URL logs and traces.
 
 ### Search across workspaces (Implemented, Q4)
 
-`POST /api/v1/work-history/search` uses the same browser session and Origin checks. The data query checks the live session, membership and both Owner conditions for each workspace. The server checks each result against the rights in the same read-only snapshot. It reads invoice markers in one batch for Owner rows on the page. A billing filter limits all results to owned workspaces. A selected workspace still requires membership.
+`POST /api/v1/work-history/search` uses the same browser session and Origin checks. The data query checks the live session, membership and both Owner conditions for each workspace. The server checks each result against the rights in the same read-only snapshot. It reads invoice markers in one batch for Owner rows on the page. A billing filter limits all results to owned workspaces. A selected workspace still requires membership. The interval and daily views require Owner access for each workspace. The server rejects a selected workspace without this access.
 
 The cursor binds the user, search mode, account time zone, date range, filters and ordered membership list. The list includes each workspace ID, role, Owner status and membership version. The server uses the creation time for a membership without a version. If access changes, the server refuses the old cursor before it reads work.
 

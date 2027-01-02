@@ -813,6 +813,16 @@ Send `POST /api/v1/work-history/search` with the same browser session, Origin an
 - Only a search that includes an owned workspace returns `totals.owned`. It gives `billableSeconds`, `nonBillableSeconds`, `undecidedSeconds`, `noRateSeconds`, `amounts` and `hasMissingRate` for owned work in the range. Time without a rate is part of billable time. If `hasMissingRate` is true, the amounts are partial. The server sums saved prices and rounds once per currency.
 - Send `nextCursor` as `cursor` with the same selection and filters. Each page uses a new snapshot. If `totalsKey` changes, load the first page again. A change to membership, role or ownership invalidates the cursor. The server returns `400 VALIDATION_ERROR` or, for a lost selection, `404 WORKSPACE_NOT_FOUND`. Both errors include the detail code `work_access_changed`. Clear the previous results. Do not expand a lost selection to all workspaces.
 
+### Intervals and daily totals (Implemented)
+
+Omit `view` for the list above. Set `view` to `"intervals"` or `"days"` for owned workspaces only. Both responses include `view` and `scope: "owned"`. A selected workspace requires Owner access. Other members get `403`. A caller without membership gets `404`.
+
+- Select up to 42 local dates, including both limits. A longer range gives `400 VALIDATION_ERROR`. The same default range, account time zone and row filters apply.
+- Each view counts the saved intervals of the matching rows. The server cuts each interval at the range limits and each local midnight. Pauses add no time. A skipped local date has zero seconds.
+- Compare the sum with the list for the same selection and saved data. For owned workspaces, the sum equals `totals.inRangeSeconds`. If the list includes other Teams, use the sum of `billableSeconds`, `nonBillableSeconds` and `undecidedSeconds` in `totals.owned`.
+- For `"intervals"`, read up to 50 `items` in ascending start order. Each item gives the local `date`, UTC `startedAt` and `endedAt`, `seconds`, row `kind` and `id`, `workspace`, `project`, `task`, `description` and the interval's saved `billable` decision. The end is exclusive. A row can have several items. Send `nextCursor` with the same view and filters until it is null. The list and interval cursors are not interchangeable.
+- For `"days"`, omit the cursor. Read `totals`, `projects` and `otherProjects` as for [daily work](#daily-work-per-project-implemented-f5b). Each project also includes its `workspace` ID and name. The limit of 100 projects applies across all owned workspaces. The daily totals include all remaining projects.
+
 ## Tracked time per project (Implemented, P3)
 
 Send `GET /api/v1/workspaces/{id}/project-figures` with the current Personal or Team Owner's web session. The server rejects tokens. A Team Admin, Member or Viewer gets `403 FORBIDDEN`. A caller without membership gets `404 WORKSPACE_NOT_FOUND`.
