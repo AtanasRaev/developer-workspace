@@ -73,6 +73,7 @@ test("classifies saved time, excludes unfinished work, and shows historical Earn
   await entries.getByRole("link", { name: /Unreviewed/ }).press("Enter");
   const status = page.getByLabel("Billing status");
   await expect(status.locator("option:checked")).toHaveText("Unreviewed");
+  await expect(status).toBeEnabled();
   await status.press("End");
   await expect(status.locator("option:checked")).toHaveText("Billable");
   await page.getByRole("button", { name: "Save correction" }).press("Enter");

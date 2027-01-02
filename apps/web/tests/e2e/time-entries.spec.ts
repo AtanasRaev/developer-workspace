@@ -100,6 +100,7 @@ test("checks Sofia transitions, saves the selected offset, and reads archived ti
   await projectTab(page, "Overview").press("Enter");
   await changeProjectState(page);
   await expect(page.getByText("Archived", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Restore project" })).toBeEnabled();
   await page.getByRole("link", { name: "All entries", exact: true }).press("Enter");
   await expect(
     page.getByText("This project is archived. Time entries are read-only."),

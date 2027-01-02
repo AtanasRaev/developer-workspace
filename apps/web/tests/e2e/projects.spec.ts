@@ -246,9 +246,10 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
 
   const tokens = page.getByRole("region", { name: "Terminal tokens" });
   const secret = tokens.getByRole("textbox", { name: "New terminal token" });
-  await tokens.getByRole("button", { name: "Create terminal token", exact: true }).press("Enter");
+  await pressEnabled(tokens.getByRole("button", { name: "Create terminal token", exact: true }));
   await expect(secret).toBeVisible();
   await changeProjectState(page);
+  await expect(page.getByRole("button", { name: "Restore project" })).toBeEnabled();
   await expect(page.getByRole("button", { name: "Save rate" })).toHaveCount(0);
   await expect(secret).toHaveCount(0);
   await expect(saveBudget).toHaveCount(0);
@@ -277,6 +278,7 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
   await expect(history.getByText("0.0000 EUR", { exact: true })).toBeVisible();
 
   await changeProjectState(page, true);
+  await expect(page.getByRole("button", { name: "Archive project" })).toBeEnabled();
   await expect(page.getByRole("button", { name: "Edit project" })).toBeVisible();
   await expect(tokens.getByText("Revoked", { exact: true })).toBeVisible();
   await expect(secret).toHaveCount(0);
@@ -298,7 +300,7 @@ test("shows both the draft and the winning values after a stale edit", async ({ 
     .replace(/^\/app/, "/api/v1");
   const tokens = page.getByRole("region", { name: "Terminal tokens" });
   const secret = tokens.getByRole("textbox", { name: "New terminal token" });
-  await tokens.getByRole("button", { name: "Create terminal token", exact: true }).press("Enter");
+  await pressEnabled(tokens.getByRole("button", { name: "Create terminal token", exact: true }));
   await expect(secret).toBeVisible();
 
   await editProject(page);

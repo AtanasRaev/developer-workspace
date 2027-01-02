@@ -179,6 +179,7 @@ async function setup(
   const session = page.waitForResponse("/api/v1/me");
   await expectPageCsp(page, await page.goto(path));
   expect((await session).ok()).toBe(true);
+  await expect(button(page, "Refresh")).toBeEnabled();
   const enrollment = await interceptEnrollment(page, reply);
   return { api, path, ids, add, enrollment };
 }
