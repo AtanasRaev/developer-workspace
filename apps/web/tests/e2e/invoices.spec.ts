@@ -1,3 +1,4 @@
+import { pressEnabled } from "./support/press-enabled";
 import { menuItem } from "./support/frame";
 import { navigation, openTeamProjects } from "./support/overview";
 import { projectSettings } from "./support/new-project";
@@ -144,9 +145,11 @@ test("the owner prepares billing from saved time and reconciles the report", asy
       exact: true,
     });
     await expect(checkbox).toHaveValue(sourceId);
+    await expect(checkbox).toBeEnabled();
     await checkbox.press("Space");
+    await expect(checkbox).toBeChecked();
     await expectNoHorizontalScroll(page);
-    await page.getByRole("button", { name: "Create draft" }).press("Enter");
+    await pressEnabled(page.getByRole("button", { name: "Create draft" }));
     await expect(page.getByRole("heading", { name: "Draft invoice" })).toBeVisible();
     const detailPath = new URL(page.url()).pathname;
     const detailApi = detailPath.replace(/^\/app/, "/api/v1");
@@ -285,19 +288,19 @@ test("the owner prepares billing from saved time and reconciles the report", asy
     }
 
     await page.getByRole("link", { name: "Back to invoice" }).press("Enter");
-    await page.getByRole("button", { name: "Discard draft" }).press("Enter");
-    await page.getByRole("button", { name: "Confirm discard" }).press("Enter");
+    await pressEnabled(page.getByRole("button", { name: "Discard draft" }));
+    await pressEnabled(page.getByRole("button", { name: "Confirm discard" }));
     await expect(page.getByRole("main")).toBeFocused();
     await expect(page.getByRole("heading", { name: "Invoices" })).toBeVisible();
     await page.getByRole("link", { name: "Prepare invoice" }).press("Enter");
     await expect(checkbox).toHaveValue(sourceId);
     await checkbox.check();
-    await page.getByRole("button", { name: "Create draft" }).press("Enter");
-    await page.getByRole("button", { name: "Finalize invoice" }).press("Enter");
+    await pressEnabled(page.getByRole("button", { name: "Create draft" }));
+    await pressEnabled(page.getByRole("button", { name: "Finalize invoice" }));
     const confirmation = page.getByRole("button", { name: "Confirm finalization" });
     await expect(confirmation).toBeVisible();
     await expect(page.getByRole("heading", { name: "Draft invoice" })).toBeVisible();
-    await confirmation.press("Enter");
+    await pressEnabled(confirmation);
     await expect(page.getByRole("heading", { name: "INV-1" })).toBeVisible();
     const payments = page.getByRole("region", { name: "Payments" });
     await expect(payments.getByText("Unpaid", { exact: true })).toBeVisible();

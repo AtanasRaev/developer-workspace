@@ -1,3 +1,4 @@
+import { pressEnabled } from "./support/press-enabled";
 import { checkDraftSignOut } from "./support/unsaved-sign-out";
 import { menuItem } from "./support/frame";
 import { goBackAndSignOut } from "./support/go-back-and-sign-out";
@@ -265,7 +266,7 @@ test("Edit sends changes only, keeps a stale draft and never repeats an uncertai
     dialogs.push(dialog.type());
     await dialog.dismiss();
   });
-  await edit.press("Enter");
+  await pressEnabled(edit);
   await expect(input).toBeFocused();
   expect(await canLeave(page)).toBe(true);
   await expect(input).toHaveCSS("transition-duration", "0s");
@@ -291,7 +292,7 @@ test("Edit sends changes only, keeps a stale draft and never repeats an uncertai
   await button(page, "Cancel").press("Enter");
   await expect(edit).toBeFocused();
   expect(await canLeave(page)).toBe(true);
-  await edit.press("Enter");
+  await pressEnabled(edit);
   await expect(input).toHaveValue("Night survey");
   await button(page, "Remove task").press("Enter");
   expect(await canLeave(page)).toBe(false);
@@ -425,6 +426,8 @@ test("Only the recorder edits Team work. Billing stays with the Owner", async ({
     const url = new URL(owner.url()).pathname;
     await link(owner, "Atlas mobile").click();
     await expect(owner).toHaveURL(url.split("/sessions/")[0]!);
+    // Finish the initial project access check before changing the role in the other tab.
+    await expect(owner.getByText("Current hourly rate", { exact: true })).toBeVisible();
     const members = "/api/v1/workspaces/" + id + "/members";
     const roster = (await (await owner.request.get(members)).json()).data;
     await peer.goto(url);
@@ -459,7 +462,7 @@ test("Only the recorder edits Team work. Billing stays with the Owner", async ({
     expect(await response!.text()).not.toMatch(privateData);
     await expect(link(page, "Correct")).toHaveCount(0);
     await expect(button(page, "Edit details")).toBeEnabled();
-    await button(page, "Edit details").press("Enter");
+    await pressEnabled(button(page, "Edit details"));
     await expect(description(page)).toHaveAccessibleDescription(/The Team Owner can read this\./);
     await description(page).fill("Check search filters");
     await inspect(page, "edit");

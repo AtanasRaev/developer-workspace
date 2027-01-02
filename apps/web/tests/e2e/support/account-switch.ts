@@ -1068,7 +1068,7 @@ export async function exerciseDraft(page: Page) {
     return fill(page, "Name", draft);
   }
   const button = page.locator("#feedback-trigger");
-  if (await button.count()) {
+  if (await page.locator("#feedback-slot, #feedback-trigger").count()) {
     await expect(button).toBeEnabled();
     await openFeedback(page);
   }

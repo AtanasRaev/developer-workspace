@@ -1,6 +1,8 @@
 "use client";
 import { usePathname } from "next/navigation";
 import {
+  lazy,
+  Suspense,
   type ReactNode,
   type RefObject,
   useCallback,
@@ -11,6 +13,19 @@ import {
 import { useHydrated } from "../use-hydrated";
 import { SESSION_EXPIRED, PAGE_READY } from "../session-keep-alive";
 import { Tooltip } from "@/components/ui/tooltip";
+
+const Feedback = lazy(() => import("../send-feedback"));
+
+// The feedback trigger needs a hydrated menu. Load its dialog separately
+// from the navigation controls that must work in the first HTML response.
+export function SendFeedback({ icon }: { icon: ReactNode }) {
+  const ready = useHydrated();
+  return ready ? (
+    <Suspense fallback={null}>
+      <Feedback icon={icon} />
+    </Suspense>
+  ) : null;
+}
 
 const workspaceInvoices =
   /^(\/app\/workspaces\/[^/]+)(?:\/projects\/[^/]+\/invoices\/[^/]+(?:\/print)?|\/invoices)$/;

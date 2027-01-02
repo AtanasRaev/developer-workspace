@@ -54,7 +54,7 @@ const unknownResultWarning = (
 
 const subscribeToHydration = () => () => {};
 
-export function SendFeedback({ icon }: { icon: React.ReactNode }) {
+export default function SendFeedback({ icon }: { icon: React.ReactNode }) {
   const [refused, setRefused] = useState(false);
   if (useContext(ExpiredSession) && !refused) return null;
   return <FeedbackDialog icon={icon} refused={refused} setRefused={setRefused} />;
