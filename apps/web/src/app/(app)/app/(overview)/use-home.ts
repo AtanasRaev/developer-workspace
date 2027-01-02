@@ -22,6 +22,7 @@ export function useHome(workspaceId: string, zone: string, initialNow: string) {
   const [timerPending, setTimerPending] = useState(false);
   const [initialClock] = useState(() => serverClock(initialNow));
   const clock = useRef(initialClock);
+  const lastResponseTime = useRef(-Infinity);
   const [now, setNow] = useState(() => Date.parse(initialNow));
   const [period, display] = useState(() => month(zone, Temporal.Instant.from(initialNow)));
   const current = useRef(period);
@@ -39,8 +40,10 @@ export function useHome(workspaceId: string, zone: string, initialNow: string) {
     show(selection.current);
     const keys: Key[] = unit === "day" ? ["saved", "observations"] : ["previous"];
     clear(keys);
-    if (unit === "day" && value === limit) void refresh(["today", "observations"]);
-    else if (value !== limit) void refresh(keys);
+    if (unit === "day" && value === limit) {
+      clear(["today"]);
+      void refresh();
+    } else if (value !== limit) void refresh(keys);
   }
   function clear(keys: Key[]) {
     for (const key of keys) {
@@ -143,6 +146,9 @@ export function useHome(workspaceId: string, zone: string, initialNow: string) {
     if (next.today !== current.current.today) void refresh([], next);
   }
   function synchronize(value: string) {
+    const time = Date.parse(value);
+    if (time <= lastResponseTime.current) return;
+    lastResponseTime.current = time;
     clock.current = serverClock(value);
     advance();
   }
