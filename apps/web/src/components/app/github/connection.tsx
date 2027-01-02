@@ -29,13 +29,14 @@ import { invalidatesConnection, Failure, message, request } from "./request";
 import { visible } from "./display";
 import { status, loss, reason } from "./status";
 
-import { connectionsChanged, useRepositoryChange } from "@/lib/api/connection-status";
+import { requestStatus, useRepository } from "@/lib/api/connection-status";
 import type { Selection } from "./dialogs";
 const Dialogs = lazy(() => import("./dialogs"));
 const Browser = lazy(() => import("./browser"));
 
 type Sharing = typeof GITHUB_TEAM_SHARING;
 type Props = {
+  workspaceId: string;
   projectId: string;
   api: string;
   archived: boolean;
@@ -156,6 +157,7 @@ function Discovery({
 }
 
 export function Connection({
+  workspaceId,
   projectId,
   api,
   archived: initialArchive,
@@ -212,11 +214,8 @@ export function Connection({
     },
     [router, deny],
   );
-  useRepositoryChange(projectId, () => {
-    if (!action.current) {
-      router.refresh();
-      refresh();
-    }
+  useRepository(workspaceId, projectId, state, () => {
+    if (!action.current) refresh();
   });
   const [failedList, fail] = useState<{ path: string; error: string }>();
   const dismiss = useEffectEvent((event: Event) => {
@@ -248,7 +247,7 @@ export function Connection({
       dismiss(event);
       if (action.current && location.pathname === pathname) {
         cancel();
-        refresh();
+        reloadPanel();
       }
     }
     window.addEventListener("popstate", navigate);
@@ -298,6 +297,10 @@ export function Connection({
     return () => controller.abort();
   }, [path, owner, archived, generation, returned, restrict]);
   function refresh(failure?: { path: string; error: string }) {
+    router.refresh();
+    reloadPanel(failure);
+  }
+  function reloadPanel(failure?: { path: string; error: string }) {
     fail(failure);
     ask(undefined);
     setPreview(undefined);
@@ -341,15 +344,13 @@ export function Connection({
         if (!data.preview?.name || !data.preview.confirmation) throw new Error();
         setPreview(data.preview);
       } else {
-        connectionsChanged("page");
-        router.refresh();
+        requestStatus();
         refresh();
         return;
       }
     } catch (e) {
       if (action.current !== controller || restrict(e)) return;
       if (invalidatesConnection(e)) {
-        router.refresh();
         refresh();
         return;
       }
@@ -588,7 +589,6 @@ export function Connection({
             failedList={failedList}
             recheck={(failure) => {
               if (!failure) section.current?.focus();
-              router.refresh();
               refresh(failure);
             }}
             key={state.revision}

@@ -1,4 +1,4 @@
-import { menuItem } from "./support/frame";
+import { menuItem, verifiedStatus } from "./support/frame";
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
@@ -71,10 +71,11 @@ async function capture(page: Page, slug: string) {
       await page.screenshot({ path, fullPage: true, animations: "disabled" });
     }
 }
-async function repository(page: Page) {
+async function repository(page: Page, problem = false) {
+  const name = "synthetic/harbour";
+  await verifiedStatus(page, () => name, problem);
   await page.route("**/github-repository**", (route) => {
     const view = new URL(route.request().url()).pathname.split("/").pop();
-    const name = "synthetic/harbour";
     if (view === "github-repository")
       return route.fulfill({ json: { data: { name, status: "verified", revision: 1 } } });
     const items = Array.from({ length: 20 }, (_, i) => {
@@ -700,7 +701,6 @@ test("GitHub shows lost access and missing permissions without making up a count
   page,
 }) => {
   const p = await personal(page);
-  await repository(page);
   await page.route(
     "**/github-repository",
     (r) =>
@@ -728,6 +728,7 @@ test("GitHub shows lost access and missing permissions without making up a count
   await button(page, "Refresh").press("Enter");
   await expect(main(page)).toContainText("The GitHub installation is unavailable.");
   await expect(main(page).locator("dl").first()).toContainText("Unknown");
+  await repository(page);
   await page.route(
     "**/github-repository/issues?*",
     (r) =>
@@ -858,7 +859,7 @@ for (const action of ["Start timer", "Create task"])
 test("A failed refresh keeps a confirmed disconnect in the project header", async ({ page }) => {
   const p = await personal(page);
   await seedGitHubRepository(p.id, true, "teamPageOwner");
-  await repository(page);
+  await repository(page, true);
   await page.goto(p.path);
   await ready(page);
   await expect(main(page)).toContainText("GitHub · Connected");
@@ -870,7 +871,7 @@ test("A failed refresh keeps a confirmed disconnect in the project header", asyn
     { times: 1 },
   );
   const bar = page.locator(".connection-status summary").first();
-  // This workspace is outside the configured pilot.
+  // The missing permission leaves the repository verified.
   await expect(bar).toContainText("1 problem");
   await page.route("**/api/v1/connection-status?*", (route) =>
     route.fulfill({

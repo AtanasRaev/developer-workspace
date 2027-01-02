@@ -1,20 +1,10 @@
 "use client";
-import type {
-  ConnectionStatus,
-  GitHubRepositoryState,
-  GitHubRepositoryResult,
-} from "@devws/contracts";
+import type { ConnectionStatus, GitHubRepositoryState } from "@devws/contracts";
 import { useEffect, useRef, useState } from "react";
 import { status as repositoryStatus } from "../github/status";
 import { ConnectionLabel, stateColor } from "./connection-label";
 import { request } from "../github/request";
-import {
-  connectionsChanged,
-  statusChanges,
-  useConnectionChange,
-  snapshots,
-  type Snapshot,
-} from "@/lib/api/connection-status";
+import { READ_STATUS, saveStatus, snapshots } from "@/lib/api/connection-status";
 import { Menu } from "@/components/ui/menu";
 import { Button } from "@/components/ui/button";
 
@@ -103,7 +93,7 @@ function checked(value: string) {
   );
 }
 
-export async function checkRows(rows: Row[], signal: AbortSignal, changed?: (id: string) => void) {
+export async function checkRows(rows: Row[], signal: AbortSignal) {
   const queue = rows.slice(0, batchSize);
   const errors = new Set<string>();
   async function worker() {
@@ -115,13 +105,11 @@ export async function checkRows(rows: Row[], signal: AbortSignal, changed?: (id:
         const options = { signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]) };
         const { data } = await request<GitHubRepositoryState>(path, options);
         if (signal.aborted || (!data.canVerify && !data.capabilities?.canCheck)) throw new Error();
-        const { data: result } = await request<GitHubRepositoryResult>(path, {
+        await request(path, {
           ...options,
           method: "POST",
           body: { action: "check", revision: data.revision },
         });
-        if (!signal.aborted && result.state && data.status !== result.state.status)
-          changed?.(projectId);
       } catch {
         errors.add(projectId);
       }
@@ -147,8 +135,6 @@ export default function Connections({
   const [devicesOpen, setDevicesOpen] = useState(false);
   const active = useRef<AbortController | null>(null);
   const batch = useRef<AbortController | null>(null);
-  const previous = useRef<ConnectionStatus>(undefined);
-  const reported = useRef(new Set<string>());
   const github = status?.github;
   const rows = github?.connections;
   const eligible = candidates(rows ?? []);
@@ -160,30 +146,14 @@ export default function Connections({
     const result = await read(id, controller.signal).catch(() => null);
     if (controller.signal.aborted || !marker?.isConnected) return;
     const data = result?.data ?? null;
-    if (data) {
-      if (previous.current) {
-        const changed = statusChanges(previous.current.github, data.github).filter(
-          (id) => !reported.current.has(id),
-        );
-        if (changed.length) connectionsChanged("bar", changed);
-      }
-      reported.current.clear();
-      previous.current = data;
-    }
-    const cache = snapshots.get(marker) ?? new Map<string | undefined, Snapshot>();
-    cache.set(id, { time: Date.now(), data });
-    snapshots.set(marker, cache);
+    saveStatus(marker, id, data);
     setStatus(data);
   }
-  useConnectionChange("bar", () => {
-    if (batch.current) return;
-    previous.current = undefined;
-    setStatus(undefined);
-    void refresh(workspaceId);
-  });
   useEffect(() => {
-    function update() {
-      if (!batch.current) void refresh(workspaceId);
+    function update(event?: Event) {
+      if (batch.current) return;
+      if (event) setStatus(undefined);
+      void refresh(workspaceId);
     }
     function cancel() {
       active.current?.abort();
@@ -197,7 +167,7 @@ export default function Connections({
     }
     const marker = document.getElementById("page-account");
     const saved = marker && snapshots.get(marker)?.get(workspaceId);
-    previous.current = saved?.data ?? undefined;
+    marker?.addEventListener(READ_STATUS, update);
     if (saved && Date.now() - saved.time < 60000) setStatus(saved.data);
     else update();
     let interval = setInterval(update, 60000);
@@ -212,6 +182,7 @@ export default function Connections({
     window.addEventListener("pageshow", restore);
     return () => {
       cancel();
+      marker?.removeEventListener(READ_STATUS, update);
       clearInterval(interval);
       document.removeEventListener("visibilitychange", visible);
       window.removeEventListener("pagehide", cancel);
@@ -232,10 +203,7 @@ export default function Connections({
     const controller = (batch.current = new AbortController());
     active.current?.abort();
     setChecking(eligible.slice(0, batchSize));
-    const failed = await checkRows(eligible, controller.signal, (id) => {
-      reported.current.add(id);
-      connectionsChanged("bar", [id]);
-    });
+    const failed = await checkRows(eligible, controller.signal);
     if (controller.signal.aborted) return;
     setStatus(undefined);
     await refresh(workspaceId);

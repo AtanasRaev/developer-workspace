@@ -577,9 +577,9 @@ After the page loads, the top bar reads `GET /api/v1/connection-status`. It read
 
 If a list update removes the row with keyboard focus, the list gets focus. Press Escape to close the list. If Shift+Tab moves focus to a control under the list, the list closes.
 
-The bar reads the status again when a page confirms a device or repository change. This includes a device revocation after a lost response. The bar also reads the status when GitHub refuses access or a list reports a missing permission.
+The open project and the bar compare the repository name after each read. They use the name only while access is verified. A missing project means no connection only if the bar received the full list. If the values differ, the side with the older answer reads again once for that pair. This applies to the project heading, project **Overview** and **GitHub**. A new check time leaves text, filters and dialogs in place. **Projects**, the main **Overview** and **Devices** keep their own results.
 
-Only the open project responds to the bar. Its heading, project **Overview** and **GitHub** page use their usual refresh when the project loses access, gets access again or connects to a different repository. A loss of access removes the old GitHub lists. A new check time or permission result leaves the current list, controls and dialogs in place. **Projects**, the main **Overview** and **Devices** keep the results of their own last read.
+The page also asks the bar to read again after a confirmed repository or device change, or if GitHub refuses access or permission for a list. If a check or Team sharing changes only the time or permissions and the reply is lost, the bar can show the previous result until its next read.
 
 In the bar, only **Check now** starts GitHub checks. The button applies to the most recent 50 connections. It checks up to 20 **Unknown** connections that you can check. The oldest check comes first. At most two checks run at the same time. Leaving the page stops the queue. Open the project for connections outside this list.
 

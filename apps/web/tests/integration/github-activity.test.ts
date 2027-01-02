@@ -20,7 +20,7 @@ import { captureLogs } from "../setup/logs";
 import { createSignedInUser, createTeamWorkspace, type TestUser } from "../setup/users";
 
 const db = getDb();
-let owner: TestUser, member: TestUser, viewer: TestUser;
+let owner: TestUser, member: TestUser, viewer: TestUser, admin: TestUser;
 let personal: string, team: string, other: string;
 let server: ReturnType<typeof teamProvider>;
 const slots = db.projectGitHubRepository;
@@ -139,6 +139,7 @@ beforeAll(async () => {
   owner = await signIn();
   member = await signIn();
   viewer = await signIn();
+  admin = await signIn();
   const workspace = async (user: TestUser) =>
     (await db.workspace.findFirstOrThrow({ where: { ownerId: user.userId, type: "PERSONAL" } })).id;
   personal = await workspace(owner);
@@ -146,6 +147,7 @@ beforeAll(async () => {
   team = await createTeamWorkspace(db, owner.userId, [
     { userId: member.userId, role: "MEMBER" },
     { userId: viewer.userId, role: "VIEWER" },
+    { userId: admin.userId, role: "ADMIN" },
   ]);
 });
 beforeEach(async () => {
@@ -850,35 +852,17 @@ it("includes a checkable Personal pilot without a grant snapshot in unknown", as
   expect(paths()).toEqual([]);
 });
 
-it("keeps the project repository key through checks and changes it on replacement", async () => {
-  const projectId = await project();
-  expect((await summary()).github.connections[0]?.repositoryKey).toBeUndefined();
-  const key = async () => (await summary(owner, personal)).github.connections[0]?.repositoryKey;
-  const initial = await key();
-  expect(initial).toMatch(/^[a-zA-Z0-9_-]{43}$/);
-  await change(projectId, { verifiedAt: ago(10), listPermissions: 1 });
-  expect(await key()).toBe(initial);
-  await change(projectId, {
-    binding: null,
-    repositoryId: null,
-    name: null,
-    url: null,
-    verifiedAt: null,
-    revision: 2,
-  });
-  await change(projectId, {
-    ...teamConnection(personal, projectId, owner.userId),
-    sharingConfirmedBy: null,
-    sharingConfirmedAt: null,
-    sharingTextVersion: null,
-    repositoryId: "98",
-    revision: 3,
-  });
-  const replacement = await key();
-  expect(replacement).toBeDefined();
-  expect(replacement).not.toBe(initial);
-  await change(projectId, { ...lost, revision: 4 });
-  expect(await key()).toBeUndefined();
+it("includes the saved name only for verified connections in one workspace", async () => {
+  const id = await project(team);
+  await change(id, { listPermissions: 1 });
+  for (const user of [owner, admin, member, viewer]) {
+    expect((await summary(user)).github.connections[0]).not.toHaveProperty("repositoryName");
+    expect((await summary(user, team)).github.connections[0]?.repositoryName).toBe(
+      "TestOwner/TestRepo",
+    );
+  }
+  await change(id, lost);
+  expect((await summary(owner, team)).github.connections[0]).not.toHaveProperty("repositoryName");
 });
 
 it("applies Team redaction to Members and Viewers across workspaces", async () => {

@@ -70,7 +70,7 @@ function useList(
     const { signal } = controller;
     async function load() {
       try {
-        const list = checkList((await request<List>(path, { signal })).data, view);
+        const list = checkList((await request<List>(path, { signal, list: true })).data, view);
         if (signal.aborted) return;
         set({ key, list });
         const ids = pilot ? [] : shas(list.items);

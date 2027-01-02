@@ -1,7 +1,7 @@
 "use client";
 import { PageHead } from "@/components/app/shell/page-head";
 
-import { connectionsChanged } from "@/lib/api/connection-status";
+import { requestStatus } from "@/lib/api/connection-status";
 import { apiFetch } from "@/lib/api/client";
 import type { HerdrDeviceItem as Device } from "@devws/contracts/herdr-values";
 import { type ReactNode, useContext, useLayoutEffect, useRef, useState } from "react";
@@ -164,7 +164,7 @@ export function HerdrDevices({ initial, workspaceId, userId, children }: Props) 
     let text = "";
     let notified = false;
     function notify() {
-      if (!notified) connectionsChanged("page");
+      if (!notified) requestStatus();
       notified = true;
     }
     const target = change && change.method !== "POST" ? change.edit : undefined;

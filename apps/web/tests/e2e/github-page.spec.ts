@@ -1,5 +1,5 @@
 import { responseBeforeNavigation } from "./support/response-before-navigation";
-import { menuItem } from "./support/frame";
+import { menuItem, verifiedStatus } from "./support/frame";
 import { projectTab } from "./support/new-project";
 import {
   withTestDatabase,
@@ -313,6 +313,10 @@ async function fake(page: Page) {
     flows: 0,
     reads: 0,
   };
+  await verifiedStatus(page, () => {
+    const { status, name } = f.connection as typeof connected;
+    return status === "verified" ? name : undefined;
+  });
   await page.route("https://github.com/**", (route) => route.abort());
   await page.route("**/github-repository", (route) => {
     f.reads++;
@@ -1112,6 +1116,119 @@ test("Access loss updates only the open project and keeps an open GitHub dialog"
   await deleteE2eUsers([E2E_USERS.githubPullRequests.email]);
 });
 
+for (const first of ["hidden", "late", "failed", "lost reply"]) {
+  test("Disconnect reaches both the project and the bar after " + first, async ({ page }) => {
+    const workspace = await prepareGitHubWorkspace(page);
+    const api = "/api/v1/workspaces/" + workspace + "/projects";
+    const id = await create(page, api, { name: "Harbour" });
+    await seedGitHubRepository(id, true);
+    const path = api.replace("/api/v1", "/app") + "/" + id + "/github";
+    const tab = first === "lost reply" ? page : await page.context().newPage();
+    await page
+      .context()
+      .route("**/github-repository/pull-requests?*", (route) =>
+        route.fulfill({ json: { data: pages["pull-requests"] } }),
+      );
+    await page
+      .context()
+      .route("**/github-repository/flow", (route) =>
+        route.fulfill({ json: { data: { status: "expired" } } }),
+      );
+    const gate = hold();
+    let reads = 0;
+    await tab.route("**/api/v1/connection-status?*", async (route) => {
+      if (++reads === 1) {
+        if (first === "failed") return route.abort();
+        if (first === "late") await gate.wait;
+      }
+      return route.continue();
+    });
+    if (first === "hidden")
+      await tab.addInitScript(() =>
+        Object.defineProperty(document, "hidden", { configurable: true, value: true }),
+      );
+    await tab.goto(path);
+    const bar = tab.locator(".connection-status summary").first();
+    const pull = tab.getByRole("button", { name: /#84/ });
+    await expect(pull).toBeVisible();
+    if (first !== "hidden") await expect.poll(() => reads).toBe(1);
+    if (first === "failed" || first === "lost reply") await expect(bar).toContainText("Unknown");
+    if (tab !== page) await page.goto(path);
+    else
+      await page.route(
+        "**/github-repository",
+        async (route) => {
+          expect(route.request().postDataJSON().action).toBe("disconnect");
+          expect((await route.fetch()).ok()).toBe(true);
+          await route.abort();
+        },
+        { times: 1 },
+      );
+    await page.getByRole("button", { name: "Disconnect", exact: true }).click();
+    await page.getByRole("button", { name: "Confirm disconnect" }).click();
+    if (first === "lost reply") {
+      const reload = page.getByRole("button", { name: "Reload connection" });
+      await expect(reload).toBeVisible();
+      expect(reads).toBe(1);
+      await reload.click();
+    } else {
+      await expect(
+        page.getByText("GitHub · Not connected").filter({ visible: true }),
+      ).toBeVisible();
+      await expect(pull).toBeVisible();
+      if (first === "hidden") expect(reads).toBe(0);
+      if (first === "late") gate.release();
+      else
+        await tab.evaluate(() => {
+          Object.defineProperty(document, "hidden", { value: false });
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+    }
+    await expect(bar).toContainText("Not connected");
+    await expect(tab.getByText("GitHub · Not connected").filter({ visible: true })).toBeVisible();
+    await expect(pull).toHaveCount(0);
+    const panel = tab.getByRole("region", { name: "GitHub App repository" });
+    await expect(panel).toContainText("Not connected");
+    await expect(panel.getByRole("link")).toHaveCount(0);
+    expect(reads).toBe(first === "failed" || first === "lost reply" ? 2 : 1);
+    if (tab !== page) await tab.close();
+    await deleteE2eUsers([E2E_USERS.githubPullRequests.email]);
+  });
+}
+
+test("A minute on project Overview keeps the focused project link after access loss", async ({
+  page,
+}) => {
+  const workspace = await prepareGitHubWorkspace(page);
+  const api = "/api/v1/workspaces/" + workspace + "/projects";
+  const id = await create(page, api, { name: "Harbour" });
+  await seedGitHubRepository(id, true);
+  const project = api.replace("/api/v1", "/app") + "/" + id;
+  for (const view of ["pull-requests", "commits", "issues"] as const)
+    await page.route("**/github-repository/" + view + "?*", (route) =>
+      route.fulfill({ json: { data: pages[view] } }),
+    );
+  await page.clock.install();
+  await page.goto(project);
+  await expect(page.getByRole("heading", { name: "Recent commits" })).toBeVisible();
+  await page.locator(".connection-status summary").first().press("Enter");
+  const link = page.getByRole("group", { name: "GitHub connections" }).getByRole("link");
+  await link.focus();
+  let reads = 0;
+  page.on("request", (r) => {
+    if (r.url().includes("/api/v1/connection-status?")) reads++;
+  });
+  await checkPilot(id, true);
+  await page.clock.fastForward(60000);
+  await expect(page.getByText("GitHub · Access lost")).toBeVisible();
+  await expect(page.getByText("Access to this repository was lost.")).toBeVisible();
+  await expect(link).toBeFocused();
+  expect(reads).toBe(1);
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(project + "/github");
+  await deleteE2eUsers([E2E_USERS.githubPullRequests.email]);
+});
+
 test("Projects keeps all search results and never sends a one-letter search after a status change", async ({
   page,
 }) => {
@@ -1171,7 +1288,9 @@ test("A newer check leaves typing and the open issue dialog on the same list", a
     linked = false;
   await page.route("**/api/v1/connection-status?*", (route) => {
     const row = {
+      workspaceId: project.split("/")[3],
       projectId: project.split("/").at(-1),
+      repositoryName: repo,
       state: "works",
       reason: null,
       verifiedAt: new Date(Date.parse(date) + ++checks * 1000).toISOString(),

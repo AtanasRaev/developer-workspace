@@ -1,5 +1,5 @@
 import { expect, it, vi, beforeEach } from "vitest";
-import { statusChanges } from "@/lib/api/connection-status";
+import { repositoryComparison } from "@/lib/api/connection-status";
 import { ConnectionStatus } from "@devws/contracts";
 import { request } from "@/components/app/github/request";
 import { summary, candidates, checkRows, problemText } from "@/components/app/shell/connections";
@@ -116,44 +116,30 @@ it("never posts after losing permission while the page is active", async () => {
   expect(vi.mocked(request).mock.calls[0]?.[1]?.method).toBeUndefined();
 });
 
-it("reports only a lost, restored or replaced repository", () => {
-  const row = { ...rows[0]!, repositoryKey: "first" };
-  const second = rows[1]!;
-  const saved = { ...empty.github, total: 2, connections: [row, second] };
-  for (const connections of [
-    [second],
-    [second, { ...row, repositoryKey: "second" }],
-    [second, { ...row, reason: "access_lost" as const }],
-    [second, { ...row, reason: "binding_changed" as const }],
-  ]) {
-    const next = { ...saved, total: connections.length, connections };
-    expect(statusChanges(saved, next)).toEqual([row.projectId]);
-    expect(statusChanges(next, saved)).toEqual([row.projectId]);
-  }
-  for (const update of [
-    { verifiedAt: null },
-    { state: "works" as const, canCheck: !row.canCheck },
-    { state: "problem" as const, reason: "permission_missing" as const },
-  ]) {
-    const next = { ...saved, connections: [second, { ...row, ...update }] };
-    expect(statusChanges(saved, next)).toEqual([]);
-    expect(statusChanges(next, saved)).toEqual([]);
-  }
-  const limited = { ...saved, connections: [second] };
-  expect(statusChanges(saved, limited)).toEqual([]);
-  expect(statusChanges(limited, saved)).toEqual([]);
+const verified = { status: "verified", name: "test/one" } as const;
+const row = { ...rows[0]!, repositoryName: verified.name };
+const saved = { ...empty.github, total: 1, connections: [row] };
+const { workspaceId, projectId } = row;
+
+it("reads the older side once until the repository names agree", () => {
+  const compare = repositoryComparison();
+  const next = { ...verified, name: "test/two" };
+  const lost = { ...verified, status: "access_lost" } as const;
+  expect(compare(workspaceId, projectId, verified, saved, "bar")).toBeUndefined();
+  expect(compare(workspaceId, projectId, next, saved, "page")).toBe("bar");
+  expect(compare(workspaceId, projectId, next, saved, "bar")).toBeUndefined();
+  expect(compare(workspaceId, projectId, lost, saved, "bar")).toBe("page");
+  expect(compare(workspaceId, projectId, lost, saved, "page")).toBeUndefined();
+  expect(compare(workspaceId, projectId, lost, empty.github, "page")).toBeUndefined();
+  expect(compare(workspaceId, projectId, lost, saved, "bar")).toBe("page");
 });
 
-it("reports lost access during Check now but ignores the revision of a successful check", async () => {
-  const state = { revision: 1, canVerify: true, status: "verified" };
-  const changed = vi.fn();
-  const row = rows[0]!;
-  for (const status of ["verified", "access_lost"]) {
-    vi.mocked(request)
-      .mockResolvedValueOnce({ data: state })
-      .mockResolvedValueOnce({ data: { state: { ...state, revision: 2, status } } });
-    await checkRows([row], new AbortController().signal, changed);
-    expect(changed).toHaveBeenCalledTimes(Number(status === "access_lost"));
-  }
-  expect(changed).toHaveBeenCalledWith(row.projectId);
+it("uses a missing row only in a complete answer and separates projects and workspaces", () => {
+  const compare = repositoryComparison();
+  const limited = { ...saved, total: 2 };
+  expect(compare(workspaceId, "other", verified, limited, "bar")).toBeUndefined();
+  expect(compare(workspaceId, "other", verified, saved, "bar")).toBe("page");
+  expect(compare(workspaceId, projectId, verified, empty.github, "bar")).toBe("page");
+  expect(compare("other", projectId, verified, saved, "page")).toBe("bar");
+  expect(compare(workspaceId, projectId, verified, limited, "bar")).toBeUndefined();
 });

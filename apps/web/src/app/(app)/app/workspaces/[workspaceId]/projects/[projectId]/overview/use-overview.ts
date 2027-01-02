@@ -1,4 +1,4 @@
-import { connectionsChanged, useRepositoryChange } from "@/lib/api/connection-status";
+import { useRepository } from "@/lib/api/connection-status";
 import { changeDocument } from "@/components/app/work-history/use-leave-warning";
 import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { AccessDenied } from "@/components/app/workspace-access";
@@ -18,7 +18,7 @@ export function useOverview(scope: Scope) {
 
   const githubStarted = useRef(false);
 
-  useRepositoryChange(project.id, () => {
+  useRepository(access.workspaceId, project.id, repository, () => {
     if (!githubStarted.current || archived) return;
     active.current.github?.abort();
     delete active.current.github;
@@ -74,7 +74,6 @@ export function useOverview(scope: Scope) {
           changeDocument("reload");
           return;
         }
-        if (key === "github" && repository) connectionsChanged("page");
         set((previous) => ({ ...previous, [key]: { value } }));
       },
       (error) => fail(key, error),

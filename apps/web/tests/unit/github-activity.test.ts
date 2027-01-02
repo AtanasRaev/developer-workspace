@@ -115,6 +115,7 @@ it("requires the check action and the count of checkable unknown connections in 
     workspaceId: randomUUID(),
     projectId,
     name: "Example",
+    repositoryName: "Example/Repo",
     color: null,
     icon: null,
     state: "unknown",
@@ -134,6 +135,7 @@ it("requires the check action and the count of checkable unknown connections in 
   expect(ConnectionStatus.parse({ github, herdr })).toEqual({ github, herdr });
   for (const invalid of [
     { ...github, connections: [{ ...connection, workspaceId: undefined }] },
+    { ...github, connections: [{ ...connection, repositoryName: "invalid" }] },
     { ...github, checkableUnknown: -1 },
     { ...github, checkableUnknown: undefined },
     { ...github, connections: [{ ...connection, canCheck: undefined }] },
@@ -152,7 +154,7 @@ it("requires the check action and the count of checkable unknown connections in 
               connections: {
                 items: {
                   required: expect.arrayContaining(["workspaceId", "canCheck"]),
-                  properties: { canCheck: { type: "boolean" } },
+                  properties: { canCheck: { type: "boolean" }, repositoryName: { type: "string" } },
                 },
               },
             },

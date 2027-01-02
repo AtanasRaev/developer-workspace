@@ -1,54 +1,74 @@
-import type { ConnectionStatus } from "@devws/contracts";
-import { useEffect, useEffectEvent } from "react";
+import type { ConnectionStatus, GitHubRepositoryState } from "@devws/contracts";
+import { useEffect, useEffectEvent, useState } from "react";
 
-export const CONNECTION_CHANGED = "devaxis:connection-changed";
+export const READ_STATUS = "devaxis:read-status";
 // Back and Forward can reuse a page in the same document. Keep the last
 // completed read with that document's account marker, separately for each scope.
-export type Snapshot = { time: number; data: ConnectionStatus | null };
+type Snapshot = { time: number; data: ConnectionStatus | null };
 export const snapshots = new WeakMap<EventTarget, Map<string | undefined, Snapshot>>();
 
-export function connectionsChanged(from: "bar" | "page", projects: string[] = []) {
+export function requestStatus() {
   const marker = document.getElementById("page-account");
   if (!marker) return;
   snapshots.delete(marker);
-  marker.dispatchEvent(new CustomEvent(CONNECTION_CHANGED, { detail: { from, projects } }));
-}
-
-export function useConnectionChange(side: "bar" | "page", handle: (projects: string[]) => void) {
-  const receive = useEffectEvent(handle);
-  useEffect(() => {
-    const marker = document.getElementById("page-account");
-    function changed(event: Event) {
-      const { from, projects } = (event as CustomEvent<{ from: string; projects: string[] }>)
-        .detail;
-      if (from !== side) receive(projects);
-    }
-    marker?.addEventListener(CONNECTION_CHANGED, changed);
-    return () => marker?.removeEventListener(CONNECTION_CHANGED, changed);
-  }, [side]);
-}
-
-export function useRepositoryChange(projectId: string | undefined, refresh: () => void) {
-  useConnectionChange("page", (projects) => {
-    if (projectId && projects.includes(projectId)) refresh();
-  });
+  marker.dispatchEvent(new Event(READ_STATUS));
 }
 
 type GitHub = ConnectionStatus["github"];
-function repository(row: GitHub["connections"][number]) {
-  return row.reason && row.reason !== "permission_missing" ? null : row.repositoryKey;
+type Repository = Pick<GitHubRepositoryState, "name" | "status">;
+const openProject = new WeakMap<EventTarget, (workspace: string, github: GitHub) => void>();
+
+export function saveStatus(
+  marker: EventTarget,
+  id: string | undefined,
+  data: ConnectionStatus | null,
+) {
+  const cache = snapshots.get(marker) ?? new Map<string | undefined, Snapshot>();
+  cache.set(id, { time: Date.now(), data });
+  snapshots.set(marker, cache);
+  if (id && data) openProject.get(marker)?.(id, data.github);
 }
 
-export function statusChanges(before: GitHub, after: GitHub) {
-  const prior = new Map(before.connections.map((row) => [row.projectId, row]));
-  const projects: string[] = [];
-  for (const row of after.connections) {
-    const saved = prior.get(row.projectId);
-    prior.delete(row.projectId);
-    // A row outside the list limit does not prove a disconnect or a new connection.
-    if (saved ? repository(saved) !== repository(row) : before.total <= before.connections.length)
-      projects.push(row.projectId);
-  }
-  if (after.total <= after.connections.length) projects.push(...prior.keys());
-  return projects;
+export function repositoryComparison() {
+  let previous: string | undefined;
+  return (
+    workspace: string,
+    project: string,
+    repo: Repository,
+    github: GitHub,
+    newer: "bar" | "page",
+  ) => {
+    const row = github.connections.find(
+      (r) => r.projectId === project && r.workspaceId === workspace,
+    );
+    if (!row && github.total > github.connections.length) return;
+    const bar = row?.repositoryName ?? null;
+    const page = repo.status === "verified" ? repo.name : null;
+    const pair = JSON.stringify([workspace, project, page, bar]);
+    if (previous === pair) return;
+    previous = pair;
+    if (bar !== page) return newer === "bar" ? "page" : "bar";
+  };
+}
+
+export function useRepository(
+  workspace: string,
+  project: string | undefined,
+  repo: Repository | undefined,
+  refresh: () => void,
+) {
+  const [compare] = useState(repositoryComparison);
+  const reload = useEffectEvent(refresh);
+  useEffect(() => {
+    const marker = document.getElementById("page-account");
+    if (!marker || !project || !repo) return;
+    openProject.set(marker, (id, github) => {
+      if (id === workspace && compare(id, project, repo, github, "bar") === "page") reload();
+    });
+    const github = snapshots.get(marker)?.get(workspace)?.data?.github;
+    if (github && compare(workspace, project, repo, github, "page") === "bar") requestStatus();
+    return () => {
+      openProject.delete(marker);
+    };
+  }, [workspace, project, repo, compare]);
 }
