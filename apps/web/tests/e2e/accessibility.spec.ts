@@ -382,6 +382,7 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
 
   try {
     await scanEmptyState("/app", "Overview", "Initial checklist", async () => {
+      await page.getByRole("region", { name: "Get started" }).locator("summary").press("Enter");
       const steps = page.getByRole("list", { name: "Get started steps" });
       await expect(steps.getByRole("link", { name: "Enter a project name" })).toBeVisible();
       await expect(steps.getByRole("link", { name: "Create a project first" })).toHaveCount(4);

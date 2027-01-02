@@ -35,6 +35,7 @@ export function figures(work: DailyWork, period: Period) {
   const seconds = days.reduce((sum, d) => sum + d.seconds, 0);
   const billable = days.reduce((sum, d) => sum + d.billableSeconds!, 0);
   return {
+    days: days.filter((d) => d.seconds > 0).length,
     today: work.totals.find((d) => d.date === period.today)?.seconds,
     week: work.totals.reduce((sum, d) => (d.date >= week ? sum + d.seconds : sum), 0),
     seconds,

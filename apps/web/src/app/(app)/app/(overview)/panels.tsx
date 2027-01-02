@@ -1,111 +1,30 @@
-import { Temporal } from "@js-temporal/polyfill";
-import { Agents } from "@/components/app/overview/agents";
 import { liveRows } from "@/components/app/herdr-live-rows";
-import {
-  MonthLabel,
-  Metric,
-  Amounts,
-  Missing,
-  Placeholder,
-} from "@/components/app/overview/metrics";
-import { Share } from "@/components/app/budget-share";
+import { agentNames, states, tones } from "@/components/app/herdr-agent-labels";
+import { Placeholder } from "@/components/app/overview/metrics";
 import { duration } from "@/components/app/time-entries/duration";
 import { ProjectMark } from "@/components/ui/project-mark";
+import { SummaryTable, ProgressBar } from "@/components/ui/summary";
+import { Icon } from "@/components/ui/icon";
 import { historyLabels } from "@/components/app/herdr-labels";
-import { available, figures, recent, type Period, type Data } from "./read";
+import { lastSeen, relativeDay, shortDuration } from "@/lib/display";
+import { available, recent, type Period, type Data } from "./read";
 
-export function Figures({
-  work,
-  money,
-  loadingWork,
-  loadingMoney,
-  period,
+const stateIcons = {
+  blocked: "bell",
+  working: "activity",
+  idle: "time",
+  done: "check",
+  unknown: "help",
+} as const;
+export function Sessions({
+  agents,
   base,
+  zone,
 }: {
-  work?: Data["work"];
-  money?: Data["money"];
-  loadingWork: boolean;
-  loadingMoney: boolean;
-  period: Period;
+  agents: Data["agents"];
+  zone: string;
   base: string;
 }) {
-  const totals = work && figures(work, period);
-  const finance = money && { history: money };
-  const format = (value?: number) => (value === undefined ? undefined : duration(value));
-  return (
-    <>
-      <dl className="grid grid-cols-2 gap-y-3 tabular-nums sm:grid-cols-3 xl:grid-cols-5 xl:divide-x">
-        <Metric loading={loadingWork} icon="time" label="Worked today">
-          {format(totals?.today)}
-        </Metric>
-        <Metric loading={loadingWork} icon="time" label="This week" note="Monday to Sunday">
-          {format(totals?.week)}
-        </Metric>
-        <Metric
-          loading={loadingWork}
-          icon="time"
-          label="This month"
-          note={<MonthLabel from={period.from} />}
-        >
-          {format(totals?.seconds)}
-        </Metric>
-        <Metric
-          loading={loadingWork}
-          icon="time"
-          label="Billable this month"
-          note={
-            totals && totals.seconds > 0 ? (
-              <>
-                <Share
-                  percent={String(Math.round((1000 * totals.billable) / totals.seconds) / 10)}
-                />
-                {totals.undecided > 0 && (
-                  <span className="mt-1 block">
-                    Without a billing decision · {duration(totals.undecided)}
-                  </span>
-                )}
-              </>
-            ) : undefined
-          }
-        >
-          {format(totals?.billable)}
-        </Metric>
-        <Metric
-          loading={loadingMoney}
-          icon="clients"
-          label="Estimated earnings this month"
-          note={
-            <>
-              <span className="block">Received this month</span>
-              <span className="block max-sm:min-h-10">
-                {loadingMoney ? (
-                  <Placeholder />
-                ) : finance ? (
-                  <Amounts finance={finance} field="received" />
-                ) : (
-                  "Unknown"
-                )}
-              </span>
-            </>
-          }
-        >
-          {finance && <Amounts finance={finance} field="estimated" />}
-        </Metric>
-      </dl>
-      {finance && finance.history.periods[0]!.noRateSeconds > 0 && (
-        <p className="px-4 pt-3">
-          <Missing finance={finance} />
-          {" · "}
-          <a className="underline" href={base + "/finances"}>
-            Find the projects in Finances and set rates for future work
-          </a>
-        </p>
-      )}
-    </>
-  );
-}
-
-export function Sessions({ agents, base }: { agents: Data["agents"]; base: string }) {
   if (!agents.devices.length)
     return (
       <p className="px-5 py-4">
@@ -116,14 +35,68 @@ export function Sessions({ agents, base }: { agents: Data["agents"]; base: strin
       </p>
     );
   const { rows } = liveRows(agents, new Map());
+
+  const items = rows.filter((r) => r.current).slice(0, 5);
   return (
-    <Agents
-      data={{
-        items: rows.filter((r) => r.current).slice(0, 5),
-        limited: agents.associationsTruncated || agents.devices.some((d) => d.readingsTruncated),
-      }}
-      empty="No current sessions."
-    />
+    <>
+      {items.length ? (
+        <SummaryTable label="Current sessions">
+          {items.map((row) => {
+            const type = agentNames[row.type];
+            const name = row.name === "Unassigned" ? type : type + " · " + row.name;
+            const links = row.targets
+              .map((t) => t.label + (t.archived ? " · Archived" : ""))
+              .join(" · ");
+            const meta = row.name + " · " + type + " · " + row.session;
+            return (
+              <li key={row.key} className="px-3">
+                <details>
+                  <summary className="flex min-h-[47px] cursor-pointer list-none flex-wrap items-center gap-2 rounded-md py-1">
+                    <span className="grid size-7 place-items-center rounded-md border bg-muted text-accent-foreground">
+                      <Icon name={row.type === "codex" ? "orbit" : "bot"} className="size-4" />
+                    </span>
+                    <span className="min-w-0 flex-1 basis-20">
+                      <bdi className="block truncate font-semibold" title={name}>
+                        {name}
+                      </bdi>
+                      <span className="block truncate text-[0.6875rem] text-muted-foreground">
+                        {links || row.session}
+                      </span>
+                    </span>
+                    <span className="ml-auto text-right text-[0.6875rem]">
+                      <span className={"flex items-center justify-end gap-1 " + tones[row.state]}>
+                        <Icon name={stateIcons[row.state]} className="size-3" />
+                        {states[row.state]}
+                      </span>
+                      <time
+                        dateTime={row.observedAt}
+                        title={"Last observation · " + row.observedAt}
+                        className="block text-muted-foreground"
+                      >
+                        <span className="sr-only">Last observation </span>
+                        {lastSeen(row.observedAt, agents.checkedAt, zone)}
+                      </time>
+                    </span>
+                  </summary>
+                  <div className="pb-2 text-muted-foreground">
+                    {meta}
+                    {links && <p>{links}</p>}
+                    <p>Last observation · {row.observedAt}</p>
+                  </div>
+                </details>
+              </li>
+            );
+          })}
+        </SummaryTable>
+      ) : (
+        <p className="px-5 py-4">No current sessions.</p>
+      )}
+      {(agents.devicesTruncated ||
+        agents.associationsTruncated ||
+        agents.devices.some((d) => d.readingsTruncated)) && (
+        <p className="px-5 py-3">Only part of the session list is available.</p>
+      )}
+    </>
   );
 }
 
@@ -155,67 +128,117 @@ export function Projects({
         !first.includes(p) && !p.archivedAt && !rows.some((row) => row.id === p.id && row.archived),
     ),
   ].slice(0, 5);
-  const yesterday = Temporal.PlainDate.from(period.today).subtract({ days: 1 }).toString();
   if (!list.length) return <p className="px-5 py-4">No active projects.</p>;
   const columns =
-    "grid min-w-0 grid-cols-2 items-center gap-2 px-5 py-3 md:grid-cols-[minmax(0,2fr)_1fr_1fr_1fr]";
+    "grid min-w-0 grid-cols-2 items-center gap-2 px-3 @min-[40rem]:grid-cols-[1.55fr_0.8fr_1fr_1.5fr_1fr_1.1fr]";
+  const label = "block text-[0.6875rem] text-muted-foreground @min-[40rem]:sr-only";
   return (
-    <>
-      <div className={columns + " hidden text-xs text-muted-foreground md:grid"} aria-hidden="true">
-        <span>Project</span>
-        <span>Tasks done</span>
-        <span>This month</span>
-        <span>Last worked</span>
-      </div>
-      <ul aria-label="Recent projects" className="divide-y">
-        {list.map((p) => {
-          const row = rows.find((r) => r.id === p.id);
-          const counts = "taskStatusCounts" in p ? p.taskStatusCounts : null;
-          const total = counts && Object.values(counts).reduce((a, b) => a + b, 0);
-          const last = row?.last;
-          const unknown = !work || (!row && work.otherProjects.length > 0);
-          return (
-            <li key={p.id}>
-              <a className={columns + " hover:bg-muted"} href={base + "/projects/" + p.id}>
-                <div className="col-span-2 min-w-0 md:col-span-1">
-                  <div className="font-medium">
-                    <ProjectMark clamp {...p} name={labels.get(p.id) ?? p.name} />
-                  </div>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {"repository" in p
-                      ? p.repository?.status === "connected"
-                        ? p.repository.name
-                        : null
-                      : "Repository unknown"}
-                  </p>
-                </div>
-                <span>
-                  <span className="block text-xs text-muted-foreground md:sr-only">Tasks done</span>
-                  {counts ? (total ? counts.DONE + " of " + total : "No tasks") : "Unknown"}
-                </span>
-                <span>
-                  <span className="block text-xs text-muted-foreground md:sr-only">This month</span>
-                  {loading ? <Placeholder /> : unknown ? "Unknown" : duration(row?.seconds ?? 0)}
-                </span>
-                <span className="text-xs text-muted-foreground">
-                  <span className="block md:sr-only">Last worked</span>
-                  {loading ? (
-                    <Placeholder />
-                  ) : unknown ? (
-                    "Unknown"
-                  ) : last === period.today ? (
-                    "Today"
-                  ) : last === yesterday ? (
-                    "Yesterday"
-                  ) : (
-                    last || "No work in 62 days"
-                  )}
-                </span>
-              </a>
-            </li>
-          );
-        })}
-      </ul>
-    </>
+    <SummaryTable
+      label="Recent projects"
+      heading={
+        <div
+          className={
+            columns +
+            " hidden min-h-8 border-b bg-muted/40 text-[0.6875rem] text-muted-foreground @min-[40rem]:grid"
+          }
+          aria-hidden="true"
+        >
+          <span>Project</span>
+          <span>Status</span>
+          <span>Tasks done</span>
+          <span>Repository</span>
+          <span>This month</span>
+          <span className="text-right">Last activity</span>
+        </div>
+      }
+    >
+      {list.map((p) => {
+        const row = rows.find((r) => r.id === p.id);
+        const counts = "taskStatusCounts" in p ? p.taskStatusCounts : null;
+        const total = counts && Object.values(counts).reduce((a, b) => a + b, 0);
+        const repo = "repository" in p ? p.repository : undefined;
+        const unknown = !work || (!row && work.otherProjects.length > 0);
+        const last = row?.last;
+        const exact = duration(row?.seconds ?? 0);
+        return (
+          <li key={p.id}>
+            <a
+              className={columns + " group min-h-[47px] py-2 hover:bg-muted @min-[40rem]:py-1"}
+              href={base + "/projects/" + p.id}
+            >
+              <span className="col-span-2 min-w-0 font-semibold @min-[40rem]:col-span-1 group-focus-visible:[&_span]:line-clamp-none">
+                <ProjectMark clamp {...p} name={labels.get(p.id) ?? p.name} />
+              </span>
+              <span>
+                <span className={label}>Status</span>
+                <span className="inline-block size-1.5 rounded-md bg-success" /> Active
+              </span>
+              <span>
+                <span className={label}>Tasks done</span>
+                {counts && total ? (
+                  <span className="flex flex-wrap items-center gap-1">
+                    <ProgressBar done={counts.DONE} total={total} />
+                    {counts.DONE} of {total}
+                  </span>
+                ) : counts ? (
+                  "No tasks"
+                ) : (
+                  "Unknown"
+                )}
+              </span>
+              <span className="min-w-0">
+                <span className={label}>Repository</span>
+                {repo?.status === "connected" && repo.name ? (
+                  <span className="flex items-center gap-1 text-muted-foreground">
+                    <Icon name="githubMark" className="size-3.5" />
+                    <span
+                      className="truncate font-mono text-[0.6875rem] group-focus-visible:whitespace-normal"
+                      title={repo.name}
+                    >
+                      {repo.name}
+                    </span>
+                  </span>
+                ) : repo === undefined ? (
+                  "Unknown"
+                ) : repo === null ? (
+                  "Unlinked"
+                ) : (
+                  "Needs attention"
+                )}
+              </span>
+              <span>
+                <span className={label}>This month</span>
+                {loading ? (
+                  <Placeholder />
+                ) : unknown ? (
+                  "Unknown"
+                ) : (
+                  <span title={exact}>
+                    <span className="group-focus-visible:hidden">
+                      {shortDuration(row?.seconds ?? 0)}
+                    </span>
+                    <span className="sr-only group-focus-visible:not-sr-only">{exact}</span>
+                  </span>
+                )}
+              </span>
+              <span className="@min-[40rem]:text-right">
+                <span className={label}>Last activity</span>
+                {loading ? (
+                  <Placeholder />
+                ) : unknown ? (
+                  "Unknown"
+                ) : last ? (
+                  <time dateTime={last} title={last}>
+                    {relativeDay(last, period.today)}
+                  </time>
+                ) : (
+                  "No work in 62 days"
+                )}
+              </span>
+            </a>
+          </li>
+        );
+      })}
+    </SummaryTable>
   );
 }

@@ -31,7 +31,9 @@ export default async function OverviewPage({
     <Home
       workspaceId={workspace.id}
       zone={me.preferences.timezone}
-      checklist={evidence && { evidence, restore: preference.hidden }}
+      checklist={
+        evidence && { evidence, restore: preference.hidden, requested: help === "get-started" }
+      }
     />
   );
 }

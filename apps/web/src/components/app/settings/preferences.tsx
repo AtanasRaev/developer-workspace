@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { useApiMutation } from "../resource-mutation";
 import { useHydrated } from "../use-hydrated";
+import { checklistDisplay } from "../checklist-display";
 import { Panel, Row } from "./panels";
 
 type Values = MeResponse["preferences"] & {
@@ -73,6 +74,7 @@ export function Preferences({
             document.documentElement.dataset.theme = saved.toLowerCase();
           else throw new Error("Invalid theme.");
         }
+        if (key === "hidden") checklistDisplay(saved ? "reset" : "show");
         setValues((previous) => ({ ...previous, [key]: saved }));
       },
       () => "Choose a different value and try again.",
@@ -95,7 +97,10 @@ export function Preferences({
     title: string,
     hint: string,
   ) {
-    const checked = key === "hidden" ? !values.hidden : values[key];
+    const checked =
+      key === "hidden"
+        ? !values.hidden && (!ready || checklistDisplay() !== "complete")
+        : values[key];
     return (
       <Row key={key} title={title} hint={hint} feedback={feedback(key, title)}>
         <button
@@ -105,7 +110,7 @@ export function Preferences({
           aria-label={title}
           aria-checked={checked}
           className="group flex h-6 w-11 shrink-0 items-center rounded-full bg-muted-foreground p-1 disabled:opacity-70 aria-checked:bg-primary"
-          onClick={(event) => save(key, !values[key], event.currentTarget)}
+          onClick={(event) => save(key, key === "hidden" ? checked : !checked, event.currentTarget)}
         >
           <span className="size-4 rounded-full bg-primary-foreground group-aria-checked:translate-x-5" />
         </button>

@@ -15,15 +15,17 @@ import { palette, Patterns } from "./project-paint";
 import { Daily } from "./daily";
 import { Monthly } from "./monthly";
 import { useHome } from "./use-home";
-import { Figures, Projects, Sessions } from "./panels";
+import { Figures } from "./figures";
+import { Projects, Sessions } from "./panels";
 import { available, type Data } from "./read";
 
 function focusMessage(node: HTMLParagraphElement | null) {
   node?.focus();
 }
 
-const panel = "min-w-0 rounded-xl border bg-card shadow-sm";
-const header = "flex flex-wrap items-center justify-between gap-2 border-b px-5 py-4";
+const panel = "min-w-0 min-h-[18.5rem] rounded-xl border bg-card";
+const header =
+  "flex flex-wrap items-center justify-between min-h-13 gap-2 border-b px-4 py-2 [&>a]:text-xs";
 export function Home({
   workspaceId,
   zone,
@@ -31,7 +33,10 @@ export function Home({
 }: {
   workspaceId: string;
   zone: string;
-  checklist?: Pick<ComponentProps<typeof OnboardingChecklist>, "evidence" | "restore">;
+  checklist?: Pick<
+    ComponentProps<typeof OnboardingChecklist>,
+    "evidence" | "restore" | "requested"
+  >;
 }) {
   const ready = useHydrated();
   const { period, results, refresh, publish, more, picked, choose } = useHome(workspaceId, zone);
@@ -82,17 +87,38 @@ export function Home({
       );
   }
   return (
-    <main id="main-content" tabIndex={-1} className="@container grid min-w-0 grid-cols-1 gap-5">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="@container grid min-w-0 grid-cols-1 gap-5 [&_.page-context>span]:sr-only [&_.page-head_.page-actions]:contents! [&_.page-head_.page-context]:order-first [&_.page-head_.page-context]:flex-none! [&_.page-head_h1]:max-w-full!"
+    >
       <PageHead
         title="Overview"
         actions={
           <>
-            <a href={base + "/time/new"} className={buttonVariants({ variant: "outline" })}>
+            <time
+              className="-order-1 mr-auto border-l pl-4 text-[13px] text-muted-foreground max-sm:basis-full max-sm:border-none max-sm:pl-0"
+              dateTime={period.today}
+              suppressHydrationWarning
+            >
+              {new Date(period.today).toLocaleDateString("en-US", {
+                timeZone: "UTC",
+                dateStyle: "full",
+              })}
+            </time>
+            <a
+              href={base + "/time/new"}
+              className={buttonVariants({
+                variant: "outline",
+                className: "rounded-md! border-border! bg-muted! text-[13px]! hover:bg-accent!",
+              })}
+            >
               <Icon name="time" className="size-4" />
               Log time
             </a>
             <Button
               variant="outline"
+              className="rounded-md border-border bg-muted text-[13px] hover:bg-accent"
               ref={trigger}
               disabled={!ready}
               onClick={() => {
@@ -211,7 +237,7 @@ export function Home({
             agentStatus={status("observations")}
           />
         </div>
-        <section data-slot="card" className={panel + " py-3"} aria-label="Time and earnings">
+        <section data-slot="card" className="relative min-w-0 py-3" aria-label="Time and earnings">
           <h2 className="sr-only">Time and earnings</h2>
           {results.work && status("work")}
           {results.money && status("money")}
@@ -224,20 +250,16 @@ export function Home({
             loadingWork={!results.work}
             loadingMoney={!results.money}
             work={work}
+            saved={!picked.day ? results.saved?.value : undefined}
+            active={!results.timer?.error && timer?.state === "running"}
             money={money}
             period={period}
             base={base}
           />
-          <div className="flex flex-wrap gap-x-4 px-4 pt-3 text-xs text-muted-foreground">
-            <p>Time zone: {period.zone}</p>
-            {(work?.timeZoneFallback || money?.timeZoneFallback) && (
-              <p>Your time zone is unavailable. The server used UTC.</p>
-            )}
-            <p>The running timer is not included.</p>
-          </div>
         </section>
         <Monthly
           value={month}
+          select={(date) => choose("day", date)}
           today={period.today}
           paints={paints}
           max={period.from.slice(0, 7)}
@@ -253,10 +275,10 @@ export function Home({
             ) : null
           }
         />
-        <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-[2fr_1fr]">
+        <div className="grid min-w-0 grid-cols-1 gap-4 @min-[64rem]:grid-cols-[minmax(0,2.18fr)_minmax(0,1fr)]">
           <section data-slot="card" aria-labelledby="recent-projects" className={panel}>
             <header className={header}>
-              <h2 id="recent-projects" className="text-base font-semibold">
+              <h2 id="recent-projects" className="text-sm font-semibold">
                 Projects
               </h2>
               {link(base + "/projects", "View all projects")}
@@ -269,13 +291,13 @@ export function Home({
           </section>
           <section data-slot="card" aria-labelledby="live-agents" className={panel}>
             <header className={header}>
-              <h2 id="live-agents" className="text-base font-semibold">
+              <h2 id="live-agents" className="text-sm font-semibold">
                 AI agents
               </h2>
               {link(base + "/herdr-monitoring", "Open AI agents")}
             </header>
             {status("agents")}
-            {agents && <Sessions agents={agents} base={base} />}
+            {agents && <Sessions zone={period.zone} agents={agents} base={base} />}
           </section>
         </div>
       </Blocks>

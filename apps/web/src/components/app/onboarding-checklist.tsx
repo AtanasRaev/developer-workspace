@@ -1,52 +1,92 @@
 "use client";
-import { useState } from "react";
+import { checklistDisplay } from "./checklist-display";
+import { useHydrated } from "./use-hydrated";
+import { ProgressBar } from "../ui/summary";
+import { useEffect, useState } from "react";
 import { deriveOnboardingSteps } from "@/modules/onboarding/steps";
 import { DismissOnboarding } from "./onboarding-preference";
 
 export function OnboardingChecklist({
   evidence,
   restore,
+  requested,
   projectId,
   webSessionProjectId,
 }: {
   restore: boolean;
+  requested: boolean;
   projectId?: string;
   webSessionProjectId?: string;
   evidence: Parameters<typeof deriveOnboardingSteps>[0];
 }) {
   const [hidden, hide] = useState(false);
-  if (hidden) return null;
+  const ready = useHydrated();
   const steps = deriveOnboardingSteps({
     ...evidence,
     projectId: evidence.projectId ?? projectId,
     webSessionProjectId: evidence.webSessionProjectId ?? webSessionProjectId,
   });
+  const required = steps.filter((step) => !step.optional);
+  const next = required.find((step) => !step.done);
+  const done = required.filter((step) => step.done).length;
+  const show = requested || (ready && checklistDisplay() === "show");
+  useEffect(() => {
+    if (!ready || hidden) return;
+    if (next?.id) checklistDisplay("reset");
+    else checklistDisplay(show ? "show" : "complete");
+  }, [ready, hidden, next?.id, show]);
+  if (hidden || (!next && !show)) return null;
   return (
-    <section aria-labelledby="get-started" className="grid gap-4 rounded-xl border bg-card p-4">
-      <header className="grid gap-1">
-        <h2 id="get-started" tabIndex={-1} className="text-xl font-semibold">
-          Get started
-        </h2>
-        <p className="text-sm text-muted-foreground">Start work in your Personal workspace.</p>
-        <a href="/getting-started" className="w-fit text-sm underline underline-offset-4">
-          Read the getting started guide
+    <section
+      aria-labelledby="get-started"
+      className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border bg-card px-4 py-2 text-sm"
+    >
+      <h2 id="get-started" tabIndex={-1} className="font-semibold">
+        Get started
+      </h2>
+      <span className="flex items-center gap-2 text-xs text-muted-foreground">
+        <ProgressBar done={done} total={required.length} />
+        {done} of {required.length} required
+      </span>
+      {next && (
+        <a className="text-accent-foreground hover:underline" href={next.href}>
+          {next.action}
         </a>
-      </header>
-      <ol aria-label="Get started steps" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {steps.map((step) => (
-          <li key={step.id} className="grid gap-1">
-            <h3 className="text-sm font-semibold">
-              {step.label}
-              {step.optional && " (optional)"}
-            </h3>
-            <p className="text-sm text-muted-foreground">{step.done ? "Done" : "To do"}</p>
-            <a href={step.href} className="w-fit text-sm underline underline-offset-4">
-              {step.action}
+      )}
+      <details className="group ml-auto contents" open={requested || !next}>
+        <summary className="cursor-pointer rounded-md text-xs text-muted-foreground">
+          Show details
+        </summary>
+        <div className="order-last grid w-full gap-3 border-t py-2">
+          <p>
+            Start work in your Personal workspace.{" "}
+            <a href="/getting-started" className="underline">
+              Read the getting started guide
             </a>
-          </li>
-        ))}
-      </ol>
-      <DismissOnboarding restore={restore} dismiss={() => hide(true)} />
+          </p>
+          <ol aria-label="Get started steps" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            {steps.map((step) => (
+              <li key={step.id} className="grid gap-1">
+                <h3 className="text-sm font-semibold">
+                  {step.label}
+                  {step.optional && " (optional)"}
+                </h3>
+                <p className="text-sm text-muted-foreground">{step.done ? "Done" : "To do"}</p>
+                <a href={step.href} className="w-fit text-sm underline underline-offset-4">
+                  {step.action}
+                </a>
+              </li>
+            ))}
+          </ol>
+        </div>
+      </details>
+      <DismissOnboarding
+        restore={restore}
+        dismiss={() => {
+          checklistDisplay("reset");
+          hide(true);
+        }}
+      />
     </section>
   );
 }
