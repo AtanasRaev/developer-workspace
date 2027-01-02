@@ -12,7 +12,7 @@ import { Tabs } from "@/components/ui/surfaces";
 import { alertPreferences } from "@/modules/herdr/alerts";
 import { readAccountEmailStatus } from "@/modules/identity/email-verification";
 import { getPageMe } from "@/modules/identity/me";
-import { readOnboardingSteps, readOnboardingPreference } from "@/modules/onboarding";
+import { readOnboardingCompletion, readOnboardingPreference } from "@/modules/onboarding";
 import { BillingSection } from "@/components/app/billing-section";
 import { readWorkspacePageCursor } from "@/components/app/workspace-page-links";
 import { withPageErrors } from "@/lib/page-errors";
@@ -112,17 +112,12 @@ async function Settings({ tab, query }: { tab: (typeof tabs)[number][0]; query: 
   const { user, preferences } = await withPageErrors(() => getPageMe(principal));
   if (tab === "security") return <Security email={user.email} />;
   if (tab === "preferences") {
-    const [checklist, alerts, complete] = await withPageErrors(() =>
-      Promise.all([
-        readOnboardingPreference(principal),
-        alertPreferences(principal),
-        personalWorkspaceForMenu(principal).then(async (workspace) => {
-          if (!workspace) return false;
-          const steps = await readOnboardingSteps(principal, workspace.id);
-          return steps.every((step) => step.optional || step.done);
-        }),
-      ]),
+    const [checklist, alerts] = await withPageErrors(() =>
+      Promise.all([readOnboardingPreference(principal), alertPreferences(principal)]),
     );
+    const complete = personalWorkspaceForMenu(principal)
+      .then((workspace) => (workspace ? readOnboardingCompletion(principal, workspace.id) : false))
+      .catch(() => null);
     return (
       <Preferences
         complete={complete}

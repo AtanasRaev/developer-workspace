@@ -97,7 +97,8 @@ export function activity(result: GitHubResult | undefined, choices: Choices) {
     (commits === 1 ? " commit, " : " commits, ") +
     prs +
     (prs === 1 ? " PR event" : " PR events");
-  return { events, issues, summary, result };
+  const connected = choices.some((p) => "repository" in p && p.repository);
+  return { events, issues, summary, result, connected };
 }
 type Activity = ReturnType<typeof activity>;
 type Time = (value: string) => string;
@@ -107,7 +108,7 @@ function groupLabel(items: Activity["events"]) {
     .map((type) => ({ type, count: items.filter((row) => row.event.type === type).length }))
     .filter((kind) => kind.count);
   return {
-    type: kinds[0]!.type,
+    representative: items.find((row) => row.event.type === kinds[0]!.type)!,
     label: kinds.map(({ type, count }) => symbols[type][0] + " × " + count).join(", "),
   };
 }
@@ -164,14 +165,14 @@ export function GitHubLane({
         </h3>
         <span
           title={linked && !partial && !result?.waiting ? summary : undefined}
-          className="block text-[0.65625rem] leading-4 whitespace-nowrap text-muted-foreground"
+          className="block min-w-0 text-[0.65625rem] leading-4 wrap-anywhere text-muted-foreground"
         >
           {result?.waiting ? null : partial ? (
             <>Incomplete · {again}</>
           ) : result?.error ? (
             "Unknown"
           ) : linked ? (
-            <span className="block truncate">{summary}</span>
+            summary
           ) : null}
         </span>
       </div>
@@ -183,7 +184,11 @@ export function GitHubLane({
             {result.error} {again}
           </span>
         ) : !linked && !result.waiting ? (
-          link(connect, "Connect GitHub")
+          model.connected ? (
+            "GitHub activity is unavailable."
+          ) : (
+            link(connect, "Connect GitHub")
+          )
         ) : (
           <>
             {(events.length || result.waiting) && width ? (
@@ -208,8 +213,8 @@ export function GitHubLane({
                   </span>
                 )}
                 {marks(events, width, fraction).map(({ left, start, items }) => {
-                  const { tone, event } = items[0]!;
                   const group = items.length > 1 ? groupLabel(items) : undefined;
+                  const { tone, event, name } = group?.representative ?? items[0]!;
                   const title = items
                     .map((row) => time(row.event.time) + " · " + row.name + " · " + row.label)
                     .join("\n");
@@ -225,6 +230,8 @@ export function GitHubLane({
                             " GitHub events · " +
                             group.label +
                             " · " +
+                            name +
+                            " · " +
                             time(event.time)
                           : title
                       }
@@ -239,7 +246,7 @@ export function GitHubLane({
                         );
                       }}
                     >
-                      <SymbolIcon type={group?.type ?? event.type} />
+                      <SymbolIcon type={event.type} />
                       {group && (
                         <span className="absolute -top-0.5 right-0 min-w-2.5 rounded-full bg-card text-[9px] leading-2.5">
                           {items.length}

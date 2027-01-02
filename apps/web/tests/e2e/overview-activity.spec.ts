@@ -1,7 +1,7 @@
-import { overviewClock } from "./support/overview-clock";
+import { overviewClock, test } from "./support/overview-clock";
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
-import { expect, expectNoHorizontalScroll, expectPageCsp, test } from "./support/fixtures";
+import { expect, expectNoHorizontalScroll, expectPageCsp } from "./support/fixtures";
 import { BASE_URL, E2E_USERS } from "./support/env";
 import { deleteE2eUsers, setE2eTimeZone, withTestDatabase } from "./support/test-db";
 import { personal } from "./support/project-pages";

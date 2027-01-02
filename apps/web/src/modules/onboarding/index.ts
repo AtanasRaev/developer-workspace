@@ -25,6 +25,23 @@ export async function setOnboardingPreference({ userId }: SessionPrincipal, hidd
   return { hidden: onboardingHidden };
 }
 
+// An active task also proves that an active project exists.
+export async function readOnboardingCompletion(
+  principal: SessionPrincipal,
+  requestedWorkspaceId: string,
+) {
+  const { workspaceId } = await requirePersonalWorkspaceOwner(principal, requestedWorkspaceId);
+  const db = getDb();
+  const [taskProject, sessions] = await Promise.all([
+    db.project.findFirst({
+      where: { workspaceId, archivedAt: null, tasks: { some: { archivedAt: null } } },
+      select: { id: true },
+    }),
+    db.$queryRaw<{ projectId: string }[]>(webTimerEvidence(workspaceId)),
+  ]);
+  return Boolean(taskProject && sessions.length);
+}
+
 export async function readOnboardingSteps(principal: SessionPrincipal, workspaceId: string) {
   return deriveOnboardingSteps(await readOnboardingEvidence(principal, workspaceId));
 }

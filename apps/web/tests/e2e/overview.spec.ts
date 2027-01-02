@@ -1,11 +1,11 @@
 import { sampleActivity } from "./support/overview-github";
-import { overviewClock } from "./support/overview-clock";
+import { overviewClock, test } from "./support/overview-clock";
 import { menuItem } from "./support/frame";
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { herdrBaseline, herdrSignal } from "../fixtures/herdr-monitoring";
 import { BASE_URL, E2E_USERS } from "./support/env";
-import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
+import { expect, expectNoHorizontalScroll, expectPageCsp, signUp } from "./support/fixtures";
 import {
   deleteE2eUsers,
   seedGitHubRepository,
@@ -1254,25 +1254,30 @@ test("Reload projects after a lost save focuses a persistent link to the new fir
 for (const scenario of ["failed detail", "archive between reads"]) {
   test("worked projects fill the fifth row after " + scenario, async ({ page }) => {
     const p = await worked(page);
-    if (scenario === "failed detail") {
-      await page.route(p.project, (r) => r.fulfill({ status: 503, json: {} }), { times: 1 });
-    } else {
-      await page.route(
-        p.project,
-        async (route) => {
-          const result = await page.request.patch(p.project, {
-            headers,
-            data: { archive: true, revision: 0 },
-          });
-          expect(result.ok()).toBe(true);
-          await route.continue();
-        },
-        { times: 1 },
-      );
-    }
-    const detail = page.waitForResponse(p.project);
+    // A detail request from the sign-in visit can finish during the reload.
+    let reloaded = false;
+    const detail = page
+      .waitForEvent("framenavigated", (frame) => frame === page.mainFrame())
+      .then(() => {
+        reloaded = true;
+        return page.waitForRequest(p.project);
+      });
+    await page.route(
+      (url) => reloaded && url.href === BASE_URL + p.project,
+      async (route) => {
+        if (scenario === "failed detail") return route.fulfill({ status: 503, json: {} });
+        const result = await page.request.patch(p.project, {
+          headers,
+          data: { archive: true, revision: 0 },
+        });
+        expect(result.ok()).toBe(true);
+        await route.continue();
+      },
+      { times: 1 },
+    );
     await page.reload();
-    expect((await detail).status()).toBe(scenario === "failed detail" ? 503 : 200);
+    const response = await (await detail).response();
+    expect(response?.status()).toBe(scenario === "failed detail" ? 503 : 200);
     if (scenario === "failed detail")
       await expect(main(page)).toContainText("Could not load project details.");
     await expect(rows(page)).toHaveCount(5);

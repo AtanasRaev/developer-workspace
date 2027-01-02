@@ -261,11 +261,11 @@ export function Projects({
                 <span title={authors} aria-description={authors} className={label}>
                   Open PRs
                 </span>
-                {!github ? (
+                {!github && !repo ? (
                   <Placeholder />
                 ) : activity?.status === "read" ? (
                   activity.openPullRequests
-                ) : !activity && github.value && !repo ? (
+                ) : !activity && github?.value && !repo ? (
                   <span className="text-muted-foreground">–</span>
                 ) : (
                   <span className="text-muted-foreground">Unknown</span>

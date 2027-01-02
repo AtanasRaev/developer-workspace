@@ -1,6 +1,6 @@
 "use client";
 import type { MeResponse } from "@devws/contracts";
-import { useLayoutEffect, useRef, useState } from "react";
+import { Suspense, use, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { useApiMutation } from "../resource-mutation";
@@ -26,6 +26,23 @@ const themes = [
   ["DARK", "Dark"],
 ] as const;
 
+type Completion = Promise<boolean | null>;
+
+function Checklist({
+  complete,
+  children,
+}: {
+  complete: Completion;
+  children: (done: boolean) => ReactNode;
+}) {
+  const done = use(complete);
+  return done === null ? (
+    <Row title="Show checklist" hint="Could not load checklist." />
+  ) : (
+    children(done)
+  );
+}
+
 export function Preferences({
   initial,
   complete,
@@ -33,7 +50,7 @@ export function Preferences({
   currencies,
 }: {
   initial: Values;
-  complete: boolean;
+  complete: Completion;
   zones: string[];
   currencies: readonly string[];
 }) {
@@ -98,8 +115,9 @@ export function Preferences({
     key: "hidden" | "attention" | "errors" | "finished",
     title: string,
     hint: string,
+    done = false,
   ) {
-    const checked = key === "hidden" ? showChecklist(values.hidden, complete, ready) : values[key];
+    const checked = key === "hidden" ? showChecklist(values.hidden, done, ready) : values[key];
     return (
       <Row key={key} title={title} hint={hint} feedback={feedback(key, title)}>
         <button
@@ -185,7 +203,11 @@ export function Preferences({
       </div>
       <div className="grid min-w-0 gap-5">
         <Panel title="Onboarding" icon="report">
-          {toggle("hidden", "Show checklist", "Show setup steps on Overview.")}
+          <Suspense fallback={<Row title="Show checklist" hint="Loading checklist…" />}>
+            <Checklist complete={complete}>
+              {(done) => toggle("hidden", "Show checklist", "Show setup steps on Overview.", done)}
+            </Checklist>
+          </Suspense>
         </Panel>
         <div id="agent-notifications">
           <Panel title="AI agent notifications" icon="activity">

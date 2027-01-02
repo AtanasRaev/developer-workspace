@@ -1,4 +1,14 @@
 import type { Page } from "@playwright/test";
+import { test as base } from "./fixtures";
+
+// A minute refresh can still be in a route handler when the test ends.
+// Keep handler errors visible until teardown, before Playwright disposes responses.
+export const test = base.extend({
+  page: async ({ page }, provide) => {
+    await provide(page);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  },
+});
 
 // Keep both server timestamps on the date of the fixture.
 export async function overviewClock(page: Page, initial: string, deviceOffsetMs?: number) {

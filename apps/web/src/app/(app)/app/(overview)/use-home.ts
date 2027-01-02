@@ -59,10 +59,11 @@ export function useHome(workspaceId: string, zone: string, initialNow: string) {
   const values = useRef<Partial<Data>>({});
   const pages = useRef(1);
   const githubDay = useRef("");
+  const githubScope = useRef<{ zone: string; connections: string }>(undefined);
   const complete = useRef(new Map<string, Data["github"]>());
   const retryAt = useRef(0);
   const [waiting, wait] = useState(false);
-  const [latest, remember] = useState<Data["github"]>();
+  const [latest, remember] = useState<{ value?: Data["github"] }>();
   const lastCheck = useRef<Promise<Response> | undefined>(undefined);
 
   function store<K extends Key>(key: K, value: Data[K]) {
@@ -212,14 +213,25 @@ export function useHome(workspaceId: string, zone: string, initialNow: string) {
     } else void rate();
   }
 
-  // Home is keyed by Personal workspace. Keep both the cache and the minute
-  // deadline local to this page. A different day replaces any scheduled read.
-  function selectGitHub(day: string, changedZone: boolean, retry: boolean) {
-    const changed = changedZone || githubDay.current !== day;
+  // Home remounts for a different account or workspace. Project search supplies
+  // the other part of the key. A change in the sort order alone has no effect.
+  function selectGitHub(retry = false) {
+    const { today, zone } = current.current;
+    const day = selection.current.day || today;
+    const connections = JSON.stringify(
+      values.current.projects?.items
+        .map(({ id, repository }) => [id, repository?.name, repository?.status])
+        .sort(),
+    );
+    const previous = githubScope.current;
+    const changedKey = previous?.zone !== zone || previous.connections !== connections;
+    const changed = changedKey || githubDay.current !== day;
     if (!changed && !retry) return;
-    if (changedZone) {
+    if (changedKey) {
+      githubScope.current = { zone, connections };
       complete.current.clear();
-      remember(undefined);
+      // Even a disconnected row must lose its last count before the next read.
+      remember(previous && previous.connections !== connections ? {} : undefined);
     }
     githubDay.current = day;
     active.current.github?.abort();
@@ -233,7 +245,17 @@ export function useHome(workspaceId: string, zone: string, initialNow: string) {
     const check = returnCheck();
     function receive(value: Data["github"]) {
       wait(false);
-      remember(value);
+      remember({ value });
+      const denied = new Set(
+        value.projects
+          .filter((p) => p.status === "needs_attention" || p.status === "no_permission")
+          .map((p) => p.projectId),
+      );
+      if (denied.size) {
+        for (const [date, saved] of complete.current) {
+          if (saved.projects.some((p) => denied.has(p.projectId))) complete.current.delete(date);
+        }
+      }
       if (
         day < periodAt(clock.current()).today &&
         value.projects.every((p) => p.status === "read" && !p.incomplete.length)
@@ -303,7 +325,7 @@ export function useHome(workspaceId: string, zone: string, initialNow: string) {
     } else if (keys === primary && !selection.current.day) keys = [...keys, "observations"];
     const day = selection.current.day || next.today;
     const selectedMonth = selection.current.month;
-    selectGitHub(day, changedZone, keys.includes("github"));
+    if (githubScope.current || !keys.includes("projects")) selectGitHub(keys.includes("github"));
     if (keys.includes("work") || keys.includes("projects")) active.current.details?.abort();
     // With an active timer, keep the last pair until we know if a stop
     // invalidated this sample. The initial reads can render independently.
@@ -333,16 +355,27 @@ export function useHome(workspaceId: string, zone: string, initialNow: string) {
             );
             break;
           case "projects":
-            await run("projects", async (source) => {
-              const page = await source.projects();
-              for (let i = 1; i < pages.current && page.nextCursor; i++) {
-                const more = await source.projects(page.nextCursor);
-                const ids = new Set(page.items.map((p) => p.id));
-                page.items.push(...more.items.filter((p) => !ids.has(p.id)));
-                page.nextCursor = more.nextCursor;
-              }
-              return page;
-            });
+            await run(
+              "projects",
+              async (source) => {
+                const page = await source.projects();
+                for (let i = 1; i < pages.current && page.nextCursor; i++) {
+                  const more = await source.projects(page.nextCursor);
+                  const ids = new Set(page.items.map((p) => p.id));
+                  page.items.push(...more.items.filter((p) => !ids.has(p.id)));
+                  page.nextCursor = more.nextCursor;
+                }
+                return page;
+              },
+              (page) => {
+                store("projects", page);
+                selectGitHub();
+              },
+              () => {
+                selectGitHub();
+                return false;
+              },
+            );
             break;
           case "saved":
             if (selection.current.day) return run("saved", (source) => source.saved(day));
@@ -404,7 +437,7 @@ export function useHome(workspaceId: string, zone: string, initialNow: string) {
     choose,
     results,
     github: waiting ? { value: results.github?.value, waiting: true } : results.github,
-    openPRs: latest ? { value: latest } : results.github,
+    openPRs: latest ?? results.github,
     timerPending,
     refresh,
     publish,

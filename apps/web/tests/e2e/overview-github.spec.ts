@@ -1,10 +1,16 @@
-import { overviewClock } from "./support/overview-clock";
+import { overviewClock, test } from "./support/overview-clock";
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
-import { expect, expectNoHorizontalScroll, test } from "./support/fixtures";
-import { BASE_URL, E2E_USERS } from "./support/env";
+import { signUp, expect, expectNoHorizontalScroll } from "./support/fixtures";
+import { E2E_GITHUB_BINDING, BASE_URL, E2E_USERS } from "./support/env";
 import { personal } from "./support/project-pages";
-import { deleteE2eUsers, setE2eTimeZone } from "./support/test-db";
+import {
+  bindE2eGitHubPullRequestWorkspace,
+  deleteE2eUsers,
+  setE2eTimeZone,
+  seedGitHubRepository,
+  withTestDatabase,
+} from "./support/test-db";
 import { sampleActivity } from "./support/overview-github";
 
 const owner = E2E_USERS.teamPageOwner;
@@ -413,5 +419,182 @@ test("GitHub distinguishes both occurrences of a repeated hour on the phone and 
   const links = area.getByRole("list", { name: "GitHub events" }).getByRole("link");
   await expect(links.first()).toContainText("01:30:00 GMT-4");
   await expect(links.last()).toContainText("01:30:00 GMT-5");
+  await expectNoHorizontalScroll(page);
+});
+
+async function pilot(page: Page) {
+  const account = E2E_USERS.githubPullRequests;
+  await deleteE2eUsers([account.email]);
+  await signUp(page, account);
+  await page.goto("about:blank");
+  await bindE2eGitHubPullRequestWorkspace();
+  const response = await page.request.post(
+    "/api/v1/workspaces/" + E2E_GITHUB_BINDING.workspaceId + "/projects",
+    {
+      headers: { origin: BASE_URL },
+      data: { name: "Harbour", creationKey: randomUUID() },
+    },
+  );
+  const { data } = await response.json();
+  await seedGitHubRepository(data.id, true);
+  await setE2eTimeZone(account.email, "UTC");
+  await overviewClock(page, "2026-10-25T18:00:00Z", 0);
+  return data as { id: string };
+}
+
+test("access loss removes links from saved days and the current day", async ({ page }) => {
+  const p = await pilot(page);
+  let denial: "needs_attention" | "no_permission" | undefined;
+  await page.route(path, (route) => {
+    const from = new URL(route.request().url()).searchParams.get("from")!;
+    const data = denial
+      ? { projects: [{ projectId: p.id, status: denial }] }
+      : sampleActivity([p.id], Date.parse(from));
+    return route.fulfill({ json: { data } });
+  });
+  const area = daily(page);
+  await openDay(page, "2 commits, 1 PR event");
+  await area.getByRole("button", { name: "Show details" }).click();
+  await move(page);
+  await page.clock.runFor(550);
+  await expect(area).toContainText("Update dashboard");
+  for (const status of ["needs_attention", "no_permission"] as const) {
+    denial = status;
+    await move(page);
+    await page.clock.runFor(550);
+    await expect(area).toContainText("Incomplete");
+    await move(page, "Next");
+    await expect(area).not.toContainText("Update dashboard");
+    await expect(counts(page)).toHaveText("Open PRsUnknown");
+    denial = undefined;
+    await page.clock.runFor(550);
+    await expect(area).toContainText("Update dashboard");
+  }
+  await withTestDatabase((db) =>
+    db.query(
+      'UPDATE "ProjectGitHubRepository" SET "accessLost"=true,url=null WHERE "projectId"=$1',
+      [p.id],
+    ),
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.locator("[data-project-row]")).toContainText("Needs attention");
+  await expect(area).not.toContainText("Update dashboard");
+  await expect(counts(page)).toHaveText("Open PRsUnknown");
+});
+
+test("a replacement repository discards the old count and a late answer", async ({ page }) => {
+  const p = await pilot(page);
+  let reads = 0;
+  const held = gate(),
+    sent = gate();
+  await page.route(path, async (route) => {
+    const data = sampleActivity(
+      [p.id],
+      Date.parse(new URL(route.request().url()).searchParams.get("from")!),
+    );
+    const project = data.projects[0]!;
+    if (project.status !== "read") throw new Error();
+    const read = ++reads;
+    if (read === 2) await held.promise;
+    if (read === 3) {
+      project.events = [];
+      project.openPullRequests = 2;
+    }
+    await route.fulfill({ json: { data } });
+    if (read === 2) sent.resolve();
+  });
+  await openDay(page, "2 commits, 1 PR event");
+  await expect(counts(page)).toHaveText("Open PRs1");
+  await daily(page).getByRole("button", { name: "Show details" }).click();
+  await move(page);
+  await page.clock.runFor(550);
+  await expect.poll(() => reads).toBe(2);
+  await withTestDatabase((db) =>
+    db.query(
+      `UPDATE "ProjectGitHubRepository" SET name='Synthetic/Gamma',url='https://github.com/Synthetic/Gamma' WHERE "projectId"=$1`,
+      [p.id],
+    ),
+  );
+  await page.clock.fastForward(60000);
+  await expect(page.locator("[data-project-row]")).toContainText("Synthetic/Gamma");
+  held.resolve();
+  await sent.promise;
+  await expect(counts(page)).toHaveText("Open PRsUnknown");
+  await page.clock.runFor(450);
+  await expect(daily(page)).toContainText("Loading GitHub");
+  expect(reads).toBe(2);
+  await page.clock.runFor(100);
+  await expect(counts(page)).toHaveText("Open PRs2");
+  await expect(daily(page)).not.toContainText("Update dashboard");
+  expect(reads).toBe(3);
+  await withTestDatabase((db) =>
+    db.query('DELETE FROM "ProjectGitHubRepository" WHERE "projectId"=$1', [p.id]),
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.locator("[data-project-row]")).toContainText("Unlinked");
+  await expect(counts(page)).toHaveText("Open PRsUnknown");
+});
+
+test("a linked pilot repository with no activity cannot be connected again", async ({ page }) => {
+  await pilot(page);
+  await page.goto("/app");
+  await expect(page.locator("[data-project-row]")).toContainText("Synthetic/Repo");
+  await expect(counts(page)).toHaveText("Open PRsUnknown");
+  await expect(daily(page)).not.toContainText("Connect GitHub");
+  await expect(daily(page)).toContainText("GitHub activity is unavailable");
+});
+
+test("a mixed group identifies the merge project and focuses the first commit", async ({
+  page,
+}) => {
+  const p = await fixedDay(page);
+  const headers = { origin: BASE_URL };
+  const other = await page.request.post(p.api + "/projects", {
+    headers,
+    data: { name: "Island", creationKey: randomUUID() },
+  });
+  const id = (await other.json()).data.id;
+  await withTestDatabase((db) =>
+    db.query(
+      `UPDATE "Project" SET color=CASE WHEN id=$1 THEN 'blue' ELSE 'orange' END WHERE id IN ($1,$2)`,
+      [p.id, id],
+    ),
+  );
+  const data = sampleActivity([p.id, id], Date.parse("2026-10-25T00:00Z"));
+  data.projects.forEach((project, i) => {
+    if (project.status !== "read") throw new Error();
+    const event = project.events[i ? 5 : 0]!;
+    event.time = "2026-10-25T01:0" + i + ":00Z";
+    project.events = [event];
+  });
+  await page.route(path, (route) => route.fulfill({ json: { data } }));
+  await page.goto("/app");
+  const group = daily(page).getByRole("button", { name: /PR merged × 1, Commit × 1/ });
+  await group.press("Enter");
+  await expect(page.locator("#github-event-0")).toBeFocused();
+  const color = await page
+    .locator("#github-event-1 svg")
+    .evaluate((el) => getComputedStyle(el).color);
+  await expect(group).toHaveCSS("color", color);
+  await expect(group).toHaveAccessibleName(/Island/);
+});
+
+test("long GitHub totals fit at 320 pixels with double text", async ({ page }) => {
+  const p = await fixedDay(page);
+  const data = sampleActivity([p.id], Date.parse("2026-10-25T00:00Z"));
+  const project = data.projects[0]!;
+  if (project.status !== "read") throw new Error();
+  project.events = Array(50).fill(project.events).flat();
+  await page.route(path, (route) => route.fulfill({ json: { data } }));
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto("/app");
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = "200%";
+  });
+  const total = daily(page).getByText("100 commits, 50 PR events", { exact: true });
+  await expect(total).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  expect(await total.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await daily(page).getByRole("button", { name: "Show details" }).click();
   await expectNoHorizontalScroll(page);
 });
