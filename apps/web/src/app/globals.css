@@ -93,6 +93,7 @@
 
 #main-content {
   scroll-margin-block-start: 1rem;
+  outline: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -129,8 +130,9 @@ body:has(.sidebar-content > .workspace-menu[open]) > a[href="#main-content"] {
   @apply absolute top-full right-0 left-10 z-20 mt-1 grid max-h-[min(50dvh,100dvh-9rem)] auto-rows-max gap-1 overflow-y-auto overscroll-contain rounded-lg border bg-popover p-2 shadow-lg [overflow-anchor:none] lg:fixed lg:top-16 lg:right-auto lg:left-[var(--switch-left,var(--spacing-sidebar))] lg:max-h-[calc(100dvh-5rem)] lg:w-72;
 }
 
-.menu-list > :is(a, button) {
-  @apply block rounded-md px-2 py-2 wrap-anywhere hover:bg-muted focus-visible:bg-muted;
+.menu-list > :is(a, button),
+.menu-list > #feedback-slot > button {
+  @apply flex w-full items-center justify-start gap-2 rounded-md border-0 bg-transparent px-2 py-2 text-left font-normal wrap-anywhere hover:bg-muted focus-visible:bg-muted;
 }
 
 @media screen and (width < 64rem) {
@@ -409,7 +411,7 @@ main:has(#client-toggle:not([open])) #add-client {
 }
 
 /* Keep the space below the paging control clear for touch input. */
-.workspace-list > a[href$="/settings"] {
+.workspace-list > hr {
   margin-top: 0.5rem;
 }
 

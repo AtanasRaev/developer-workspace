@@ -24,6 +24,7 @@ const paths = {
   tasks: "M9 5h12M9 12h12M9 19h12M2 5l1 1 2-3M2 12l1 1 2-3M2 19h3",
   board: "M3 4h18v16H3z M9 4v16 M15 4v16",
   menu: "M3 5h18M3 12h18M3 19h18",
+  check: "m5 12 4 4L19 6",
   plus: "M5 12h14M12 5v14",
   down: "m5 9 7 7 7-7",
   close: "M5 5l14 14M19 5 5 19",

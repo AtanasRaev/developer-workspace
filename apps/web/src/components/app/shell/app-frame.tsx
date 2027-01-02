@@ -116,9 +116,11 @@ export async function AppFrame({
           toggle={<Icon name="panel" />}
         >
           <WorkspaceSwitch
+            teamId={team ? workspace?.id : undefined}
             settings={
               workspace && (owner || workspace.role === "ADMIN") ? (
                 <NavigationLink href={"/app/workspaces/" + workspace.id + "/settings"}>
+                  <Icon name="settings" />
                   Workspace settings
                 </NavigationLink>
               ) : null
@@ -135,12 +137,7 @@ export async function AppFrame({
                 <Icon name="switch" className="sidebar-detail text-muted-foreground" />
               </summary>
             }
-          >
-            <a href="/app">Personal</a>
-            <a href="/app/teams/invitations">Team invitations</a>
-            <a href="/app/teams?help=team-workspaces">Create Team</a>
-            <hr />
-          </WorkspaceSwitch>
+          />
           <nav aria-label="Workspace navigation" className="grid gap-1">
             <NavigationLink href="/app">
               <Icon name="grid-2x2" />
@@ -183,10 +180,19 @@ export async function AppFrame({
                 </summary>
               }
             >
-              <a href="/app?help=get-started">Get started</a>
+              <a href="/app?help=get-started">
+                <Icon name="tasks" />
+                Get started
+              </a>
               <div id="feedback-slot" />
-              <a href="/app/settings/feedback">My feedback</a>
-              <a href="/beta">About the beta</a>
+              <a href="/app/settings/feedback">
+                <Icon name="feedback" />
+                My feedback
+              </a>
+              <a href="/beta">
+                <Icon name="help" />
+                About the beta
+              </a>
             </Menu>
             <div className="sidebar-profile mt-2 border-t">
               <Menu
@@ -205,7 +211,10 @@ export async function AppFrame({
                   </summary>
                 }
               >
-                <a href="/app/settings">Settings</a>
+                <a href="/app/settings">
+                  <Icon name="settings" />
+                  Settings
+                </a>
                 <SignOutButton>
                   <Icon name="exit" />
                 </SignOutButton>

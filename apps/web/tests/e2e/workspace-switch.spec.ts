@@ -298,8 +298,6 @@ test("two fingers release independently and leave the next tap available", async
     await expect(teams).toHaveCount(20);
     const team = teams.first();
     const url = (await team.getAttribute("href"))!;
-    const { x, y } = (await team.boundingBox())!;
-    const second = { x: x + 60, y: y + 10, id: 1 };
     const listeners = async () => {
       const { result } = await session.send("Runtime.evaluate", {
         expression: 'document.querySelector(".workspace-list a[id]")',
@@ -322,6 +320,9 @@ test("two fingers release independently and leave the next tap available", async
       el.style.height = "";
     });
     expect(await page.pageErrors()).toEqual([]);
+    await team.scrollIntoViewIfNeeded();
+    const { x, y } = (await team.boundingBox())!;
+    const second = { x: x + 60, y: y + 10, id: 1 };
     for (let i = 0; i < 16; i++) await (await press(team, false, 2))();
     expect(await listeners()).toEqual([]);
     const up = await press(team, false, 2);
@@ -362,11 +363,21 @@ test("a held key on Loading… cannot start a request when the button changes", 
         const gate = await hold(page, error);
         await summary.press("Enter");
         await gate.started;
-        for (let i = 0; i < 4; i++) await page.keyboard.press("Tab");
+        await page.keyboard.press("Tab");
+        const personal = page.locator('.workspace-list > a[aria-current="true"]');
+        await expect(personal).toHaveText("Personal");
+        await expect(personal).toBeFocused();
+        await expect(personal.locator("svg")).toHaveCount(2);
+        await page.keyboard.press("Tab");
         await expect(loading).toBeFocused();
         await page.keyboard.down(key);
         gate.release();
         await expect(error ? retry : more).toBeFocused();
+        await expect(page.locator(".workspace-list > hr ~ a")).toHaveText([
+          "Team invitations",
+          "Create Team",
+          "Workspace settings",
+        ]);
         if (key === "Enter") await page.keyboard.down(key);
         await page.keyboard.up(key);
         await check(address, 1);
