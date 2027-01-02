@@ -1,6 +1,6 @@
 import { ProjectResponseName, FlatProjectDisplay } from "./project-display.ts";
 import { z } from "zod";
-import { ProjectCurrency } from "./project-values";
+import { ProjectCurrency, ProjectId } from "./project-values";
 import { SavedEntryDateRange } from "./timesheet-csv";
 
 export const MAX_DEVELOPMENT_COST_REPORT_PROJECTS = 500;
@@ -15,6 +15,7 @@ const reportRange = z.strictObject({ start: reportDate, end: reportDate });
 
 export const DevelopmentCostReportQuery = reportRange.extend({
   dates: z.literal("local").optional(),
+  projectId: ProjectId.optional(),
 });
 export type DevelopmentCostReportQuery = z.infer<typeof DevelopmentCostReportQuery>;
 
