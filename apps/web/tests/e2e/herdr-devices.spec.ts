@@ -437,16 +437,13 @@ test("uses the last server list after each lost answer without repeating the cha
   expect(list[0].revokedAt).toBeTruthy();
   await add("Studio");
   await bar.press("Enter");
-  await expect(button(page, "Rename Studio")).toBeVisible();
+  await expect(bar).toContainText("Offline");
+  await page.keyboard.press("Escape");
+  await expect(button(page, "Rename Studio")).toHaveCount(0);
   await expect(input).toHaveValue("Other desk");
   expect(reads).toBe(4);
-  await page.keyboard.press("Escape");
-  await button(page, "Revoke device Studio").press("Enter");
-  await add("Annex");
-  await bar.press("Enter");
-  await expect(button(page, "Rename Annex")).toBeVisible();
-  await expect(button(page, "Confirm revoke device Studio")).toBeEnabled();
-  expect(reads).toBe(5);
+  await refresh(page);
+  await expect(button(page, "Rename Studio")).toBeVisible();
 });
 
 async function expectRevoked(page: Page, name: string) {

@@ -186,7 +186,7 @@ export function readers(
         };
       async function list(view: "pull-requests" | "issues" | "commits") {
         const url = repo + "/" + view + "?" + query({ view }, state.revision);
-        return checkList((await request<List>(url, { signal })).data, view);
+        return checkList((await request<List>(url, { signal, list: true })).data, view);
       }
       const [commits, pulls, issues] = await Promise.all([
         list("commits"),

@@ -121,6 +121,8 @@ export async function readConnectionStatus(
         workspaceId: row.workspaceId,
         projectId: row.projectId,
         ...projectDisplay({ name: row.projectName, color: row.color, icon: row.icon }),
+        repositoryName:
+          scope && saved.status === "verified" ? (saved.name ?? undefined) : undefined,
         state,
         canCheck,
         reason,

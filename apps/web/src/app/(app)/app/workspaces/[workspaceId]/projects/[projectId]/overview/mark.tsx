@@ -1,6 +1,6 @@
 "use client";
 import { useRouter } from "next/navigation";
-import { useConnectionChange } from "@/lib/api/connection-status";
+import { useRepository } from "@/lib/api/connection-status";
 import { createContext, useContext } from "react";
 import { status } from "@/components/app/github/status";
 import type { GitHubRepositoryState, ProjectDetailItem } from "@devws/contracts";
@@ -13,15 +13,15 @@ export const CurrentProject = createContext<
 >(null);
 export function OverviewRepository({
   initial,
+  workspaceId,
   projectId,
 }: {
   initial: Repository;
+  workspaceId: string;
   projectId?: string;
 }) {
   const router = useRouter();
-  useConnectionChange("page", ({ projects }) => {
-    if (projectId && projects.includes(projectId)) router.refresh();
-  });
+  useRepository(workspaceId, projectId, initial, () => router.refresh());
   const repo = useContext(CurrentProject)?.repository ?? initial;
   return (
     <>
