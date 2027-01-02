@@ -140,7 +140,7 @@ export function useHome(workspaceId: string, zone: string, initialNow: string) {
   const tick = useEffectEvent(advance);
   const state = results.timer?.value?.state;
   useEffect(() => {
-    const interval = setInterval(tick, state === "running" ? 1000 : 30000);
+    const interval = setInterval(tick, state === "running" ? 10000 : 30000);
     const midnight = Temporal.PlainDate.from(period.today)
       .add({ days: 1 })
       .toZonedDateTime(period.zone);
@@ -322,6 +322,7 @@ export function useHome(workspaceId: string, zone: string, initialNow: string) {
   return {
     period,
     now,
+    readClock: () => clock.current(),
     picked,
     choose,
     results,

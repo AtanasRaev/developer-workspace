@@ -1,7 +1,7 @@
 "use client";
 import type { ProjectItem, TimerSnapshot, WorkspaceRole } from "@devws/contracts";
 import { useRouter } from "next/navigation";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { ProjectMark } from "@/components/ui/project-mark";
@@ -41,23 +41,26 @@ function fields(base: TimerSnapshot): Draft {
   };
 }
 
-function LocalClock({ snapshot }: { snapshot: TimerSnapshot }) {
-  return <Clock seconds={useElapsed(snapshot)} />;
+function everySecond(update: () => void) {
+  const interval = window.setInterval(update, 1000);
+  return () => window.clearInterval(interval);
 }
 
-function Clock({ seconds }: { seconds: number }) {
-  return (
-    <div>
-      <p
-        role="timer"
-        aria-label="Elapsed work"
-        className="font-mono text-2xl font-semibold tabular-nums"
-      >
-        {shortDuration(seconds, "timer")}
-      </p>
-      <p className="text-xs text-muted-foreground">Pauses excluded</p>
-    </div>
+function RunningDigits({
+  snapshot,
+  readClock,
+}: {
+  snapshot: TimerSnapshot;
+  readClock: () => number;
+}) {
+  const seconds = useSyncExternalStore(everySecond, () =>
+    timerElapsedSeconds(snapshot, readClock() - Date.parse(snapshot.serverNow)),
   );
+  return shortDuration(seconds, "timer");
+}
+
+function LocalDigits({ snapshot }: { snapshot: TimerSnapshot }) {
+  return shortDuration(useElapsed(snapshot), "timer");
 }
 
 export function stoppedWithoutWork(before: TimerSnapshot, after: TimerSnapshot) {
@@ -85,7 +88,7 @@ export function TimeTimer({
 }: TimerProps & {
   refresh?: () => void;
   home?: {
-    now: number;
+    readClock: () => number;
     publish: (value: TimerSnapshot) => void;
     setUnconfirmed: (value: boolean) => void;
     recordSession: (id: string) => void;
@@ -229,6 +232,7 @@ export function TimeTimer({
   }
   const snapshot = hasElapsed(timer.snapshot) ? timer.snapshot : initial;
   const active = snapshot.state !== "idle";
+  const running = snapshot.state === "running";
   const values = draft ?? fields(snapshot);
   const selected = projects.find((p) => p.id === values.projectId);
   const editing = !!draft && values.base.state !== "idle";
@@ -424,10 +428,25 @@ export function TimeTimer({
   const bill = owner && (
     <BillableCheckbox checked={timer.billable} disabled={locked} onChange={timer.setBillable} />
   );
-  const clock = home ? (
-    <Clock seconds={timerElapsedSeconds(snapshot, home.now - Date.parse(snapshot.serverNow))} />
-  ) : (
-    <LocalClock key={snapshot.serverNow + snapshot.revision} snapshot={snapshot} />
+  const clock = (
+    <div>
+      <p
+        role="timer"
+        aria-label="Elapsed work"
+        className="font-mono text-2xl font-semibold tabular-nums"
+      >
+        {home ? (
+          running ? (
+            <RunningDigits snapshot={snapshot} readClock={home.readClock} />
+          ) : (
+            shortDuration(snapshot.recordedSeconds, "timer")
+          )
+        ) : (
+          <LocalDigits key={snapshot.serverNow + snapshot.revision} snapshot={snapshot} />
+        )}
+      </p>
+      <p className="text-xs text-muted-foreground">Pauses excluded</p>
+    </div>
   );
   const start = (
     <Button disabled={locked || !selected || detached} onClick={saveDetails}>
@@ -464,7 +483,6 @@ export function TimeTimer({
     />
   );
   if (home) {
-    const running = snapshot.state === "running";
     const cardDraft = modal ? open.edited : edited;
     const canStart = !!projects.length || cardDraft;
     return (

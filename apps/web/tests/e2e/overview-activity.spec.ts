@@ -1598,36 +1598,13 @@ test("Overview renders the server date before scripts run and corrects it across
       await route.fallback();
     });
   }
-  await page.route("**/api/v1/connection-status*", (route) =>
-    route.fulfill({
-      json: {
-        data: {
-          github: { total: 0, connections: [] },
-          herdr: {
-            online: 1,
-            total: 1,
-            devices: [
-              {
-                id: randomUUID(),
-                name: "Desk",
-                online: true,
-                lastHeartbeatAt: "2026-09-10T11:59:00Z",
-              },
-            ],
-          },
-        },
-      },
-    }),
-  );
   const html = await (await page.goto("/app"))!.text();
   const today = new Date().toISOString().slice(0, 10);
   const initial = await page.evaluate((html) => {
     const doc = new DOMParser().parseFromString(html, "text/html");
     const field = doc.querySelector<HTMLInputElement>('[aria-label="Activity day"]')!;
     return [
-      doc
-        .querySelector("main .page-head time[datetime]:not(.connection-status time)")
-        ?.getAttribute("datetime"),
+      doc.querySelector("main .page-head time[datetime]")?.getAttribute("datetime"),
       field.value,
       field.disabled,
     ];
@@ -1635,18 +1612,10 @@ test("Overview renders the server date before scripts run and corrects it across
   expect(initial).toEqual([today, today, true]);
   await expect(page.getByText("Loading timer…")).toBeVisible();
   await expect(day(page)).toHaveValue(today);
-  await expect(
-    page.locator(".page-head time[datetime]:not(.connection-status time)"),
-  ).toHaveAttribute("datetime", today);
-  await page.locator(".connection-status summary").last().press("Enter");
-  const device = page.getByRole("group", { name: "Herdr connections" }).getByRole("link");
-  await expect(device).toContainText("Desk");
+  await expect(page.locator(".page-head time[datetime]")).toHaveAttribute("datetime", today);
   held.open();
   await expect(day(page)).toHaveValue("2026-09-10");
-  await expect(
-    page.locator(".page-head time[datetime]:not(.connection-status time)"),
-  ).toHaveAttribute("datetime", "2026-09-10");
-  await expect(device).toContainText(/Checked \d\d:\d\d/);
+  await expect(page.locator(".page-head time[datetime]")).toHaveAttribute("datetime", "2026-09-10");
 });
 
 test("restoring Overview counts elapsed time but waits for timer confirmation", async ({
@@ -1678,4 +1647,46 @@ test("restoring Overview counts elapsed time but waits for timer confirmation", 
   await expect(live).toHaveCount(0);
   held.open();
   await expect(live).toHaveCount(1);
+});
+
+test("ten timer ticks render the monthly charts once", async ({ page }) => {
+  const p = await personal(page);
+  await setE2eTimeZone(owner.email, "UTC");
+  await withTestDatabase((db) =>
+    db.query(
+      `INSERT INTO "TimeEntry" (id,"workspaceId","projectId","creationKey","startsAt","endsAt",billable,"updatedAt")
+    VALUES(gen_random_uuid(),$1,$2,gen_random_uuid(),current_date,current_date+interval '1 minute',false,now())`,
+      [p.workspaceId, p.id],
+    ),
+  );
+  await page.clock.install();
+  await page.goto("/app");
+  await expect(ring(page).locator("circle").first()).toBeVisible();
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 500)));
+  await button(page, "Start session").click();
+  await page.getByLabel("Timer project").selectOption(p.id);
+  await button(page, "Start timer").click();
+  await expect(region(page, "Time and earnings")).toContainText("1 active");
+  await expect(ring(page).locator("circle").first()).toBeVisible();
+  await expect(page.locator("[data-timer]")).toContainText("Saved rate · No rate");
+  const digits = page.getByRole("timer");
+  await expect(digits).toHaveText("00:00:00");
+  // Monthly checks popover support once per render, even when the SVG stays identical.
+  const count = await page.evaluateHandle(() => {
+    let renders = 0;
+    CSS.supports = new Proxy(CSS.supports, {
+      apply(target, receiver, args) {
+        if (args[0] === "selector(:popover-open)") renders++;
+        return Reflect.apply(target, receiver, args);
+      },
+    });
+    return () => renders;
+  });
+  const renders = () => count.evaluate((read) => read());
+  for (let second = 1; second <= 10; second++) {
+    await page.clock.runFor(1000);
+    await expect(digits).toHaveText("00:00:" + String(second).padStart(2, "0"));
+    if (second < 10) expect(await renders()).toBe(0);
+  }
+  await expect.poll(renders).toBe(1);
 });

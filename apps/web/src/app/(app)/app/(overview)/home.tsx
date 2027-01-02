@@ -1,5 +1,5 @@
 "use client";
-import { money as amount, shortDay, overviewTime } from "@/lib/display";
+import { money as amount, shortDay } from "@/lib/display";
 import { CardHeader } from "./card-header";
 import { Icon } from "@/components/ui/icon";
 import { PageHead } from "@/components/app/shell/page-head";
@@ -41,11 +41,8 @@ export function Home({
   >;
 }) {
   const ready = useHydrated();
-  const { period, now, results, timerPending, refresh, publish, more, picked, choose } = useHome(
-    workspaceId,
-    zone,
-    initialNow,
-  );
+  const { period, now, readClock, results, timerPending, refresh, publish, more, picked, choose } =
+    useHome(workspaceId, zone, initialNow);
   const base = "/app/workspaces/" + workspaceId;
   const [dialog, open] = useState(false);
   const [created, confirm] = useState<Created | "recent">();
@@ -109,14 +106,6 @@ export function Home({
     >
       <PageHead
         title="Overview"
-        formatChecked={(value) => {
-          const date = new Date(value);
-          const prefix =
-            date.toDateString() === new Date(now).toDateString()
-              ? ""
-              : date.toLocaleDateString("en-GB", { dateStyle: "medium" }) + ", ";
-          return prefix + overviewTime(value, Intl.DateTimeFormat().resolvedOptions().timeZone);
-        }}
         actions={
           <>
             <time
@@ -217,7 +206,7 @@ export function Home({
                   }))}
                   initial={timer}
                   home={{
-                    now,
+                    readClock,
                     publish,
                     setUnconfirmed,
                     more: projects?.nextCursor ? more : undefined,
