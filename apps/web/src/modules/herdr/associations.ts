@@ -55,11 +55,13 @@ export async function listAssociations(
   { workspaceId, userId }: Pick<WorkspaceAccess, "workspaceId" | "userId">,
   {
     deviceIds,
+    projectId,
     limit,
     details,
     sessions,
   }: {
     deviceIds?: readonly string[];
+    projectId?: string;
     limit?: number;
     details: boolean;
     sessions?: { deviceId: string; agentSessionId: string; firstStreamId: string }[];
@@ -82,6 +84,7 @@ export async function listAssociations(
     WITH links AS MATERIALIZED (
       SELECT * FROM "HerdrAssociation"
       WHERE "workspaceId" = ${workspaceId}::uuid AND "userId" = ${userId}::uuid
+          ${projectId ? Prisma.sql`AND "projectId" = ${projectId}::uuid` : Prisma.empty}
           ${deviceIds ? Prisma.sql`AND "deviceId" IN (${Prisma.join(deviceIds.map((id) => Prisma.sql`${id}::uuid`))})` : Prisma.empty}
           ${
             sessions
