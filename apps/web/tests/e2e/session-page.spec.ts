@@ -1,4 +1,3 @@
-import { pressEnabled } from "./support/press-enabled";
 import { checkDraftSignOut } from "./support/unsaved-sign-out";
 import { menuItem } from "./support/frame";
 import { goBackAndSignOut } from "./support/go-back-and-sign-out";
@@ -266,7 +265,7 @@ test("Edit sends changes only, keeps a stale draft and never repeats an uncertai
     dialogs.push(dialog.type());
     await dialog.dismiss();
   });
-  await pressEnabled(edit);
+  await edit.press("Enter");
   await expect(input).toBeFocused();
   expect(await canLeave(page)).toBe(true);
   await expect(input).toHaveCSS("transition-duration", "0s");
@@ -292,7 +291,7 @@ test("Edit sends changes only, keeps a stale draft and never repeats an uncertai
   await button(page, "Cancel").press("Enter");
   await expect(edit).toBeFocused();
   expect(await canLeave(page)).toBe(true);
-  await pressEnabled(edit);
+  await edit.press("Enter");
   await expect(input).toHaveValue("Night survey");
   await button(page, "Remove task").press("Enter");
   expect(await canLeave(page)).toBe(false);
@@ -462,7 +461,7 @@ test("Only the recorder edits Team work. Billing stays with the Owner", async ({
     expect(await response!.text()).not.toMatch(privateData);
     await expect(link(page, "Correct")).toHaveCount(0);
     await expect(button(page, "Edit details")).toBeEnabled();
-    await pressEnabled(button(page, "Edit details"));
+    await button(page, "Edit details").press("Enter");
     await expect(description(page)).toHaveAccessibleDescription(/The Team Owner can read this\./);
     await description(page).fill("Check search filters");
     await inspect(page, "edit");

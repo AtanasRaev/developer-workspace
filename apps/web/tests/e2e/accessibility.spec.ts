@@ -6,7 +6,6 @@ import type { Locator, Page, TestInfo } from "@playwright/test";
 import { herdrBaseline, herdrSignal } from "../fixtures/herdr-monitoring";
 import { BASE_URL, E2E_GITHUB_BINDING, E2E_PASSWORD, E2E_USERS } from "./support/env";
 import { capturedMail, expect, signIn, signUp, submitRegistration, test } from "./support/fixtures";
-import { pressEnabled } from "./support/press-enabled";
 import {
   bindE2eGitHubPullRequestWorkspace,
   deleteE2eUsers,
@@ -461,7 +460,7 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
     await sendHerdr(baseline);
 
     await page.goto("/app/teams/invitations");
-    await pressEnabled(page.getByRole("button", { name: "Send verification code" }));
+    await page.getByRole("button", { name: "Send verification code" }).press("Enter");
     await page
       .getByLabel("Verification code")
       .fill(await capturedMail("invitation", testUser.email));

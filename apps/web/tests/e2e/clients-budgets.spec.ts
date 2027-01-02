@@ -8,7 +8,6 @@ import { formatDuration } from "../../src/components/app/time-entries/duration";
 import { BASE_URL, E2E_USERS } from "./support/env";
 import { seed } from "./support/finance";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
-import { pressEnabled } from "./support/press-enabled";
 import { scanAccessibility } from "./support/scan-accessibility";
 import { withTestDatabase } from "./support/test-db";
 
@@ -197,7 +196,7 @@ test("Team client and budget figures agree with both reports and keep saved invo
     "3",
   ]);
   await page.getByLabel("Client name", { exact: true }).fill("Renamed");
-  await pressEnabled(button(page, "Save client name"));
+  await button(page, "Save client name").press("Enter");
   await expect(main.getByRole("heading", { name: "Renamed" })).toBeVisible();
   await expect(main).toContainText("Valley");
   await page.goto(clients + "/" + other);

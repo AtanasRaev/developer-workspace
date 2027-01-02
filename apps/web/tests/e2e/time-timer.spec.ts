@@ -1,4 +1,3 @@
-import { pressEnabled } from "./support/press-enabled";
 import { menuItem } from "./support/frame";
 import { shortenPaste } from "./support/work-description";
 import { randomUUID } from "node:crypto";
@@ -19,7 +18,7 @@ import { scanAccessibility } from "./support/scan-accessibility";
 const headers = { origin: BASE_URL };
 const bar = (page: Page) => page.getByRole("region", { name: "Your timer" });
 const button = (page: Page, name: string) => bar(page).getByRole("button", { name, exact: true });
-const press = (page: Page, name: string) => pressEnabled(button(page, name));
+const press = (page: Page, name: string) => button(page, name).press("Enter");
 const project = (page: Page) => bar(page).getByRole("combobox");
 const description = (page: Page) => bar(page).getByRole("textbox", { name: /Description/ });
 const time = (id: string) => "/app/workspaces/" + id + "/time";

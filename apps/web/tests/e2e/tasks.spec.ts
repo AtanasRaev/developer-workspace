@@ -22,7 +22,6 @@ import {
   signUp,
   test,
 } from "./support/fixtures";
-import { pressEnabled } from "./support/press-enabled";
 
 test.use({ viewport: { width: 320, height: 640 } });
 
@@ -118,7 +117,7 @@ test("creates, edits, completes, reopens, and reads archived tasks at 320 px", a
   await page.getByRole("link", { name: "Back to Tasks" }).press("Enter");
   await expect(taskRow).toContainText("In progress");
   await taskLink.press("Enter");
-  await pressEnabled(page.getByRole("button", { name: "Archive task" }));
+  await page.getByRole("button", { name: "Archive task" }).press("Enter");
   await expect(page.getByText("Archived task", { exact: true })).toBeVisible();
   await expect(edit).toHaveCount(0);
   await expect(page.getByText("Archived. Find this task in Archived.")).toBeFocused();
@@ -140,7 +139,7 @@ test("creates, edits, completes, reopens, and reads archived tasks at 320 px", a
   await page.goto("/app/tasks?tab=archived&project=" + projectId);
   await expect(taskRow).toBeVisible();
   await taskLink.press("Enter");
-  await pressEnabled(page.getByRole("button", { name: "Restore task" }));
+  await page.getByRole("button", { name: "Restore task" }).press("Enter");
   await expect(status).toHaveValue("IN_PROGRESS");
   await expect(page.getByText("Restored.")).toBeFocused();
   await page.getByRole("link", { name: "Back to Tasks" }).press("Enter");
@@ -484,7 +483,7 @@ test("task details show current Team rights, handle a competing claim and keep a
     await assign.press("Enter");
     await expect(owner.getByText("Assigned to Kim Park.")).toBeFocused();
     await expect(picker).toHaveValue(me.id);
-    await pressEnabled(button("Take task"));
+    await button("Take task").press("Enter");
     await expect(main.getByRole("alert")).toBeFocused();
     await expect(main.getByRole("alert")).toContainText("conflict");
     await reloadTask(page);
@@ -506,7 +505,7 @@ test("task details show current Team rights, handle a competing claim and keep a
     await assign.press("Enter");
     await expect(owner.getByText("Task is unassigned.")).toBeFocused();
     await page.reload();
-    await pressEnabled(button("Take task"));
+    await button("Take task").press("Enter");
     await expect(main.getByText("Assigned to Kim Park.")).toBeFocused();
     await expect(main.getByText("Shared with everyone in Atlas Studio.")).toBeVisible();
     await expect(button("Archive task")).toHaveCount(0);
@@ -549,7 +548,7 @@ test("task details show current Team rights, handle a competing claim and keep a
       4,
     );
     await captureTask(page, "personal");
-    await pressEnabled(button("Archive task"));
+    await button("Archive task").press("Enter");
     await expect(button("Restore task")).toBeEnabled();
     await expect(main.getByRole("link", { name: /github.com/ })).toHaveCount(4);
     await expect(main.getByRole("button")).toHaveText(["Restore task"]);
@@ -640,7 +639,7 @@ test("Reload task hides Team data after the Owner removes the Member", async ({
     const team = await seedTaskPages("taskDraft");
     await page.goto("/app/tasks?tab=team&team=" + team.workspaceId);
     await page.getByRole("link", { name: "Check sign-in" }).press("Enter");
-    await pressEnabled(page.getByRole("button", { name: "Take task" }));
+    await page.getByRole("button", { name: "Take task" }).press("Enter");
     await expect(page.getByText("Assigned to Kim Park.")).toBeFocused();
     await page.getByLabel("Change status").selectOption("DONE");
     await page.route("**/tasks/*/status", (route) => route.abort(), { times: 1 });

@@ -1,4 +1,3 @@
-import { pressEnabled } from "./support/press-enabled";
 import { checkDraftSignOut } from "./support/unsaved-sign-out";
 import { randomUUID } from "node:crypto";
 import type { APIResponse, Page } from "@playwright/test";
@@ -363,7 +362,7 @@ test("project mark, rates, archive and empty reasons in both themes and widths",
   await expect(main(page).getByText(/^Entry /)).toHaveCount(0);
   await expect(main(page)).toContainText("45.1234 EUR · 1 h");
   await expect(main(page)).toContainText("36.0000 EUR · 1 h");
-  await pressEnabled(select(page));
+  await select(page).press("Enter");
   await expect(main(page)).toContainText("3 selected · 6 h");
   await expect(main(page)).toContainText("243.37 EUR");
   async function capture(state: string) {

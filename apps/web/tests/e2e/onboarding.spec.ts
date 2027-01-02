@@ -4,7 +4,6 @@ import { interceptEnrollment } from "./support/enrollment";
 import { openCreatedProject } from "./support/new-project";
 import { E2E_PASSWORD, E2E_USERS } from "./support/env";
 import { capturedMail, deleteCapturedMail, expect, signUp, test } from "./support/fixtures";
-import { pressEnabled } from "./support/press-enabled";
 
 test.use({ screenshot: "off" });
 
@@ -170,13 +169,13 @@ test("a new verified user completes the core checklist and can hide and show it"
   await timerLink.press("Enter");
   await expect(page.getByText("No time entries.", { exact: false })).toBeVisible();
   const timer = page.getByRole("region", { name: "Project timer" });
-  await pressEnabled(timer.getByRole("button", { name: "Start timer" }));
+  await timer.getByRole("button", { name: "Start timer" }).press("Enter");
   await expect(timer.getByRole("status")).toHaveText("Timer running.");
   await overview.press("Enter");
   await expect(done).toHaveCount(3);
   await timerLink.press("Enter");
   await expect(timer.getByText(/^Elapsed work [1-9]/)).toBeVisible();
-  await pressEnabled(timer.getByRole("button", { name: "Stop timer" }));
+  await timer.getByRole("button", { name: "Stop timer" }).press("Enter");
   await expect(page.getByRole("list", { name: "Time entries" }).getByRole("listitem")).toHaveCount(
     1,
   );

@@ -4,11 +4,19 @@ import {
   captureFile,
   type MailKind,
 } from "../../../src/modules/identity/mail-capture";
-import { expect, type Page, type Response, test as base } from "@playwright/test";
+import { expect, type Locator, type Page, type Response, test as base } from "@playwright/test";
 import { BASE_URL, E2E_PASSWORD } from "./env";
 import { clearRateLimits } from "./test-db";
 
 export { expect };
+
+let nativePress: Locator["press"];
+
+/** Use this only to check how a disabled control responds to a key. */
+export async function pressDisabled(control: Locator, key: string) {
+  await expect(control).toBeDisabled();
+  await nativePress.call(control, key);
+}
 
 export const SESSION_COOKIE = "better-auth.session_token";
 
@@ -17,8 +25,23 @@ export const SESSION_COOKIE = "better-auth.session_token";
  * it records each Content Security Policy violation. After each test, the list must be empty.
  */
 export const test = base.extend<{ cspViolations: string[] }>({
+  page: async ({ page }, provide) => {
+    // All locators in this worker share a prototype, including those from other tabs.
+    const prototype: Locator = Object.getPrototypeOf(page.locator("body"));
+    nativePress = prototype.press;
+    prototype.press = async function (key, options) {
+      await expect(this).toBeEnabled({ timeout: options?.timeout });
+      await nativePress.call(this, key, options);
+    };
+    try {
+      await provide(page);
+    } finally {
+      prototype.press = nativePress;
+    }
+  },
   cspViolations: [
-    async ({ context }, use) => {
+    async ({ page }, use) => {
+      const context = page.context();
       await clearRateLimits();
       const violations: string[] = [];
       context.on("console", (message) => {

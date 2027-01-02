@@ -6,7 +6,6 @@ import { defaultProjectMark } from "@devws/contracts/project-mark";
 import type { Locator, Page } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, signUp, test } from "./support/fixtures";
-import { pressEnabled } from "./support/press-enabled";
 import { seedReceivedReports, withTestDatabase } from "./support/test-db";
 
 test.use({ viewport: { width: 320, height: 640 } });
@@ -106,7 +105,7 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
     { times: 1 },
   );
   await page.getByLabel("New client name").fill("First client");
-  await pressEnabled(page.getByRole("button", { name: "Create client" }));
+  await page.getByRole("button", { name: "Create client" }).press("Enter");
   const firstClient = page.getByRole("link", { name: "First client", exact: true });
   try {
     await expect(page.getByRole("status").filter({ hasText: "Client created." })).toBeVisible();
@@ -120,7 +119,7 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
   const clientName = page.getByLabel("Client name", { exact: true });
   await expect(clientName).toHaveValue("First client");
   await clientName.fill("Renamed client");
-  await pressEnabled(page.getByRole("button", { name: "Save client name" }));
+  await page.getByRole("button", { name: "Save client name" }).press("Enter");
   await expect(page.getByRole("button", { name: "Save client name" })).toBeEnabled();
   await page.reload();
   await expect(clientName).toHaveValue("Renamed client");
@@ -246,7 +245,7 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
 
   const tokens = page.getByRole("region", { name: "Terminal tokens" });
   const secret = tokens.getByRole("textbox", { name: "New terminal token" });
-  await pressEnabled(tokens.getByRole("button", { name: "Create terminal token", exact: true }));
+  await tokens.getByRole("button", { name: "Create terminal token", exact: true }).press("Enter");
   await expect(secret).toBeVisible();
   await changeProjectStateAndWait(page);
   await expect(page.getByRole("button", { name: "Save rate" })).toHaveCount(0);
@@ -298,7 +297,7 @@ test("shows both the draft and the winning values after a stale edit", async ({ 
     .replace(/^\/app/, "/api/v1");
   const tokens = page.getByRole("region", { name: "Terminal tokens" });
   const secret = tokens.getByRole("textbox", { name: "New terminal token" });
-  await pressEnabled(tokens.getByRole("button", { name: "Create terminal token", exact: true }));
+  await tokens.getByRole("button", { name: "Create terminal token", exact: true }).press("Enter");
   await expect(secret).toBeVisible();
 
   await editProject(page);

@@ -6,7 +6,6 @@ import type { Page } from "@playwright/test";
 import { herdrBaseline, herdrObservation, herdrSignal } from "../fixtures/herdr-monitoring";
 import { E2E_USERS, BASE_URL } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
-import { pressEnabled } from "./support/press-enabled";
 import { scanAccessibility } from "./support/scan-accessibility";
 import { deleteE2eUsers, seedAlertEvents, setE2eTimeZone } from "./support/test-db";
 
@@ -161,11 +160,11 @@ test("lists observations in server order across release, archive and revocation"
   await page.goto(path);
   await page.getByRole("combobox", { name: "Profile", exact: true }).selectOption(profile.id);
   const apply = page.getByRole("button", { name: "Apply filters" });
-  await pressEnabled(apply);
+  await apply.press("Enter");
   await expect(rows).toHaveCount(1);
   await expect(rows).toContainText("Atlas");
   await page.getByRole("combobox", { name: "Kind", exact: true }).selectOption("finished");
-  await pressEnabled(apply);
+  await apply.press("Enter");
   await expect(page.getByText("No alerts match these filters.")).toBeVisible();
   await views("empty");
   await page.getByRole("link", { name: "AI agent notifications" }).click();
@@ -254,14 +253,14 @@ test("uses local midnight, a custom period, UTC fallback and strict addresses", 
   await range.selectOption("custom");
   await page.getByLabel("From", { exact: true }).fill(day);
   await page.getByLabel("To", { exact: true }).fill(day);
-  await pressEnabled(page.getByRole("button", { name: "Apply filters" }));
+  await page.getByRole("button", { name: "Apply filters" }).press("Enter");
   await expect(rows).toHaveCount(2);
   await expect(rows.first()).toContainText("23:59:59");
   await expect(rows.last()).toContainText("00:00:00");
   await expect(rows.last()).toContainText(name);
   await expectNoHorizontalScroll(page);
   await range.selectOption("today");
-  await pressEnabled(page.getByRole("button", { name: "Apply filters" }));
+  await page.getByRole("button", { name: "Apply filters" }).press("Enter");
   await expect(page.getByText("No alerts match these filters.")).toBeVisible();
   expect(page.url()).toBe(BASE_URL + path + "?period=today");
   const { newestId } = await summary();
@@ -464,7 +463,7 @@ test("restores applied alert controls on Back, Forward and reload", async ({ pag
   await select("Device").selectOption(device.id);
   await select("Profile").selectOption(profile.id);
   await state("Outcome unknown").press("Space");
-  await pressEnabled(page.getByRole("button", { name: "Apply filters" }));
+  await page.getByRole("button", { name: "Apply filters" }).press("Enter");
   await expect(page).toHaveURL(/period=custom/);
   const applied = page.url();
   await check(true);

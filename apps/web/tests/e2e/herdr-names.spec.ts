@@ -1,4 +1,3 @@
-import { pressEnabled } from "./support/press-enabled";
 import { menuItem } from "./support/frame";
 import { goBackAndSignOut } from "./support/go-back-and-sign-out";
 import { enrollDevice, sendObservation } from "./support/enrollment";
@@ -6,7 +5,14 @@ import { randomUUID } from "node:crypto";
 import type { Page, Locator, TestInfo } from "@playwright/test";
 import { herdrBaseline } from "../fixtures/herdr-monitoring";
 import { BASE_URL, E2E_USERS } from "./support/env";
-import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
+import {
+  expect,
+  expectNoHorizontalScroll,
+  expectPageCsp,
+  pressDisabled,
+  signUp,
+  test,
+} from "./support/fixtures";
 import { scanAccessibility } from "./support/scan-accessibility";
 import { checkUnsavedSignOut } from "./support/unsaved-sign-out";
 
@@ -162,11 +168,11 @@ test("limits the batch to ten distinct names", async ({ page }) => {
   await pair.first().check();
   await expect(pair.last()).toBeDisabled();
   await expect(page.getByText(/Another selected run/)).toBeVisible();
-  await pair.last().press("Space");
+  await pressDisabled(pair.last(), "Space");
   await expect(pair.last()).not.toBeChecked();
   for (let i = 0; i < 9; i++) await box(page, "Star" + i).check();
   await expect(box(page, "Star9")).toBeDisabled();
-  await box(page, "Star9").press("Space");
+  await pressDisabled(box(page, "Star9"), "Space");
   await expect(confirm(page, 10)).toBeEnabled();
   await confirm(page, 10).click();
   await expect(page.getByRole("checkbox")).toHaveCount(1);
@@ -220,7 +226,7 @@ test("creates without assignment, edits, filters, archives, handles restore conf
   await page.clock.install();
   await page.goto(path);
   await expect(page.getByText(/No names yet/)).toBeVisible();
-  await pressEnabled(button(page, "New name"));
+  await button(page, "New name").press("Enter");
   await expect(field(page)).toBeFocused();
   await field(page).fill("Nova");
   await page.getByRole("combobox", { name: "Role", exact: true }).selectOption("WORKER");
@@ -565,7 +571,7 @@ test("asks before sign-out with a name edit in the collapsed sidebar", async ({ 
   const session = page.waitForResponse("/api/v1/me");
   await page.goto(path);
   expect((await session).ok()).toBe(true);
-  await pressEnabled(row(page, "Star").getByRole("button", { name: /^Edit/ }));
+  await row(page, "Star").getByRole("button", { name: /^Edit/ }).press("Enter");
   await field(page).fill("New star");
   await checkUnsavedSignOut(page, field(page), false, info);
 });

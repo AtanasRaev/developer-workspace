@@ -1,4 +1,3 @@
-import { pressEnabled } from "./support/press-enabled";
 import { menuItem } from "./support/frame";
 import { goBackAndSignOut } from "./support/go-back-and-sign-out";
 import { shortenPaste } from "./support/work-description";
@@ -18,7 +17,7 @@ import {
 test.setTimeout(120000);
 const headers = { origin: BASE_URL };
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
-const press = (page: Page, name: string) => pressEnabled(button(page, name));
+const press = (page: Page, name: string) => button(page, name).press("Enter");
 const description = (page: Page) => page.getByLabel("Description · Optional");
 const start = (page: Page) => page.getByLabel("Start", { exact: true });
 const end = (page: Page) => page.getByLabel("End", { exact: true });

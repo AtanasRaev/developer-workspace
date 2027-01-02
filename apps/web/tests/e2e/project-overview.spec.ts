@@ -10,7 +10,6 @@ import {
   signUp,
   test,
 } from "./support/fixtures";
-import { pressEnabled } from "./support/press-enabled";
 import { paths, personal, team } from "./support/project-pages";
 import { seed } from "./support/finance";
 import {
@@ -939,7 +938,7 @@ test("Team timer changes update Working now for the Owner and Member", async ({
           );
           const start = tab.waitForRequest(t.api + "/timer");
           try {
-            await pressEnabled(button(tab, "Start timer"));
+            await button(tab, "Start timer").press("Enter");
             await start;
             await tab.keyboard.press("Tab");
             await expect(button(tab, "Try again")).toBeFocused();

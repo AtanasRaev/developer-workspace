@@ -3,7 +3,6 @@ import { newProject, openCreatedProject } from "./support/new-project";
 import type { Locator, Page } from "@playwright/test";
 import { E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
-import { pressEnabled } from "./support/press-enabled";
 import { setE2eTimeZone } from "./support/test-db";
 
 test.use({
@@ -110,7 +109,7 @@ test("refreshes the Overview after edits and timer actions, including Back at 32
   const start = timer.getByRole("button", { name: "Start timer" });
   await expect(start).toBeVisible();
   const timePath = new URL(page.url()).pathname;
-  await pressEnabled(start);
+  await start.press("Enter");
   await expect(timer.getByRole("status")).toHaveText("Timer running.");
   await expect(timer.getByText(/Elapsed work/)).not.toHaveText("Elapsed work 0 s");
   await page.getByRole("button", { name: "Open menu" }).press("Enter");
@@ -122,13 +121,13 @@ test("refreshes the Overview after edits and timer actions, including Back at 32
   await expect(figure(month, "This month")).toHaveText("3 s");
   await expectNoHorizontalScroll(page);
   await timerLink.press("Enter");
-  await pressEnabled(timer.getByRole("button", { name: "Pause timer" }));
+  await timer.getByRole("button", { name: "Pause timer" }).press("Enter");
   await expect(timer.getByRole("status")).toHaveText("Timer paused.");
   await page.goBack();
   await expect(dashboardTimer).toContainText("Paused");
   await expect(figure(month, "This month")).toHaveText("3 s");
   await timerLink.press("Enter");
-  await pressEnabled(timer.getByRole("button", { name: "Stop timer" }));
+  await timer.getByRole("button", { name: "Stop timer" }).press("Enter");
   await expect(timer.getByRole("status")).toHaveText("No unfinished timer.");
   await page.goBack();
   await expect(dashboardTimer.getByText("No timer")).toBeVisible();

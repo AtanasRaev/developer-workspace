@@ -443,3 +443,18 @@ test("only a press checks visible Unknown connections and refreshes the counts",
   expect(reads).toBe(visibleReads + 1);
   expect(posts).toBe(2);
 });
+
+test("locator press waits for native and ARIA controls to be enabled", async ({ page }) => {
+  for (const attribute of ["disabled", "aria-disabled"]) {
+    await page.setContent("<button " + attribute + '="true">Waiting</button>');
+    const button = page.getByRole("button");
+    await button.evaluate((element: HTMLButtonElement, attr) => {
+      element.addEventListener("keydown", (event) => {
+        element.textContent = element.hasAttribute(attr) ? "Too early" : event.key;
+      });
+      setTimeout(() => element.removeAttribute(attr), 250);
+    }, attribute);
+    await button.press("End");
+    await expect(button).toHaveText("End");
+  }
+});
