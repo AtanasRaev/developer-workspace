@@ -1,0 +1,90 @@
+import { expect, it, vi, beforeEach } from "vitest";
+import type { ConnectionStatus } from "@devws/contracts";
+import { request } from "@/components/app/github/request";
+import { summary, candidates, checkRows } from "@/components/app/shell/connections";
+
+vi.mock("@/components/app/github/request", () => ({ request: vi.fn() }));
+beforeEach(() => vi.resetAllMocks());
+
+const empty: ConnectionStatus = {
+  github: {
+    total: 0,
+    problems: 0,
+    unknown: 0,
+    checkableUnknown: 0,
+    oldestCheckAt: null,
+    connections: [],
+  },
+  herdr: { total: 0, online: 0, devices: [] },
+};
+it("keeps unavailable and empty reads gray and gives problems priority over Unknown", () => {
+  for (const git of [true, false]) {
+    expect(summary(undefined, git)).toBe("Checking");
+    expect(summary(null, git)).toBe("Unknown");
+    expect(summary(empty, git)).toBe("Not connected");
+  }
+  for (const [problems, unknown, expected] of [
+    [1, 1, "1 problem"],
+    [2, 0, "2 problems"],
+    [0, 1, "Unknown"],
+    [0, 0, "Connected"],
+  ] as const) {
+    expect(
+      summary({ ...empty, github: { ...empty.github, total: 53, problems, unknown } }, true),
+    ).toBe(expected);
+  }
+  for (const [online, expected] of [
+    [0, "Offline"],
+    [1, "1 / 2 online"],
+    [2, "Connected"],
+  ] as const) {
+    expect(summary({ ...empty, herdr: { ...empty.herdr, total: 2, online } }, false)).toBe(
+      expected,
+    );
+  }
+});
+const rows: ConnectionStatus["github"]["connections"] = Array.from(
+  { length: 25 },
+  (_, i): ConnectionStatus["github"]["connections"][number] => ({
+    projectId: String(i),
+    name: "Project",
+    icon: null,
+    color: null,
+    reason: null,
+    verifiedAt: i === 0 ? null : new Date(i * 1000).toISOString(),
+    canCheck: i !== 2,
+    state: i === 1 ? "problem" : i === 3 ? "works" : "unknown",
+  }),
+).reverse();
+
+it("checks at most 20 eligible rows from the oldest and uses the current revision, two at a time", async () => {
+  const order: string[] = [];
+  let active = 0,
+    peak = 0;
+  vi.mocked(request).mockImplementation(async (path, options) => {
+    const id = path.split("/").at(-2)!;
+    if (options?.method) {
+      expect(options.body).toEqual({ action: "check", revision: 9 });
+      order.push(id);
+      peak = Math.max(peak, ++active);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      active--;
+      if (id === "5") throw Error();
+    }
+    return { data: { revision: 9, canVerify: true } };
+  });
+  const failures = await checkRows(candidates(rows), () => "scope", new AbortController().signal);
+  expect(order).toEqual(["0", ...Array.from({ length: 19 }, (_, i) => String(i + 4))]);
+  expect(peak).toBe(2);
+  expect([...failures]).toEqual(["5"]);
+});
+it("stops the queue on departure and never posts after losing permission", async () => {
+  const controller = new AbortController();
+  vi.mocked(request).mockImplementation(async () => {
+    controller.abort();
+    return { data: { canVerify: false, capabilities: { canCheck: false } } };
+  });
+  await checkRows(candidates(rows), () => "scope", controller.signal);
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(request).mock.calls[0]?.[1]?.method).toBeUndefined();
+});

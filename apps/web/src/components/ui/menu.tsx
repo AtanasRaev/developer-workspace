@@ -5,17 +5,19 @@ import { type ReactNode, useEffect, useEffectEvent, useRef } from "react";
 export function Menu({
   summary,
   onToggle,
+  label = "Workspace choices",
   children,
 }: {
   summary: ReactNode;
-  onToggle: (open: boolean) => void;
+  label?: string;
+  onToggle?: (open: boolean) => void;
   children: ReactNode;
 }) {
   const menu = useRef<HTMLDetailsElement>(null);
   const lastPress = useRef<{ link: Element; time: number } | null>(null);
   const restore = useEffectEvent(() => {
     // The native disclosure can open before hydration.
-    if (menu.current?.open) onToggle(true);
+    if (menu.current?.open) onToggle?.(true);
   });
   useEffect(() => {
     restore();
@@ -27,6 +29,8 @@ export function Menu({
       if (!element.contains(event.target as Node)) element.open = false;
     }
     document.addEventListener("focusin", dismiss, options);
+    if (!element.parentElement?.classList.contains("sidebar-content"))
+      document.addEventListener("pointerdown", dismiss, options);
     // Chromium can send a tap to a different control after the list changes.
     const controls = "a,button,summary";
     function start(event: TouchEvent) {
@@ -56,7 +60,7 @@ export function Menu({
   return (
     <details
       ref={menu}
-      onToggle={(event) => onToggle(event.currentTarget.open)}
+      onToggle={(event) => onToggle?.(event.currentTarget.open)}
       className="workspace-menu relative my-4 text-sm"
       onAuxClick={(event) => {
         if (
@@ -104,7 +108,12 @@ export function Menu({
     >
       {summary}
       {/* On wide screens the layer is fixed beside the sidebar. */}
-      <div className="workspace-list" role="group" aria-label="Workspace choices" tabIndex={-1}>
+      <div
+        className={label === "Workspace choices" ? "menu-list workspace-list" : "menu-list"}
+        role="group"
+        aria-label={label}
+        tabIndex={-1}
+      >
         {children}
       </div>
     </details>
