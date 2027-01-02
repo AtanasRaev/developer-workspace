@@ -62,9 +62,9 @@ export function Sessions({
               .join(" · ");
             const meta = row.name + " · " + type + " · " + row.session;
             return (
-              <li key={row.key} className="px-3">
+              <li key={row.key} className="min-h-0! px-3">
                 <details>
-                  <summary className="flex min-h-[47px] cursor-pointer list-none flex-wrap items-center gap-2 rounded-md py-1">
+                  <summary className="flex min-h-[43px] cursor-pointer list-none flex-wrap items-center gap-2 rounded-md py-1">
                     <span className="grid size-7 place-items-center rounded-md border bg-muted text-accent-foreground">
                       <Icon name={row.type === "codex" ? "orbit" : "bot"} className="size-4" />
                     </span>
@@ -93,7 +93,10 @@ export function Sessions({
                   <div className="pb-2 text-muted-foreground">
                     {meta}
                     {links && <p>{links}</p>}
-                    <p>Last observation · {observed}</p>
+                    <p>
+                      Last observation ·{" "}
+                      {observationTime(row.observedAt, agents.checkedAt, zone, "second")}
+                    </p>
                   </div>
                 </details>
               </li>
@@ -195,9 +198,12 @@ export function Projects({
         const rounded = shortDuration(row?.seconds ?? 0);
         const exact = shortDuration(row?.seconds ?? 0, "exact");
         return (
-          <li key={p.id} data-project-row="">
+          <li key={p.id} data-project-row="" className="@min-[40rem]:min-h-0!">
             <a
-              className={columns + " group min-h-[47px] py-2 hover:bg-muted @min-[40rem]:py-1"}
+              className={
+                columns +
+                " group min-h-[47px] py-2 hover:bg-muted @min-[40rem]:min-h-[37px] @min-[40rem]:py-1"
+              }
               href={base + "/projects/" + p.id}
             >
               <span className="col-span-2 min-w-0 font-semibold @min-[40rem]:col-span-1 group-focus-visible:[&_span]:line-clamp-none">
@@ -245,7 +251,7 @@ export function Projects({
                   "Needs attention"
                 )}
               </span>
-              <span className="text-right tabular-nums">
+              <span className="tabular-nums @min-[40rem]:text-right">
                 <span className={label}>This month</span>
                 {loading ? (
                   <Placeholder />

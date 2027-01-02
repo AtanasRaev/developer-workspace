@@ -8,7 +8,7 @@
     "/admin/feedback": 652699,
     "/admin/feedback/[feedbackId]": 663057,
     "/admin/users/[userId]": 656329,
-    "/app": 1039281,
+    "/app": 1052022,
     "/app/invitations": 627194,
     "/app/settings": 697954,
     "/app/settings/feedback": 652834,
@@ -48,7 +48,7 @@
     "/app/workspaces/[workspaceId]/team/invitations": 685763,
     "/app/workspaces/[workspaceId]/team/management": 798194,
     "/app/workspaces/[workspaceId]/team/sharing": 684038,
-    "/app/workspaces/[workspaceId]/time": 872458,
+    "/app/workspaces/[workspaceId]/time": 876562,
     "/app/workspaces/[workspaceId]/time/new": 947534,
     "/app/workspaces/[workspaceId]/work-status": 656187,
     "/beta": 619198,
@@ -60,5 +60,5 @@
     "/sign-up": 626115,
     "/verify-email": 626776
   },
-  "total": 2201213
+  "total": 2218760
 }

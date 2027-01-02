@@ -25,7 +25,7 @@ function focusMessage(node: HTMLParagraphElement | null) {
   node?.focus();
 }
 
-const panel = "min-w-0 min-h-[18.5rem] rounded-xl border bg-card [&>header]:border-b";
+const panel = "min-w-0 min-h-[17.25rem] rounded-xl border bg-card [&>header]:border-b";
 export function Home({
   workspaceId,
   zone,
@@ -181,15 +181,12 @@ export function Home({
         )
       )}
       <Blocks>
-        <div className="grid min-w-0 grid-cols-1 gap-4 xl:@min-[50rem]:grid-cols-[minmax(19rem,1fr)_2fr]">
-          <div className="flex min-w-0 flex-col">
+        <div className="grid min-w-0 grid-cols-1 rounded-xl border bg-card @min-[52rem]:grid-cols-[clamp(16.6875rem,18.3vw,22.1875rem)_minmax(0,1fr)]">
+          <div className="flex min-h-[15.75rem] min-w-0 flex-col rounded-t-xl border-b bg-primary/4 @min-[52rem]:rounded-l-xl @min-[52rem]:rounded-tr-none @min-[52rem]:border-r @min-[52rem]:border-b-0">
             <Patterns paints={paints} />
             {status("timer")}
             {timer && (
-              <div
-                className="flex-1 [&_[data-timer]>div>fieldset]:basis-full [&_[data-timer]>div>fieldset>label:first-child]:basis-56 [&>[data-timer]]:h-full [&>[data-timer]]:content-start"
-                hidden={!!results.timer?.error}
-              >
+              <div className="grow [&>[data-timer]]:h-full" hidden={!!results.timer?.error}>
                 <TimeTimer
                   workspaceId={workspaceId}
                   userId={document.getElementById("page-account")!.dataset.userId!}
@@ -204,6 +201,13 @@ export function Home({
                   initial={timer}
                   home={{
                     publish,
+                    more: projects?.nextCursor ? more : undefined,
+                    failed: !!results.timer?.error,
+                    rateLabel:
+                      rate?.id === timer.projectId && rate.rate
+                        ? amount(rate.rate.amount, rate.rate.currency) + "/h"
+                        : undefined,
+                    zone: period.zone,
                     recordSession,
                     unknown: !!results.projects?.error,
                     loading: !results.projects,
@@ -219,11 +223,6 @@ export function Home({
               </div>
             )}
             {timer?.projectId && results.rate?.error && status("rate")}
-            {projects?.nextCursor && (
-              <button className="mt-2 underline" onClick={more}>
-                Load more timer projects
-              </button>
-            )}
           </div>
           <Daily
             paints={paints}
@@ -235,11 +234,16 @@ export function Home({
             choose={(day) => choose("day", day)}
             saved={results.saved?.value}
             history={results.observations?.value}
+            agents={agents}
             workStatus={status("saved")}
             agentStatus={status("observations")}
           />
         </div>
-        <section data-slot="card" className="relative min-w-0 py-3" aria-label="Time and earnings">
+        <section
+          data-slot="card"
+          className="relative min-w-0 py-3 @min-[64rem]:-mb-3 @min-[64rem]:pt-1 @min-[64rem]:pb-0"
+          aria-label="Time and earnings"
+        >
           <h2 className="sr-only">Time and earnings</h2>
 
           {(!results.work || !results.money) && (
@@ -271,7 +275,7 @@ export function Home({
           retry={() => void refresh([picked.month ? "previous" : "work"])}
           error={results[picked.month ? "previous" : "work"]?.error}
         />
-        <div className="grid min-w-0 grid-cols-1 gap-4 @min-[64rem]:grid-cols-[minmax(0,2.18fr)_minmax(0,1fr)]">
+        <div className="grid min-w-0 grid-cols-1 gap-4 @min-[64rem]:-mb-3 @min-[64rem]:grid-cols-[minmax(0,2.18fr)_minmax(0,1fr)]">
           <section data-slot="card" aria-labelledby="recent-projects" className={panel}>
             <CardHeader id="recent-projects" title="Projects">
               {link(base + "/projects", "View all projects")}

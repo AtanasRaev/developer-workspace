@@ -74,8 +74,8 @@ export function useTimeline(
   }
   if (now !== undefined) include(now);
   const floor = (t: number) => bounds.start + Math.floor((t - bounds.start) / hour) * hour;
-  const start = Math.max(bounds.start, Math.min(floor(early), bounds.end - 4 * hour));
-  const end = Math.min(bounds.end, Math.max(start + 4 * hour, floor(late + hour - 1)));
+  const start = Math.max(bounds.start, Math.min(floor(early), bounds.end - 8 * hour));
+  const end = Math.min(bounds.end, Math.max(start + 8 * hour, floor(late + hour - 1)));
   const fraction = (t: number) => (t - start) / (end - start);
   const ticks = Array.from(
     { length: Math.floor((end - start) / hour) + 1 },
@@ -106,15 +106,15 @@ function layout({ rows, fraction }: Timeline, width: number) {
       const { start, end } = span;
       const x = Math.min(width - 3, width * fraction(Date.parse(start)));
       const size = Math.max(3, width * fraction(Date.parse(end)) - x - 2);
-      return { x, size, seconds: intervalSeconds(span) };
+      return { x, size, start, end, seconds: intervalSeconds(span) };
     });
     // Reserve the entire session, including its pauses, on one track.
     let track = ends.findIndex((end) => end <= spans[0]!.x);
     if (track < 0) track = ends.length;
-    return spans.map(({ x, size, seconds }, i) => {
+    return spans.map(({ x, size, seconds, start, end }, i) => {
       if (i && x < ends[track]!) track = ends.length;
       ends[track] = x + size + 2;
-      return { x, size, seconds, row, track, wide: width >= 400 && size >= 79 };
+      return { x, size, seconds, start, end, row, track, wide: width >= 400 && size >= 62 };
     });
   });
   const heights = ends.map(() => 20);
@@ -149,40 +149,74 @@ export function TimelineChart({
   const xNow =
     now === undefined ? undefined : Math.max(1, Math.min(width - 1, width * fraction(now)));
   return (
-    <div ref={ref} aria-hidden="true">
+    <div
+      ref={ref}
+      className="h-[5.75rem] overflow-y-auto"
+      role="group"
+      aria-label="Saved intervals"
+      tabIndex={height > 64 ? 0 : undefined}
+    >
       {width > 0 && (
-        <svg aria-hidden="true" width="100%" height={height + 22} className="block">
+        <svg aria-hidden="true" width="100%" height={Math.max(92, height + 28)} className="block">
           {ticks.map((t, i) => {
             const x = width * fraction(t);
             const last = i === ticks.length - 1;
             return (
               <g key={t}>
-                <path d={`M${x} 19v${height}`} className="stroke-border" strokeDasharray="3 3" />
-                {(last || (i % step === 0 && width - x > 68)) && (
-                  <text
-                    x={x}
-                    y="12"
-                    textAnchor={last ? "end" : i ? "middle" : "start"}
-                    className="fill-muted-foreground text-[11px] tabular-nums"
-                  >
-                    {time(t).slice(0, 5)}
-                  </text>
-                )}
+                <path
+                  d={`M${x} 22v${Math.max(height, 70)}`}
+                  className="stroke-border"
+                  strokeDasharray="3 3"
+                />
+                {(xNow === undefined || Math.abs(x - xNow) > 54) &&
+                  (last || (i % step === 0 && width - x > 68)) && (
+                    <text
+                      x={x}
+                      y="14"
+                      textAnchor={last ? "end" : i ? "middle" : "start"}
+                      className="fill-muted-foreground text-[11px] tabular-nums"
+                    >
+                      {time(t).slice(0, 5)}
+                    </text>
+                  )}
               </g>
             );
           })}
-          {blocks.map(({ x, size, seconds, track, row, wide }, i) => {
+          {blocks.map(({ x, size, seconds, start, end, track, row, wide }, i) => {
             const p = paints.get(row.item.project.id)!;
-            const y = 22 + offsets[track]!;
+            const y = 28 + offsets[track]!;
             return (
               <g key={i} className={p.tone}>
-                <rect x={x} y={y} width={size} height={heights[track]} rx="3" fill={paint(p)} />
+                <title>
+                  {[
+                    row.name,
+                    row.title,
+                    time(Date.parse(start)) + " – " + time(Date.parse(end)),
+                    shortDuration(seconds, "exact"),
+                  ].join(" · ")}
+                </title>
+                <rect
+                  x={x}
+                  y={y}
+                  width={size}
+                  height={heights[track]}
+                  rx="4"
+                  fill={paint(p)}
+                  fillOpacity={wide ? 0.18 : 1}
+                />
+                {wide && (
+                  <polyline
+                    points={`${x + 1.5},${y + 2} ${x + 1.5},${y + 58}`}
+                    stroke="currentColor"
+                    strokeWidth="3"
+                  />
+                )}
                 {wide && (
                   <foreignObject x={x + 5} y={y} width={size - 5} height={60}>
-                    <div className="h-full rounded-r-sm bg-card/90 px-1 py-1.5 text-[11px] leading-4 text-foreground">
-                      <div className="truncate font-semibold">{row.name}</div>
-                      <div className="truncate">{row.title}</div>
-                      <div className="truncate">{shortDuration(seconds, "exact")}</div>
+                    <div className="h-full py-1.5 text-[10.5px] leading-4">
+                      <div className="truncate text-[11px] font-semibold">{row.name}</div>
+                      <div className="truncate text-foreground">{row.title}</div>
+                      <div className="truncate">{shortDuration(seconds)}</div>
                     </div>
                   </foreignObject>
                 )}
@@ -190,14 +224,28 @@ export function TimelineChart({
             );
           })}
           {xNow !== undefined && (
-            <line
-              x1={xNow}
-              x2={xNow}
-              y1="17"
-              y2={height + 21}
-              className="stroke-foreground"
-              strokeWidth="1.5"
-            />
+            <>
+              <path
+                d={`M${Math.max(0, Math.min(width - 40, xNow - 20))} 0h40v19h-40Z`}
+                className="fill-primary"
+              />
+              <text
+                x={Math.max(20, Math.min(width - 20, xNow))}
+                y="14"
+                textAnchor="middle"
+                className="fill-primary-foreground text-[11px] font-semibold tabular-nums"
+              >
+                {time(now!).slice(0, 5)}
+              </text>
+              <line
+                x1={xNow}
+                x2={xNow}
+                y1="17"
+                y2={Math.max(92, height + 28)}
+                className="stroke-primary"
+                strokeWidth="1"
+              />
+            </>
           )}
         </svg>
       )}

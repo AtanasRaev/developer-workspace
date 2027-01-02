@@ -1,3 +1,5 @@
+import { currentCounts } from "@/app/(app)/app/(overview)/agent-tracks";
+import type { HerdrMonitoring } from "@devws/contracts/herdr-monitoring";
 import { projectShare } from "@/lib/display";
 import { describe, expect, it } from "vitest";
 import type { DailyWork } from "@devws/contracts";
@@ -133,4 +135,24 @@ describe("daily and monthly work", () => {
       "Other projects",
     ]);
   });
+});
+
+it("counts only current readings and omits totals for incomplete lists", () => {
+  const readings = [
+    { status: "working" },
+    { status: "blocked" },
+    { status: "unknown" },
+    { status: "idle" },
+  ];
+  const sample = {
+    devices: [
+      { coverage: "current", readings },
+      { coverage: "stale", readings },
+    ],
+  } as HerdrMonitoring;
+  expect(currentCounts(sample)).toBe("1 running · 1 waiting");
+  expect(currentCounts({ ...sample, devicesTruncated: true })).toBeUndefined();
+  sample.devices[0]!.readingsTruncated = true;
+  expect(currentCounts(sample)).toBeUndefined();
+  expect(currentCounts()).toBeUndefined();
 });

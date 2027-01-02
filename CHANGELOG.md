@@ -23,6 +23,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Overview
 
+- The Personal timer and **Daily activity** share a card. Select **Start session** to open the timer form. Select **AI agents** to see the individual sessions. Select **Show details** to open the work and agent lists.
+
 - Personal **Overview** shows the date, compact figures and the next required step. The checklist closes when all required steps are complete. **Show checklist** in **Settings** opens it again.
 - Select a month or a day in **Work activity**. Open **Daily values** for exact times. **Billable** has a color key. **Projects** shows task completion and repository status. The project with a running timer comes first. **AI agents** shows saved links and the time of the last observation in your time zone.
 

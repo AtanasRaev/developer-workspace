@@ -9,7 +9,8 @@ import { useWorkAccess } from "./work-access";
 export { matchesTimerAccess } from "./work-access";
 import { useHydrated } from "../use-hydrated";
 import { BillableCheckbox } from "../time-entries/billable-checkbox";
-import { shortDuration } from "@/lib/display";
+import { Dialog } from "@/components/ui/dialog";
+import { shortDuration, shortTime } from "@/lib/display";
 import { useElapsed } from "../time-entries/use-elapsed";
 import { hasElapsed, sameDetails, useTimer } from "../time-entries/use-timer";
 import { confirmDiscard, useLeaveWarning } from "./use-leave-warning";
@@ -82,6 +83,10 @@ export function TimeTimer({
     publish: (value: TimerSnapshot) => void;
     recordSession: (id: string) => void;
     rate: string;
+    rateLabel?: string;
+    more?: () => void;
+    zone: string;
+    failed: boolean;
     reload: () => void;
     unknown: boolean;
     loading: boolean;
@@ -91,6 +96,8 @@ export function TimeTimer({
   const ready = useHydrated();
   const checkAccess = useWorkAccess({ workspaceId, userId, role, owner });
   const [draft, setDraft] = useState<Draft>();
+  const [open, show] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
   const [notice, setNotice] = useState("");
   const [last, remember] = useState(initial);
   const ownRevision = useRef<number | undefined>(undefined);
@@ -175,6 +182,7 @@ export function TimeTimer({
                   : "Timer stopped. Work outside the selected week is not shown.",
           );
         } else if (input.action === "start" || input.action === "details") {
+          show(false);
           setDraft(undefined);
           const expected = input.action === "start" ? input.revision + 1 : input.revision;
           setNotice(
@@ -234,7 +242,10 @@ export function TimeTimer({
   const locked = !ready || timer.disabled || !!retry;
   const feedback = issue?.message || notice;
   useLeaveWarning(edited);
+  const modal = open && !home?.failed;
   useLayoutEffect(() => {
+    if (modal && !dialog.current?.open) dialog.current?.showModal();
+    if (!modal) dialog.current?.close();
     if (target.current) {
       const field = target.current === "edit" ? edit.current : description.current;
       (field ?? reload.current)?.focus();
@@ -244,7 +255,7 @@ export function TimeTimer({
       focus.current = false;
       message.current?.focus();
     }
-  }, [pending, feedback, draft, snapshot]);
+  }, [pending, feedback, draft, snapshot, modal]);
   function act(send: () => void) {
     focus.current = true;
     setNotice("");
@@ -307,137 +318,29 @@ export function TimeTimer({
       />
     </fieldset>
   );
-  return (
-    <section
-      ref={region}
-      aria-label="Your timer"
-      data-timer=""
-      className="grid min-w-0 gap-3 rounded-xl border bg-card p-4 text-sm wrap-anywhere"
-    >
-      <div className="flex min-w-0 flex-wrap items-center gap-4">
-        <div className="grid gap-1">
-          <strong id={home ? "project-timer" : undefined} className="flex items-center gap-2">
-            <Icon name="time" />
-            {!active ? "No timer" : snapshot.state === "running" ? "Working" : "Paused"}
-          </strong>
-          <button
-            type="button"
-            ref={reload}
-            className="w-fit text-muted-foreground underline underline-offset-4"
-            disabled={!ready || pending}
-            onClick={() => act(() => void execute())}
-          >
-            Reload timer
-          </button>
-        </div>
-        {active ? (
-          <>
-            <div
-              className={
-                home
-                  ? "min-w-0 flex-1 basis-24 font-medium sm:basis-40"
-                  : "min-w-0 flex-1 basis-40 font-medium"
-              }
-            >
-              {home ? (
-                <>
-                  <a
-                    className="hover:underline"
-                    href={`/app/workspaces/${workspaceId}/projects/${snapshot.projectId}/time-entries`}
-                  >
-                    <ProjectMark
-                      clamp
-                      id={snapshot.projectId}
-                      name={currentProject(snapshot)?.name ?? snapshot.projectName}
-                      color={snapshot.projectColor}
-                      icon={snapshot.projectIcon}
-                    />
-                  </a>
-                  <p className="text-xs text-muted-foreground">Saved rate · {home.rate}</p>
-                </>
-              ) : (
-                <ProjectMark
-                  id={snapshot.projectId}
-                  name={currentProject(snapshot)?.name ?? snapshot.projectName}
-                  color={snapshot.projectColor}
-                  icon={snapshot.projectIcon}
-                />
-              )}
-            </div>
-            <div className="grid min-w-0 flex-1 basis-48 gap-1">
-              <strong>{snapshot.task?.title ?? "No task"}</strong>
-              <p className="text-muted-foreground">{snapshot.description ?? "No description"}</p>
-              <button
-                type="button"
-                ref={edit}
-                className="w-fit underline underline-offset-4"
-                disabled={locked || !!draft}
-                onClick={() => {
-                  target.current = "description";
-                  timer.dismiss();
-                  setDraft(fields(snapshot));
-                  setNotice("");
-                }}
-              >
-                Edit details
-              </button>
-            </div>
-            <Clock key={snapshot.serverNow + snapshot.revision} snapshot={snapshot} />
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                disabled={locked}
-                onClick={() => act(() => change(snapshot.state === "running" ? "pause" : "resume"))}
-              >
-                {snapshot.state === "running" ? "Pause" : "Resume"}
-              </Button>
-              <Button
-                variant="outline"
-                aria-describedby={dirty ? "timer-unsaved" : undefined}
-                disabled={locked || dirty}
-                onClick={() => act(() => change("stop"))}
-              >
-                Stop
-              </Button>
-              {owner && (
-                <BillableCheckbox
-                  checked={timer.billable}
-                  disabled={locked}
-                  onChange={timer.setBillable}
-                />
-              )}
-            </div>
-          </>
-        ) : home?.loading && !draft ? (
-          <p>Loading projects…</p>
-        ) : projects.length || draft ? (
-          <>
-            {form}
-            <Button disabled={locked || !selected || detached} onClick={saveDetails}>
-              Start timer
-            </Button>
-          </>
-        ) : home?.unknown ? (
-          <p>Available projects · Unknown</p>
-        ) : home ? (
-          <p>Select New project to create a project.</p>
-        ) : (
-          <p>
-            Open{" "}
-            <a className="underline" href={`/app/workspaces/${workspaceId}/projects`}>
-              Projects
-            </a>{" "}
-            to find or add an active project.
-          </p>
-        )}
-      </div>
-      {active && draft && form}
+  const feedbackPanel = (
+    <>
+      {feedback && (
+        <p role={issue ? "alert" : "status"} tabIndex={-1} ref={message}>
+          {feedback}
+        </p>
+      )}
+      {retry && (
+        <Button className="w-fit" disabled={pending} onClick={() => act(() => void execute(retry))}>
+          Retry timer change
+        </Button>
+      )}
+    </>
+  );
+  const draftControls = (
+    <>
       {stale && !(home && pending) && (
         <p>
           Your entries are still here. The timer changed. Check the current details before you
           continue.
         </p>
       )}
-      {(active || detached) && draft && (
+      {(home || ((active || detached) && draft)) && (
         <div className="flex flex-wrap items-center gap-2">
           {active && (
             <Button disabled={locked || detached || !dirty} onClick={saveDetails}>
@@ -449,6 +352,7 @@ export function TimeTimer({
             disabled={pending || !!retry}
             onClick={() => {
               if (home && edited && !confirmDiscard("Discard your timer details?")) return;
+              show(false);
               target.current = "edit";
               timer.dismiss();
               setDraft(undefined);
@@ -460,16 +364,292 @@ export function TimeTimer({
           {active && dirty && <p id="timer-unsaved">Save or cancel your details first.</p>}
         </div>
       )}
-      {feedback && (
-        <p role={issue ? "alert" : "status"} tabIndex={-1} ref={message}>
-          {feedback}
-        </p>
+    </>
+  );
+  const toggle = active && (
+    <Button
+      className={home ? "min-h-10 flex-1 text-xs" : undefined}
+      disabled={locked}
+      onClick={() => act(() => change(snapshot.state === "running" ? "pause" : "resume"))}
+    >
+      {home && (
+        <Icon
+          name={snapshot.state === "running" ? "pause" : "play"}
+          className="size-4 fill-current"
+        />
       )}
-      {retry && (
-        <Button className="w-fit" disabled={pending} onClick={() => act(() => void execute(retry))}>
-          Retry timer change
-        </Button>
-      )}
+      {snapshot.state === "running" ? "Pause" : "Resume"}
+    </Button>
+  );
+  const stop = (
+    <Button
+      variant="outline"
+      className={home ? "min-h-10 flex-1 border-border bg-muted text-xs" : undefined}
+      aria-describedby={dirty ? "timer-unsaved" : undefined}
+      disabled={locked || dirty}
+      onClick={() => act(() => change("stop"))}
+    >
+      {home && <Icon name="stop" className="size-4 fill-current text-destructive" />}
+      Stop
+    </Button>
+  );
+  const bill = owner && (
+    <BillableCheckbox checked={timer.billable} disabled={locked} onChange={timer.setBillable} />
+  );
+  const clock = <Clock key={snapshot.serverNow + snapshot.revision} snapshot={snapshot} />;
+  const start = (
+    <Button disabled={locked || !selected || detached} onClick={saveDetails}>
+      Start timer
+    </Button>
+  );
+  const reloadButton = (
+    <button
+      type="button"
+      ref={reload}
+      className={
+        home
+          ? "min-h-6 w-fit text-muted-foreground underline-offset-4 hover:underline"
+          : "w-fit text-muted-foreground underline underline-offset-4"
+      }
+      disabled={!ready || pending}
+      onClick={() => act(() => void execute())}
+    >
+      Reload timer
+    </button>
+  );
+  function editDetails() {
+    target.current = "description";
+    timer.dismiss();
+    setDraft(fields(snapshot));
+    setNotice("");
+  }
+  const mark = active && (
+    <ProjectMark
+      clamp={!!home}
+      id={snapshot.projectId}
+      name={currentProject(snapshot)?.name ?? snapshot.projectName}
+      color={snapshot.projectColor}
+      icon={snapshot.projectIcon}
+    />
+  );
+  if (home) {
+    const running = snapshot.state === "running";
+    const canStart = !!projects.length || !!draft;
+    return (
+      <section
+        ref={region}
+        aria-label="Your timer"
+        data-timer=""
+        id="project-timer"
+        className="min-w-0 text-xs wrap-anywhere"
+      >
+        <div className="flex min-h-[15.75rem] flex-col justify-between gap-1 p-[1.125rem]">
+          <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-3">
+            {active ? (
+              <strong
+                className={
+                  "flex items-center gap-2 font-semibold " +
+                  (running ? "text-success" : "text-warning")
+                }
+              >
+                <span className="mx-1 size-2 rounded-full bg-current ring-4 ring-current/10" />
+                {running ? "Active session" : "Paused session"}
+              </strong>
+            ) : (
+              <strong className="text-sm">Ready to track</strong>
+            )}
+            {!modal && (
+              <div
+                className={
+                  active
+                    ? "justify-self-end @max-[20rem]:row-start-3 @max-[20rem]:justify-self-start"
+                    : "justify-self-end"
+                }
+              >
+                {reloadButton}
+              </div>
+            )}
+            {active && (
+              <>
+                <a
+                  className="col-span-2 min-w-0 text-sm font-semibold hover:underline @max-[20rem]:col-span-1 [&_[title]]:line-clamp-1"
+                  href={`/app/workspaces/${workspaceId}/projects/${snapshot.projectId}/time-entries`}
+                >
+                  {mark}
+                </a>
+                <div className="col-span-2 -mt-2 flex items-center justify-between gap-1 @max-[20rem]:contents">
+                  <span
+                    className="truncate @max-[20rem]:col-span-2"
+                    title={[snapshot.task?.title, snapshot.description].filter(Boolean).join(" · ")}
+                  >
+                    {snapshot.task?.title || snapshot.description || "No description"}
+                  </span>
+                  <button
+                    ref={edit}
+                    type="button"
+                    className="min-h-6 shrink-0 justify-self-end text-muted-foreground hover:underline"
+                    disabled={pending || (locked && !draft)}
+                    onClick={() => {
+                      if (!draft) editDetails();
+                      show(true);
+                    }}
+                  >
+                    {draft ? "Continue draft" : "Edit details"}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+          {active ? (
+            <>
+              <div className="[&_[role=timer]]:text-[clamp(2.5rem,2.65vw,3.375rem)] [&_[role=timer]]:leading-[1.12] [&_[role=timer]]:font-medium [&_[role=timer]]:tracking-[-0.065em] [&_[role=timer]+p]:sr-only">
+                {clock}
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[0.6875rem] text-muted-foreground [&_input]:size-3.5 [&_label]:gap-1 [&_label]:text-[0.6875rem]">
+                  {running && (
+                    <span>Running since {shortTime(snapshot.runningSince, home.zone)}</span>
+                  )}
+                  {bill}
+                  <span title={"Saved rate · " + home.rate}>
+                    <span className="sr-only">Saved rate · {home.rate}</span>
+                    <span aria-hidden="true">{home.rateLabel ?? home.rate}</span>
+                  </span>
+                </div>
+              </div>
+              <div className="flex gap-2.5">
+                {toggle}
+                {stop}
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="text-sm text-muted-foreground">
+                {draft ? "Unsent timer details" : "No active session"}
+              </p>
+              {home.loading && !draft ? (
+                <p>Loading projects…</p>
+              ) : canStart ? (
+                <Button
+                  className="min-h-10 text-xs"
+                  ref={edit}
+                  disabled={pending || (locked && !draft)}
+                  onClick={() => show(true)}
+                >
+                  <Icon name="play" className="size-4 fill-current" />
+                  {draft ? "Continue draft" : "Start session"}
+                </Button>
+              ) : (
+                <p>
+                  {home.unknown
+                    ? "Available projects · Unknown"
+                    : "Select New project to create a project."}
+                </p>
+              )}
+            </>
+          )}
+          {!modal && dirty && active && (
+            <p id="timer-unsaved">Save or cancel your details first.</p>
+          )}
+          {!modal && feedbackPanel}
+        </div>
+        <Dialog
+          ref={dialog}
+          aria-label={active ? "Edit details" : "Start session"}
+          onCancel={(event) => {
+            event.preventDefault();
+            if (!pending && !retry) show(false);
+          }}
+        >
+          {modal && (
+            <div className="grid gap-4 text-sm">
+              <h2 className="font-semibold">{active ? "Edit details" : "Start session"}</h2>
+              {active && (
+                <div>
+                  {mark}
+                  <p>
+                    {snapshot.task?.title ?? "No task"} · {snapshot.description ?? "No description"}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Pauses excluded · Saved rate · {home.rate}
+                  </p>
+                </div>
+              )}
+              {form}
+              {home.more && !editing && (
+                <button className="w-fit underline" onClick={home.more}>
+                  Load more timer projects
+                </button>
+              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {active ? toggle : start}
+                {draftControls}
+                <Button variant="outline" disabled={pending || !!retry} onClick={() => show(false)}>
+                  Close
+                </Button>
+              </div>
+              {reloadButton}
+              {feedbackPanel}
+            </div>
+          )}
+        </Dialog>
+      </section>
+    );
+  }
+  return (
+    <section
+      ref={region}
+      aria-label="Your timer"
+      data-timer=""
+      className="grid min-w-0 gap-3 rounded-xl border bg-card p-4 text-sm wrap-anywhere"
+    >
+      <div className="flex min-w-0 flex-wrap items-center gap-4">
+        <div className="grid gap-1">
+          <strong className="flex items-center gap-2">
+            <Icon name="time" />
+            {!active ? "No timer" : snapshot.state === "running" ? "Working" : "Paused"}
+          </strong>
+          {reloadButton}
+        </div>
+        {active ? (
+          <>
+            <div className="min-w-0 flex-1 basis-40 font-medium">{mark}</div>
+            <div className="grid min-w-0 flex-1 basis-48 gap-1">
+              <strong>{snapshot.task?.title ?? "No task"}</strong>
+              <p className="text-muted-foreground">{snapshot.description ?? "No description"}</p>
+              <button
+                type="button"
+                ref={edit}
+                className="w-fit underline underline-offset-4"
+                disabled={locked || !!draft}
+                onClick={editDetails}
+              >
+                Edit details
+              </button>
+            </div>
+            {clock}
+            <div className="flex flex-wrap items-center gap-2">
+              {toggle}
+              {stop}
+              {bill}
+            </div>
+          </>
+        ) : projects.length || draft ? (
+          <>
+            {form}
+            {start}
+          </>
+        ) : (
+          <p>
+            Open{" "}
+            <a className="underline" href={`/app/workspaces/${workspaceId}/projects`}>
+              Projects
+            </a>{" "}
+            to find or add an active project.
+          </p>
+        )}
+      </div>
+      {active && draft && form}
+      {draftControls}
+      {feedbackPanel}
     </section>
   );
 }

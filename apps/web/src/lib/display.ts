@@ -74,18 +74,21 @@ export function shortTime(
   }).format(new Date(instant));
 }
 
-export function observationTime(instant: string, now: string, zone: string) {
+export function observationTime(
+  instant: string,
+  now: string,
+  zone: string,
+  precision: "second" | "millisecond" = "millisecond",
+) {
   const local = Temporal.Instant.from(instant).toZonedDateTimeISO(zone);
   const today = Temporal.Instant.from(now).toZonedDateTimeISO(zone).toPlainDate().toString();
   return (
     shortDay(local.toPlainDate().toString(), today) +
     " · " +
-    shortTime(instant, zone, "millisecond") +
+    shortTime(instant, zone, precision) +
     " " +
     zone +
-    " (" +
-    local.offset +
-    ")"
+    (precision === "second" ? "" : " (" + local.offset + ")")
   );
 }
 

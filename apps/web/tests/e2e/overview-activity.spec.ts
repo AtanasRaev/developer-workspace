@@ -14,6 +14,8 @@ const bars = (page: Page) => region(page, "Work activity");
 const ring = (page: Page) => region(page, "Time by project");
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const day = (page: Page) => page.getByLabel("Activity day", { exact: true });
+const openDay = (page: Page) =>
+  daily(page).getByRole("button", { name: "Show details" }).press("Enter");
 const picker = (page: Page) => bars(page).getByRole("button", { name: /^Choose month/ });
 async function openPicker(page: Page) {
   if (!(await month(page).isVisible())) await picker(page).press("Enter");
@@ -134,9 +136,28 @@ test("ten overlapping records and simultaneous agents use separate rows and omit
   ).toBe(true);
   await page.setViewportSize({ width: 360, height: 800 });
   await expectPageCsp(page, await page.reload());
-  await expect(region(page, "Your timer")).toContainText("Working");
+  await expect(region(page, "Your timer")).toContainText("Active session");
   const area = daily(page);
   await expect(area).toContainText("Saved work · 19h 00m");
+  await expect(area.getByRole("link")).toHaveCount(0);
+  await openDay(page);
+  const agentsToggle = area.getByRole("button", { name: "AI agents" });
+  const tracks = area.getByRole("group", { name: "Agent intervals" });
+  await expect(tracks).toHaveCount(1);
+  await agentsToggle.press("Enter");
+  await expect(agentsToggle).toHaveAttribute("aria-expanded", "true");
+  await expect(tracks).toHaveCount(5);
+  await expect(tracks.nth(1).locator('[title*="No observations"]')).toHaveCSS(
+    "border-top-style",
+    "dashed",
+  );
+  await expect(tracks.nth(1).locator('[title*="Waiting"]')).toHaveCSS(
+    "background-image",
+    /repeating-linear-gradient/,
+  );
+  await agentsToggle.press("Space");
+  await expect(tracks).toHaveCount(1);
+  await expect(agentsToggle).toBeFocused();
   const chart = area.locator("svg:has(rect)");
   await expect(area.getByRole("link")).toHaveCount(6);
   await expect(area.getByRole("link").first()).toContainText("Check maps");
@@ -269,6 +290,7 @@ for (const [date, start, end, hours] of [
     await page.reload();
     await expect(day(page)).toHaveValue("2026-11-04");
     await day(page).fill(date);
+    await openDay(page);
     const link = daily(page).getByRole("link", { name: /Across nights/ });
     await expect(daily(page)).toContainText(hours + " hours");
     await expect(link).toContainText(hours + "h 00m");
@@ -345,10 +367,23 @@ test("rapid day changes discard late replies and an old selection makes no autom
   await expect(button(page, "Next day")).toBeDisabled();
   await expect(day(page)).toHaveAttribute("max", "2026-10-15");
   await expect(daily(page)).toContainText("Survey 2026-10-15");
+  // Record the request without opening the browser's native picker.
+  await day(page).evaluate((input: HTMLInputElement) => {
+    input.showPicker = () => {
+      input.dataset.opened = String(Number(input.dataset.opened || 0) + 1);
+    };
+  });
+  await button(page, "Open calendar for Today, Oct 15").click();
+  await expect(day(page)).toHaveAttribute("data-opened", "1");
+  await button(page, "Previous day").press("Tab");
+  await expect(day(page)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(day(page)).toHaveAttribute("data-opened", "2");
   const chart = daily(page).locator("svg:has(rect)");
   await expect(chart.locator("line")).toHaveCount(1);
   await expect(chart.locator("rect")).toHaveAttribute("width", "3");
-  await expect(daily(page).getByRole("link")).toContainText("1m");
+  await openDay(page);
+  await expect(daily(page).getByRole("link").and(page.locator("li a"))).toContainText("1m");
   await button(page, "Previous day").press("Enter");
   await seen.wait;
   await button(page, "Previous day").press("Enter");
@@ -647,7 +682,8 @@ test("a day shows each interval duration and keeps the session total in its link
   await page.reload();
   await expect(day(page)).toHaveValue("2026-12-04");
   await day(page).fill(date);
-  await expect(daily(page).getByRole("link")).toContainText("3h 00m");
+  await openDay(page);
+  await expect(daily(page).getByRole("link").and(page.locator("li a"))).toContainText("3h 00m");
   await expect(daily(page).locator("foreignObject")).toHaveText([/Survey1h 00m$/, /Survey2h 00m$/]);
 });
 
@@ -693,6 +729,7 @@ test("Havana keeps server totals when the browser omits the second midnight hour
   await day(page).fill(date);
   const area = daily(page);
   await expect(area).toContainText("Saved work · 50m");
+  await openDay(page);
   await expect(area.getByRole("link")).toHaveText([/10m/, /10m/, /30m/]);
   await expect(area).not.toContainText(/crosses midnight|intervals are unavailable/);
   // A browser with updated zone rules can draw all three intervals.
@@ -742,7 +779,8 @@ test("an external stop keeps open reports and restores the focused work link unt
     ).ok(),
   ).toBe(true);
   await page.reload();
-  await expect(region(page, "Your timer")).toContainText("Working");
+  await expect(region(page, "Your timer")).toContainText("Active session");
+  await openDay(page);
   await button(page, "Show all 8").click();
   const table = bars(page).getByRole("table");
   await bars(page).locator("summary").press("Enter");
@@ -755,9 +793,9 @@ test("an external stop keeps open reports and restores the focused work link unt
   await button(other, "Stop").click();
   await expect(region(other, "Your timer")).toContainText("Timer stopped.");
   await resume(page);
-  await expect(region(page, "Your timer")).toContainText("No timer");
+  await expect(region(page, "Your timer")).toContainText("Ready to track");
   await expect(daily(page).locator("rect")).toHaveCount(9);
-  await expect(daily(page).getByRole("link")).toHaveCount(9);
+  await expect(daily(page).getByRole("link").and(page.locator("li a"))).toHaveCount(9);
   await expect(last).toBeFocused();
   await expect(table).toBeVisible();
   await other.close();
@@ -767,7 +805,7 @@ test("an external stop keeps open reports and restores the focused work link unt
   await resume(page);
   await expect(last).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Daily activity" })).toBeFocused();
-  await expect(daily(page).getByRole("link")).toHaveCount(8);
+  await expect(daily(page).getByRole("link").and(page.locator("li a"))).toHaveCount(8);
   await openPicker(page);
   await button(page, "Previous month").click();
   await button(page, "Next month").click();
@@ -954,7 +992,8 @@ test("six paused sessions refresh when an interval moves without a change to the
     });
   }
   await page.reload();
-  const first = daily(page).getByRole("link").first();
+  await openDay(page);
+  const first = daily(page).getByRole("link").and(page.locator("li a")).first();
   await expect(first).toContainText("01:20:00 – 01:30:00");
   const check = async (n: number) => expect.poll(() => reads).toEqual(items.map(() => n));
   await check(1);
@@ -1029,7 +1068,8 @@ test("an earlier entry keeps the sixth link focused in the expanded list", async
     });
   for (let i = 1; i <= 6; i++) await insert("0" + i + ":00");
   await page.reload();
-  const links = daily(page).getByRole("link");
+  await openDay(page);
+  const links = daily(page).getByRole("link").and(page.locator("li a"));
   await expect(links).toHaveCount(6);
   const target = links.filter({ hasText: "06:00:00" });
   await target.focus();
@@ -1114,6 +1154,7 @@ test("a correction across midnight retries the day and inconsistent starts keep 
   await expect(day(page)).toHaveValue("2026-12-04");
   await day(page).fill(date);
   const area = daily(page);
+  await openDay(page);
   const survey = area.getByRole("link").filter({ hasText: "Survey" });
   await expect(area).toContainText("Saved work · 1h 30m");
   await expect(survey).toContainText("23:30:00 – 00:00:00");
@@ -1131,4 +1172,32 @@ test("a correction across midnight retries the day and inconsistent starts keep 
   await expect(survey).toContainText("08:00:00 – 09:00:00");
   await expect(area.locator("rect")).toHaveCount(2);
   expect([histories, details]).toEqual([5, 5]);
+});
+
+test("adjacent seconds and simultaneous work stay visible on an eight-hour scale", async ({
+  page,
+}) => {
+  const p = await personal(page);
+  await page.clock.install({ time: new Date("2026-12-04T12:00Z") });
+  await setE2eTimeZone(owner.email, "UTC");
+  await withTestDatabase((db) =>
+    db.query(
+      `INSERT INTO "TimeEntry" (id,"workspaceId","projectId","creationKey","startsAt","endsAt",billable,"updatedAt",description)
+    SELECT gen_random_uuid(),$1,$2,gen_random_uuid(),t,t+interval '1 second',false,now(),'Brief'
+    FROM (SELECT '2026-12-03T08:00Z'::timestamptz+n*interval '1 second' t FROM unnest(ARRAY[0,0,1]) n) parts`,
+      [p.workspaceId, p.id],
+    ),
+  );
+  await page.reload();
+  await button(page, "Previous day").press("Enter");
+  const work = daily(page).getByRole("group", { name: "Saved intervals" });
+  await expect(work.locator("rect")).toHaveCount(3);
+  await expect(work.locator("path")).toHaveCount(9);
+  const blocks = await work
+    .locator("rect")
+    .evaluateAll((nodes) => nodes.map((el) => el.getBoundingClientRect().toJSON()));
+  expect(blocks.every((b) => b.width >= 3)).toBe(true);
+  expect(new Set(blocks.map((b) => b.y)).size).toBe(3);
+  await openDay(page);
+  await expect(daily(page).getByRole("link").and(page.locator("li a"))).toHaveCount(3);
 });
