@@ -1,10 +1,13 @@
 "use client";
 import type { ConnectionStatus, GitHubRepositoryState } from "@devws/contracts";
 import { useEffect, useRef, useState } from "react";
-import { ConnectionLabel } from "./connection-label";
+import { status as repositoryStatus } from "../github/status";
+import { ConnectionLabel, stateColor } from "./connection-label";
 import { request } from "../github/request";
 import { Menu } from "@/components/ui/menu";
 import { Button } from "@/components/ui/button";
+
+const batchSize = 20;
 
 type GitHub = ConnectionStatus["github"];
 type Row = GitHub["connections"][number];
@@ -37,12 +40,53 @@ export function summary(data: ConnectionStatus | null | undefined, github: boole
   return online === total ? "Connected" : online + " / " + total + " online";
 }
 
-function checked(value: string | null) {
-  if (!value) return null;
+const problems: Record<NonNullable<Row["reason"]>, string> = {
+  access_lost: repositoryStatus.access_lost,
+  binding_changed: repositoryStatus.binding_changed,
+  permission_missing: "Missing permission",
+  installation_removed: "Installation removed",
+  installation_suspended: "Installation suspended",
+  repository_removed: "Repository access removed",
+  repository_deleted: "Repository deleted",
+  repository_transferred: "Repository transferred",
+  visibility_changed: "Visibility changed",
+  role_lost: "Role no longer permits access",
+  owner_changed: "Team Owner changed",
+  access_denied: "Access denied",
+};
+
+export function problemText(reason: Row["reason"]) {
+  return reason && Object.hasOwn(problems, reason) ? problems[reason] : "Needs attention";
+}
+
+function State({ text, time, problem }: { text: string; time: string | null; problem?: boolean }) {
+  return (
+    <span className="flex flex-wrap items-center gap-x-1.5 text-xs">
+      <span className="flex items-center gap-1.5">
+        <span
+          aria-hidden
+          className={"size-[7px] shrink-0 rounded-full " + stateColor(text, problem)}
+        />
+        {text}
+      </span>
+      {time && (
+        <>
+          <span aria-hidden className="text-muted-foreground">
+            ·
+          </span>
+          <span className="sr-only">, </span>
+          {checked(time)}
+        </>
+      )}
+    </span>
+  );
+}
+
+function checked(value: string) {
   const date = new Date(value);
   const today = date.toDateString() === new Date().toDateString();
   return (
-    <time dateTime={value}>
+    <time className="text-muted-foreground" dateTime={value}>
       Checked{" "}
       {date.toLocaleString("en-GB", {
         dateStyle: today ? undefined : "medium",
@@ -77,7 +121,7 @@ export async function checkRows(
   workspace: (id: string) => string | undefined,
   signal: AbortSignal,
 ) {
-  const queue = rows.slice(0, 20);
+  const queue = rows.slice(0, batchSize);
   const errors = new Set<string>();
   async function worker() {
     while (!signal.aborted && queue.length) {
@@ -103,6 +147,15 @@ export async function checkRows(
   return errors;
 }
 
+// A background read can also remove the focused action.
+function checkButton(button: HTMLButtonElement | null) {
+  if (!button) return;
+  return () => {
+    if (document.activeElement === button)
+      button.closest<HTMLElement>('[role="group"]')?.focus({ preventScroll: true });
+  };
+}
+
 function rowsResolved(links: Map<string, string> | undefined, rows: Row[] | undefined) {
   return rows?.every((row) => links?.has(row.projectId));
 }
@@ -110,9 +163,11 @@ function rowsResolved(links: Map<string, string> | undefined, rows: Row[] | unde
 export default function Connections({
   workspaceId,
   personal,
+  showHerdr,
 }: {
   workspaceId?: string;
   personal?: string;
+  showHerdr: boolean;
 }) {
   const [status, setStatus] = useState<ConnectionStatus | null>();
   const [errors, setErrors] = useState(new Set<string>());
@@ -185,11 +240,13 @@ export default function Connections({
     return () => controller.abort();
   }, [open, workspaceId, resolved, rows]);
 
-  async function check() {
+  async function check(event: React.MouseEvent<HTMLButtonElement>) {
     if (batch.current) return;
+    // Keep Escape inside the disclosure when the action becomes disabled or disappears.
+    event.currentTarget.closest<HTMLElement>('[role="group"]')?.focus({ preventScroll: true });
     const controller = (batch.current = new AbortController());
     active.current?.abort();
-    setChecking(eligible.slice(0, 20));
+    setChecking(eligible.slice(0, batchSize));
     const failed = await checkRows(eligible, scope, controller.signal);
     if (controller.signal.aborted) return;
     await refresh(workspaceId);
@@ -218,16 +275,20 @@ export default function Connections({
         {isGithub && open && github && (
           <>
             {eligible.length > 0 && (
-              <Button
-                disabled={
-                  checking.length > 0 || eligible.slice(0, 20).some((r) => !scope(r.projectId))
-                }
-                onClick={check}
-              >
-                Check now
-              </Button>
+              <div className="grid">
+                <Button
+                  ref={checkButton}
+                  disabled={
+                    checking.length > 0 ||
+                    eligible.slice(0, batchSize).some((r) => !scope(r.projectId))
+                  }
+                  onClick={check}
+                >
+                  Check now
+                </Button>
+              </div>
             )}
-            {(github.checkableUnknown > 0 || errors.size > 0) && (
+            {github.checkableUnknown > batchSize && (
               <div role="status">{github.checkableUnknown} left to check</div>
             )}
             {github.checkableUnknown > eligible.length && (
@@ -247,23 +308,31 @@ export default function Connections({
                       : undefined
                   }
                 >
-                  <bdi className="block font-medium">
-                    {row.name}
-                    {github.connections.some((other) => other !== row && other.name === row.name) &&
-                      " · " + row.projectId.slice(-8)}
-                  </bdi>
-                  {pending
-                    ? "Checking"
-                    : row.state === "works"
-                      ? "Connected"
-                      : row.state === "problem"
-                        ? "1 problem"
-                        : "Unknown"}{" "}
-                  {checked(row.verifiedAt)}
-                  {!pending && row.state === "unknown" && errors.has(row.projectId) && (
-                    <span className="block">Check failed. Try again.</span>
-                  )}
-                  {!id && links && <span className="block">Project unavailable</span>}
+                  <span>
+                    <bdi className="block font-medium">
+                      {row.name}
+                      {github.connections.some(
+                        (other) => other !== row && other.name === row.name,
+                      ) && " · " + row.projectId.slice(-8)}
+                    </bdi>
+                    <State
+                      time={row.verifiedAt}
+                      problem={row.state === "problem" && !pending}
+                      text={
+                        pending
+                          ? "Checking"
+                          : row.state === "works"
+                            ? "Connected"
+                            : row.state === "problem"
+                              ? problemText(row.reason)
+                              : "Unknown"
+                      }
+                    />
+                    {!pending && row.state === "unknown" && errors.has(row.projectId) && (
+                      <span className="block">Check failed. Try again.</span>
+                    )}
+                    {!id && links && <span className="block">Project unavailable</span>}
+                  </span>
                 </a>
               );
             })}
@@ -284,8 +353,10 @@ export default function Connections({
                   "/app/workspaces/" + (workspaceId ?? personal) + "/herdr-devices#device-" + d.id
                 }
               >
-                <bdi className="block font-medium">{d.name || "Device"}</bdi>
-                {d.online ? "Connected" : "Offline"} {checked(d.lastHeartbeatAt)}
+                <span>
+                  <bdi className="block font-medium">{d.name || "Device"}</bdi>
+                  <State text={d.online ? "Connected" : "Offline"} time={d.lastHeartbeatAt} />
+                </span>
               </a>
             ))}
             {status.herdr.total > status.herdr.devices.length && (
@@ -299,7 +370,7 @@ export default function Connections({
   return (
     <div className="connection-status flex gap-3">
       {list(true)}
-      {list(false)}
+      {showHerdr && list(false)}
     </div>
   );
 }

@@ -1,11 +1,15 @@
 import { Icon } from "@/components/ui/icon";
 
-export function ConnectionLabel({ github, text = "Checking" }: { github: boolean; text?: string }) {
-  const tone = text.includes("problem")
+export function stateColor(text: string, problem = false) {
+  return problem || text.includes("problem")
     ? "bg-warning"
     : text === "Connected" || text.endsWith("online")
       ? "bg-success"
       : "bg-muted-foreground";
+}
+
+export function ConnectionLabel({ github, text = "Checking" }: { github: boolean; text?: string }) {
+  const tone = stateColor(text);
   return (
     <>
       <Icon name={github ? "githubMark" : "device"} className="size-4" />

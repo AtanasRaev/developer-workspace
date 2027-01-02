@@ -22,6 +22,7 @@ type Props = {
 export function PageHead({ title, across, parent, headingRef, actions, simple }: Props) {
   const workspace = useContext(FrameScope);
   const ready = useHydrated();
+  const showHerdr = across || !workspace?.team;
   const label = across ? "Across workspaces" : workspace?.name;
   return (
     <header className="page-head">
@@ -75,15 +76,16 @@ export function PageHead({ title, across, parent, headingRef, actions, simple }:
         <SignedIn>
           {(workspace || across) &&
             (ready ? (
-              <Suspense fallback={<Pending />}>
+              <Suspense fallback={<Pending showHerdr={showHerdr} />}>
                 <Connections
                   key={across ? "all" : workspace?.id}
                   workspaceId={across ? undefined : workspace?.id}
                   personal={workspace?.id}
+                  showHerdr={showHerdr}
                 />
               </Suspense>
             ) : (
-              <Pending />
+              <Pending showHerdr={showHerdr} />
             ))}
           {actions && <div className="page-actions">{actions}</div>}
         </SignedIn>
@@ -91,10 +93,10 @@ export function PageHead({ title, across, parent, headingRef, actions, simple }:
     </header>
   );
 }
-function Pending() {
+function Pending({ showHerdr }: { showHerdr: boolean }) {
   return (
     <div className="connection-status flex gap-3">
-      {(["GitHub", "Herdr"] as const).map((icon) => (
+      {(showHerdr ? ["GitHub", "Herdr"] : ["GitHub"]).map((icon) => (
         <span
           key={icon}
           className="flex min-h-9 items-center gap-1.5 text-[13px] text-muted-foreground"

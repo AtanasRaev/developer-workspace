@@ -1,7 +1,7 @@
 import { expect, it, vi, beforeEach } from "vitest";
-import type { ConnectionStatus } from "@devws/contracts";
+import { ConnectionStatus } from "@devws/contracts";
 import { request } from "@/components/app/github/request";
-import { summary, candidates, checkRows } from "@/components/app/shell/connections";
+import { summary, candidates, checkRows, problemText } from "@/components/app/shell/connections";
 
 vi.mock("@/components/app/github/request", () => ({ request: vi.fn() }));
 beforeEach(() => vi.resetAllMocks());
@@ -43,6 +43,19 @@ it("keeps unavailable and empty reads gray and gives problems priority over Unkn
     );
   }
 });
+it("names each GitHub problem and handles new or missing reasons", () => {
+  type Reason = NonNullable<ConnectionStatus["github"]["connections"][number]["reason"]>;
+  const reason = ConnectionStatus.shape.github.shape.connections.element.shape.reason;
+  const reasons: Reason[] = reason.unwrap().options.flatMap((group) => group.options);
+  const labels = reasons.map(problemText);
+  expect(new Set(labels).size).toBe(reasons.length);
+  expect(labels).not.toContain("Needs attention");
+  for (const label of labels) expect(label).toMatch(/^[A-Z]/);
+  expect(problemText("permission_missing")).toBe("Missing permission");
+  expect(problemText(null)).toBe("Needs attention");
+  expect(problemText("new_reason" as Reason)).toBe("Needs attention");
+});
+
 const rows: ConnectionStatus["github"]["connections"] = Array.from(
   { length: 25 },
   (_, i): ConnectionStatus["github"]["connections"][number] => ({
