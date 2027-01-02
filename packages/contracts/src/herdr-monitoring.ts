@@ -83,6 +83,7 @@ export type HerdrAlertCursor = z.output<typeof AlertCursorQuery>;
 
 export const HerdrMonitoringQuery = z
   .strictObject({
+    projectId: z.uuid().toLowerCase().optional(),
     profiles: z.literal("true").optional(),
     olderAlerts: AlertCursorQuery.optional(),
     newerAlerts: AlertCursorQuery.optional(),
@@ -91,6 +92,10 @@ export const HerdrMonitoringQuery = z
       .meta({ pattern: "^(?:[1-9]|1[0-9]|20)$" })
       .optional(),
   })
+  .refine(
+    ({ projectId, ...options }) =>
+      !projectId || Object.values(options).every((value) => value === undefined),
+  )
   .refine(({ profiles, deviceLimit }) => !profiles || deviceLimit === undefined)
   .refine(({ olderAlerts, newerAlerts }) => !olderAlerts || !newerAlerts)
   .refine(({ deviceId, deviceLimit }) => !deviceId || deviceLimit === undefined);
@@ -227,15 +232,36 @@ function monitoringSchemas<T extends z.ZodType<number | undefined>, D extends z.
     associations: boundedArray(HerdrAssociation, herdrMonitoringLinkLimit),
   });
 
-  return { HerdrMonitoring, HerdrMonitoringSummary, HerdrMonitoringDetail };
+  const projectReading = HerdrReading.strict().extend({
+    profile: HerdrProfileSession.shape.profile,
+    ...HerdrProfileSession.pick({
+      firstStreamId: true,
+      assignmentRevision: true,
+      releasedAt: true,
+    }).partial().shape,
+  });
+  const HerdrProjectMonitoring = HerdrMonitoringSummary.extend({
+    devices: boundedArray(
+      DeviceSummary.extend({
+        readings: boundedArray(projectReading, HERDR_MAX_BATCH),
+        readingsTruncated: z.boolean(),
+      }),
+      herdrDeviceListLimit,
+    ),
+    associations: boundedArray(HerdrAssociation, herdrMonitoringLinkLimit),
+    associationsTruncated: z.boolean(),
+  });
+  return { HerdrMonitoring, HerdrMonitoringSummary, HerdrMonitoringDetail, HerdrProjectMonitoring };
 }
 
 const finishedTurns = z.int().nonnegative();
-export const { HerdrMonitoring, HerdrMonitoringSummary, HerdrMonitoringDetail } = monitoringSchemas(
-  true,
-  finishedTurns,
-  FlatProjectDisplay.shape,
-);
+export const {
+  HerdrMonitoring,
+  HerdrMonitoringSummary,
+  HerdrMonitoringDetail,
+  HerdrProjectMonitoring,
+} = monitoringSchemas(true, finishedTurns, FlatProjectDisplay.shape);
+export type HerdrProjectMonitoring = z.infer<typeof HerdrProjectMonitoring>;
 export type HerdrMonitoring = z.infer<typeof HerdrMonitoring>;
 export type HerdrMonitoringSummary = z.infer<typeof HerdrMonitoringSummary>;
 
