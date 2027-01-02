@@ -1284,6 +1284,8 @@ test("only today's confirmed running interval grows and all totals exclude it", 
   await expect(figures).toContainText("0 records · 1 active");
   await button(page, "Next day").click();
   await expect(live).toHaveCount(1);
+  // The repeated server time must not erase the 30 seconds that elapsed.
+  await expect(page.getByRole("timer")).toHaveText(/02:15:3\d/);
   await page.route(api, (route) => route.fulfill({ status: 503, json: {} }), { times: 1 });
   await button(page, "Reload timer").click();
   await expect(region(page, "Your timer")).toContainText("Could not read the timer");
@@ -1540,6 +1542,121 @@ test("a repeated hour keeps both offsets in the phone list", async ({ page }) =>
     "01:59 GMT-4 – 01:00 GMT-5",
   );
   await expectNoHorizontalScroll(page);
+});
+
+async function startElsewhere(page: Page) {
+  const p = await personal(page);
+  const started = await page.request.patch(p.api + "/timer", {
+    headers: { origin: BASE_URL },
+    data: { action: "start", projectId: p.id, revision: 0, requestKey: randomUUID() },
+  });
+  expect(started.ok()).toBe(true);
+  return p;
+}
+
+test("selecting today checks for a stop on another device before showing saved work", async ({
+  page,
+}) => {
+  const p = await startElsewhere(page);
+  await setE2eTimeZone(owner.email, new Date().getUTCHours() === 0 ? "Asia/Tokyo" : "UTC");
+  await withTestDatabase((db) =>
+    db.query(
+      `UPDATE "ProjectTimer" SET "runningSince"="runningSince"-interval '20 minutes',
+       "lastTransitionAt"="lastTransitionAt"-interval '20 minutes' WHERE "workspaceId"=$1`,
+      [p.workspaceId],
+    ),
+  );
+  await page.goto("/app");
+  const live = daily(page).locator("[data-running]");
+  const figures = region(page, "Time and earnings");
+  await expect(live).toHaveCount(1);
+  await expect(figures).toContainText("0 records · 1 active");
+  await button(page, "Previous day").click();
+  await expect(daily(page)).toContainText("No saved work on this day.");
+  const stopped = await page.request.patch(p.api + "/timer", {
+    headers: { origin: BASE_URL },
+    data: { action: "stop", revision: 1, requestKey: randomUUID(), billable: false },
+  });
+  expect(stopped.ok()).toBe(true);
+  const held = gate();
+  await page.route(p.api + "/timer", async (route) => {
+    await held.wait;
+    await route.continue();
+  });
+  const history = page.waitForResponse(p.api + "/work-history/search");
+  await button(page, "Next day").click();
+  await (await history).finished();
+  await expect.soft(live).toHaveCount(0);
+  await expect.soft(daily(page)).toContainText("Loading saved work…");
+  held.open();
+  await expect(daily(page)).toContainText("You20m");
+  await expect(live).toHaveCount(0);
+  await expect(figures.locator("dd").first()).toHaveText("20m");
+  await expect(figures.locator("dd").nth(1)).toHaveText("1 record");
+});
+
+test("selecting today includes time added on another device in both totals", async ({ page }) => {
+  const p = await personal(page);
+  await setE2eTimeZone(owner.email, "UTC");
+  const date = new Date().toISOString().slice(0, 10);
+  async function add(start: string, end: string) {
+    const entry = await page.request.post(p.project + "/time-entries", {
+      headers: { origin: BASE_URL },
+      data: {
+        creationKey: randomUUID(),
+        startsAt: date + "T" + start + ":00:00Z",
+        endsAt: date + "T" + end + ":00:00Z",
+        billable: false,
+      },
+    });
+    expect(entry.status()).toBe(201);
+  }
+  await add("01", "02");
+  await page.goto("/app");
+  const figures = region(page, "Time and earnings");
+  await expect(figures).toContainText("1 record");
+  await expect(figures.locator("dd").first()).toHaveText("1h 00m");
+  await button(page, "Previous day").click();
+  await expect(daily(page)).toContainText("No saved work on this day.");
+  await add("02", "04");
+  const held = gate();
+  await page.route(p.api + "/work-history/search", async (route) => {
+    await held.wait;
+    await route.continue();
+  });
+  await button(page, "Next day").click();
+  await expect.soft(daily(page)).toContainText("Loading saved work…");
+  held.open();
+  await expect(daily(page)).toContainText("You3h 00m");
+  await expect(figures.locator("dd").first()).toHaveText("3h 00m");
+  await expect(figures.locator("dd").nth(1)).toHaveText("2 records");
+});
+
+test("a late agent reply supplies data without reversing a reloaded timer", async ({ page }) => {
+  const p = await startElsewhere(page);
+  const held = gate(),
+    seen = gate();
+  await page.route(p.api + "/herdr-monitoring?profiles=true", async (route) => {
+    const response = await route.fetch();
+    seen.open();
+    await held.wait;
+    await route.fulfill({ response });
+  });
+  await page.goto("/app");
+  await seen.wait;
+  const digits = page.getByRole("timer");
+  await expect(digits).toHaveText(/00:00:0[3-9]/);
+  const reload = button(page, "Reload timer");
+  const refreshed = page.waitForResponse(p.api + "/timer");
+  await reload.click();
+  await (await refreshed).finished();
+  await expect(reload).toBeEnabled();
+  const live = daily(page).locator("[data-running] title");
+  const interval = await live.textContent();
+  held.open();
+  await expect(daily(page)).toContainText("Enroll a Herdr device");
+  expect(await live.textContent()).toBe(interval);
+  expect(await digits.textContent()).toMatch(/00:00:0[3-9]/);
 });
 
 test("a quiet minute on yesterday reads only today's totals", async ({ page }) => {
