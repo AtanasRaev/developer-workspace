@@ -57,6 +57,7 @@ export const ConnectionStatus = z.object({
     connections: z
       .array(
         z.object({
+          workspaceId: z.uuid(),
           projectId: z.uuid(),
           name: ProjectResponseName,
           ...ProjectDisplay.shape,

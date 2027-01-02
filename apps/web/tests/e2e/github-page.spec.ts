@@ -993,9 +993,12 @@ test("Branch attachments on task and session survive disconnect and allow offlin
   await expect(summary).toContainText("Synthetic/Repo");
   const documentId = await page.evaluate(() => performance.timeOrigin);
   await projectTab(page, "GitHub").click();
+  const bar = page.locator(".connection-status summary").first();
+  await expect(bar).toContainText("Unknown");
   await page.getByRole("button", { name: "Disconnect", exact: true }).click();
   await page.getByRole("button", { name: "Confirm disconnect" }).click();
   await expect(page.getByText("Not connected", { exact: true })).toBeVisible();
+  await expect(bar).toContainText("Not connected");
   await page.goBack();
   await expect(page).toHaveURL(project);
   await expect(summary).toContainText("Not connected");

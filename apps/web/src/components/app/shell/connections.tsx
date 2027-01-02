@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { status as repositoryStatus } from "../github/status";
 import { ConnectionLabel, stateColor } from "./connection-label";
 import { request } from "../github/request";
+import { CONNECTION_CHANGED, snapshots, type Snapshot } from "@/lib/api/connection-status";
 import { Menu } from "@/components/ui/menu";
 import { Button } from "@/components/ui/button";
 
@@ -11,10 +12,6 @@ const batchSize = 20;
 
 type GitHub = ConnectionStatus["github"];
 type Row = GitHub["connections"][number];
-// Back and Forward can reuse a page in the same document. Keep the last
-// completed read with that document's account marker, separately for each scope.
-type Snapshot = { time: number; data: ConnectionStatus | null };
-const snapshots = new WeakMap<Element, Map<string | undefined, Snapshot>>();
 const statusPath = "/api/v1/connection-status";
 function read(id: string | undefined, signal: AbortSignal) {
   return request<ConnectionStatus>(statusPath + (id ? "?workspaceId=" + id : ""), {
@@ -96,40 +93,15 @@ function checked(value: string) {
   );
 }
 
-// The cross-workspace list contains project IDs only. Its first 50 projects
-// are also in the first 50 of their own workspace, in the same order.
-async function resolve(rows: Row[], signal: AbortSignal) {
-  const links = new Map<string, string>();
-  const query = new URLSearchParams({ limit: "100" });
-  do {
-    const { data, pagination } = await request<{ id: string }[]>("/api/v1/workspaces?" + query, {
-      signal,
-    });
-    for (const { id } of data) {
-      const scoped = await read(id, signal);
-      for (const row of scoped.data.github.connections) links.set(row.projectId, id);
-      if (rows.every((row) => links.has(row.projectId))) return links;
-    }
-    if (!pagination?.nextCursor) break;
-    query.set("cursor", pagination.nextCursor);
-  } while (!signal.aborted);
-  return links;
-}
-
-export async function checkRows(
-  rows: Row[],
-  workspace: (id: string) => string | undefined,
-  signal: AbortSignal,
-) {
+export async function checkRows(rows: Row[], signal: AbortSignal) {
   const queue = rows.slice(0, batchSize);
   const errors = new Set<string>();
   async function worker() {
     while (!signal.aborted && queue.length) {
-      const { projectId } = queue.shift()!;
+      const { projectId, workspaceId } = queue.shift()!;
       try {
-        const id = workspace(projectId);
-        if (!id) throw new Error();
-        const path = "/api/v1/workspaces/" + id + "/projects/" + projectId + "/github-repository";
+        const path =
+          "/api/v1/workspaces/" + workspaceId + "/projects/" + projectId + "/github-repository";
         const options = { signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]) };
         const { data } = await request<GitHubRepositoryState>(path, options);
         if (signal.aborted || (!data.canVerify && !data.capabilities?.canCheck)) throw new Error();
@@ -156,10 +128,6 @@ function checkButton(button: HTMLButtonElement | null) {
   };
 }
 
-function rowsResolved(links: Map<string, string> | undefined, rows: Row[] | undefined) {
-  return rows?.every((row) => links?.has(row.projectId));
-}
-
 export default function Connections({
   workspaceId,
   personal,
@@ -172,18 +140,16 @@ export default function Connections({
   const [status, setStatus] = useState<ConnectionStatus | null>();
   const [errors, setErrors] = useState(new Set<string>());
   const [checking, setChecking] = useState<Row[]>([]);
-  const [links, setLinks] = useState<Map<string, string>>();
   const [open, setOpen] = useState(false);
   const [devicesOpen, setDevicesOpen] = useState(false);
-  const resolved = rowsResolved(links, status?.github.connections);
   const active = useRef<AbortController | null>(null);
   const batch = useRef<AbortController | null>(null);
   const github = status?.github;
   const rows = github?.connections;
   const eligible = candidates(rows ?? []);
-  const scope = (id: string) => workspaceId ?? links?.get(id);
   async function refresh(id?: string) {
     active.current?.abort();
+    if (document.hidden) return;
     const controller = (active.current = new AbortController());
     const marker = document.getElementById("page-account");
     const result = await read(id, controller.signal).catch(() => null);
@@ -196,7 +162,13 @@ export default function Connections({
   }
   useEffect(() => {
     function update() {
-      if (!document.hidden && !batch.current) void refresh(workspaceId);
+      if (!batch.current) void refresh(workspaceId);
+    }
+    function changed() {
+      // Check now reads once at the end of the batch.
+      if (batch.current) return;
+      setStatus(undefined);
+      void refresh(workspaceId);
     }
     function cancel() {
       active.current?.abort();
@@ -209,6 +181,7 @@ export default function Connections({
       visible();
     }
     const marker = document.getElementById("page-account");
+    marker?.addEventListener(CONNECTION_CHANGED, changed);
     const saved = marker && snapshots.get(marker)?.get(workspaceId);
     if (saved && Date.now() - saved.time < 60000) setStatus(saved.data);
     else update();
@@ -222,6 +195,7 @@ export default function Connections({
     window.addEventListener("pagehide", cancel);
     window.addEventListener("pageshow", restore);
     return () => {
+      marker?.removeEventListener(CONNECTION_CHANGED, changed);
       cancel();
       clearInterval(interval);
       document.removeEventListener("visibilitychange", visible);
@@ -229,16 +203,12 @@ export default function Connections({
       window.removeEventListener("pageshow", restore);
     };
   }, [workspaceId]);
-  useEffect(() => {
-    if (!open || workspaceId || resolved || !rows?.length) return;
-    const controller = new AbortController();
-    resolve(rows, controller.signal)
-      .catch(() => new Map<string, string>())
-      .then((map) => {
-        if (!controller.signal.aborted) setLinks(map);
-      });
-    return () => controller.abort();
-  }, [open, workspaceId, resolved, rows]);
+  function toggle(github: boolean, expanded: boolean) {
+    (github ? setOpen : setDevicesOpen)(expanded);
+    if (!expanded) return;
+    setStatus(undefined);
+    void refresh(workspaceId);
+  }
 
   async function check(event: React.MouseEvent<HTMLButtonElement>) {
     if (batch.current) return;
@@ -247,8 +217,9 @@ export default function Connections({
     const controller = (batch.current = new AbortController());
     active.current?.abort();
     setChecking(eligible.slice(0, batchSize));
-    const failed = await checkRows(eligible, scope, controller.signal);
+    const failed = await checkRows(eligible, controller.signal);
     if (controller.signal.aborted) return;
+    setStatus(undefined);
     await refresh(workspaceId);
     if (controller.signal.aborted) return;
     setErrors(failed);
@@ -262,7 +233,7 @@ export default function Connections({
       <Menu
         key={name}
         label={name + " connections"}
-        onToggle={isGithub ? setOpen : setDevicesOpen}
+        onToggle={(expanded) => toggle(isGithub, expanded)}
         summary={
           <summary className="flex min-h-9 cursor-pointer list-none items-center gap-1.5 text-[13px] text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
             <ConnectionLabel github={isGithub} text={text} />
@@ -276,14 +247,7 @@ export default function Connections({
           <>
             {eligible.length > 0 && (
               <div className="grid">
-                <Button
-                  ref={checkButton}
-                  disabled={
-                    checking.length > 0 ||
-                    eligible.slice(0, batchSize).some((r) => !scope(r.projectId))
-                  }
-                  onClick={check}
-                >
+                <Button ref={checkButton} disabled={checking.length > 0} onClick={check}>
                   Check now
                 </Button>
               </div>
@@ -297,15 +261,12 @@ export default function Connections({
               </p>
             )}
             {github.connections.map((row) => {
-              const id = scope(row.projectId);
               const pending = checking.some((r) => r.projectId === row.projectId);
               return (
                 <a
                   key={row.projectId}
                   href={
-                    id
-                      ? "/app/workspaces/" + id + "/projects/" + row.projectId + "/github"
-                      : undefined
+                    "/app/workspaces/" + row.workspaceId + "/projects/" + row.projectId + "/github"
                   }
                 >
                   <span>
@@ -331,7 +292,6 @@ export default function Connections({
                     {!pending && row.state === "unknown" && errors.has(row.projectId) && (
                       <span className="block">Check failed. Try again.</span>
                     )}
-                    {!id && links && <span className="block">Project unavailable</span>}
                   </span>
                 </a>
               );

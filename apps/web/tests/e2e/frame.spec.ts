@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { BASE_URL, E2E_USERS } from "./support/env";
 import { test, expect, expectNoHorizontalScroll, signUp } from "./support/fixtures";
-import { withTestDatabase } from "./support/test-db";
+import { seedGitHubRepository, withTestDatabase } from "./support/test-db";
 import { menuItem } from "./support/frame";
 import { scanAccessibility } from "./support/scan-accessibility";
 
@@ -11,7 +11,8 @@ test("the frame has one heading and the correct destination for Owners and Membe
 }) => {
   test.setTimeout(150000);
   await signUp(page, E2E_USERS.frameOwner);
-  const member = await browser.newPage({ baseURL: BASE_URL });
+  const memberContext = await browser.newContext({ baseURL: BASE_URL });
+  const member = await memberContext.newPage();
   try {
     await signUp(member, E2E_USERS.frameMember);
     const headers = { origin: BASE_URL };
@@ -116,10 +117,11 @@ test("the frame has one heading and the correct destination for Owners and Membe
           tab.locator("main").getByRole("heading", { name: await h1.innerText(), exact: true }),
         ).toHaveCount(1);
         const active = tab.locator('aside :is([aria-current="location"], [aria-current="page"])');
-        await expect(tab.locator(".connection-status")).toContainText("GitHub");
-        await expect(
-          tab.locator(".connection-status").getByText("Herdr", { exact: false }),
-        ).toHaveCount(id === team ? 0 : 1);
+        const services = tab.locator(".connection-status summary");
+        await expect(services).toHaveCount(id === team ? 1 : 2);
+        await expect(services.first()).toContainText("GitHub");
+        if (id === team) await expect(tab.locator(".connection-status")).not.toContainText("Herdr");
+        else await expect(services.last()).toContainText("Herdr");
         if (path === base + "time/new") {
           await expect(tab.locator(".page-context")).toHaveText(/Time tracking\s*\/\s*Add time/);
         }
@@ -158,6 +160,47 @@ test("the frame has one heading and the correct destination for Owners and Membe
         }
       }
     }
+    // Remove the Member after both tabs get the count. Only one has opened the list.
+    const projectId = projects[team]!.projectId;
+    await seedGitHubRepository(projectId, true, "frameOwner");
+    const another = await memberContext.newPage();
+    const tabs = [member, another];
+    for (const tab of tabs) {
+      await tab.goto("/app/settings");
+      await expect(tab.locator(".connection-status summary").first()).toContainText("1 problem");
+    }
+    const git = member.locator(".connection-status summary").first();
+    await git.press("Enter");
+    await expect(
+      member.getByRole("group", { name: "GitHub connections" }).getByRole("link"),
+    ).toHaveAttribute("href", "/app/workspaces/" + team + "/projects/" + projectId + "/github");
+    await member.keyboard.press("Escape");
+    await withTestDatabase(async (db) => {
+      const result = await db.query(
+        `DELETE FROM "WorkspaceMember" WHERE "workspaceId"=$1 AND role='MEMBER'`,
+        [team],
+      );
+      expect(result.rowCount).toBe(1);
+    });
+    for (const tab of tabs) {
+      const summary = tab.locator(".connection-status summary").first();
+      const list = tab.getByRole("group", { name: "GitHub connections" });
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await tab.route("**/api/v1/connection-status", async (route) => {
+        await gate;
+        await route.continue();
+      });
+      await summary.press("Enter");
+      await expect(list).toHaveText("GitHub · Checking");
+      await expect(summary).toContainText("Checking");
+      release();
+      await expect(list).toHaveText("GitHub · Not connected");
+      await expect(summary).toContainText("Not connected");
+    }
+    await another.close();
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/app/workspaces/" + team + "/projects");
     await page.locator('summary[aria-label^="Switch workspace"]').click();
@@ -220,7 +263,7 @@ test("the frame has one heading and the correct destination for Owners and Membe
       await dialog.getByRole("button", { name: "Cancel" }).click();
     }
   } finally {
-    await member.close();
+    await memberContext.close();
   }
 });
 
@@ -244,6 +287,7 @@ test("only a press checks visible Unknown connections and refreshes the counts",
     const query = new URL(route.request().url()).searchParams;
     expect(query.get("workspaceId")).toBe(id);
     const row = {
+      workspaceId: id,
       projectId,
       name: "Lake",
       canCheck: true,
@@ -317,7 +361,7 @@ test("only a press checks visible Unknown connections and refreshes the counts",
     "/app/workspaces/" + id + "/projects/" + projectId + "/github",
   );
   expect(posts).toBe(0);
-  expect(reads).toBe(1);
+  expect(reads).toBe(3);
   await expect(list.getByRole("link").last()).toContainText(other.slice(-8));
   await check.dblclick();
   await expect(check).toBeDisabled();
@@ -354,6 +398,10 @@ test("only a press checks visible Unknown connections and refreshes the counts",
     Object.defineProperty(document, "hidden", { value: true, configurable: true });
     document.dispatchEvent(new Event("visibilitychange"));
   });
+  await herdr.press("Enter");
+  await expect(page.getByRole("group", { name: "Herdr connections" })).toHaveText(
+    "Herdr · Checking",
+  );
   await page.clock.fastForward(120001);
   expect(reads).toBe(visibleReads + 1);
   expect(posts).toBe(2);

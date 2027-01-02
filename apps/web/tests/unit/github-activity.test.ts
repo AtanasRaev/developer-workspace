@@ -112,6 +112,7 @@ it("publishes session GETs and rejects invalid intervals, extra parameters and f
 
 it("requires the check action and the count of checkable unknown connections in both contracts", () => {
   const connection = {
+    workspaceId: randomUUID(),
     projectId,
     name: "Example",
     color: null,
@@ -132,6 +133,7 @@ it("requires the check action and the count of checkable unknown connections in 
   const herdr = { total: 0, online: 0, devices: [] };
   expect(ConnectionStatus.parse({ github, herdr })).toEqual({ github, herdr });
   for (const invalid of [
+    { ...github, connections: [{ ...connection, workspaceId: undefined }] },
     { ...github, checkableUnknown: -1 },
     { ...github, checkableUnknown: undefined },
     { ...github, connections: [{ ...connection, canCheck: undefined }] },
@@ -149,7 +151,7 @@ it("requires the check action and the count of checkable unknown connections in 
               checkableUnknown: { type: "integer", minimum: 0 },
               connections: {
                 items: {
-                  required: expect.arrayContaining(["canCheck"]),
+                  required: expect.arrayContaining(["workspaceId", "canCheck"]),
                   properties: { canCheck: { type: "boolean" } },
                 },
               },

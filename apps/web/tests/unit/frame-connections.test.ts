@@ -59,6 +59,7 @@ it("names each GitHub problem and handles new or missing reasons", () => {
 const rows: ConnectionStatus["github"]["connections"] = Array.from(
   { length: 25 },
   (_, i): ConnectionStatus["github"]["connections"][number] => ({
+    workspaceId: "scope-" + i,
     projectId: String(i),
     name: "Project",
     icon: null,
@@ -76,6 +77,7 @@ it("checks at most 20 eligible rows from the oldest and uses the current revisio
     peak = 0;
   vi.mocked(request).mockImplementation(async (path, options) => {
     const id = path.split("/").at(-2)!;
+    expect(path).toContain("/workspaces/scope-" + id + "/projects/" + id + "/");
     if (options?.method) {
       expect(options.body).toEqual({ action: "check", revision: 9 });
       order.push(id);
@@ -86,18 +88,29 @@ it("checks at most 20 eligible rows from the oldest and uses the current revisio
     }
     return { data: { revision: 9, canVerify: true } };
   });
-  const failures = await checkRows(candidates(rows), () => "scope", new AbortController().signal);
+  const failures = await checkRows(candidates(rows), new AbortController().signal);
   expect(order).toEqual(["0", ...Array.from({ length: 19 }, (_, i) => String(i + 4))]);
   expect(peak).toBe(2);
   expect([...failures]).toEqual(["5"]);
 });
-it("stops the queue on departure and never posts after losing permission", async () => {
+it("stops the queue on departure", async () => {
   const controller = new AbortController();
   vi.mocked(request).mockImplementation(async () => {
     controller.abort();
-    return { data: { canVerify: false, capabilities: { canCheck: false } } };
+    return { data: { canVerify: true } };
   });
-  await checkRows(candidates(rows), () => "scope", controller.signal);
+  await checkRows(candidates(rows), controller.signal);
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(request).mock.calls[0]?.[1]?.method).toBeUndefined();
+});
+
+it("never posts after losing permission while the page is active", async () => {
+  vi.mocked(request).mockResolvedValue({
+    data: { canVerify: false, capabilities: { canCheck: false } },
+  });
+  const row = candidates(rows)[0]!;
+  const failed = await checkRows([row], new AbortController().signal);
+  expect(failed).toEqual(new Set([row.projectId]));
   expect(request).toHaveBeenCalledTimes(1);
   expect(vi.mocked(request).mock.calls[0]?.[1]?.method).toBeUndefined();
 });

@@ -451,7 +451,7 @@ Use `GET /api/v1/connection-status` with a browser session. Add `?workspaceId=<U
 
 ### GitHub (Implemented)
 
-`data.github.connections` lists up to 50 saved connections on active projects. The most recently updated project comes first. Each row gives the project ID, name, color, icon, state, reason, `verifiedAt` and `canCheck`. The time in `verifiedAt` is the start of the **last successful check** of access. The field is null if no time is available. The response gives no synchronization time.
+`data.github.connections` lists up to 50 saved connections on active projects. The most recently updated project comes first. Each row gives the workspace ID (`workspaceId`), project ID, name, color, icon, state, reason, `verifiedAt` and `canCheck`. The time in `verifiedAt` is the start of the **last successful check** of access. The field is null if no time is available. The response gives no synchronization time.
 
 If a full access check fails temporarily, the saved check stays unchanged. Status can still give `works` until the next successful check or access event. This can last at most 24 hours from the last successful check. A status request alone cannot correct the result.
 

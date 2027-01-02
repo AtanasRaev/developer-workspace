@@ -860,6 +860,7 @@ it("applies Team redaction to Members and Viewers across workspaces", async () =
       const result = await summary(user, id);
       expect(result.github.connections).toEqual([
         {
+          workspaceId: team,
           projectId,
           name: "Connected",
           icon: null,

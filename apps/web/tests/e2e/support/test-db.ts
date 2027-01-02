@@ -412,7 +412,8 @@ export async function bindE2eGitHubPullRequestWorkspace(
 export async function seedGitHubRepository(
   projectId: string,
   configured = false,
-  owner: "githubPullRequests" | "accessibility" | "teamPageOwner" = "githubPullRequests",
+  owner:
+    "githubPullRequests" | "accessibility" | "teamPageOwner" | "frameOwner" = "githubPullRequests",
 ): Promise<void> {
   const email = configured ? E2E_USERS[owner].email : E2E_USERS.githubRepository.email;
   const binding = configured

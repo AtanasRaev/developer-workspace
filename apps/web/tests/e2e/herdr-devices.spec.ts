@@ -87,6 +87,8 @@ test("enrolls and revokes a Herdr device without exposing the credential in raw 
   // A second device proves the accessible names identify the individual device.
   const { id: secondId } = await enrollDevice(page, issued.url());
   await page.reload();
+  const bar = page.locator(".connection-status summary").last();
+  await expect(bar).toContainText("1 / 2 online");
   const label = "Unnamed device · " + deviceId.slice(0, 8);
   const row = page
     .getByRole("listitem")
@@ -142,6 +144,7 @@ test("enrolls and revokes a Herdr device without exposing the credential in raw 
   await expect(confirm).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(row.getByText("Revoked", { exact: true })).toBeVisible();
+  await expect(bar).toContainText("Offline");
   await expect(row.getByRole("heading")).toBeFocused();
   await expect(row.locator("time")).toHaveCount(2);
   await expectNoHorizontalScroll(page);

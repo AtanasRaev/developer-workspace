@@ -1,3 +1,4 @@
+import { CONNECTION_CHANGED, snapshots } from "./connection-status";
 import { EXPECTED_USER_ID_HEADER } from "./expected-user";
 
 export const ACCOUNT_CHANGED = "devaxis:account-changed";
@@ -33,12 +34,24 @@ export function withReturnCheck<T>(check: Promise<Response> | undefined, start: 
 
 /** Use the account of the signed-in layout, even if another tab replaced the cookie. */
 export async function apiFetch(path: string, init?: RequestInit) {
-  const account = document.getElementById("page-account")?.dataset.userId;
+  const marker = document.getElementById("page-account");
+  const account = marker?.dataset.userId;
   if (!account) return Response.json({ error: { code: "UNAUTHENTICATED" } }, { status: 401 });
   if (returning && path === me && !init?.method) return (await returning).clone();
   const headers = new Headers(init?.headers);
   headers.set(EXPECTED_USER_ID_HEADER, account);
   const response = await fetch(path, { ...init, headers });
+  if (
+    response.ok &&
+    init?.method &&
+    ["POST", "PATCH", "DELETE"].includes(init.method) &&
+    /^\/api\/v1\/workspaces\/[^/]+\/(?:herdr-devices(?:\/[^/]+)?|projects\/[^/]+\/github-repository(?:\/flow)?)$/.test(
+      path,
+    )
+  ) {
+    snapshots.delete(marker);
+    marker.dispatchEvent(new Event(CONNECTION_CHANGED));
+  }
   if (response.status === 401) {
     const body = await response
       .clone()
