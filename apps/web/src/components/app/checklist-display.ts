@@ -13,3 +13,12 @@ export function checklistDisplay(mode?: "complete" | "show" | "reset") {
     return undefined;
   }
 }
+
+export function showChecklist(
+  hidden: boolean,
+  complete: boolean,
+  ready: boolean,
+  requested = false,
+) {
+  return !hidden && (!complete || requested || (ready && checklistDisplay() === "show"));
+}

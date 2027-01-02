@@ -51,6 +51,11 @@ describe("daily and monthly work", () => {
     );
     expect(clockMismatch(hours * 3600, bounds.dayMs, parts)).toBe(false);
   });
+  it("rounds exact half tenths up in the figures and the ring", () => {
+    expect(projectShare(1001 * 60, 2000 * 60)).toBe("50.1%");
+    expect(projectShare(1001 * 60 - 1, 2000 * 60)).toBe("50.0%");
+    expect(projectShare(1, 2000)).toBe("0.1%");
+  });
   it("keeps real endpoints and exact labels while reserving space only for positive segments", () => {
     expect([0, 2, 10, 9990, 9998, 10000].map((n) => projectShare(n, 10000))).toEqual([
       "0.0%",

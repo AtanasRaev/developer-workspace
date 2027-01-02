@@ -324,6 +324,15 @@ export function Monthly({
     function place() {
       if (!menu.matches(":popover-open")) return;
       const rect = button.getBoundingClientRect();
+      if (
+        rect.bottom <= 0 ||
+        rect.top >= window.innerHeight ||
+        rect.right <= 0 ||
+        rect.left >= window.innerWidth
+      ) {
+        menu.hidePopover();
+        return;
+      }
       const below = window.innerHeight - rect.bottom - 8;
       const above = rect.top - 8;
       const up = below < menu.scrollHeight + 2 && above > below;

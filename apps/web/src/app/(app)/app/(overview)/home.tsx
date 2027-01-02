@@ -184,7 +184,7 @@ export function Home({
           </p>
         )
       )}
-      <Blocks>
+      <Blocks timerPending={timerPending}>
         <div className="grid min-w-0 grid-cols-1 rounded-xl border bg-card @min-[52rem]:grid-cols-[clamp(16.6875rem,18.3vw,22.1875rem)_minmax(0,1fr)]">
           <div className="flex min-h-[15.75rem] min-w-0 flex-col rounded-t-xl border-b bg-primary/4 @min-[52rem]:rounded-l-xl @min-[52rem]:rounded-tr-none @min-[52rem]:border-r @min-[52rem]:border-b-0">
             <Patterns paints={paints} />

@@ -571,6 +571,61 @@ test("a Monday month boundary and a changed zone invalidate both dated answers",
   await expect(page.getByLabel("Activity month", { exact: true })).toHaveValue("2026-05");
   await expect(metric(page, "Worked this month")).toHaveText("10m");
 });
+test("an earnings retry waits for the running timer after an external stop", async ({ page }) => {
+  const p = await personal(page);
+  // The rate must cover the entire first second of the timer.
+  await withTestDatabase((db) =>
+    db.query(
+      `INSERT INTO "ProjectRate" (id,"workspaceId","projectId",revision,amount,currency,"effectiveAt")
+       VALUES (gen_random_uuid(),$1,$2,1,360,'EUR',now()-interval '1 minute')`,
+      [p.workspaceId, p.id],
+    ),
+  );
+  const api = p.api + "/timer";
+  expect(
+    (
+      await page.request.patch(api, {
+        headers,
+        data: { action: "start", revision: 0, requestKey: randomUUID(), projectId: p.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  const finance = p.api + "/finance-history?*";
+  await page.route(finance, (route) => route.fulfill({ status: 503, json: {} }), { times: 1 });
+  await page.reload();
+  const earnings = metric(page, "Est. monthly earnings");
+  await expect(earnings).toHaveText("Could not load Try again");
+  await expect(timer(page).getByRole("timer")).not.toHaveText("00:00:00");
+  expect(
+    (
+      await page.request.patch(api, {
+        headers,
+        data: { action: "stop", revision: 1, requestKey: randomUUID(), billable: true },
+      })
+    ).ok(),
+  ).toBe(true);
+  const held = gate();
+  await page.route(
+    api,
+    async (route) => {
+      await held.wait;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  const read = page.waitForResponse(finance);
+  await earnings.getByRole("button", { name: "Try again" }).click();
+  const { data } = await (await read).json();
+  const amount = data.series[0].totals.estimated;
+  expect(Number(amount)).toBeGreaterThan(0);
+  await expect(timer(page)).toContainText("Active session");
+  await expect(earnings).toHaveText("Could not load Try again");
+  held.open();
+  await expect(timer(page)).toContainText("Ready to track");
+  await expect(earnings.locator("span[title]")).toHaveAttribute("title", amount + " EUR");
+  await expect(metric(page, "Worked today")).not.toHaveText("0m");
+});
+
 test("an external stop cannot show saved work beside the old clock", async ({ page }) => {
   const p = await personal(page);
   await page.reload();
@@ -754,6 +809,7 @@ test("checklist and project retries preserve intent, including repeated presses"
 });
 test("only the running project moves first and the focused row follows it", async ({ page }) => {
   const p = await personal(page, "Beacon");
+  await page.clock.install();
   await withTestDatabase(async (db) => {
     await db.query(
       `INSERT INTO "Project" (id,"workspaceId",name,"creationKey","updatedAt")
@@ -846,7 +902,31 @@ test("only the running project moves first and the focused row follows it", asyn
   const earnings = metric(page, "Est. monthly earnings");
   await earnings.getByRole("button", { name: "Try again" }).click();
   await expect(earnings).toHaveText("No amounts reported");
-  expect(reads).toEqual([p.api + "/finance-history"]);
+  await expect
+    .poll(() => reads.slice().sort())
+    .toEqual([p.api + "/finance-history", p.project + "/rates", p.api + "/timer"].sort());
+  const promoted = rows(page).getByRole("link", { name: /Beacon/ });
+  for (const move of [false, true]) {
+    const complete = gate();
+    await page.route(
+      p.api + "/timer",
+      async (route) => {
+        await complete.wait;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    await promoted.focus();
+    await page.clock.fastForward(60000);
+    await expect(promoted).toHaveCount(0);
+    const heading = main(page).getByRole("heading", { name: "Projects", exact: true });
+    await expect(heading).toBeFocused();
+    const other = button(page, "New project");
+    if (move) await other.focus();
+    complete.open();
+    await expect(promoted).toBeVisible();
+    await expect(move ? other : promoted).toBeFocused();
+  }
 });
 
 test("work outside the first search page wins over updates and ties use the project name", async ({

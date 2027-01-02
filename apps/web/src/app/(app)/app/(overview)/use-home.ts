@@ -257,7 +257,7 @@ export function useHome(workspaceId: string, zone: string) {
     // invalidated this sample. The initial reads can render independently.
     const activeTimer = values.current.timer?.projectId;
     const timer =
-      keys.includes("timer") || (activeTimer && keys.includes("work"))
+      keys.includes("timer") || (activeTimer && (keys.includes("work") || keys.includes("money")))
         ? run("timer", (source) => source.timer(), publish)
         : undefined;
     await Promise.all(

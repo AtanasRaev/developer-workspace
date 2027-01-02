@@ -12,14 +12,14 @@ import { Tabs } from "@/components/ui/surfaces";
 import { alertPreferences } from "@/modules/herdr/alerts";
 import { readAccountEmailStatus } from "@/modules/identity/email-verification";
 import { getPageMe } from "@/modules/identity/me";
-import { readOnboardingPreference } from "@/modules/onboarding";
+import { readOnboardingSteps, readOnboardingPreference } from "@/modules/onboarding";
 import { BillingSection } from "@/components/app/billing-section";
 import { readWorkspacePageCursor } from "@/components/app/workspace-page-links";
 import { withPageErrors } from "@/lib/page-errors";
 import { requirePageSession } from "@/lib/page-session";
 import { getAccountBilling } from "@/modules/billing/account";
 import { isPlatformAdmin } from "@/modules/plans/authorization";
-import { listWorkspacesForUser } from "@/modules/workspaces/queries";
+import { listWorkspacesForUser, personalWorkspaceForMenu } from "@/modules/workspaces/queries";
 
 export const metadata: Metadata = { title: "Settings · DevAxis" };
 
@@ -112,11 +112,20 @@ async function Settings({ tab, query }: { tab: (typeof tabs)[number][0]; query: 
   const { user, preferences } = await withPageErrors(() => getPageMe(principal));
   if (tab === "security") return <Security email={user.email} />;
   if (tab === "preferences") {
-    const [checklist, alerts] = await withPageErrors(() =>
-      Promise.all([readOnboardingPreference(principal), alertPreferences(principal)]),
+    const [checklist, alerts, complete] = await withPageErrors(() =>
+      Promise.all([
+        readOnboardingPreference(principal),
+        alertPreferences(principal),
+        personalWorkspaceForMenu(principal).then(async (workspace) => {
+          if (!workspace) return false;
+          const steps = await readOnboardingSteps(principal, workspace.id);
+          return steps.every((step) => step.optional || step.done);
+        }),
+      ]),
     );
     return (
       <Preferences
+        complete={complete}
         initial={{ ...preferences, ...checklist, ...alerts }}
         currencies={SUPPORTED_PROJECT_CURRENCIES}
         zones={[...new Set(["UTC", preferences.timezone, ...Intl.supportedValuesOf("timeZone")])]}

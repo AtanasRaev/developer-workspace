@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { useApiMutation } from "../resource-mutation";
 import { useHydrated } from "../use-hydrated";
-import { checklistDisplay } from "../checklist-display";
+import { checklistDisplay, showChecklist } from "../checklist-display";
 import { Panel, Row } from "./panels";
 
 type Values = MeResponse["preferences"] & {
@@ -28,10 +28,12 @@ const themes = [
 
 export function Preferences({
   initial,
+  complete,
   zones,
   currencies,
 }: {
   initial: Values;
+  complete: boolean;
   zones: string[];
   currencies: readonly string[];
 }) {
@@ -97,10 +99,7 @@ export function Preferences({
     title: string,
     hint: string,
   ) {
-    const checked =
-      key === "hidden"
-        ? !values.hidden && (!ready || checklistDisplay() !== "complete")
-        : values[key];
+    const checked = key === "hidden" ? showChecklist(values.hidden, complete, ready) : values[key];
     return (
       <Row key={key} title={title} hint={hint} feedback={feedback(key, title)}>
         <button

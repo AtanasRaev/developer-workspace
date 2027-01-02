@@ -2,7 +2,8 @@ import { Icon } from "@/components/ui/icon";
 import { Component, createRef, type ReactNode } from "react";
 // Capture the focused control before React removes it. A refresh elsewhere
 // must leave the current focus alone.
-export class Blocks extends Component<{ children: ReactNode }> {
+export class Blocks extends Component<{ children: ReactNode; timerPending?: boolean }> {
+  private project?: { href: string; heading: HTMLElement };
   private root = createRef<HTMLDivElement>();
 
   override getSnapshotBeforeUpdate() {
@@ -10,7 +11,8 @@ export class Blocks extends Component<{ children: ReactNode }> {
     if (!control || !this.root.current?.contains(control)) return null;
     const heading = control.closest('[data-slot="card"]')?.querySelector("h2");
     const timer = !!control.closest('[data-timer], [aria-labelledby="project-timer"]');
-    return { control, heading, timer };
+    const project = control.matches("[data-project-row] a") ? control.getAttribute("href") : null;
+    return { control, heading, timer, project };
   }
 
   override componentDidUpdate(
@@ -18,6 +20,20 @@ export class Blocks extends Component<{ children: ReactNode }> {
     _state: unknown,
     previous: ReturnType<Blocks["getSnapshotBeforeUpdate"]>,
   ) {
+    // A timer check can temporarily remove a promoted project from the first five.
+    if (this.project) {
+      const { heading, href } = this.project;
+      if (document.activeElement !== heading || !this.props.timerPending) {
+        this.project = undefined;
+        if (document.activeElement === heading) {
+          const links =
+            this.root.current?.querySelectorAll<HTMLAnchorElement>("[data-project-row] a");
+          links?.forEach((link) => {
+            if (link.getAttribute("href") === href) link.focus({ preventScroll: true });
+          });
+        }
+      }
+    }
     if (!previous || document.activeElement !== document.body) return;
     // Moving a keyed row can detach a focused link and immediately reinsert it.
     if (previous.control.isConnected) {
@@ -30,6 +46,8 @@ export class Blocks extends Component<{ children: ReactNode }> {
       : document.querySelector<HTMLElement>(previous.timer ? "#project-timer" : "main h1");
     if (heading) {
       heading.tabIndex = -1;
+      if (this.props.timerPending && previous.project)
+        this.project = { heading, href: previous.project };
       heading.focus();
     }
   }

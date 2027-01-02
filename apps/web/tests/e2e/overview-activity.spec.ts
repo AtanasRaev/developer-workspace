@@ -883,6 +883,14 @@ test("the month menu follows the control and changes both charts and Daily value
         );
       })
       .toBe(true);
+    if (width === 390) {
+      await page.keyboard.press("Tab");
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await expect(picker(page)).not.toBeInViewport();
+      await expect(menu).toBeHidden();
+      await picker(page).evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await openPicker(page);
+    }
     await button(page, monthName).click();
     await expect(menu).toBeHidden();
     await expect(ring(page).locator("strong")).toContainText(time);
