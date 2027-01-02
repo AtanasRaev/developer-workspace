@@ -136,7 +136,7 @@ export function lastSeen(
 }
 
 export function projectShare(seconds: number, total: number) {
-  const rounded = ((100 * seconds) / total).toFixed(1);
+  const rounded = (Math.round((1000 * seconds) / total) / 10).toFixed(1);
   if (rounded === "0.0" && seconds > 0) return "<0.1%";
   if (rounded === "100.0" && seconds < total) return ">99.9%";
   return rounded + "%";

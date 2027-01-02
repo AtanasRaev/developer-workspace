@@ -1,7 +1,7 @@
-import { overviewClock } from "./support/overview-clock";
+import { overviewClock, test } from "./support/overview-clock";
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
-import { expect, expectNoHorizontalScroll, expectPageCsp, test } from "./support/fixtures";
+import { expect, expectNoHorizontalScroll, expectPageCsp } from "./support/fixtures";
 import { BASE_URL, E2E_USERS } from "./support/env";
 import { deleteE2eUsers, setE2eTimeZone, withTestDatabase } from "./support/test-db";
 import { personal } from "./support/project-pages";
@@ -147,9 +147,9 @@ test("ten overlapping records and simultaneous agents use separate rows and excl
   await button(page, "Show all 11").press("Enter");
   await expect(work.getByRole("listitem")).toHaveCount(11);
   await area.getByRole("button", { name: "Show fewer" }).press("Enter");
-  await expect(button(page, "Show all 6")).toBeVisible();
+  await expect(button(page, "Show all 6 agents")).toBeVisible();
   await expect(area.getByText("Idle or finished")).toHaveCount(0);
-  await expect(area.getByRole("link")).toHaveCount(0);
+  await expect(area.getByRole("link").and(page.locator("li a"))).toHaveCount(0);
   await openDay(page);
   const agentsToggle = area.getByRole("button", { name: "AI agents" });
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -173,16 +173,18 @@ test("ten overlapping records and simultaneous agents use separate rows and excl
   const chart = area.locator("svg:has(rect)");
   const savedBlocks = chart.locator("g:not([data-running]) > rect");
   await expect(chart.locator("[data-running]")).toHaveCount(1);
-  await expect(area.getByRole("link")).toHaveCount(6);
-  await expect(area.getByRole("link").first()).toContainText("Check maps");
+  await expect(area.getByRole("link").and(page.locator("li a"))).toHaveCount(6);
+  await expect(area.getByRole("link").and(page.locator("li a")).first()).toContainText(
+    "Check maps",
+  );
   const expand = area.getByRole("button", { name: "Show all 10" });
   await expand.press("Enter");
-  await expect(area.getByRole("link")).toHaveCount(10);
+  await expect(area.getByRole("link").and(page.locator("li a"))).toHaveCount(10);
   const fewer = area.getByRole("button", { name: "Show fewer" });
   await expect(fewer).toBeFocused();
   await fewer.press("Enter");
   await expect(expand).toBeFocused();
-  await expect(area.getByRole("link")).toHaveCount(6);
+  await expect(area.getByRole("link").and(page.locator("li a"))).toHaveCount(6);
   await expand.press("Enter");
   const link = area.getByRole("link", { name: /Check maps/ });
   await expect(link).toHaveAttribute("href", p.path + "/sessions/" + session.id);
@@ -190,10 +192,18 @@ test("ten overlapping records and simultaneous agents use separate rows and excl
     "Only the total is shown because the intervals are unavailable.",
   );
   await expect(savedBlocks).toHaveCount(9);
-  await area.getByRole("button", { name: "Try again" }).press("Enter");
+  await area.getByRole("button", { name: "Try again", exact: true }).press("Enter");
   await expect(link).toContainText("01:00:00 – 01:30:00 · 02:30:00 – 03:00:00");
   await expect(savedBlocks).toHaveCount(11);
-  await expect(chart.locator("foreignObject")).toHaveCount(0);
+  for (const rect of await savedBlocks.all()) {
+    const size = Number(await rect.getAttribute("width")) + 1;
+    const block = rect.locator("..");
+    await expect(block.locator("foreignObject")).toHaveCount(size >= 40 ? 1 : 0);
+    expect(
+      await rect.evaluate((el) => getComputedStyle(el).fill !== getComputedStyle(el).color),
+    ).toBe(true);
+    await expect(block.locator("title")).toContainText("Coastal survey");
+  }
   await expect(chart.locator("line")).toHaveCount(1);
   const blocks = await savedBlocks.evaluateAll((nodes) =>
     nodes.map((el) => el.getBoundingClientRect().toJSON()),
@@ -256,7 +266,7 @@ test("ten overlapping records and simultaneous agents use separate rows and excl
   await button(page, "Next day").click();
   await expect(area.locator("li > svg")).toHaveCount(5);
   await expect(area.locator("details[open]")).toHaveCount(0);
-  await expect(area.getByRole("link")).toHaveCount(6);
+  await expect(area.getByRole("link").and(page.locator("li a"))).toHaveCount(6);
   const fifth = area.locator("summary").filter({ hasText: "Device 4" });
   await fifth.focus();
   allLanes.unshift(allLanes.pop()!);
@@ -747,7 +757,7 @@ test("Havana keeps server totals when the browser omits the second midnight hour
   const area = daily(page);
   await expect(area).toContainText("Saved work · 50m");
   await openDay(page);
-  await expect(area.getByRole("link")).toHaveText([/10m/, /10m/, /30m/]);
+  await expect(area.getByRole("link").and(page.locator("li a"))).toHaveText([/10m/, /10m/, /30m/]);
   await expect(area).not.toContainText(/crosses midnight|intervals are unavailable/);
   // A browser with updated zone rules can draw all three intervals.
   const repeated = await page.evaluate(
@@ -764,7 +774,9 @@ test("Havana keeps server totals when the browser omits the second midnight hour
     await expect(area).toContainText("browser and the server use different rules");
     await expect(area).not.toContainText("24 hours");
     await expect(
-      area.locator("svg:has(rect),svg:has(path)").and(area.locator("svg:not(button svg)")),
+      area
+        .locator("svg:has(rect),svg:has(path)")
+        .and(area.locator("svg:not(button svg,h3 svg,[data-key] svg,a[href$='/github'] svg)")),
     ).toHaveCount(0);
   }
 });
@@ -872,6 +884,14 @@ test("the month menu follows the control and changes both charts and Daily value
         );
       })
       .toBe(true);
+    if (width === 390) {
+      await page.keyboard.press("Tab");
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await expect(picker(page)).not.toBeInViewport();
+      await expect(menu).toBeHidden();
+      await picker(page).evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await openPicker(page);
+    }
     await button(page, monthName).click();
     await expect(menu).toBeHidden();
     await expect(ring(page).locator("strong")).toContainText(time);
@@ -1172,7 +1192,7 @@ test("a correction across midnight retries the day and inconsistent starts keep 
   await day(page).fill(date);
   const area = daily(page);
   await openDay(page);
-  const survey = area.getByRole("link").filter({ hasText: "Survey" });
+  const survey = area.getByRole("link").and(page.locator("li a")).filter({ hasText: "Survey" });
   await expect(area).toContainText("Saved work · 1h 30m");
   await expect(survey).toContainText("23:30:00 – 00:00:00");
   await expect(area.locator("rect")).toHaveCount(2);
@@ -1185,7 +1205,7 @@ test("a correction across midnight retries the day and inconsistent starts keep 
   await expect(area.locator("rect")).toHaveCount(0);
   expect([histories, details]).toEqual([4, 4]);
   wrongStart = false;
-  await area.getByRole("button", { name: "Try again" }).click();
+  await area.getByRole("button", { name: "Try again", exact: true }).click();
   await expect(survey).toContainText("08:00:00 – 09:00:00");
   await expect(area.locator("rect")).toHaveCount(2);
   expect([histories, details]).toEqual([5, 5]);
@@ -1436,8 +1456,30 @@ test("ordered agents share five rows, project colors and exact gaps at both widt
   const first = tracks.first();
   await expect(first.locator("[title]").first()).toHaveAttribute("title", /Agent 0 · Working/);
   await expect(first.locator("[title]").first()).toHaveClass(/text-muted-foreground/);
-  await expect(first.locator('[title*="No observations"]')).toHaveCount(11);
+  await expect(first.locator('[title*="No observations"]')).toHaveCount(3);
+  await expect(first.locator('[title*="Agent 7 · Coast · Working"]')).toHaveCount(1);
+  await expect(first.locator('[title*="Idle"],[title*="Done"]')).toHaveCount(0);
+  await expect(area.getByText("1 running", { exact: true })).toHaveCSS("top", "-4px");
+  await expect(button(page, "Show all 11 agents")).toBeVisible();
   await expect(area.getByText("Idle or finished")).toBeVisible();
+  await toggle.focus();
+  await expect(toggle).toHaveCSS("outline-offset", "-2px");
+  for (const width of [768, 1024, 1180, 1200, 1440]) {
+    await page.setViewportSize({ width, height: 960 });
+    expect((await area.boundingBox())!.height).toBe(252);
+    if (width >= 1180) expect((await area.locator("..").boundingBox())!.height).toBe(254);
+    // The timer shares the row at these widths. The key moves into Show details.
+    const compact = width === 1180 || width === 1200;
+    if (compact) await openDay(page);
+    await expect(area.getByText("Idle or finished")).toBeVisible();
+    if (compact) await area.getByRole("button", { name: "Hide details" }).press("Enter");
+  }
+  await page.setViewportSize({ width: 700, height: 960 });
+  const header = page.locator("main .page-head");
+  expect((await header.locator(".page-actions a").boundingBox())!.y).toBe(
+    (await header.locator(".page-actions button").boundingBox())!.y,
+  );
+  await page.setViewportSize({ width: 1440, height: 960 });
   await toggle.press("Enter");
   await expect(tracks).toHaveCount(6);
   await expect(tracks.nth(2).locator("[title]").first()).toHaveAttribute(
@@ -1450,8 +1492,9 @@ test("ordered agents share five rows, project colors and exact gaps at both widt
   const pair = tracks.nth(1).locator("[title]");
   await expect(pair).toHaveCount(2);
   expect((await pair.first().boundingBox())!.y).toBe((await pair.last().boundingBox())!.y);
-  await button(page, "Show all 11").press("Enter");
+  await button(page, "Show all 11 agents").press("Enter");
   await expect(tracks).toHaveCount(12);
+  await expect(tracks.locator('[title*="No observations"]')).toHaveCount(14);
   await expect(tracks.last().locator("[title]").first()).toHaveAttribute(
     "title",
     /Agent 1 · Coast/,
@@ -1466,7 +1509,7 @@ test("ordered agents share five rows, project colors and exact gaps at both widt
   await toggle.click();
   await expect(tracks).toHaveCount(0);
   await expect(list.getByRole("listitem")).toHaveCount(5);
-  await button(page, "Show all 11").click();
+  await button(page, "Show all 11 agents").click();
   await expect(list.getByRole("listitem")).toHaveCount(11);
   await expectNoHorizontalScroll(page);
   await toggle.click();
@@ -1676,6 +1719,8 @@ test("a quiet minute on yesterday reads only today's totals", async ({ page }) =
   await button(page, "Previous day").click();
   await expect(daily(page)).toContainText("No saved work on this day.");
   await expect(daily(page)).toContainText("No observations");
+  // Finish the delayed read for the selected day before counting the minute refresh.
+  await expect(daily(page)).toContainText("Connect GitHub");
   await withTestDatabase((db) =>
     db.query(
       `INSERT INTO "TimeEntry" (id,"workspaceId","projectId","creationKey","startsAt","endsAt",billable,"updatedAt")
@@ -1697,6 +1742,7 @@ test("a quiet minute on yesterday reads only today's totals", async ({ page }) =
   await expect(daily(page)).toContainText("Show all 55");
   expect(reads.filter((path) => path === "work-history/search")).toHaveLength(2);
   expect(minute).toContain("projects/search");
+  expect(minute).not.toContain("github-activity");
   expect(minute).toHaveLength(6);
   expect(minute.filter((path) => path === "work-history/search")).toHaveLength(1);
 });
@@ -1806,4 +1852,42 @@ test("ten timer ticks render the monthly charts once", async ({ page }) => {
     if (second < 10) expect(await renders()).toBe(0);
   }
   await expect.poll(renders).toBe(1);
+});
+
+test("the phone card keeps its height until the next day loads and fits a short list", async ({
+  page,
+}) => {
+  const p = await personal(page);
+  await setE2eTimeZone(owner.email, "UTC");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await withTestDatabase((db) =>
+    db.query(
+      `INSERT INTO "TimeEntry" (id,"workspaceId","projectId","creationKey","startsAt","endsAt",billable,"updatedAt")
+       SELECT gen_random_uuid(),$1,$2,gen_random_uuid(),current_date+i*interval '1 minute',current_date+(i+1)*interval '1 minute',false,now()
+       FROM generate_series(-1,4) i`,
+      [p.workspaceId, p.id],
+    ),
+  );
+  await page.goto("/app");
+  const area = daily(page);
+  const entries = area.getByRole("list", { name: "Saved work" }).getByRole("listitem");
+  await expect(entries).toHaveCount(5);
+  await expect(area).toContainText("Connect GitHub");
+  const height = async () => (await area.boundingBox())!.height;
+  const full = await height();
+  const held = gate();
+  await page.route(p.api + "/work-history/search", async (route) => {
+    await held.wait;
+    await route.continue();
+  });
+  await button(page, "Previous day").press("Enter");
+  await expect(area).toContainText("Loading saved work");
+  expect(await height()).toBe(full);
+  held.open();
+  await expect(entries).toHaveCount(1);
+  await expect(area).toContainText("Connect GitHub");
+  expect(await height()).toBeLessThan(full - 180);
+  const agents = area.getByRole("heading", { name: "AI agents" });
+  const last = (await entries.boundingBox())!;
+  expect((await agents.boundingBox())!.y - last.y - last.height).toBeLessThan(16);
 });

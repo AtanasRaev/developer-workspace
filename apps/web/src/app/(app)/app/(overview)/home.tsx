@@ -41,8 +41,20 @@ export function Home({
   >;
 }) {
   const ready = useHydrated();
-  const { period, now, readClock, results, timerPending, refresh, publish, more, picked, choose } =
-    useHome(workspaceId, zone, initialNow);
+  const {
+    period,
+    now,
+    readClock,
+    github,
+    openPRs,
+    results,
+    timerPending,
+    refresh,
+    publish,
+    more,
+    picked,
+    choose,
+  } = useHome(workspaceId, zone, initialNow);
   const base = "/app/workspaces/" + workspaceId;
   const [dialog, open] = useState(false);
   const [created, confirm] = useState<Created | "recent">();
@@ -102,14 +114,14 @@ export function Home({
     <main
       id="main-content"
       tabIndex={-1}
-      className="@container grid min-w-0 grid-cols-1 gap-5 [&_.page-context>span]:sr-only max-[700px]:[&_.page-head_.connection-status]:ml-auto [&_.page-head_.page-actions]:contents! [&_.page-head_.page-context]:order-first [&_.page-head_.page-context]:flex-none! [&_.page-head_h1]:max-w-full!"
+      className="@container grid min-w-0 grid-cols-1 gap-5 [&_.page-context>span]:sr-only min-[700px]:max-[800px]:[&_.page-head]:gap-x-2 max-[700px]:[&_.page-head_.connection-status]:ml-auto [&_.page-head_.page-actions]:contents! [&_.page-head_.page-context]:order-first [&_.page-head_.page-context]:flex-none! [&_.page-head_h1]:max-w-full!"
     >
       <PageHead
         title="Overview"
         actions={
           <>
             <time
-              className="-order-1 mr-auto border-l pl-4 text-[13px] text-muted-foreground max-[700px]:order-none max-[700px]:basis-full max-[700px]:border-none max-[700px]:pl-0"
+              className="-order-1 mr-auto border-l pl-4 text-[13px] text-muted-foreground max-[700px]:order-none max-[700px]:basis-full max-[700px]:border-none max-[700px]:pl-0 min-[700px]:max-[800px]:pl-2 min-[700px]:max-[800px]:text-xs"
               dateTime={period.today}
             >
               {shortDay(period.today, period.today, true)}
@@ -186,7 +198,7 @@ export function Home({
           </p>
         )
       )}
-      <Blocks>
+      <Blocks timerPending={timerPending}>
         <div className="grid min-w-0 grid-cols-1 rounded-xl border bg-card @min-[52rem]:grid-cols-[clamp(16.6875rem,18.3vw,22.1875rem)_minmax(0,1fr)]">
           <div className="flex min-h-[15.75rem] min-w-0 flex-col rounded-t-xl border-b bg-primary/4 @min-[52rem]:rounded-l-xl @min-[52rem]:rounded-tr-none @min-[52rem]:border-r @min-[52rem]:border-b-0">
             <Patterns paints={paints} />
@@ -233,6 +245,10 @@ export function Home({
             {timer?.projectId && results.rate?.error && status("rate")}
           </div>
           <Daily
+            loading={!results[dayKey] || !results.observations || !github}
+            github={github}
+            choices={choices}
+            retryGitHub={() => void refresh(["github"])}
             stamp={now}
             paints={paints}
             retry={() => void refresh([dayKey])}
@@ -296,7 +312,7 @@ export function Home({
             {projects && !results.projects?.error && (
               <Projects
                 loading={!results.work}
-                {...{ projects, work, period, details, base, running }}
+                {...{ projects, work, period, details, base, running, github: openPRs }}
               />
             )}
           </section>

@@ -1,10 +1,11 @@
-import { overviewClock } from "./support/overview-clock";
+import { sampleActivity } from "./support/overview-github";
+import { overviewClock, test } from "./support/overview-clock";
 import { menuItem } from "./support/frame";
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { herdrBaseline, herdrSignal } from "../fixtures/herdr-monitoring";
 import { BASE_URL, E2E_USERS } from "./support/env";
-import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
+import { expect, expectNoHorizontalScroll, expectPageCsp, signUp } from "./support/fixtures";
 import {
   deleteE2eUsers,
   seedGitHubRepository,
@@ -371,12 +372,22 @@ const paths = [
   "work-history/search",
   "herdr-history",
 ];
-test("opening, a quiet minute and a return each read the seven sources once without GitHub", async ({
+test("a quiet minute and a return refresh the seven sources without another GitHub read", async ({
   page,
 }) => {
   const p = await personal(page);
   await seedGitHubRepository(p.id, true, "teamPageOwner");
   await page.clock.install();
+  await page.route(p.api + "/github-activity?*", (route) =>
+    route.fulfill({
+      json: {
+        data: sampleActivity(
+          [p.id],
+          Date.parse(new URL(route.request().url()).searchParams.get("from")!),
+        ),
+      },
+    }),
+  );
   const requests: string[] = [];
   page.on("request", (r) => {
     if (r.url().includes("/api/v1/")) requests.push(new URL(r.url()).pathname);
@@ -389,7 +400,7 @@ test("opening, a quiet minute and a return each read the seven sources once with
     await expect(main(page)).not.toContainText("Loading ");
     expect(
       requests.filter((path) => path.includes("github") || path.endsWith("project-figures")),
-    ).toEqual([]);
+    ).toEqual([p.api + "/github-activity"]);
   }
   await check(1);
   const initial = requests.filter((r) => r === "/api/v1/me").length;
@@ -482,6 +493,7 @@ for (const [path, label] of [
     } else await expect(main(page)).toContainText("Could not load " + label + ".");
     if (path === "daily-work")
       await expect(metric(page, "Worked this month")).toHaveText("Unknown");
+    await expect(main(page)).not.toContainText("Loading GitHub");
     requests.length = 0;
     const retry =
       path === "daily-work" || path === "finance-history"
@@ -567,6 +579,61 @@ test("a Monday month boundary and a changed zone invalidate both dated answers",
   await expect(page.getByLabel("Activity month", { exact: true })).toHaveValue("2026-05");
   await expect(metric(page, "Worked this month")).toHaveText("10m");
 });
+test("an earnings retry waits for the running timer after an external stop", async ({ page }) => {
+  const p = await personal(page);
+  // The rate must cover the entire first second of the timer.
+  await withTestDatabase((db) =>
+    db.query(
+      `INSERT INTO "ProjectRate" (id,"workspaceId","projectId",revision,amount,currency,"effectiveAt")
+       VALUES (gen_random_uuid(),$1,$2,1,360,'EUR',now()-interval '1 minute')`,
+      [p.workspaceId, p.id],
+    ),
+  );
+  const api = p.api + "/timer";
+  expect(
+    (
+      await page.request.patch(api, {
+        headers,
+        data: { action: "start", revision: 0, requestKey: randomUUID(), projectId: p.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  const finance = p.api + "/finance-history?*";
+  await page.route(finance, (route) => route.fulfill({ status: 503, json: {} }), { times: 1 });
+  await page.reload();
+  const earnings = metric(page, "Est. monthly earnings");
+  await expect(earnings).toHaveText("Could not load Try again");
+  await expect(timer(page).getByRole("timer")).not.toHaveText("00:00:00");
+  expect(
+    (
+      await page.request.patch(api, {
+        headers,
+        data: { action: "stop", revision: 1, requestKey: randomUUID(), billable: true },
+      })
+    ).ok(),
+  ).toBe(true);
+  const held = gate();
+  await page.route(
+    api,
+    async (route) => {
+      await held.wait;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  const read = page.waitForResponse(finance);
+  await earnings.getByRole("button", { name: "Try again" }).click();
+  const { data } = await (await read).json();
+  const amount = data.series[0].totals.estimated;
+  expect(Number(amount)).toBeGreaterThan(0);
+  await expect(timer(page)).toContainText("Active session");
+  await expect(earnings).toHaveText("Could not load Try again");
+  held.open();
+  await expect(timer(page)).toContainText("Ready to track");
+  await expect(earnings.locator("span[title]")).toHaveAttribute("title", amount + " EUR");
+  await expect(metric(page, "Worked today")).not.toHaveText("0m");
+});
+
 test("an external stop cannot show saved work beside the old clock", async ({ page }) => {
   const p = await personal(page);
   await page.reload();
@@ -750,6 +817,7 @@ test("checklist and project retries preserve intent, including repeated presses"
 });
 test("only the running project moves first and the focused row follows it", async ({ page }) => {
   const p = await personal(page, "Beacon");
+  await page.clock.install();
   await withTestDatabase(async (db) => {
     await db.query(
       `INSERT INTO "Project" (id,"workspaceId",name,"creationKey","updatedAt")
@@ -834,6 +902,7 @@ test("only the running project moves first and the focused row follows it", asyn
   await expect(rows(page).first().getByRole("link")).toHaveAttribute("href", p.path);
   await expect(rows(page)).toHaveCount(5);
   await expect(timer(page)).toContainText("Saved rate · No rate");
+  await expect(main(page)).not.toContainText("Loading GitHub");
   const reads: string[] = [];
   page.on("request", (r) => {
     if (r.url().includes(p.api)) reads.push(new URL(r.url()).pathname);
@@ -841,7 +910,31 @@ test("only the running project moves first and the focused row follows it", asyn
   const earnings = metric(page, "Est. monthly earnings");
   await earnings.getByRole("button", { name: "Try again" }).click();
   await expect(earnings).toHaveText("No amounts reported");
-  expect(reads).toEqual([p.api + "/finance-history"]);
+  await expect
+    .poll(() => reads.slice().sort())
+    .toEqual([p.api + "/finance-history", p.project + "/rates", p.api + "/timer"].sort());
+  const promoted = rows(page).getByRole("link", { name: /Beacon/ });
+  for (const move of [false, true]) {
+    const complete = gate();
+    await page.route(
+      p.api + "/timer",
+      async (route) => {
+        await complete.wait;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    await promoted.focus();
+    await page.clock.fastForward(60000);
+    await expect(promoted).toHaveCount(0);
+    const heading = main(page).getByRole("heading", { name: "Projects", exact: true });
+    await expect(heading).toBeFocused();
+    const other = button(page, "New project");
+    if (move) await other.focus();
+    complete.open();
+    await expect(promoted).toBeVisible();
+    await expect(move ? other : promoted).toBeFocused();
+  }
 });
 
 test("work outside the first search page wins over updates and ties use the project name", async ({
@@ -885,10 +978,28 @@ test("sign-out in a second tab clears Overview before Back, Forward and another 
   const member = E2E_USERS.teamPageMember;
   await deleteE2eUsers([member.email]);
   const p = await personal(page);
+  await page.route(p.api + "/github-activity?*", (route) =>
+    route.fulfill({
+      json: {
+        data: sampleActivity(
+          [p.id],
+          Date.parse(new URL(route.request().url()).searchParams.get("from")!),
+        ),
+      },
+    }),
+  );
   await page.goto(p.root + "/projects");
   await expect(main(page)).toContainText("Coastal survey");
   await page.goto("/app");
   await expect(rows(page)).toContainText("Coastal survey");
+  await main(page)
+    .getByRole("region", { name: "Daily activity" })
+    .getByRole("button", { name: "Show details" })
+    .click();
+  const previous = main(page).getByRole("button", { name: "Previous day" });
+  await expect(main(page).getByRole("link", { name: /Update dashboard/ })).toBeVisible();
+  await previous.press("Enter");
+  await expect(main(page).getByRole("link", { name: /Update dashboard/ })).toBeVisible();
   const other = await page.context().newPage();
   await other.goto("/app");
   await expect(timer(other)).toContainText("Ready to track");
@@ -910,6 +1021,7 @@ test("sign-out in a second tab clears Overview before Back, Forward and another 
           "projectCleared",
           String(
             !document.body.textContent?.includes("Coastal survey") &&
+              !document.body.textContent?.includes("Update dashboard") &&
               !document.querySelector("dialog[open]"),
           ),
         );
@@ -934,7 +1046,14 @@ test("sign-out in a second tab clears Overview before Back, Forward and another 
   await expect(page.locator("body")).not.toContainText("Coastal survey");
   await page.goto("/app");
   await expect(main(page)).toContainText("No active projects.");
+  await previous.press("Enter");
+  await expect(main(page).getByRole("link", { name: "Connect GitHub" })).toBeVisible();
+  await main(page)
+    .getByRole("region", { name: "Daily activity" })
+    .getByRole("button", { name: "Show details" })
+    .click();
   await expect(page.locator("body")).not.toContainText("Coastal survey");
+  await expect(page.locator("body")).not.toContainText("Update dashboard");
   await expect(page.locator('input[value="Private route"]')).toHaveCount(0);
   await other.close();
   await deleteE2eUsers([member.email]);
@@ -1135,25 +1254,30 @@ test("Reload projects after a lost save focuses a persistent link to the new fir
 for (const scenario of ["failed detail", "archive between reads"]) {
   test("worked projects fill the fifth row after " + scenario, async ({ page }) => {
     const p = await worked(page);
-    if (scenario === "failed detail") {
-      await page.route(p.project, (r) => r.fulfill({ status: 503, json: {} }), { times: 1 });
-    } else {
-      await page.route(
-        p.project,
-        async (route) => {
-          const result = await page.request.patch(p.project, {
-            headers,
-            data: { archive: true, revision: 0 },
-          });
-          expect(result.ok()).toBe(true);
-          await route.continue();
-        },
-        { times: 1 },
-      );
-    }
-    const detail = page.waitForResponse(p.project);
+    // A detail request from the sign-in visit can finish during the reload.
+    let reloaded = false;
+    const detail = page
+      .waitForEvent("framenavigated", (frame) => frame === page.mainFrame())
+      .then(() => {
+        reloaded = true;
+        return page.waitForRequest(p.project);
+      });
+    await page.route(
+      (url) => reloaded && url.href === BASE_URL + p.project,
+      async (route) => {
+        if (scenario === "failed detail") return route.fulfill({ status: 503, json: {} });
+        const result = await page.request.patch(p.project, {
+          headers,
+          data: { archive: true, revision: 0 },
+        });
+        expect(result.ok()).toBe(true);
+        await route.continue();
+      },
+      { times: 1 },
+    );
     await page.reload();
-    expect((await detail).status()).toBe(scenario === "failed detail" ? 503 : 200);
+    const response = await (await detail).response();
+    expect(response?.status()).toBe(scenario === "failed detail" ? 503 : 200);
     if (scenario === "failed detail")
       await expect(main(page)).toContainText("Could not load project details.");
     await expect(rows(page)).toHaveCount(5);
@@ -1569,8 +1693,10 @@ test("the day and month use the same project marks in both themes", async ({ pag
   await expect(day.locator("line")).toHaveCount(0);
   await expect(day.locator("summary")).toHaveCount(4);
   await expect(day.locator("rect")).toHaveCount(9);
-  await expect(day.getByRole("link").first()).toContainText("Atlas");
-  await expect(day.getByRole("link").nth(3)).toContainText("Gaps are pauses.");
+  await expect(day.getByRole("link").and(page.locator("li a")).first()).toContainText("Atlas");
+  await expect(day.getByRole("link").and(page.locator("li a")).nth(3)).toContainText(
+    "Gaps are pauses.",
+  );
   await page.setViewportSize({ width: 1440, height: 960 });
   await expect(day.locator("foreignObject").first()).toContainText("Map editor");
   await day.getByRole("button", { name: "Hide details" }).click();

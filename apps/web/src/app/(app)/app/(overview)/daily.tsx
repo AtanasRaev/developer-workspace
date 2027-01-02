@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { HerdrHistory } from "@devws/contracts/herdr-history";
 import { axis, deviceChoice, historyLabels, durations } from "@/components/app/herdr-history-data";
 import { shortDuration, overviewTime } from "@/lib/display";
@@ -13,6 +13,7 @@ import { useHydrated } from "@/components/app/use-hydrated";
 import { Icon } from "@/components/ui/icon";
 import {
   AgentTrack,
+  packAgents,
   AgentStrip,
   Legend,
   currentCounts,
@@ -20,7 +21,8 @@ import {
   useTrackWidth,
   type AgentRow,
 } from "./agent-tracks";
-import type { Data } from "./read";
+import { activity, GitHubLane, GitHubDetails, type GitHubResult } from "./github";
+import type { Data, available } from "./read";
 import { CalendarControl } from "./calendar-control";
 
 type Scale = ReturnType<typeof axis>;
@@ -45,12 +47,14 @@ function ShowAll({
   expanded,
   show,
   className = "",
+  agents = false,
 }: {
   count: number;
   limit: number;
   expanded: boolean;
   show: (value: boolean) => void;
   className?: string;
+  agents?: boolean;
 }) {
   if (count <= limit) return null;
   return (
@@ -64,7 +68,7 @@ function ShowAll({
       aria-expanded={expanded}
       onClick={() => show(!expanded)}
     >
-      {expanded ? "Show fewer" : "Show all " + count}
+      {expanded ? "Show fewer" : "Show all " + count + (agents ? " agents" : "")}
     </button>
   );
 }
@@ -241,7 +245,42 @@ function Observations({
   );
 }
 
+function DailyCard({ loading, children }: { loading: boolean; children: ReactNode }) {
+  const content = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (loading) return;
+    const node = content.current!;
+    // Keep the last complete height through all replies for the next day.
+    const observer = new ResizeObserver(() => {
+      node.style.setProperty("--day-height", node.getBoundingClientRect().height + "px");
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [loading]);
+  return (
+    <section
+      data-slot="card"
+      aria-labelledby="daily"
+      className="@container min-h-[15.75rem] min-w-0 px-4 pb-2 text-xs"
+    >
+      <div
+        ref={content}
+        className={
+          "-mx-4 px-4 " +
+          (loading ? "@max-[32rem]:h-[var(--day-height)] @max-[32rem]:overflow-auto" : "")
+        }
+      >
+        {children}
+      </div>
+    </section>
+  );
+}
+
 export function Daily({
+  loading,
+  github,
+  choices,
+  retryGitHub,
   stamp,
   paints,
   date,
@@ -257,6 +296,10 @@ export function Daily({
   base,
   retry,
 }: {
+  loading: boolean;
+  github?: GitHubResult;
+  choices: ReturnType<typeof available>;
+  retryGitHub: () => void;
   stamp: number;
   paints: Palette;
   date: string;
@@ -272,6 +315,7 @@ export function Daily({
   base: string;
   retry: () => void;
 }) {
+  const model = activity(github, choices);
   const timeline = useTimeline(
     date,
     today,
@@ -280,6 +324,7 @@ export function Daily({
     saved,
     history?.detailAvailable ? history.lanes : undefined,
     running,
+    model.events.map((row) => row.stamp),
   );
   const scale = timeline.bounds;
   const time = clock(zone, scale);
@@ -296,6 +341,7 @@ export function Daily({
     width,
     timeline.fraction,
   );
+  const packed = packAgents(sessions);
   const [allFor, showAll] = useState("");
   const all = allFor === date;
   const visible = all ? sessions : sessions.slice(0, summaryLimit);
@@ -333,7 +379,7 @@ export function Daily({
   const agentTitleRow = (
     <h3 className="font-semibold">
       <button
-        className="flex min-h-6 items-center gap-2"
+        className="-mx-1 flex min-h-6 items-center gap-2 px-1 focus-visible:-outline-offset-2!"
         aria-expanded={expanded && !!lanes.length}
         disabled={!lanes.length}
         type="button"
@@ -350,11 +396,7 @@ export function Daily({
     </h3>
   );
   return (
-    <section
-      data-slot="card"
-      aria-labelledby="daily"
-      className="@container min-h-[15.75rem] min-w-0 px-4 pb-2 text-xs"
-    >
+    <DailyCard loading={loading}>
       <div className="-mx-4">
         <CardHeader id="daily" title="Daily activity">
           <CalendarControl value={date} max={today} unit="day" choose={choose} />
@@ -371,7 +413,7 @@ export function Daily({
           clock change.
         </p>
       )}
-      <div className="grid min-w-0 grid-cols-1 items-center @min-[32rem]:grid-cols-[clamp(7.625rem,11cqw,10rem)_minmax(0,1fr)] @min-[32rem]:pr-4">
+      <div className="grid min-w-0 grid-cols-1 items-center @min-[32rem]:grid-cols-[clamp(8.25rem,11cqw,10rem)_minmax(0,1fr)] @min-[32rem]:pr-4">
         <div className="flex items-center justify-between @min-[32rem]:block @min-[32rem]:pt-6">
           {workTitle}
           {saved && (
@@ -390,7 +432,7 @@ export function Daily({
             className={
               timeline.live
                 ? "text-muted-foreground"
-                : "absolute inset-x-0 top-2 text-muted-foreground @min-[32rem]:top-8"
+                : "text-muted-foreground @max-[32rem]:my-2 @min-[32rem]:absolute @min-[32rem]:inset-x-0 @min-[32rem]:top-8"
             }
           >
             {workStatus ??
@@ -398,7 +440,7 @@ export function Daily({
           </div>
           <ul
             aria-label={timeline.live ? "Work intervals" : "Saved work"}
-            className="my-2 grid min-h-[12.75rem] min-w-0 content-start gap-1 @min-[32rem]:hidden"
+            className="my-2 grid min-w-0 content-start gap-1 empty:hidden @min-[32rem]:hidden"
           >
             {timeline.live && (
               <li className="flex min-w-0 items-center gap-2 rounded bg-muted p-2">
@@ -444,17 +486,21 @@ export function Daily({
         </div>
         <div className="flex items-center justify-between @min-[32rem]:block">
           {agentTitleRow}
-          {counts && <span className="text-[0.6875rem] text-muted-foreground">{counts}</span>}
+          {counts && (
+            <span className="text-[0.6875rem] text-muted-foreground @min-[32rem]:relative @min-[32rem]:-top-1">
+              {counts}
+            </span>
+          )}
         </div>
         <div
           ref={ref}
-          className="relative grid min-h-12 min-w-0 grid-cols-1 items-center text-muted-foreground @max-[32rem]:min-h-26 [&>p]:p-0"
+          className="relative grid min-h-6 min-w-0 grid-cols-1 items-center text-muted-foreground @min-[32rem]:min-h-10 [&>p]:p-0"
         >
           {agentMessage}
           {sessions.length > 0 && (
             <>
               <div className="@max-[32rem]:hidden">
-                <AgentTrack rows={sessions} time={time} />
+                <AgentTrack tracks={packed} time={time} />
               </div>
               <ul
                 aria-label="Agent sessions"
@@ -509,7 +555,7 @@ export function Daily({
               </div>
               <div className="min-w-0 border-t">
                 {row.pieces.length ? (
-                  <AgentTrack rows={[row]} time={time} single />
+                  <AgentTrack tracks={[{ session: row, row: 0 }]} time={time} />
                 ) : (
                   <span>See event details</span>
                 )}
@@ -518,23 +564,51 @@ export function Daily({
           ))}
         <ShowAll
           className={expanded ? "col-span-full" : "@min-[32rem]:hidden"}
+          agents
           count={sessions.length}
           limit={summaryLimit}
           expanded={all}
           show={(value) => showAll(value ? date : "")}
         />
+        <GitHubLane
+          model={model}
+          connect={
+            base + "/projects" + (choices.length === 1 ? "/" + choices[0]!.id + "/github" : "")
+          }
+          time={time}
+          width={width}
+          fraction={timeline.fraction}
+          now={timeline.mismatch ? undefined : now}
+          retry={retryGitHub}
+          open={() => show(true)}
+        />
       </div>
       {missing && (
         <p>
           Some intervals are unavailable.{" "}
-          <button type="button" className="underline" onClick={retry}>
+          <button type="button" className="min-h-6 underline" onClick={retry}>
             Try again
           </button>
         </p>
       )}
-      <div className="mt-6 flex flex-wrap items-center justify-between gap-2 text-[0.6875rem] text-muted-foreground">
-        <span>{zone}</span>
-        <Legend thin={sessions.some((row) => row.pieces.some((p) => p.thin))} />
+      <div className="flex flex-wrap items-center justify-between gap-1 text-[0.6875rem] text-muted-foreground">
+        {!expanded && packed.length < sessions.length ? (
+          <button
+            type="button"
+            className="hidden min-h-6 hover:underline @min-[32rem]:block"
+            onClick={() => {
+              expand(true);
+              showAll(date);
+            }}
+          >
+            Show all {sessions.length} agents
+          </button>
+        ) : (
+          <span className="hidden max-w-28 truncate @min-[46rem]:block" title={zone}>
+            {zone}
+          </span>
+        )}
+        <Legend details={details} thin={sessions.some((row) => row.pieces.some((p) => p.thin))} />
         <button
           type="button"
           disabled={!ready}
@@ -547,11 +621,11 @@ export function Daily({
       </div>
       <div hidden={!details}>
         <div className="mt-2 grid grid-cols-1 gap-2 border-t pt-2">
-          {!timeline.mismatch && (
-            <p>
-              {zone} · {scale.dayMs / 3600000} hours
-            </p>
-          )}
+          <p>
+            {zone}
+            {!timeline.mismatch && " · " + scale.dayMs / 3600000 + " hours"}
+          </p>
+          {details && <GitHubDetails model={model} time={time} />}
           <Saved key={"work-" + date} day={saved} {...{ base, timeline, paints, time }} />
           <p className="text-xs text-muted-foreground">
             Agent time is separate from your work. Blank areas have no observations.
@@ -565,6 +639,6 @@ export function Daily({
           />
         </div>
       </div>
-    </section>
+    </DailyCard>
   );
 }

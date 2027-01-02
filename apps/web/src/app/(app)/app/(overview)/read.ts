@@ -1,5 +1,6 @@
 import type {
   DailyWork,
+  GitHubActivity,
   FinanceHistory,
   ProjectSearch,
   ProjectDetailItem,
@@ -7,6 +8,7 @@ import type {
   TimerSnapshot,
 } from "@devws/contracts";
 import type { HerdrMonitoring } from "@devws/contracts/herdr-monitoring";
+import { dayBounds } from "@/lib/local-calendar";
 import { Temporal } from "@js-temporal/polyfill";
 import { month, dataReader } from "@/components/app/overview/read";
 import { hasElapsed, readSnapshot } from "@/components/app/time-entries/use-timer";
@@ -17,6 +19,7 @@ import type { HerdrHistory } from "@devws/contracts/herdr-history";
 
 export type Period = ReturnType<typeof month>;
 export type Data = {
+  github: GitHubActivity;
   today: DayTotals | SavedDay;
   saved: SavedDay;
   observations: HerdrHistory | null;
@@ -73,6 +76,12 @@ export function readers(api: string, period: Period, data: ReturnType<typeof dat
   const activity = activityReads(api, period, data);
   return {
     ...activity,
+    async github(day: string) {
+      const { start, end } = dayBounds(day, period.zone);
+      if (+end <= +start || +end - +start > 25 * 3600000) throw new Error();
+      const query = new URLSearchParams({ from: start.toISOString(), to: end.toISOString() });
+      return data<GitHubActivity>(api + "/github-activity?" + query);
+    },
     async timer() {
       const value = readSnapshot({ data: await data(api + "/timer") }, false, true);
       if (!hasElapsed(value)) throw new Error();

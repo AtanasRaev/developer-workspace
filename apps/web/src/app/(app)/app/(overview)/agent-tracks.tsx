@@ -4,6 +4,7 @@ import type { Data } from "./read";
 import { agentNames } from "@/components/app/herdr-agent-labels";
 import { durations } from "@/components/app/history-labels";
 import { color } from "./activity-data";
+import { GitHubKey } from "./github";
 import type { Timeline } from "./timeline";
 
 export function currentCounts(agents?: Data["agents"]) {
@@ -91,9 +92,15 @@ export function prepareAgents(
 }
 export type AgentRow = ReturnType<typeof prepareAgents>[number];
 
-export function Legend({ thin }: { thin: boolean }) {
+export function Legend({ thin, details }: { thin: boolean; details: boolean }) {
   return (
-    <div className="hidden flex-wrap items-center justify-center gap-3 text-[0.6875rem] text-muted-foreground @min-[32rem]:flex">
+    <div
+      data-key=""
+      className={
+        "flex-wrap items-center justify-center gap-1 text-[0.6875rem] text-muted-foreground @min-[42rem]:flex @min-[46rem]:gap-2 @min-[48rem]:gap-3 @max-[46rem]:[&>span]:gap-0.5 " +
+        (details ? "flex" : "hidden")
+      }
+    >
       <span className="flex items-center gap-1">
         <i className={"h-2.5 w-5 rounded-sm " + waiting} /> Waiting
       </span>
@@ -105,33 +112,43 @@ export function Legend({ thin }: { thin: boolean }) {
           <i className="h-[3px] w-5 rounded bg-muted-foreground/70" /> Idle or finished
         </span>
       )}
+      <GitHubKey />
     </div>
   );
 }
 
-export function AgentTrack({
-  rows,
-  time,
-  single = false,
-}: {
-  rows: AgentRow[];
-  time: (value: string) => string;
-  single?: boolean;
-}) {
-  // Reserve one continuous range per session, including its observation gaps.
+export function packAgents(rows: AgentRow[]) {
+  // Assign complete sessions, including their gaps. Keep live work ahead of idle time.
+  const priority = (row: AgentRow) =>
+    row.active ? 0 : row.pieces.some((p) => p.state === "working" || p.state === "waiting") ? 1 : 2;
   const tracks: { left: number; right: number }[][] = [];
-  const bars = rows.map(({ pieces, name, project, key }) => {
-    if (!pieces.length) return null;
+  const placed = [];
+  for (const session of [...rows].sort((a, b) => priority(a) - priority(b))) {
+    const { pieces } = session;
+    if (!pieces.length) continue;
     const left = pieces[0]!.left;
     const right = pieces.reduce((end, p) => Math.max(end, p.left + p.size), left);
     let row = tracks.findIndex((track) =>
       track.every((span) => span.right <= left || span.left >= right),
     );
     if (row < 0) {
+      if (tracks.length === 3) continue;
       row = tracks.length;
       tracks.push([]);
     }
     tracks[row]!.push({ left, right });
+    placed.push({ session, row });
+  }
+  return placed;
+}
+export function AgentTrack({
+  tracks,
+  time,
+}: {
+  tracks: ReturnType<typeof packAgents>;
+  time: (value: string) => string;
+}) {
+  const bars = tracks.map(({ row, session: { key, pieces, name, project } }) => {
     return (
       <div key={key} className="contents">
         {pieces.map((p, i) => (
@@ -153,13 +170,11 @@ export function AgentTrack({
     );
   });
   return (
-    <div
-      role="group"
-      aria-label="Agent intervals"
-      tabIndex={tracks.length > (single ? 2 : 3) ? 0 : undefined}
-      className={"grid min-w-0 items-center overflow-y-auto " + (single ? "h-10" : "h-12")}
-    >
-      <div className="relative" style={{ height: Math.max(10, tracks.length * 14 - 4) }}>
+    <div role="group" aria-label="Agent intervals" className="grid h-10 min-w-0 items-center">
+      <div
+        className="relative"
+        style={{ height: 10 + Math.max(0, ...tracks.map((t) => t.row)) * 14 }}
+      >
         {bars}
       </div>
     </div>

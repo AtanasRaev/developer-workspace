@@ -20,6 +20,7 @@ import { scanAccessibility } from "./support/scan-accessibility";
 import {
   deleteE2eUsers,
   prepareSettingsMember,
+  withTestDatabase,
   setSettingsTokenLimit,
   seedWorkspacePageTeams,
   setE2ePlatformRole,
@@ -1706,3 +1707,32 @@ for (const reset of [true, false]) {
     }
   });
 }
+
+test("slow and failed checklist evidence leaves other preferences usable", async ({ page }) => {
+  const user = E2E_USERS.settingsPreferences;
+  await deleteE2eUsers([user.email]);
+  await signUp(page, user);
+  await page.goto(root);
+  await withTestDatabase(async (db) => {
+    await db.query("BEGIN");
+    try {
+      await db.query(
+        'LOCK TABLE "CompletedTimerSession", "ProjectTimerRequest" IN ACCESS EXCLUSIVE MODE',
+      );
+      await page.goto(preferences, { waitUntil: "commit" });
+      await expect(button(page, "Dark")).toBeEnabled();
+      await expect(page.getByText("Loading checklist…")).toBeVisible();
+      await button(page, "Dark").click();
+      await expect(button(page, "Dark")).toHaveAttribute("aria-pressed", "true");
+      const cancelled = await db.query(
+        "SELECT pg_cancel_backend(pid) FROM pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))",
+      );
+      expect(cancelled.rowCount).toBe(1);
+      await expect(page.getByText("Could not load checklist.")).toBeVisible();
+      await button(page, "Light").click();
+      await expect(button(page, "Light")).toHaveAttribute("aria-pressed", "true");
+    } finally {
+      await db.query("ROLLBACK");
+    }
+  });
+});

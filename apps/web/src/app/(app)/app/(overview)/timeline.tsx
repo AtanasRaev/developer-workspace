@@ -16,6 +16,7 @@ export function useTimeline(
   day?: SavedDay,
   lanes: HistoryLane[] = [],
   running?: TimerSnapshot,
+  eventTimes: number[] = [],
 ) {
   const bounds = axis(date, zone, []);
   const since = running?.runningSince;
@@ -74,6 +75,7 @@ export function useTimeline(
       for (const mark of lane.marks) include(Date.parse(mark.time));
     }
   if (live) include(startTime!);
+  for (const time of eventTimes) include(time);
   if (early > late) {
     early = bounds.start;
     late = bounds.end;
@@ -229,19 +231,23 @@ export function TimelineChart({
                   strokeWidth="1"
                   fill={paint(p)}
                   className={
-                    wide && !p.pattern
+                    !p.pattern
                       ? "fill-[color-mix(in_srgb,currentColor_18%,theme(colors.card))]"
                       : undefined
                   }
                 />
-                {wide && (
-                  <foreignObject x={x + 5} y={y} width={size - 5} height={60}>
-                    <div className="h-full py-1.5 text-[10.5px] leading-4">
+                {size >= 40 && (
+                  <foreignObject x={x + 4} y={y} width={size - 8} height={heights[track]}>
+                    <div className="flex h-full flex-col justify-center text-[10.5px] leading-4">
                       <div className="truncate text-[11px] font-semibold">{row.name}</div>
-                      <div className="truncate text-foreground">{row.title}</div>
-                      <div className="truncate">
-                        {seconds === undefined ? "Running" : shortDuration(seconds)}
-                      </div>
+                      {wide && (
+                        <>
+                          <div className="truncate text-foreground">{row.title}</div>
+                          <div className="truncate">
+                            {seconds === undefined ? "Running" : shortDuration(seconds)}
+                          </div>
+                        </>
+                      )}
                     </div>
                   </foreignObject>
                 )}

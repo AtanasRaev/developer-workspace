@@ -1,5 +1,5 @@
 "use client";
-import { checklistDisplay } from "./checklist-display";
+import { checklistDisplay, showChecklist } from "./checklist-display";
 import { useHydrated } from "./use-hydrated";
 import { ProgressBar } from "../ui/summary";
 import { useEffect, useState } from "react";
@@ -29,13 +29,13 @@ export function OnboardingChecklist({
   const required = steps.filter((step) => !step.optional);
   const next = required.find((step) => !step.done);
   const done = required.filter((step) => step.done).length;
-  const show = requested || (ready && checklistDisplay() === "show");
+  const show = showChecklist(hidden, !next, ready, requested);
   useEffect(() => {
     if (!ready || hidden) return;
     if (next?.id) checklistDisplay("reset");
     else checklistDisplay(show ? "show" : "complete");
   }, [ready, hidden, next?.id, show]);
-  if (hidden || (!next && !show)) return null;
+  if (!show) return null;
   return (
     <section
       aria-labelledby="get-started"

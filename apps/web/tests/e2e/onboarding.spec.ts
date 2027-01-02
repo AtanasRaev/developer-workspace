@@ -197,6 +197,10 @@ test("a new verified user completes the core checklist and can hide and show it"
   await expect(page.getByRole("list", { name: "Time entries" }).getByRole("listitem")).toHaveCount(
     1,
   );
+  await page.goto("/app/settings?tab=preferences");
+  const completed = page.getByRole("switch", { name: "Show checklist" });
+  await expect(completed).toBeEnabled();
+  await expect(completed).not.toBeChecked();
   await overview.press("Enter");
   await expect(page.getByRole("region", { name: "Your timer" })).toBeVisible();
   await expect(heading).toHaveCount(0);
@@ -204,8 +208,31 @@ test("a new verified user completes the core checklist and can hide and show it"
   await page.getByRole("link", { name: "Preferences", exact: true }).press("Enter");
   const toggle = page.getByRole("switch", { name: "Show checklist" });
   await expect(toggle).toHaveAttribute("aria-checked", "false");
+  const attempts: boolean[] = [];
+  await page.route(
+    "/api/v1/account/onboarding",
+    async (route) => {
+      attempts.push(route.request().postDataJSON().hidden);
+      if (attempts.length === 1) return route.fulfill({ status: 403, json: {} });
+      if (attempts.length === 2) {
+        expect((await route.fetch()).ok()).toBe(true);
+        return route.abort();
+      }
+      await route.continue();
+    },
+    { times: 3 },
+  );
+  await toggle.press("Space");
+  await expect(page.getByRole("main").getByRole("alert")).toContainText(
+    "You cannot make this change.",
+  );
+  await expect(toggle).not.toBeChecked();
+  await toggle.press("Space");
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("did not confirm");
+  await expect(toggle).not.toBeChecked();
   await toggle.press("Space");
   await expect(toggle).toHaveAttribute("aria-checked", "true");
+  expect(attempts).toEqual([false, false, false]);
   await overview.press("Enter");
   await expect(timerStep.getByText("Done", { exact: true })).toBeVisible();
 

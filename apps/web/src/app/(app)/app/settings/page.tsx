@@ -12,14 +12,14 @@ import { Tabs } from "@/components/ui/surfaces";
 import { alertPreferences } from "@/modules/herdr/alerts";
 import { readAccountEmailStatus } from "@/modules/identity/email-verification";
 import { getPageMe } from "@/modules/identity/me";
-import { readOnboardingPreference } from "@/modules/onboarding";
+import { readOnboardingCompletion, readOnboardingPreference } from "@/modules/onboarding";
 import { BillingSection } from "@/components/app/billing-section";
 import { readWorkspacePageCursor } from "@/components/app/workspace-page-links";
 import { withPageErrors } from "@/lib/page-errors";
 import { requirePageSession } from "@/lib/page-session";
 import { getAccountBilling } from "@/modules/billing/account";
 import { isPlatformAdmin } from "@/modules/plans/authorization";
-import { listWorkspacesForUser } from "@/modules/workspaces/queries";
+import { listWorkspacesForUser, personalWorkspaceForMenu } from "@/modules/workspaces/queries";
 
 export const metadata: Metadata = { title: "Settings · DevAxis" };
 
@@ -115,8 +115,12 @@ async function Settings({ tab, query }: { tab: (typeof tabs)[number][0]; query: 
     const [checklist, alerts] = await withPageErrors(() =>
       Promise.all([readOnboardingPreference(principal), alertPreferences(principal)]),
     );
+    const complete = personalWorkspaceForMenu(principal)
+      .then((workspace) => (workspace ? readOnboardingCompletion(principal, workspace.id) : false))
+      .catch(() => null);
     return (
       <Preferences
+        complete={complete}
         initial={{ ...preferences, ...checklist, ...alerts }}
         currencies={SUPPORTED_PROJECT_CURRENCIES}
         zones={[...new Set(["UTC", preferences.timezone, ...Intl.supportedValuesOf("timeZone")])]}

@@ -1,13 +1,15 @@
+import type { ProjectListItem } from "@devws/contracts";
 import { Temporal } from "@js-temporal/polyfill";
 import { PAGE_READY } from "@/components/app/session-keep-alive";
 import { serverClock } from "./clock";
 import { useContext, useEffect, useEffectEvent, useRef, useState } from "react";
+import { DirectoryError } from "@/components/app/directory-read";
 import { AccessDenied } from "@/components/app/workspace-access";
 import { useLoader } from "@/components/app/overview/use-loader";
 import { useProjectVisibility } from "@/components/app/overview/visibility";
 import { month, dataReader } from "@/components/app/overview/read";
 import { sameDetails } from "@/components/app/time-entries/use-timer";
-import { returnCheck } from "@/lib/api/client";
+import { returnCheck, withReturnCheck } from "@/lib/api/client";
 import { readers, recent, type Data } from "./read";
 import { activityMinimum } from "./activity-data";
 
@@ -57,6 +59,13 @@ export function useHome(workspaceId: string, zone: string, initialNow: string) {
   }
   const values = useRef<Partial<Data>>({});
   const pages = useRef(1);
+  const githubDay = useRef("");
+  const githubZone = useRef(zone);
+  const repositories = useRef(new Map<string, ProjectListItem["repository"]>());
+  const complete = useRef(new Map<string, Data["github"]>());
+  const retryAt = useRef(0);
+  const [waiting, wait] = useState(false);
+  const [latest, remember] = useState<{ value?: Data["github"] }>();
   const lastCheck = useRef<Promise<Response> | undefined>(undefined);
 
   function store<K extends Key>(key: K, value: Data[K]) {
@@ -68,6 +77,7 @@ export function useHome(workspaceId: string, zone: string, initialNow: string) {
     key: K,
     read: (source: ReturnType<typeof readers>) => Promise<Data[K]>,
     done?: (value: Data[K]) => void,
+    handleError?: (error: unknown) => boolean,
   ) {
     const target = current.current;
     const check = returnCheck();
@@ -90,7 +100,8 @@ export function useHome(workspaceId: string, zone: string, initialNow: string) {
         if (done) done(value);
         else store(key, value);
       },
-      () => {
+      (error) => {
+        if (handleError?.(error)) return;
         if (key !== "timer" && key !== "projects") delete values.current[key];
         set((prev) => ({
           ...prev,
@@ -99,6 +110,7 @@ export function useHome(workspaceId: string, zone: string, initialNow: string) {
             error:
               "Could not load " +
               {
+                github: "GitHub activity",
                 today: "saved work",
                 saved: "saved work",
                 observations: "agent history",
@@ -203,6 +215,91 @@ export function useHome(workspaceId: string, zone: string, initialNow: string) {
     } else void rate();
   }
 
+  // Home remounts for a different account or workspace. Search can omit a
+  // project or return it on a later page. Only compare two known connections.
+  function selectGitHub(retry = false, projects?: Data["projects"]) {
+    const { today, zone } = current.current;
+    const day = selection.current.day || today;
+    let connectionChanged = false;
+    for (const { id, repository } of projects?.items ?? []) {
+      const previous = repositories.current.get(id);
+      // null means unlinked. undefined means this is the first result for the project.
+      if (
+        previous !== undefined &&
+        (previous?.name !== repository?.name || previous?.status !== repository?.status)
+      )
+        connectionChanged = true;
+      repositories.current.set(id, repository);
+    }
+    const changedKey = githubZone.current !== zone || connectionChanged;
+    const changed = changedKey || githubDay.current !== day;
+    if (!changed && !retry) return;
+    if (changedKey) {
+      githubZone.current = zone;
+      complete.current.clear();
+      // Even a disconnected row must lose its last count before the next read.
+      remember(connectionChanged ? {} : undefined);
+    }
+    githubDay.current = day;
+    active.current.github?.abort();
+    if (changed || !values.current.github) clear(["github"]);
+    const cached = !retry && complete.current.get(day);
+    if (cached) {
+      wait(false);
+      store("github", cached);
+      return;
+    }
+    const check = returnCheck();
+    function receive(value: Data["github"]) {
+      wait(false);
+      remember({ value });
+      const denied = new Set(
+        value.projects
+          .filter((p) => p.status === "needs_attention" || p.status === "no_permission")
+          .map((p) => p.projectId),
+      );
+      if (denied.size) {
+        for (const [date, saved] of complete.current) {
+          if (saved.projects.some((p) => denied.has(p.projectId))) complete.current.delete(date);
+        }
+      }
+      if (
+        day < periodAt(clock.current()).today &&
+        value.projects.every((p) => p.status === "read" && !p.incomplete.length)
+      )
+        complete.current.set(day, value);
+      store("github", value);
+    }
+    function schedule(delay: number, automatic: boolean) {
+      // The loader aborts this reservation on pagehide, unmount or a new selection.
+      const controller = reserve("github");
+      const timeout = window.setTimeout(() => {
+        retryAt.current = 0;
+        withReturnCheck(returnCheck() ?? check, () => {
+          void run("github", (source) => source.github(day), receive, failed);
+        });
+      }, delay);
+      controller.signal.addEventListener("abort", () => window.clearTimeout(timeout), {
+        once: true,
+      });
+      function failed(error: unknown) {
+        if (!automatic && error instanceof DirectoryError && error.status === 429) {
+          const now = clock.current();
+          const untilNextMinute = 60000 - (now % 60000) + 100;
+          retryAt.current = now + untilNextMinute;
+          wait(true);
+          schedule(untilNextMinute, true);
+          return true;
+        }
+        wait(false);
+        return false;
+      }
+    }
+    const remaining = retryAt.current - clock.current();
+    wait(remaining > 0);
+    schedule(Math.max(changed ? 500 : 0, remaining), remaining > 0);
+  }
+
   function details() {
     const { work, projects } = values.current;
     if (!work || !projects) return;
@@ -235,12 +332,13 @@ export function useHome(workspaceId: string, zone: string, initialNow: string) {
     } else if (keys === primary && !selection.current.day) keys = [...keys, "observations"];
     const day = selection.current.day || next.today;
     const selectedMonth = selection.current.month;
+    if (githubDay.current || !keys.includes("projects")) selectGitHub(keys.includes("github"));
     if (keys.includes("work") || keys.includes("projects")) active.current.details?.abort();
     // With an active timer, keep the last pair until we know if a stop
     // invalidated this sample. The initial reads can render independently.
     const activeTimer = values.current.timer?.projectId;
     const timer =
-      keys.includes("timer") || (activeTimer && keys.includes("work"))
+      keys.includes("timer") || (activeTimer && (keys.includes("work") || keys.includes("money")))
         ? run("timer", (source) => source.timer(), publish)
         : undefined;
     await Promise.all(
@@ -264,16 +362,27 @@ export function useHome(workspaceId: string, zone: string, initialNow: string) {
             );
             break;
           case "projects":
-            await run("projects", async (source) => {
-              const page = await source.projects();
-              for (let i = 1; i < pages.current && page.nextCursor; i++) {
-                const more = await source.projects(page.nextCursor);
-                const ids = new Set(page.items.map((p) => p.id));
-                page.items.push(...more.items.filter((p) => !ids.has(p.id)));
-                page.nextCursor = more.nextCursor;
-              }
-              return page;
-            });
+            await run(
+              "projects",
+              async (source) => {
+                const page = await source.projects();
+                for (let i = 1; i < pages.current && page.nextCursor; i++) {
+                  const more = await source.projects(page.nextCursor);
+                  const ids = new Set(page.items.map((p) => p.id));
+                  page.items.push(...more.items.filter((p) => !ids.has(p.id)));
+                  page.nextCursor = more.nextCursor;
+                }
+                return page;
+              },
+              (page) => {
+                store("projects", page);
+                selectGitHub(false, page);
+              },
+              () => {
+                selectGitHub();
+                return false;
+              },
+            );
             break;
           case "saved":
             if (selection.current.day) return run("saved", (source) => source.saved(day));
@@ -290,6 +399,8 @@ export function useHome(workspaceId: string, zone: string, initialNow: string) {
             return run("observations", (source) => source.observations(day));
           case "previous":
             if (selectedMonth) return run("previous", (source) => source.previous(selectedMonth));
+            return;
+          case "github":
             return;
           case "timer":
             return timer;
@@ -332,6 +443,8 @@ export function useHome(workspaceId: string, zone: string, initialNow: string) {
     picked,
     choose,
     results,
+    github: waiting ? { value: results.github?.value, waiting: true } : results.github,
+    openPRs: latest ?? results.github,
     timerPending,
     refresh,
     publish,
