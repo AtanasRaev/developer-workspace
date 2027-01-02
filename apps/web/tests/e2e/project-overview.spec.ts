@@ -1,3 +1,4 @@
+import { menuItem } from "./support/frame";
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
@@ -679,7 +680,7 @@ for (const switchAccount of [true, false])
       page.on("request", (r) => {
         if (new URL(r.url()).pathname === "/api/v1/me") checks++;
       });
-      await button(second, "Sign out").click();
+      await (await menuItem(second, "Sign out")).click();
       await expect(second).toHaveURL("/sign-in");
       if (switchAccount) await signUp(second, member);
       release();
@@ -824,7 +825,7 @@ for (const action of ["Start timer", "Create task"])
     try {
       await button(page, action).click();
       await Promise.all([held, workspace]);
-      await button(second, "Sign out").click();
+      await (await menuItem(second, "Sign out")).click();
       await expect(second).toHaveURL("/sign-in");
       await signIn(second, member.email);
       await expect(second).toHaveURL("/app");

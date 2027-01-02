@@ -1,3 +1,4 @@
+import { menuItem } from "./support/frame";
 import { openTeamProjects, openPersonal } from "./support/overview";
 import { projectTab, changeProjectState } from "./support/new-project";
 import { newProject, openCreatedProject } from "./support/new-project";
@@ -72,7 +73,7 @@ test("keeps running after navigation, browser closure, and sign-out", async ({ p
     await expect(recovered.getByRole("status")).toHaveText("Timer running.");
     await expect(recovered.getByText("Timer recovery", { exact: true })).toBeVisible();
     await tab.getByRole("button", { name: "Open menu" }).press("Enter");
-    await tab.getByRole("button", { name: "Sign out" }).press("Enter");
+    await (await menuItem(tab, "Sign out")).press("Enter");
     await expect(tab).toHaveURL("/sign-in");
     await signIn(tab, user.email);
     await expect(tab).toHaveURL("/app");

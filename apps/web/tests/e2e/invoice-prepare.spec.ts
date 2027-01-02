@@ -356,7 +356,7 @@ test("project mark, rates, archive and empty reasons in both themes and widths",
     "aria-current",
     "location",
   );
-  await expect(page.getByRole("banner")).toContainText("Finances");
+  await expect(page.locator(".page-head")).toContainText("Invoices");
   await expect(main(page).locator("dd svg")).toHaveCount(1);
   await expect(main(page).locator("dd")).toHaveText(["Harbour", "Vale · " + client.slice(-8)]);
   await expect(main(page).getByText(/^Entry /)).toHaveCount(0);

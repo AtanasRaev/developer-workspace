@@ -316,7 +316,7 @@ Verified users can download their account data. Owners and Admins can download w
 
 ### Onboarding (Implemented in the repository, v0.8 slice 7)
 
-The overview shows **Get started** for verified accounts. It uses Personal workspace records to show project, task, timer, and connection status. The account can hide the checklist and show it again from **Help / Get started**. Empty lists name the next available action. The [getting started guide](getting-started.md) covers hosted registration, Compose setup, and CLI sign-in.
+The overview shows **Get started** for verified accounts. It uses Personal workspace records to show project, task, timer, and connection status. The account can hide the checklist and show it again from **Get started** in **Help & feedback**. Empty lists name the next available action. The [getting started guide](getting-started.md) covers hosted registration, Compose setup, and CLI sign-in.
 
 ### Accessibility and performance (Implemented in the repository, v0.8)
 
@@ -336,11 +336,11 @@ Completion criterion: a developer who does not know the project can install or r
 
 ## v0.9 slice 1 — Platform roles and plans (Implemented)
 
-The owner can assign the platform admin role with the guarded database script. A platform admin can find users, grant Free or Pro, revoke grants, and read the grant history. Account settings show the current plan and grant end time. Both plans allow the existing features and limits. [Admin API](api.md#platform-administration-implemented-v09-slice-1)
+The owner can assign the platform admin role with the guarded database script. A platform admin can find users, grant Free or Pro, revoke grants, and read the grant history. Settings show the current plan and grant end time. Both plans allow the existing features and limits. [Admin API](api.md#platform-administration-implemented-v09-slice-1)
 
 ## v0.9 slice 2 — Beta notice and feedback (Implemented)
 
-The app header links to a public beta notice and opens a feedback form for signed-in users. Users can see their submissions and status in Account settings and download them in the personal export. Platform admins can filter, review, and update submissions. The app records status changes in the platform audit table. See [Feedback access and retention](security.md#feedback-access-and-retention-implemented-v09-slice-2).
+The app header links to a public beta notice and opens a feedback form for signed-in users. Users can see their submissions and status in Settings and download them in the personal export. Platform admins can filter, review, and update submissions. The app records status changes in the platform audit table. See [Feedback access and retention](security.md#feedback-access-and-retention-implemented-v09-slice-2).
 
 ## v0.9 slice 3 — Herdr monitor usability and accessibility (Implemented)
 
@@ -394,7 +394,7 @@ After promotion, `/api/v1/ready`, `/api/v1/health` and `/sign-in` each returned 
 
 These candidates have no assigned release version.
 
-- Show the scheduled subscription end in **Account settings**. When a customer schedules cancellation for the end of the billing period, the page still shows **Pro** and **Active** without the scheduled end.
+- Show the scheduled subscription end in **Settings**. When a customer schedules cancellation for the end of the billing period, the page still shows **Pro** and **Active** without the scheduled end.
 - Herdr model statistics, token usage, completion and failure signals, automatic links and [remote development](v0.7-herdr.md#remote-development-planned).
 - [Further finance features](#remaining-work-planned), including voiding finalized invoices, tax calculation and currency conversion.
 - A [preview deployment policy](deployment.md#preview-database-policy-planned).

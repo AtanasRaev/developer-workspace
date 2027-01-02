@@ -259,6 +259,7 @@ test("app and admin pages enforce the session boundary", async ({ browser, page 
         await expectVisible(page.request, path);
         expect((await off.goto(path))?.status()).toBe(200);
         await expect(off.getByRole("heading", { level: 1 })).toBeVisible();
+        await off.locator(".sidebar-profile summary").press("Enter");
         await expect(off.getByRole("button", { name: "Sign out" })).toBeDisabled();
       }
       await off.goto("/admin");
@@ -378,9 +379,8 @@ test("app and admin pages enforce the session boundary", async ({ browser, page 
       await setMatrixTeamMemberRole(teamId, "ADMIN");
       await expectVisible(outsider.request, `/app/workspaces/${teamId}/settings`);
       await memberPage.goto(`/app/workspaces/${teamId}/projects`);
-      const settings = memberPage
-        .getByRole("navigation", { name: "Workspace navigation" })
-        .getByRole("link", { name: "Workspace settings" });
+      await memberPage.locator("aside summary").first().click();
+      const settings = memberPage.getByRole("link", { name: "Workspace settings" });
       const finances = memberPage.getByRole("link", { name: "Finances" });
       await expectHidden(outsider.request, `/app/workspaces/${teamId}/finances`, false, [
         teamClientName,
@@ -415,6 +415,7 @@ test("app and admin pages enforce the session boundary", async ({ browser, page 
       await expect(
         memberPage.getByRole("navigation", { name: "Workspace navigation" }),
       ).toBeVisible();
+      await memberPage.locator("aside summary").first().click();
       await expect(settings).toHaveCount(0);
       await expect(finances).toHaveCount(0);
       const membersPath = `/api/v1/workspaces/${teamId}/members`;

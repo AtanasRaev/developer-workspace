@@ -1,5 +1,5 @@
 import { leaveWarning } from "./support/unsaved-sign-out";
-import { personalOverview, openPersonal } from "./support/overview";
+import { navigation, personalOverview, openPersonal } from "./support/overview";
 import { projectSettings, editProject, changeProjectState } from "./support/new-project";
 import { newProject, openCreatedProject } from "./support/new-project";
 import { defaultProjectMark } from "@devws/contracts/project-mark";
@@ -168,7 +168,11 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
   }
   await expectNoHorizontalScroll(page);
 
-  await page.getByRole("link", { name: "Back to projects" }).press("Enter");
+  await (
+    await navigation(page)
+  )
+    .getByRole("link", { name: "Projects", exact: true })
+    .press("Enter");
   await page.getByRole("link", { name: renamed }).press("Enter");
   await projectSettings(page);
   const client = page.getByLabel("Client", { exact: true });

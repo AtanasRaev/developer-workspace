@@ -1,3 +1,4 @@
+import { menuItem } from "./support/frame";
 import { goBackAndSignOut } from "./support/go-back-and-sign-out";
 import { enrollDevice, sendObservation } from "./support/enrollment";
 import { randomUUID } from "node:crypto";
@@ -350,7 +351,7 @@ test("queues Refresh, blocks stale choices after a failed read and protects a dr
   });
   await page.getByRole("link", { name: "Live", exact: true }).click({ noWaitAfter: true });
   expect(await dialog).toBe("beforeunload");
-  await button(page, "Sign out").click();
+  await (await menuItem(page, "Sign out")).click();
   await expect(button(page, "Stay")).toBeVisible();
   await button(page, "Cancel").click();
   await button(page, "Discard changes").click();
@@ -358,7 +359,7 @@ test("queues Refresh, blocks stale choices after a failed read and protects a dr
   await button(row(page, "South"), "Archive South").press("Enter");
   await refresh.click();
   await expect(button(page, "Archive name South")).toHaveCount(0);
-  await button(page, "Sign out").click();
+  await (await menuItem(page, "Sign out")).click();
   await expect(page).toHaveURL(/\/sign-in/);
 });
 

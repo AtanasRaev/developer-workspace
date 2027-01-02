@@ -407,7 +407,7 @@ After the owner merges and deploys a verified build, use a Stripe sandbox or tes
 
 #### Stripe Checkout verification (Implemented)
 
-On 2026-12-22, the owner tested Stripe Checkout on hosted development (build `6381b0e`) in the Stripe sandbox only. Checkout succeeded with the 4242 test card. **Account settings** showed **Pro**, source **Stripe subscription**, status **Active**. The owner opened the customer portal and canceled the test subscription there. The owner then ended the subscription immediately in the Stripe sandbox dashboard. **Account settings** showed **Free**, status **Canceled**.
+On 2026-12-22, the owner tested Stripe Checkout on hosted development (build `6381b0e`) in the Stripe sandbox only. Checkout succeeded with the 4242 test card. **Settings** showed **Pro**, source **Stripe subscription**, status **Active**. The owner opened the customer portal and canceled the test subscription there. The owner then ended the subscription immediately in the Stripe sandbox dashboard. **Settings** showed **Free**, status **Canceled**.
 
 All four webhook deliveries returned HTTP 200.
 
@@ -420,10 +420,10 @@ The owner did not test a duplicate delivery on hosted development. The [integrat
 To repeat the check, use the Stripe sandbox.
 
 1. Sign in to development with a permitted test account.
-2. Open **Account settings**.
+2. Open **Settings**.
 3. Complete Checkout with the 4242 test card.
 4. Verify that the signed webhook delivery returns HTTP 200.
-5. Refresh **Account settings** to check the saved plan.
+5. Refresh **Settings** to check the saved plan.
 6. Open **Manage billing**.
 7. Cancel the test subscription.
 8. After Stripe sends the subscription event, check the saved subscription status and the effective plan.

@@ -1,3 +1,4 @@
+import { menuItem } from "./support/frame";
 import { goBackAndSignOut } from "./support/go-back-and-sign-out";
 import { shortenPaste } from "./support/work-description";
 import { randomUUID } from "node:crypto";
@@ -95,8 +96,8 @@ test("An Owner keeps filters, changes project, saves across midnight and correct
   const add = page.getByRole("link", { name: "Add time" });
   await expect(add).toHaveAttribute("href", time(id) + "/new" + filters);
   await add.press("Enter");
-  await expect(page.getByRole("banner").getByText("Add time")).toBeVisible();
-  await expect(page.getByRole("link", { name: "Back to Time" })).toHaveAttribute(
+  await expect(page.locator(".page-head").getByText("Add time")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Back to Time tracking" })).toHaveAttribute(
     "href",
     time(id) + filters,
   );
@@ -108,7 +109,7 @@ test("An Owner keeps filters, changes project, saves across midnight and correct
   await taskSearch.fill("Review");
   await taskSearch.press("Enter");
   await press(page, title);
-  await cancelLeave(page, "Back to Time");
+  await cancelLeave(page, "Back to Time tracking");
   await projectButton.press("Enter");
   const search = page.getByLabel("Search projects");
   await expect(button(page, "Release notes")).toHaveCount(0);
@@ -174,7 +175,7 @@ test("An Owner keeps filters, changes project, saves across midnight and correct
     api,
     "Prepare the revised schedule",
   );
-  await cancelLeave(page, "Back to time entries");
+  await cancelLeave(page, "Back to Time entries");
   await expect(description(page)).toHaveValue("Prepare the revised schedule");
   await inspect(page, "correction");
   const patch = page.waitForResponse(api);
@@ -490,7 +491,7 @@ test("Forward after sign-out checks access to Add time again", async ({ page }) 
     signOut: async () => {
       const tab = await page.context().newPage();
       await tab.goto("/app");
-      await button(tab, "Sign out").click();
+      await (await menuItem(tab, "Sign out")).click();
       await expect(tab).toHaveURL("/sign-in");
       await tab.close();
     },

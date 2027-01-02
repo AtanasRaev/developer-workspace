@@ -1,3 +1,4 @@
+import { menuItem } from "./frame";
 import { randomUUID } from "node:crypto";
 import type { Browser, Page, Route } from "@playwright/test";
 import { herdrBaseline, herdrSignal } from "../../fixtures/herdr-monitoring";
@@ -468,7 +469,7 @@ export const writes: Row[] = [
     match: /^POST .*\/feedback$/,
     path: () => "/app",
     start: async (p) => {
-      await press(p, "Send feedback");
+      await (await menuItem(p, "Send feedback")).press("Enter");
       await p.getByRole("dialog").getByLabel("Message").fill("Feedback from the first account");
       await press(p, "Send");
     },
@@ -524,7 +525,7 @@ export const reads: Row[] = [
     name: "workspace menu",
     path: () => "/app/settings",
     match: /GET .*\/workspaces$/,
-    start: (p) => p.locator("aside summary").click(),
+    start: (p) => p.locator('aside summary[aria-label^="Switch workspace"]').click(),
   },
   { name: "feedback", path: () => "/app/settings/feedback" },
   { name: "settings", path: () => "/app/settings" },
@@ -654,7 +655,7 @@ const myFeedback = "/app/settings/feedback";
 const draft = "Private draft from the first account";
 
 async function openFeedback(page: Page) {
-  await press(page, "Send feedback");
+  await (await menuItem(page, "Send feedback")).press("Enter");
   await page.getByRole("dialog").getByLabel("Message").fill(draft);
 }
 
@@ -812,9 +813,13 @@ export async function switchDuringRefresh(page: Page, data: Accounts, row: Refre
   const path = row.path(data);
   if (path === myFeedback) await streamFeedback(page);
   else await page.goto(path);
-  await expect(page.getByRole("button", { name: "Send feedback" })).toBeEnabled();
+  await expect(page.locator("#feedback-trigger")).toBeEnabled();
   const marker = page.locator("#page-account");
   await expect(marker).toHaveAttribute("data-user-id", data.owner);
+  // Finish the initial status read before switching cookies. Otherwise that read
+  // can detect the new account and reload before the held navigation response.
+  if (path !== myFeedback)
+    await expect(page.locator(".connection-status")).not.toContainText("Checking");
   const refresh = await hold(page, path + "?_rsc=*");
   let received = false;
   page.on("response", (response) => {
@@ -887,7 +892,7 @@ export async function switchDuringRefresh(page: Page, data: Accounts, row: Refre
   if (path === myFeedback) {
     await expect(page.getByText(privateFeedback)).toBeVisible();
     await expect(page.getByText("Show invoice totals")).toHaveCount(0);
-    await press(page, "Send feedback");
+    await (await menuItem(page, "Send feedback")).press("Enter");
     await expect(page.getByRole("dialog").getByLabel("Message")).toHaveValue("");
   }
 }
@@ -917,7 +922,7 @@ export async function sameAccount(page: Page, data: Accounts) {
   await press(page, "Save changes");
   await expect(page.getByText("Display name saved.")).toBeVisible();
   await expect(page.locator(".sidebar-profile")).toContainText("Same account");
-  await press(page, "Send feedback");
+  await (await menuItem(page, "Send feedback")).press("Enter");
   await expect(page.getByRole("dialog").getByLabel("Message")).toHaveValue(draft);
   await page.keyboard.press("Escape");
   await withTestDatabase(async (db) => {
@@ -934,7 +939,7 @@ export async function sameAccount(page: Page, data: Accounts) {
   await expect(page.getByLabel("Display name")).toHaveValue("Same account");
   await page.goForward();
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Coastal survey");
-  await page.locator("aside summary").click();
+  await page.locator('aside summary[aria-label^="Switch workspace"]').click();
   await page.getByRole("link", { name: /Atlas Studio Team · Owner/ }).click();
   await expect(page).toHaveURL(data.team + "/projects");
   const results = page.waitForResponse(/projects\/search$/);
@@ -1062,7 +1067,7 @@ export async function exerciseDraft(page: Page) {
     await press(page, "New name");
     return fill(page, "Name", draft);
   }
-  const button = page.getByRole("button", { name: "Send feedback", exact: true });
+  const button = page.locator("#feedback-trigger");
   if (await button.count()) {
     await expect(button).toBeEnabled();
     await openFeedback(page);

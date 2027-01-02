@@ -1,5 +1,6 @@
 import { responseBeforeNavigation } from "./support/response-before-navigation";
 import { checkDraftSignOut } from "./support/unsaved-sign-out";
+import { menuItem } from "./support/frame";
 import { randomUUID } from "node:crypto";
 import { openPersonal } from "./support/overview";
 import { projectTab, changeProjectState } from "./support/new-project";
@@ -95,7 +96,7 @@ test("checks Sofia transitions, saves the selected offset, and reads archived ti
   await expect(savedStart).toHaveText("2024-10-27 03:15:17 UTC+02:00");
   await expectNoHorizontalScroll(page);
 
-  await page.getByRole("link", { name: "Back to time entries" }).press("Enter");
+  await page.getByRole("link", { name: "Back to Time entries" }).press("Enter");
   await projectTab(page, "Overview").press("Enter");
   await changeProjectState(page);
   await expect(page.getByText("Archived", { exact: true })).toBeVisible();
@@ -455,7 +456,7 @@ test("A restored project accepts a new timer after the draft survives a canceled
     await expect(alert).toBeFocused();
     await expect(alert).toContainText("This project was archived.");
     await button("Open menu").click();
-    await button("Sign out").click();
+    await (await menuItem(page, "Sign out")).click();
     await button("Stay").click();
     await button("Close menu").click();
     const questions: string[] = [];

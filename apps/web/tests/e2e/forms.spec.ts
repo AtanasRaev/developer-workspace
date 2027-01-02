@@ -1,4 +1,5 @@
 import { checkDraftSignOut, leaveWarning } from "./support/unsaved-sign-out";
+import { menuItem } from "./support/frame";
 import type { Dialog, Locator, Page } from "@playwright/test";
 import { BASE_URL, E2E_PASSWORD, E2E_USERS } from "./support/env";
 import { expect, signUp, test } from "./support/fixtures";
@@ -302,13 +303,13 @@ test("forms keep early input and ask before leaving only while a draft differs",
     }
     await expect(field("Display name")).toHaveValue("Draft name");
   }
-  await button("Sign out").click();
+  await (await menuItem(page, "Sign out")).click();
   await expect(page.getByText(leaveWarning, { exact: true })).toBeVisible();
   await page.route("/api/auth/sign-out", (route) => route.abort(), { times: 1 });
   await button("Sign out anyway").click();
   await expect(button("Sign out")).toBeEnabled();
   await keepDraft(page, field("Display name"));
-  await button("Sign out").click();
+  await (await menuItem(page, "Sign out")).click();
   const extra: string[] = [];
   const dismiss = async (dialog: Dialog) => {
     extra.push(dialog.type());

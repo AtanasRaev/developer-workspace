@@ -47,7 +47,7 @@ test("refreshes the Overview after edits and timer actions, including Back at 32
   const nav = await navigation(page);
   const projects = nav.getByRole("link", { name: "Projects", exact: true });
   await projects.focus();
-  for (const name of ["Time overview", "Finances", "AI agents", "Workspace settings"]) {
+  for (const name of ["Time tracking", "AI agents", "Finances", "Team"]) {
     await page.keyboard.press("Tab");
     await expect(nav.getByRole("link", { name, exact: true })).toBeFocused();
   }
@@ -105,7 +105,7 @@ test("refreshes the Overview after edits and timer actions, including Back at 32
   await expect(figure(month, "Billable this month")).toHaveText("3 s");
 
   await page.goBack();
-  await page.getByRole("link", { name: "Back to time entries" }).press("Enter");
+  await page.getByRole("link", { name: "Back to Time entries" }).press("Enter");
   const timer = page.getByRole("region", { name: "Project timer" });
   const start = timer.getByRole("button", { name: "Start timer" });
   await expect(start).toBeVisible();

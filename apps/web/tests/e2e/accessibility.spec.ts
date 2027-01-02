@@ -319,7 +319,7 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
     const project = `${projects}/${projectId}`;
     const routes: [string, string | RegExp, (string | RegExp)?][] = [
       ["/app", "Overview"],
-      ["/app/settings", "Account settings"],
+      ["/app/settings", "Settings"],
       ["/app/teams/invitations", "Teams", populated ? "Accessibility team" : undefined],
       [`${workspace}/settings`, "Workspace settings"],
       [`${workspace}/finances?month=2024-12`, "Finances"],
@@ -332,11 +332,11 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
       [`${project}/invoices`, "Finances", "Prepare invoice"],
       [
         `${project}/invoices/new`,
-        "Finances",
+        "Prepare invoice",
         populated ? "Select entries in one currency" : undefined,
       ],
       [`${project}/reports`, projectName, populated ? "Report with a task" : undefined],
-      [`${workspace}/time?date=2024-12-30`, "Time overview"],
+      [`${workspace}/time?date=2024-12-30`, "Time tracking"],
       [`${workspace}/development-cost-report?start=2024-12-30&end=2024-12-30`, "Finances"],
       [`${workspace}/herdr-devices`, "AI agents"],
       [monitor, "AI agents"],
@@ -348,8 +348,8 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
       routes.push(
         [`${project}/tasks/${taskId}`, "Accessibility task"],
         [`${project}/time-entries/${entryId}`, "Time entry"],
-        [`${project}/invoices/${invoiceId}`, "Finances"],
-        [`${project}/invoices/${invoiceId}/print`, "Finances"],
+        [`${project}/invoices/${invoiceId}`, /^INV-|Draft invoice/],
+        [`${project}/invoices/${invoiceId}/print`, /^INV-|Draft invoice/],
       );
     }
     for (const [colorScheme, reducedMotion] of [
@@ -576,7 +576,7 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
     );
     await page.goto(`${workspace}/clients`);
     const newClient = page.locator("summary").filter({ hasText: "New client" });
-    await expectTabOrder(page, [newClient], page.getByRole("link", { name: "Back to projects" }));
+    await expectTabOrder(page, [newClient], page.locator(".connection-status summary").last());
     await newClient.press("Enter");
     await expectTabOrder(
       page,
@@ -584,7 +584,7 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
         page.getByLabel("New client name", { exact: true }),
         page.getByRole("button", { name: "Create client" }),
       ],
-      newClient,
+      page.getByRole("link", { name: "Reports", exact: true }),
     );
     await page.goto(projects);
     const main = page.getByRole("main");
@@ -625,7 +625,7 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
     await expectTabOrder(
       page,
       [page.getByRole("button", { name: /Select all/ }), page.getByRole("checkbox")],
-      page.getByRole("link", { name: "Back to invoices" }),
+      page.getByRole("link", { name: "Reports", exact: true }),
     );
     await page.keyboard.press("Space");
     await expectTabOrder(page, [page.getByLabel("Draft due date")], page.getByRole("checkbox"));

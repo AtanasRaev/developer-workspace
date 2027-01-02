@@ -131,10 +131,10 @@ test("a new verified user completes the core checklist and can hide and show it"
   const checklist = page.getByRole("list", { name: "Get started steps" });
   const done = checklist.getByText("Done", { exact: true });
   const overview = page.getByRole("link", { name: "DevAxis", exact: true });
-  const help = page.getByRole("link", { name: "Help / Get started" });
+  const help = page.getByRole("link", { name: "Get started", exact: true });
   await expect(done).toHaveCount(1);
 
-  await (await navigation(page)).getByRole("link", { name: "Teams", exact: true }).press("Enter");
+  await (await navigation(page)).getByRole("link", { name: "Team", exact: true }).press("Enter");
   await expect(page.getByText(/No teams yet/)).toBeVisible();
   await page.goBack();
   await expect(done).toHaveCount(1);
@@ -217,7 +217,7 @@ test("a new verified user completes the core checklist and can hide and show it"
   await hide.press("Enter");
   await expect.poll(() => hideRequests).toBe(1);
   await expect(heading).toHaveCount(0);
-  await expect(help).toBeFocused();
+  await expect(page.locator("#menu-get-started")).toBeFocused();
   await page.reload();
   await expect(heading).toHaveCount(0);
   await page.goto(projectPath);
@@ -228,6 +228,7 @@ test("a new verified user completes the core checklist and can hide and show it"
       response.request().method() === "PATCH" &&
       response.request().postDataJSON().hidden === false,
   );
+  await page.locator("#menu-get-started").press("Enter");
   await help.press("Enter");
   await restored;
   await expect(heading).toBeFocused();

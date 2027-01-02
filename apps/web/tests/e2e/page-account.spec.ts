@@ -1,3 +1,4 @@
+import { menuItem } from "./support/frame";
 import {
   checkFeedback,
   cleanAccounts,
@@ -99,7 +100,7 @@ for (const rate of [1, 4]) {
       await page.goto(data.task);
       const destination = page.getByRole("link", { name: "Back to tasks" });
       await expect(destination).toBeVisible();
-      await expect(page.getByRole("button", { name: "Send feedback" })).toBeEnabled();
+      await expect(page.locator("#feedback-trigger")).toBeEnabled();
       // Finish the initial requests under the original account.
       await page.waitForLoadState("networkidle");
       await watchDocument(page);
@@ -229,7 +230,7 @@ test("Back while sending feedback cancels the first send before a retry", async 
   await page.goto("/app/settings");
   const text = "Retry after leaving the feedback dialog";
   async function send() {
-    await page.getByRole("button", { name: "Send feedback" }).click();
+    await (await menuItem(page, "Send feedback")).click();
     await page.getByLabel("Message", { exact: true }).fill(text);
     await page.getByRole("button", { name: "Send", exact: true }).click();
   }
@@ -369,7 +370,7 @@ test("A refused time description waits for the account on every return", async (
   await page.goto(data.project + "/time-entries");
   const description = page.getByLabel("Description · Optional");
   const draft = "Private schedule draft";
-  await expect(page.getByRole("button", { name: "Send feedback" })).toBeEnabled();
+  await expect(page.locator("#feedback-trigger")).toBeEnabled();
   await page.getByLabel("Start", { exact: true }).fill("2024-01-05 23:59:58");
   await page.getByLabel("End", { exact: true }).fill("2024-01-06 00:01");
   await description.fill(draft);
@@ -428,7 +429,7 @@ for (const failure of ["no answer", "offline", "server error"]) {
     await opened;
     const field = page.getByLabel("Display name");
     await field.fill("Private draft on restore");
-    await page.getByRole("button", { name: "Send feedback" }).click();
+    await (await menuItem(page, "Send feedback")).click();
     const message = page.getByRole("dialog").getByLabel("Message");
     await message.fill("Keep typing");
     const origin = await page.evaluate(() => performance.timeOrigin);
@@ -499,6 +500,7 @@ for (const mode of ["message", "cached", "server"]) {
     await initial;
     const previous = page.getByText("Show invoice totals", { exact: true });
     await expect(previous).toBeVisible();
+    await expect(page.locator(".connection-status:visible")).not.toContainText("Checking");
     const origin = await page.evaluate(() => performance.timeOrigin);
     // Use the Next router to put both settings views in the same document.
     await page.evaluate(() => Reflect.get(window, "next").router.push("/app/settings"));
@@ -512,6 +514,7 @@ for (const mode of ["message", "cached", "server"]) {
     }
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
+    await expect(page.locator(".connection-status:visible")).not.toContainText("Checking");
     const privateText = "Private message from the second account";
     await watchDocument(page, privateText);
     const marker = page.locator("#page-account");
@@ -624,7 +627,7 @@ test("Sign out reaches every open window without focus and keeps the task draft"
   ]) {
     const tab = await context.newPage();
     await tab.goto(path);
-    await expect(tab.getByRole("button", { name: "Sign out" }).first()).toBeEnabled();
+    await expect(tab.locator(".sidebar-profile button")).toBeEnabled();
     if (path.endsWith("/time")) {
       const timer = tab.getByRole("region", { name: "Your timer" });
       await timer.getByRole("combobox").selectOption(data.project.split("/").at(-1)!);
@@ -633,7 +636,7 @@ test("Sign out reaches every open window without focus and keeps the task draft"
     if (path.endsWith("/settings") || path.endsWith("security")) await exerciseDraft(tab);
     windows.push({ tab, path });
   }
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await (await menuItem(page, "Sign out")).click();
   await expect(page).toHaveURL("/sign-in");
   await expect(tasks.getByRole("heading", { level: 1 })).toHaveText(
     "You are signed out. Sign in again.",

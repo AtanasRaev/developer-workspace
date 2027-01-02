@@ -1,4 +1,5 @@
 import { checkDraftSignOut } from "./support/unsaved-sign-out";
+import { menuItem } from "./support/frame";
 import { beforeReady } from "./support/before-ready";
 import type { Page } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
@@ -24,12 +25,10 @@ test("Back and Sign out protect unsent feedback even after the dialog closes", a
   await page.goto("/app/settings/feedback");
   await page.goBack();
   await expect(page).toHaveURL("/app/settings");
-  const button = (name: string) => page.getByRole("button", { name, exact: true });
-  const open = button("Send feedback");
   const dialog = page.getByRole("dialog", { name: "Send feedback" });
   const message = dialog.getByLabel("Message");
   const draft = "Keep this message";
-  await open.click();
+  await (await menuItem(page, "Send feedback")).click();
   await message.fill(draft);
   for (const closed of [false, true]) {
     if (closed) await page.keyboard.press("Escape");
@@ -52,7 +51,7 @@ test("Back and Sign out protect unsent feedback even after the dialog closes", a
     }
     if (closed) {
       await checkDraftSignOut(page);
-      await open.click();
+      await (await menuItem(page, "Send feedback")).click();
     }
     await expect(message).toHaveValue(draft);
   }
@@ -65,12 +64,12 @@ test("Back and Sign out protect unsent feedback even after the dialog closes", a
   });
   await page.reload();
   expect(questions).toEqual([]);
-  await open.click();
+  await (await menuItem(page, "Send feedback")).click();
   await message.fill(draft);
   await dialog.getByRole("button", { name: "Send", exact: true }).click();
   await expect(dialog.getByRole("status")).toHaveText("Feedback sent.");
   await dialog.getByRole("button", { name: "Close" }).click();
-  await button("Sign out").click();
+  await (await menuItem(page, "Sign out")).click();
   await expect(page).toHaveURL("/sign-in");
   expect(questions).toEqual([]);
 });
@@ -79,7 +78,6 @@ test("Escape, Cancel and the client timeout abort a pending feedback request", a
   await signUp(page, E2E_USERS.feedbackPending);
   await page.goto("/app/settings");
   await page.clock.install();
-  const open = page.getByRole("button", { name: "Send feedback" });
   const dialog = page.getByRole("dialog", { name: "Send feedback" });
   const message = dialog.getByLabel("Message");
   const cancel = dialog.getByRole("button", { name: "Cancel" });
@@ -101,7 +99,7 @@ test("Escape, Cancel and the client timeout abort a pending feedback request", a
       { times: 1 },
     );
     try {
-      await open.click();
+      await (await menuItem(page, "Send feedback")).click();
       if (action === "timeout") await message.clear();
       await message.fill("Pending feedback");
       const request = page.waitForRequest("**/api/v1/feedback");
@@ -134,7 +132,7 @@ test("Escape, Cancel and the client timeout abort a pending feedback request", a
         await cancel.click();
       }
       await expect(dialog).toBeHidden();
-      await expect(open).toBeFocused();
+      await expect(page.locator("#menu-get-started")).toBeFocused();
       await expect(page.getByRole("alert").filter({ hasText: unknown })).toBeVisible();
     } finally {
       release();
@@ -153,7 +151,6 @@ for (const { change, user } of [
     await page.goto(myFeedback);
     await expect(page.getByText("You have no feedback on this page.")).toBeVisible();
     const dialog = page.getByRole("dialog", { name: "Send feedback" });
-    const open = page.getByRole("button", { name: "Send feedback" });
     const draft = "Saved before the browser received a response";
     const rawDraft = `  ${draft}  `;
     const message = dialog.getByLabel("Message");
@@ -180,7 +177,7 @@ for (const { change, user } of [
       { times: 1 },
     );
     try {
-      await open.click();
+      await (await menuItem(page, "Send feedback")).click();
       await message.fill(rawDraft);
       await category.selectOption("OTHER");
       await dialog.getByRole("button", { name: "Send", exact: true }).click();
@@ -188,7 +185,7 @@ for (const { change, user } of [
       expect(saved.status).toBe(201);
       await page.keyboard.press("Escape");
       await expect(dialog).toBeHidden();
-      await expect(open).toBeFocused();
+      await expect(page.locator("#menu-get-started")).toBeFocused();
       await expect(page.getByRole("listitem").filter({ hasText: draft })).toHaveCount(1);
 
       const warning = page.getByRole("alert").filter({ hasText: "The server may have saved" });
@@ -202,7 +199,7 @@ for (const { change, user } of [
         await freshPage.close();
       }
 
-      await open.click();
+      await (await menuItem(page, "Send feedback")).click();
       await expect(message).toHaveValue(rawDraft);
       await expect(category).toHaveValue("OTHER");
       const retriedMessage = change === "message edited" ? `${draft} with a correction` : rawDraft;
@@ -265,7 +262,7 @@ for (const { change, user } of [
         expectedCount,
       );
       expect(await countFeedbackSubmissions(user.email)).toBe(expectedCount);
-      await open.click();
+      await (await menuItem(page, "Send feedback")).click();
       await expect(message).toHaveValue("");
       await expect(category).toHaveValue("BUG");
     } finally {
@@ -311,7 +308,6 @@ for (const { scenario, user } of [
     await signUp(page, user);
     await page.goto("/app/settings");
     await page.clock.install();
-    const open = page.getByRole("button", { name: "Send feedback" });
     const dialog = page.getByRole("dialog", { name: "Send feedback" });
     const message = dialog.getByLabel("Message");
     const category = dialog.getByLabel("Category");
@@ -327,17 +323,17 @@ for (const { scenario, user } of [
     try {
       const first = await holdFeedbackResponse(page);
       releases.push(first.release);
-      await open.click();
+      await (await menuItem(page, "Send feedback")).click();
       await message.fill("First text");
       await category.selectOption("BUG");
       await send.click();
       const original = await first.saved;
       expect(original.status).toBe(201);
       await page.keyboard.press("Escape");
-      await expect(open).toBeFocused();
+      await expect(page.locator("#menu-get-started")).toBeFocused();
       first.release(false);
 
-      await open.click();
+      await (await menuItem(page, "Send feedback")).click();
       await expect(alert).toBeFocused();
       const savedEdit = "First text with correction";
       await message.fill(savedEdit);
@@ -360,8 +356,8 @@ for (const { scenario, user } of [
 
       if (scenario === "clear and retype the message") {
         await cancel.click();
-        await expect(open).toBeFocused();
-        await open.click();
+        await expect(page.locator("#menu-get-started")).toBeFocused();
+        await (await menuItem(page, "Send feedback")).click();
         await expect(alert).toBeFocused();
         await message.focus();
         await page.keyboard.press("ControlOrMeta+A");
@@ -425,7 +421,7 @@ test("feedback fields keep astral characters and block submission above their li
   const user = E2E_USERS.feedbackLength;
   await signUp(page, user);
   await page.goto("/app/settings");
-  await page.getByRole("button", { name: "Send feedback" }).click();
+  await (await menuItem(page, "Send feedback")).click();
   const dialog = page.getByRole("dialog", { name: "Send feedback" });
   const message = dialog.getByLabel("Message");
   const send = dialog.getByRole("button", { name: "Send", exact: true });
@@ -516,11 +512,12 @@ test("a user sees saved feedback and two admin tabs preserve its latest status",
   await page.setViewportSize({ width: 320, height: 680 });
   await page.goto("/app/settings/feedback?fixture=discard#discard");
   await expect(page.getByText("You have no feedback on this page.")).toBeVisible();
+  await page.locator("#open-menu").press("Enter");
   await expect(page.getByRole("link", { name: "Beta", exact: true })).toHaveAttribute(
     "href",
     "/beta",
   );
-  await page.getByRole("button", { name: "Send feedback" }).click();
+  await (await menuItem(page, "Send feedback")).click();
   const dialog = page.getByRole("dialog", { name: "Send feedback" });
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole("checkbox")).toBeChecked();
@@ -528,8 +525,8 @@ test("a user sees saved feedback and two admin tabs preserve its latest status",
   await expectNoHorizontalScroll(page);
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
-  await expect(page.getByRole("button", { name: "Send feedback" })).toBeFocused();
-  await page.getByRole("button", { name: "Send feedback" }).click();
+  await expect(page.locator("#open-menu")).toBeFocused();
+  await (await menuItem(page, "Send feedback")).click();
   const message = "<strong>Feedback form fixture</strong>";
   await dialog.getByLabel("Category").selectOption("IDEA");
   await dialog.getByLabel("Message").fill(message);
@@ -563,7 +560,7 @@ test("a user sees saved feedback and two admin tabs preserve its latest status",
   await page.goto(`/app/settings/feedback?cursor=${cursor}`);
   await expect(page.getByRole("link", { name: "First page" })).toBeVisible();
   await expect(page.getByText("You have no feedback on this page.")).toBeVisible();
-  await page.getByRole("button", { name: "Send feedback" }).click();
+  await (await menuItem(page, "Send feedback")).click();
   await dialog.getByRole("checkbox").uncheck();
   await dialog.getByLabel("Message").fill("Feedback without a path");
   const noPath = page.waitForRequest(

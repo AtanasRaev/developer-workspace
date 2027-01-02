@@ -1,3 +1,4 @@
+import { menuItem } from "./support/frame";
 import { openPersonal } from "./support/overview";
 import { goBackAndSignOut } from "./support/go-back-and-sign-out";
 import { herdrBaseline, herdrSignal } from "../fixtures/herdr-monitoring";
@@ -285,10 +286,12 @@ test("keeps a named credential in this document and asks before leaving", async 
   expect(surfaces.some((s) => s.includes(token) || s.includes(credential))).toBe(false);
   await checkReact(page);
   await button(page, "Open menu").click();
-  await button(page, "Sign out").click();
+  await (await menuItem(page, "Sign out")).click();
   await expect(page.getByText(leaveWarning, { exact: true })).toBeVisible();
   await button(page, "Stay").click();
   await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#open-menu")).toBeFocused();
   const dialog = page.waitForEvent("dialog");
   const leave = page.getByRole("link", { name: "Live", exact: true }).press("Enter");
   const warning = await dialog;
@@ -441,13 +444,14 @@ test("keeps one sign-out warning until both the credential and rename draft are 
   await expect(button(page, "Rename West")).toBeEnabled();
   await button(page, "Rename West").press("Enter");
   await rename(page).fill("New West");
-  await button(page, "Sign out").click();
+  await (await menuItem(page, "Sign out")).click();
   const credential = page.getByText(/Save the credential before you hide it, leave or sign out/);
   const draft = page.getByText(leaveWarning, { exact: true });
   await expect(credential).toBeVisible();
   await expect(draft).toBeVisible();
   const old = await field(page).elementHandle();
   await button(page, "Hide credential").click();
+  await menuItem(page, "Sign out");
   await expect(credential).toHaveCount(0);
   await expect(draft).toBeVisible();
   await expect(button(page, "Sign out anyway")).toBeVisible();
@@ -455,6 +459,7 @@ test("keeps one sign-out warning until both the credential and rename draft are 
     true,
   );
   await button(page, "Cancel rename West").press("Enter");
+  await menuItem(page, "Sign out");
   await expect(draft).toHaveCount(0);
   await expect(button(page, "Sign out anyway")).toHaveCount(0);
 });
@@ -520,7 +525,7 @@ test("keeps confirmed changes when the next summary fails and retires the creden
     ),
   ).toBe(true);
   await button(page, "Open menu").click();
-  await button(page, "Sign out").click();
+  await (await menuItem(page, "Sign out")).click();
   await expect(page).toHaveURL(/sign-in/);
 });
 

@@ -1,3 +1,4 @@
+import { menuItem } from "./support/frame";
 import type { Page } from "@playwright/test";
 import { personalOverview } from "./support/overview";
 import { BASE_URL, E2E_PASSWORD, E2E_USERS } from "./support/env";
@@ -120,7 +121,7 @@ test.describe("one account", () => {
     const session = (await context.cookies()).find((cookie) => cookie.name === SESSION_COOKIE);
     expect(session, "session cookie after sign-in").toBeDefined();
 
-    await page.getByRole("button", { name: "Sign out" }).click();
+    await (await menuItem(page, "Sign out")).click();
     await expect(page).toHaveURL("/sign-in");
     expect((await context.cookies()).some((cookie) => cookie.name === SESSION_COOKIE)).toBe(false);
 
@@ -221,7 +222,7 @@ test("requests a password reset, changes the password and signs in again", async
   await signIn(otherPage, user.email);
   await expect(otherPage).toHaveURL("/app");
   await deleteCapturedMail("reset", user.email);
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await (await menuItem(page, "Sign out")).click();
   await page.getByRole("link", { name: "Forgot password?" }).click();
   await expect(page).toHaveURL("/forgot-password");
   await page.getByLabel("Email").fill(user.email);

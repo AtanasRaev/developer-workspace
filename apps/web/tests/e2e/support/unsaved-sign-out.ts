@@ -1,3 +1,4 @@
+import { menuItem } from "./frame";
 import type { Locator, Page, TestInfo } from "@playwright/test";
 import { expect, expectNoHorizontalScroll } from "./fixtures";
 
@@ -21,7 +22,7 @@ export async function checkUnsavedSignOut(
     if (r.url().endsWith("/api/auth/sign-out")) requests++;
   });
   await button(narrow ? "Open menu" : "Collapse sidebar").click();
-  const signOut = button("Sign out");
+  const signOut = await menuItem(page, "Sign out");
   await signOut.click();
   const warning = page.getByText(leaveWarning, { exact: true });
   await expect(warning).toBeInViewport();
@@ -41,13 +42,19 @@ export async function checkUnsavedSignOut(
     await expect(
       page.getByRole("dialog", { name: "Navigation" }).getByRole("link").first(),
     ).toBeFocused();
+  // Tab leaves the profile menu. The question stays available when it opens again.
+  await menuItem(page, "Sign out");
+  await expect(warning).toBeInViewport();
   await stay.click();
   await expect(signOut).toBeFocused();
   await expect(warning).toHaveCount(0);
-  if (narrow) await page.keyboard.press("Escape");
+  if (narrow) {
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+  }
   await expect(input).toHaveValue(text);
   if (narrow) await button("Open menu").click();
-  await signOut.press("Enter");
+  await (await menuItem(page, "Sign out")).press("Enter");
   await expect(anyway).toBeVisible();
   expect(requests).toBe(0);
   // Check the old document before the sign-in page can replace it.
@@ -69,9 +76,12 @@ export async function checkUnsavedSignOut(
 export async function checkDraftSignOut(page: Page, narrow = false) {
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   if (narrow) await button("Open menu").click();
-  await button("Sign out").click();
+  await (await menuItem(page, "Sign out")).click();
   await expect(page.getByText(leaveWarning, { exact: true })).toBeVisible();
   await expect(page.getByText("The change may already be saved.", { exact: true })).toHaveCount(0);
   await button("Stay").click();
-  if (narrow) await page.keyboard.press("Escape");
+  if (narrow) {
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+  }
 }

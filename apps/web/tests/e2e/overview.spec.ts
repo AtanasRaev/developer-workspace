@@ -1,3 +1,4 @@
+import { menuItem } from "./support/frame";
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { herdrBaseline, herdrSignal } from "../fixtures/herdr-monitoring";
@@ -516,7 +517,7 @@ test("timer drafts survive navigation and retries preserve each change", async (
   await page.evaluate(() => history.back());
   await expect.poll(() => dialogs.length).toBe(3);
   expect(dialogs).toEqual(["beforeunload", "beforeunload", "beforeunload"]);
-  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await (await menuItem(page, "Sign out")).click();
   await page.getByRole("button", { name: "Stay" }).click();
   await expect(description).toHaveValue("First route");
   async function change(name: string) {
@@ -674,7 +675,7 @@ test("sign-out in a second tab clears Overview before Back, Forward and another 
     );
   });
   const denied = page.waitForResponse("/api/v1/me");
-  await other.getByRole("button", { name: "Sign out", exact: true }).click();
+  await (await menuItem(other, "Sign out")).click();
   expect((await denied).status()).toBe(401);
   await expect(page).toHaveURL("/sign-in");
   expect(checks).toBe(1);

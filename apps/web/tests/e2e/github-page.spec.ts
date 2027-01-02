@@ -1,4 +1,5 @@
 import { responseBeforeNavigation } from "./support/response-before-navigation";
+import { menuItem } from "./support/frame";
 import { projectTab } from "./support/new-project";
 import {
   addGitHubMember,
@@ -988,7 +989,7 @@ test("Branch attachments on task and session survive disconnect and allow offlin
     route.fulfill({ json: { data: { ...common, items: [] } } }),
   );
   await page.goto(project);
-  const summary = page.getByRole("main").locator("header").first();
+  const summary = page.getByRole("main").locator("header:not(.page-head)").first();
   await expect(summary).toContainText("Synthetic/Repo");
   const documentId = await page.evaluate(() => performance.timeOrigin);
   await projectTab(page, "GitHub").click();
@@ -1425,7 +1426,7 @@ test("Back restores the project summary after connect, choice and check in a new
       return route.fulfill({ json: { data: { state: pilot } } });
     });
     await page.goto(project);
-    const summary = page.getByRole("main").locator("header").first();
+    const summary = page.getByRole("main").locator("header:not(.page-head)").first();
     await expect(page.getByText("This project has no connected GitHub repository.")).toBeVisible();
     await expect(summary).toContainText("Not connected");
     // The check scenario loses access after Overview reads the initial state.
@@ -1858,7 +1859,7 @@ test("Presence and feedback clear a loaded Team list on sign-out or workspace lo
       const row = page.getByRole("button", { name: /#84/ });
       await expect(row).toBeVisible();
       if (source === "feedback") {
-        await page.getByRole("button", { name: "Send feedback" }).click();
+        await (await menuItem(page, "Send feedback")).click();
         const dialog = page.getByRole("dialog");
         await dialog.getByLabel("Message").fill("Test feedback");
         await dialog.getByRole("button", { name: "Send", exact: true }).click();
@@ -2193,7 +2194,9 @@ for (const target of ["task", "Time", "manual PR", "repository", "GitHub", "disc
           await expect(main.getByRole("button", { name: "Link work", exact: true })).toBeEnabled();
           expect(reads).toBe(2);
         } else if (target === "disconnect") {
-          await expect(main.locator("header").first()).toContainText("Not connected");
+          await expect(main.locator("header:not(.page-head)").first()).toContainText(
+            "Not connected",
+          );
           expect(pages).toBe(1);
         }
         await page.goForward();

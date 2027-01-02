@@ -1,4 +1,5 @@
 import { checkDraftSignOut } from "./support/unsaved-sign-out";
+import { menuItem } from "./support/frame";
 import { beforeReady } from "./support/before-ready";
 import { randomUUID } from "node:crypto";
 import type { Browser, Page, Route } from "@playwright/test";
@@ -340,9 +341,11 @@ test("Only current Team members reach either tab or the old addresses", async ({
         await expect(actor.getByRole("heading", { name: "Page not found" })).toBeVisible();
         await expect(actor).toHaveURL(target);
         await expect(actor.getByRole("switch")).toHaveCount(0);
-        await expect(
-          actor.locator("aside").getByRole("link", { name: "Team", exact: true }),
-        ).toHaveCount(0);
+        // Personal has a Team link to the team list, never a link into a Team.
+        const teamLink = actor.locator("aside").getByRole("link", { name: "Team", exact: true });
+        if (key === personal.id) await expect(teamLink).toHaveAttribute("href", "/app/teams");
+        else await expect(teamLink).toHaveCount(0);
+        await expect(actor.locator('aside a[href$="/team"]')).toHaveCount(0);
       }
     }
   } finally {
@@ -1150,7 +1153,7 @@ test("Search survives refused navigation. Sign-out, Back, Forward and another ac
       await expect(search).toHaveValue(owner.name);
     }
     await person(page, owner.name).click();
-    await outsider.getByRole("button", { name: "Sign out", exact: true }).click();
+    await (await menuItem(outsider, "Sign out")).click();
     await expect(outsider).toHaveURL("/sign-in");
     await expect(page).toHaveURL("/sign-in", { timeout: 10000 });
     async function historyCheck() {

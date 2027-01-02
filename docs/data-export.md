@@ -3,7 +3,7 @@
 ## Personal export (Implemented, v0.8)
 
 1. Sign in with an account that has a verified email address.
-2. Select **Account settings**.
+2. Select **Settings**.
 3. Open **Data and privacy**.
 4. Select **Download personal export**.
 
@@ -32,7 +32,7 @@ Open `feedback.json` for the submissions from your account. The file contains th
 ## Workspace export (Implemented, v0.8)
 
 1. Sign in as an Owner or Admin with a verified email address.
-2. Open **Account settings**.
+2. Open **Settings**.
 3. Select **Data and privacy**.
 4. Find your workspace under **Workspace export**. Select **Next workspace page** to see more workspaces.
 5. Select **Download workspace export**.

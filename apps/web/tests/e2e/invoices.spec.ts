@@ -1,3 +1,4 @@
+import { menuItem } from "./support/frame";
 import { navigation, openTeamProjects } from "./support/overview";
 import { projectSettings } from "./support/new-project";
 import { randomUUID } from "node:crypto";
@@ -217,14 +218,14 @@ test("the owner prepares billing from saved time and reconciles the report", asy
     expect(printed).toEqual(closed);
     expect(printed).not.toContain(E2E_USERS.invoiceOwner.name);
     expect(printed).not.toMatch(
-      /Owner|E2E Invoice Team|DevAxis|Overview|Projects|Account settings|Sign out/i,
+      /Owner|E2E Invoice Team|DevAxis|Overview|Projects|Settings|Sign out/i,
     );
     await page.emulateMedia({ media: "print" });
     await expect(page.locator("html")).not.toHaveCSS("overflow", "hidden");
     await expect(menu).toBeHidden();
     await page.emulateMedia({ media: null });
     await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: "Send feedback" }).click();
+    await (await menuItem(page, "Send feedback")).click();
     await expect(page.getByRole("dialog", { name: "Send feedback" })).toBeVisible();
     expect(await invoiceText()).toEqual(closed);
     await page.keyboard.press("Escape");

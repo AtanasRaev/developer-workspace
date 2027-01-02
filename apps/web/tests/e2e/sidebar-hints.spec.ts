@@ -70,11 +70,11 @@ test("Collapsed hints follow the control at both edges, on scroll and on resize"
   await page.mouse.move(400, 10);
   await toggle.press("Escape");
   await expect.poll(() => counts.evaluate((read) => read())).toEqual([0, 0]);
-  await sidebar.locator("summary").hover();
-  await aligned(sidebar.locator("summary"));
-  const account = sidebar.getByRole("link", { name: "Account settings" });
-  const signOut = sidebar.getByRole("button", { name: "Sign out" });
-  const time = sidebar.getByRole("link", { name: "Time overview" });
+  await sidebar.locator('summary[aria-label^="Switch workspace"]').hover();
+  await aligned(sidebar.locator('summary[aria-label^="Switch workspace"]'));
+  const account = sidebar.getByRole("link", { name: "Settings" });
+  const signOut = sidebar.locator(".sidebar-profile summary");
+  const time = sidebar.getByRole("link", { name: "Time tracking" });
   for (const fontSize of ["100%", "200%"]) {
     await page.evaluate((size) => {
       document.documentElement.style.fontSize = size;
@@ -85,22 +85,22 @@ test("Collapsed hints follow the control at both edges, on scroll and on resize"
       await aligned(target);
     }
     await page.mouse.move(400, 10);
-    await sidebar.getByRole("link", { name: "Workspace settings" }).press("Tab");
+    await sidebar.getByRole("link", { name: "Team", exact: true }).press("Tab");
     await expect(account).toBeFocused();
     await aligned(account);
-    // The single Team link puts Account settings closer to the top.
-    await page.setViewportSize({ width: 1280, height: 480 });
+    // The single Team link puts Settings closer to the top.
+    await page.setViewportSize({ width: 1280, height: 450 });
     await account.evaluate((el) =>
-      el.closest("aside")!.scrollBy(0, el.getBoundingClientRect().top - 470),
+      el.closest("aside")!.scrollBy(0, el.getBoundingClientRect().top - 440),
     );
-    await expect.poll(async () => (await account.boundingBox())!.y).toBeCloseTo(470, 0);
+    await expect.poll(async () => (await account.boundingBox())!.y).toBeCloseTo(440, 0);
     await aligned(account);
     await page.setViewportSize({ width: 1280, height: 640 });
     await aligned(account);
     await page.setViewportSize({ width: 1280, height: 520 });
     await aligned(account);
     // The shorter navigation needs a smaller viewport to scroll Time past the top.
-    await page.setViewportSize({ width: 1280, height: 360 });
+    await page.setViewportSize({ width: 1280, height: 300 });
     await time.focus();
     await time.evaluate((el) =>
       el.closest("aside")!.scrollBy(0, el.getBoundingClientRect().top + 18),
@@ -128,7 +128,7 @@ test("Collapsed hints follow the control at both edges, on scroll and on resize"
   try {
     await off.goto(path);
     await expect(off.locator("aside")).toHaveAttribute("data-collapsed", "true");
-    const label = off.getByRole("link", { name: "Time overview" }).locator(".sidebar-label");
+    const label = off.getByRole("link", { name: "Time tracking" }).locator(".sidebar-label");
     await expect(label).toHaveCSS("position", "static");
     expect((await label.boundingBox())!.width).toBeGreaterThan(40);
   } finally {

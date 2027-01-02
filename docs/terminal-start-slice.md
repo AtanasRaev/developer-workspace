@@ -4,7 +4,7 @@
 
 Map one canonical Git worktree root to an explicit server origin, Personal workspace ID, and project ID. The CLI starts the same project timer as the web app. It does not choose a project or create one. Use the web app to pause, resume, or stop.
 
-Issue a **Timer start** token in project **Settings** or in **Account settings** under **Integrations**. This token can read timer state and start a timer only for its project. Expire it after 30 days. Display the secret once and store only its digest. Require the current Personal workspace owner on each request. Preserve the cookie Origin checks. Reject mixed credentials. Use HTTPS with no redirects, with guarded loopback access for tests.
+Issue a **Timer start** token in project **Settings** or in **Settings** under **Integrations**. This token can read timer state and start a timer only for its project. Expire it after 30 days. Display the secret once and store only its digest. Require the current Personal workspace owner on each request. Preserve the cookie Origin checks. Reject mixed credentials. Use HTTPS with no redirects, with guarded loopback access for tests.
 
 ## Start snapshot contract (Implemented, v0.2 first slice)
 

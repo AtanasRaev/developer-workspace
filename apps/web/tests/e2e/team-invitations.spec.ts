@@ -19,11 +19,7 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     const guest = await guestContext.newPage();
     await signUp(guest, E2E_USERS.invitationGuest);
     await expect(guest).toHaveURL("/app");
-    await (
-      await navigation(guest)
-    )
-      .getByRole("link", { name: "Teams", exact: true })
-      .press("Enter");
+    await (await navigation(guest)).getByRole("link", { name: "Team", exact: true }).press("Enter");
     await guest.getByRole("link", { name: "Incoming invitations" }).press("Enter");
     await pressEnabled(guest.getByRole("button", { name: "Send verification code" }));
     await expect(guest.getByRole("status").filter({ hasText: "Code sent." })).toBeVisible();
@@ -371,7 +367,7 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await expect(guest.getByText(/No teams yet/)).toBeVisible();
     await expect(team).toHaveCount(0);
     await guest.goto("/app");
-    const teamsLink = (await navigation(guest)).getByRole("link", { name: "Teams", exact: true });
+    const teamsLink = (await navigation(guest)).getByRole("link", { name: "Team", exact: true });
     await expect(teamsLink).toBeVisible();
 
     await page.goto(rosterPath);

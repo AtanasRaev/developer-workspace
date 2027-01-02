@@ -13,7 +13,7 @@ Devaxis helps developers track projects, tasks, time and costs in Personal and T
 - Install with Docker Compose or use the documented hosted deployment. New accounts require email verification. Accounts support password recovery, data export and a first-run checklist. The app includes accessibility and security improvements.
 - The Prisma dependency override updates `mysql2` to 3.27.0 to correct GHSA-f763-mv98-7rv9. The web app uses PostgreSQL and does not load `mysql2` at runtime.
 - Production backups support post-quantum age recipients and existing X25519 recipients. To restore a backup with a post-quantum identity, use age 1.3.0 or later.
-- View Free or Pro plan grants in Account settings. Submit and track feedback. Platform admins can manage grants and feedback. Optional Stripe test-mode Checkout, the customer portal and subscription-based grants are implemented. Stripe live mode is not enabled. Both plans allow the existing features and limits.
+- View Free or Pro plan grants in Settings. Submit and track feedback. Platform admins can manage grants and feedback. Optional Stripe test-mode Checkout, the customer portal and subscription-based grants are implemented. Stripe live mode is not enabled. Both plans allow the existing features and limits.
 - The v1 API stability and deprecation policy, authorization tests, compatibility checks and maintenance procedure support future v1 releases.
 
 ## Known limitations (Implemented)

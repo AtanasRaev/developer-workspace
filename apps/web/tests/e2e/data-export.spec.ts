@@ -1,4 +1,5 @@
-import { moreTeams, navigation, openPersonal } from "./support/overview";
+import { workspaceSettings } from "./support/frame";
+import { moreTeams, openPersonal } from "./support/overview";
 import { execFileSync } from "node:child_process";
 import { E2E_USERS } from "./support/env";
 import { expect, signUp, test } from "./support/fixtures";
@@ -32,9 +33,9 @@ test("downloads the personal and workspace ZIP files from settings", async ({ pa
     }
   }
 
-  await page.getByRole("link", { name: "Account settings" }).click();
+  await page.getByRole("link", { name: "Settings" }).click();
   await page.getByRole("link", { name: "Data and privacy", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Account settings" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
   await checkDownload("personal");
   await page.goto("/app");
   await openPersonal(page, "Workspace settings");
@@ -45,9 +46,9 @@ test("downloads the personal and workspace ZIP files from settings", async ({ pa
   await page.goto("/app");
   await (await moreTeams(page, "Export Team 21")).click();
   await expect(page).toHaveURL(/\/projects$/);
-  await (await navigation(page)).getByRole("link", { name: "Workspace settings" }).click();
+  await (await workspaceSettings(page)).click();
   await checkDownload("workspace", "Export Team 21");
-  await page.getByRole("link", { name: "Account settings" }).click();
+  await page.getByRole("link", { name: "Settings" }).click();
   await page.getByRole("link", { name: "Data and privacy", exact: true }).click();
   const selector = page.getByRole("list", { name: "Workspaces for export" });
   const team = selector.getByRole("link", { name: "Export Team 1", exact: true });

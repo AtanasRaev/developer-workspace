@@ -1,3 +1,4 @@
+import { isFrameStatus } from "./support/frame";
 import { goBackAndSignOut } from "./support/go-back-and-sign-out";
 import { enrollDevice, sendObservation } from "./support/enrollment";
 import { randomUUID } from "node:crypto";
@@ -321,7 +322,8 @@ test("checks only visible summaries, keeps focus and list, and clears private hi
   await field.selectOption("today");
   await field.focus();
   page.on("request", (r) => {
-    if (r.resourceType() === "fetch") calls.push(new URL(r.url()).pathname.split("/").pop()!);
+    if (r.resourceType() === "fetch" && !isFrameStatus(page, r))
+      calls.push(new URL(r.url()).pathname.split("/").pop()!);
   });
   await visibility(true);
   await tick();
@@ -497,7 +499,8 @@ test("distinguishes settings at page load from the latest unread count", async (
   expect(change.ok()).toBe(true);
   const calls: string[] = [];
   page.on("request", (r) => {
-    if (r.resourceType() === "fetch") calls.push(new URL(r.url()).pathname.split("/").pop()!);
+    if (r.resourceType() === "fetch" && !isFrameStatus(page, r))
+      calls.push(new URL(r.url()).pathname.split("/").pop()!);
   });
   await page.clock.fastForward(60001);
   await expect(tab(page)).toHaveAccessibleName("Alerts 1 unread");

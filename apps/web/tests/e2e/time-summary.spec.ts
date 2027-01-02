@@ -38,9 +38,9 @@ test("navigates the owner-local calendar and reads corrected and archived time",
 
   await page.goto("/app");
   const firstDate = sofiaDate.format();
-  await openPersonal(page, "Time overview");
+  await openPersonal(page, "Time tracking");
   await page.getByRole("link", { name: "Week", exact: true }).press("Enter");
-  const title = page.getByRole("heading", { level: 1, name: "Time overview" });
+  const title = page.getByRole("heading", { level: 1, name: "Time tracking" });
   await expect(title).toBeVisible();
   await expect(page.getByText("Time zone: Europe/Sofia", { exact: true })).toBeVisible();
   const date = page.getByLabel("Date", { exact: true });
@@ -75,7 +75,7 @@ test("navigates the owner-local calendar and reads corrected and archived time",
   await expect(page).toHaveURL(/\?date=2024-04-01$/);
   await expect(entries).toContainText("7 s");
   await entries.getByRole("link", { name: new RegExp(projectName) }).press("Enter");
-  await page.getByRole("link", { name: "Back to time overview" }).press("Enter");
+  await page.getByRole("link", { name: "Back to time tracking" }).press("Enter");
   await expect(page).toHaveURL(/\?date=2024-04-01$/);
   await expect(entries).toContainText("7 s");
   await expect(projects).toContainText("7 s");
@@ -126,14 +126,17 @@ test("navigates the owner-local calendar and reads corrected and archived time",
       await held;
       await route.continue();
     });
-    const back = page.getByRole("link", { name: "Back to overview" });
+    const back = page.locator("aside").getByRole("link", { name: "Overview", exact: true });
     const timer = page.getByRole("button", { name: "Reload timer" });
     try {
       await page.goto(target, { waitUntil: "commit" });
       await expect(exportSection).toBeVisible();
       await expect(timer).toBeDisabled();
       await expect(downloadButton).toBeDisabled();
-      if (action === "focus") await back.focus();
+      if (action === "focus") {
+        await page.locator("#open-menu").press("Enter");
+        await back.focus();
+      }
       if (action === "edit") {
         await date.fill("2025-02-14");
         await date.blur();

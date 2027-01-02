@@ -185,7 +185,7 @@ test("Members see only their own work on every Time address, until removal or tr
     const navigation = page.waitForResponse(
       (response) => new URL(response.url()).pathname === path,
     );
-    await page.getByRole("link", { name: "Time overview" }).press("Enter");
+    await page.getByRole("link", { name: "Time tracking" }).press("Enter");
     expect(await (await navigation).text()).not.toMatch(privateWork);
     await expect(page.getByText("Only your own work.")).toBeVisible();
     for (const suffix of [

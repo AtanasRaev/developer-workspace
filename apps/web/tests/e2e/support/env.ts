@@ -20,6 +20,9 @@ export const BASE_URL = `http://localhost:${E2E_PORT}`;
 
 /** The E2E users. Only these emails are in the allowlist of the E2E server. */
 export const E2E_USERS = {
+  frameOwner: { name: "River North", email: "frame-owner@example.test" },
+  frameMember: { name: "Linden Park", email: "frame-member@example.test" },
+  frameChecks: { name: "Taylor Lane", email: "frame-checks@example.test" },
   forms: { name: "Form Tester", email: "e2e-forms@example.test" },
   prepareRates: { name: "Dale Lake", email: "prepare-rates@example.test" },
   preparePages: { name: "Dale Lake", email: "prepare-pages@example.test" },

@@ -4,6 +4,12 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Application frame
+
+- App and admin pages use the available width. The top bar shows the page title or the link to the parent page. It also shows page actions and connection status. Open **GitHub** to check connections with an unknown status.
+- **Time tracking** and **Settings** keep their existing addresses. Use **Team** in Personal to open the team list. The workspace switch includes **Workspace settings** for accounts with access.
+- Open **Help & feedback** to send feedback or read your messages. Open your profile to sign out.
+
 ### Forms
 
 - Forms that need JavaScript keep the submit button disabled until the handler is ready. Sign-in fields still accept input and browser autofill. Enter cannot send the form early.
@@ -16,9 +22,9 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Overview
 
-- Personal **Overview** shows your timer, saved work, monthly earnings, recent projects and current AI agent sessions. Use **Teams** in the sidebar or the workspace switch to open a Team.
+- Personal **Overview** shows your timer, saved work, monthly earnings, recent projects and current AI agent sessions. Use **Team** in the sidebar or the workspace switch to open a Team.
 - **Daily activity** shows saved work and AI agent observations on the same time scale. Separate rows show overlapping work. Patterns identify projects that have the same color. **Work activity** and **Time by project** show the same month. You can group daily time by billing decision.
-- **Overview** accepts dates from January 1, 1970. Use **Time overview** for earlier work. Updates keep incomplete date edits and open rows. A list opens if an update would hide the row with keyboard focus.
+- **Overview** accepts dates from January 1, 1970. Use **Time tracking** for earlier work. Updates keep incomplete date edits and open rows. A list opens if an update would hide the row with keyboard focus.
 - Each work block shows the time for its interval. If session details disagree with work history, the page reads the day again once. If the difference remains, the row keeps its total and you can retry. A clock warning appears only if all rows have consistent intervals and the browser and server disagree about the day limits.
 - Monthly charts keep small shares visible. The legends show project names and times even at double text size on narrow screens.
 - The page updates current data on return and every minute while visible. You can retry a failed section separately. Each project keeps its reported time if a different project is unavailable.
@@ -122,7 +128,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Manual time (Implemented)
 
-- Workspace Owners can add time from **Time overview**. The form keeps the project after a save. The first change to the next entry clears the save message and link.
+- Workspace Owners can add time from **Time tracking**. The form keeps the project after a save. The first change to the next entry clears the save message and link.
 - Owners can select a task and enter a description on a manual entry. A session interval links to the work session for these details.
 
 ### Work descriptions (Implemented)
@@ -138,18 +144,18 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 - Open a completed session to see work, pauses and GitHub links. The recorder can change the task and description in an active project.
 - The Owner can check billing, open an invoice and go to the entry for a correction.
-- Open a session from **Time overview** or **Stopped** on the project **Time** page. In both cases, the server checks access again when you return with **Back** or **Forward**. The browser warns you before you leave with unsaved changes. Enter in the task search field does not save the form.
+- Open a session from **Time tracking** or **Stopped** on the project **Time** page. In both cases, the server checks access again when you return with **Back** or **Forward**. The browser warns you before you leave with unsaved changes. Enter in the task search field does not save the form.
 - Buttons and input fields change color immediately to keep text readable when the theme changes.
 - GET and PATCH return `canEditDetails` for a completed session. Only the Owner receives the `entryId` for each interval.
 
-### Timer on Time overview (Implemented)
+### Timer on Time tracking (Implemented)
 
 - Start your workspace timer from **Sessions** or **Week**. You can select a task and enter a description.
 - Change the details during work or a pause. Save or cancel changes before you stop. The page updates the list and totals after a confirmed stop.
 
 ### Work history (Implemented)
 
-- Open **Time overview** to search completed sessions and separate time entries. Filter by period or project. The totals cover the selected work in the period.
+- Open **Time tracking** to search completed sessions and separate time entries. Filter by period or project. The totals cover the selected work in the period.
 - Team Members see only their own work. Owners see all workspace work, billing filters, earnings by currency and invoice links.
 - Owners can select **Week** for the calendar, daily entries and CSV export. Existing date links still open the calendar for Owners.
 
@@ -172,7 +178,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 - Projects reloads the list and both counts after a write and on return through browser history. After creation, the list shows the result and an **Open project** link. A server refresh updates the current search. If the final count changes during paging, the list starts again at the first page.
 - Project, security and CLI token dialogs keep keyboard focus during an action. Each write, project search and report has a separate 30-second limit. A report failure keeps the other results visible. If access changes, the app clears the workspace and checks access again. Archived project tokens have a notice about revocation on restore.
 
-### Account settings (Implemented)
+### Settings (Implemented)
 
 - Use **Account** to change your display name and verify your email.
 - Use **Preferences** to set your theme, time zone, currency, setup checklist and agent notifications. The saved theme applies immediately.
@@ -454,10 +460,10 @@ All notable changes to this project are in this file. The format is based on [Ke
 - Self-host the web app and PostgreSQL with Docker Compose. A separate service applies database migrations. Use a configured reverse proxy for HTTPS access. The [self-hosting guide](docs/self-hosting.md) includes setup and upgrade procedures. (#41–#43)
 - GitHub Actions workflows for manual production deployment and scheduled or manual encrypted backups. The owner runs the separate `.github/scripts/test-production-restore.sh` script locally to verify a backup in an isolated database. Production activation requires owner approval. (#44)
 - Download personal data as a ZIP archive. Workspace Owners and Admins can download workspace data. Archives include JSON records and timesheet and invoice CSV exports where applicable. (#46)
-- A **Get started** checklist for verified accounts, with next actions for empty lists. Hide the checklist or open it again from **Help / Get started**. (#47)
-- Platform admins can search users, grant Free or Pro, revoke grants and review grant history. Account settings show the current plan and grant end time. (#53)
-- A public Beta notice and a feedback form in the signed-in app header. Users can review their feedback in Account settings and download it in their personal export. Platform admins can review submissions, add notes and change status with an audit record. (#54)
-- Optional Stripe test-mode billing with Checkout, a customer portal and subscription-based Pro grants. Account settings show the current plan and subscription. Production billing is disabled. (#63, #64)
+- A **Get started** checklist for verified accounts, with next actions for empty lists. Hide the checklist or open it again from **Get started** in **Help & feedback**. (#47)
+- Platform admins can search users, grant Free or Pro, revoke grants and review grant history. Settings show the current plan and grant end time. (#53)
+- A public Beta notice and a feedback form in **Help & feedback**. Users can review their feedback in Settings and download it in their personal export. Platform admins can review submissions, add notes and change status with an audit record. (#54)
+- Optional Stripe test-mode billing with Checkout, a customer portal and subscription-based Pro grants. Settings show the current plan and subscription. Production billing is disabled. (#63, #64)
 
 ### Changed
 

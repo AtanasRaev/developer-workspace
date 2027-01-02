@@ -1,3 +1,4 @@
+import { menuItem } from "./support/frame";
 import { randomUUID } from "node:crypto";
 import type { Page, Route } from "@playwright/test";
 import { seed } from "./support/finance";
@@ -38,7 +39,7 @@ test("A lost assignment reply keeps the warning for an unsent title", async ({ p
   await page.getByRole("button", { name: "Reload task" }).click();
   await expect.poll(() => questions).toEqual(["beforeunload"]);
   await expect(title).toHaveValue("Unsent title");
-  await page.getByRole("button", { name: "Send feedback" }).click();
+  await (await menuItem(page, "Send feedback")).click();
   await expect(page.getByRole("dialog").getByLabel("Message")).toHaveValue("Unsent feedback");
 });
 
@@ -61,7 +62,7 @@ test("A lost Pause reply keeps the warning for an unsent description", async ({ 
 });
 
 async function closeFeedback(page: Page) {
-  await page.getByRole("button", { name: "Send feedback" }).click();
+  await (await menuItem(page, "Send feedback")).click();
   await page.getByRole("dialog").getByLabel("Message").fill("Unsent feedback");
   await page.keyboard.press("Escape");
 }
@@ -86,7 +87,7 @@ test("Closed feedback lets Team creation open the new Team", async ({ page }) =>
   await expect(
     page.getByRole("status").filter({ hasText: "Team workspace created." }),
   ).toBeVisible();
-  await expect(page.getByRole("banner")).toContainText("Survey team");
+  await expect(page.locator(".page-head")).toContainText("Survey team");
   expect(questions).toEqual([]);
 });
 
@@ -174,7 +175,7 @@ test("Sending feedback after session expiry opens Sign in", async ({ page }) => 
   await page.goto("/app/settings");
   await closeFeedback(page);
   const questions = watchQuestions(page);
-  await page.getByRole("button", { name: "Send feedback" }).click();
+  await (await menuItem(page, "Send feedback")).click();
   await page.context().clearCookies();
   const response = page.waitForResponse("**/api/v1/feedback");
   await page.getByRole("button", { name: "Send", exact: true }).click();
@@ -192,7 +193,7 @@ test("A project link protects closed feedback and archive reloads Settings", asy
   await projectTab(page, "Overview").click();
   await expect.poll(() => questions).toEqual(["beforeunload"]);
   await expect(page).toHaveURL(p.settings);
-  await page.getByRole("button", { name: "Send feedback" }).click();
+  await (await menuItem(page, "Send feedback")).click();
   await expect(page.getByRole("dialog").getByLabel("Message")).toHaveValue("Unsent feedback");
   await page.keyboard.press("Escape");
   await changeProjectState(page);

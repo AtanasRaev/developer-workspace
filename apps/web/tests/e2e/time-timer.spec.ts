@@ -1,3 +1,4 @@
+import { menuItem } from "./support/frame";
 import { shortenPaste } from "./support/work-description";
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
@@ -560,7 +561,7 @@ test("focus checks the account once and sign-out in another window removes the d
     window.open("/app", "_blank", "popup");
   });
   const other = await popup;
-  await other.getByRole("button", { name: "Sign out" }).click();
+  await (await menuItem(other, "Sign out")).click();
   await expect(other).toHaveURL("/sign-in");
   await expect(page).toHaveURL("/sign-in");
   await expect(bar(page)).toHaveCount(0);
@@ -793,7 +794,7 @@ for (const action of ["Save details", "Stop"])
       try {
         await press(page, action);
         await Promise.all([held, workspace]);
-        await second.getByRole("button", { name: "Sign out" }).click();
+        await (await menuItem(second, "Sign out")).click();
         await expect(second).toHaveURL("/sign-in");
         await signIn(second, member.email);
         await expect(second).toHaveURL("/app");

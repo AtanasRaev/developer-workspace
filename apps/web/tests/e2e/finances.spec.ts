@@ -392,7 +392,7 @@ test("Team Owner filters, document history, limits and sign-out", async ({ page 
       "aria-current",
       tab === "Overview" ? "page" : "location",
     );
-    await expect(page.getByRole("banner").getByText("Finances", { exact: true })).toBeVisible();
+    await expect(page.locator(".page-head").getByText("Finances", { exact: true })).toBeVisible();
     await expect(main.getByRole("heading", { level: 1 })).toHaveText("Finances");
   }
   await test.step("a zero-width space cannot hide which client the filter selects", async () => {
@@ -456,7 +456,7 @@ test("Team Owner filters, document history, limits and sign-out", async ({ page 
   const boxes = await scale.evaluateAll((els) =>
     els.map((el) => el.getBoundingClientRect().toJSON()),
   );
-  const svg = await main.locator("svg[viewBox]").first().boundingBox();
+  const svg = await main.locator("svg[viewBox][preserveAspectRatio=none]").first().boundingBox();
   expect(boxes[0]!.right < boxes[1]!.left || boxes[0]!.bottom < boxes[1]!.top).toBe(true);
   expect(Math.max(...boxes.map((b) => b.bottom))).toBeLessThan(svg!.y);
   await expectNoHorizontalScroll(page);

@@ -1,3 +1,4 @@
+import { isFrameStatus } from "./support/frame";
 import { beforeReady } from "./support/before-ready";
 import { openPersonal } from "./support/overview";
 import { editProject, changeProjectState } from "./support/new-project";
@@ -1275,6 +1276,7 @@ test("automatic reads preserve edits, stop when hidden or offline and report old
       (pathname === monitoring + "/associations" || pathname === monitoring + "/targets")
     )
       return;
+    if (isFrameStatus(page, r)) return;
     if (r.resourceType() === "fetch" || pathname.endsWith("/herdr-monitoring"))
       reads.push(r.method() + " " + pathname + search);
   });

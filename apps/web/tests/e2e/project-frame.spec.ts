@@ -1,4 +1,5 @@
 import { checkDraftSignOut, leaveWarning } from "./support/unsaved-sign-out";
+import { menuItem } from "./support/frame";
 import { paths, personal, team } from "./support/project-pages";
 import { randomUUID } from "node:crypto";
 import type { BrowserContext, Page, Route } from "@playwright/test";
@@ -129,7 +130,9 @@ test("The project header, both Settings pages and Reports fit both themes and wi
           );
         }
         if (project === p)
-          await expect(main(page).locator("header").first()).toContainText("Harbour survey office");
+          await expect(main(page).locator("header:not(.page-head)").first()).toContainText(
+            "Harbour survey office",
+          );
         await expectNoHorizontalScroll(page);
         expect(await scanAccessibility(page)).toEqual([]);
         await page.screenshot({
@@ -198,7 +201,7 @@ test("Settings warns once on each exit and clears secrets and drafts across acco
     await expect(page.getByRole("dialog")).toContainText(leaveWarning);
     await page.keyboard.press("Escape");
     await expect(budget(page)).toHaveValue("12435");
-    await button(second, "Sign out").click();
+    await (await menuItem(second, "Sign out")).click();
     await expect(second).toHaveURL("/sign-in");
     await expect(page).toHaveURL("/sign-in", { timeout: 12000 });
     for (const signedIn of [false, true]) {
@@ -1101,7 +1104,13 @@ test("One Settings change locks the other actions and a removal question blocks 
   await expect(button(page, "Clear budget")).toBeDisabled();
   await expect(button(page, "Save rate")).toBeDisabled();
   await expect(button(page, "Cancel")).toBeFocused();
-  await button(page, "Sign out").first().focus();
+  const profile = page.locator(".sidebar-profile details");
+  await profile.locator("summary").focus();
+  await expect(button(page, "Cancel")).toBeFocused();
+  // The dialog blocks the opener. Expose the original focus target as well.
+  await profile.evaluate((element) => element.setAttribute("open", ""));
+  await expect(profile.locator('button[title="Sign out"]')).toBeVisible();
+  await profile.locator('button[title="Sign out"]').focus();
   await expect(button(page, "Cancel")).toBeFocused();
   await projectTab(page, "Overview").focus();
   await expect(button(page, "Cancel")).toBeFocused();
@@ -1480,7 +1489,7 @@ test("A verified Member account switch allows a later transfer on every guarded 
     }
     const second = await context.newPage();
     await second.goto("/app");
-    await button(second, "Sign out").click();
+    await (await menuItem(second, "Sign out")).click();
     await expect(second).toHaveURL("/sign-in");
     await signUp(second, other);
     const userId = (await (await second.request.get("/api/v1/me")).json()).data.user.id;
@@ -1623,7 +1632,9 @@ for (const fault of ["failed", "unreachable", "slow"] as const) {
       });
       await page.getByLabel("Client", { exact: true }).selectOption(id);
       await change("Save client", page.getByText("Client saved."), async () => {
-        await expect(main(page).locator("header")).toContainText("Harbour survey office");
+        await expect(main(page).locator("header:not(.page-head)")).toContainText(
+          "Harbour survey office",
+        );
         await expect(budget(page)).toHaveValue("245");
       });
       await rate.fill("52");
