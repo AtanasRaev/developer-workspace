@@ -207,7 +207,12 @@ import {
 } from "./terminal";
 import { ProjectFigures, ProjectFiguresQuery } from "./project-figures";
 import { DailyWork, DailyWorkQuery } from "./daily-work";
-import { WorkHistory, SearchWorkHistoryInput } from "./work-history";
+import {
+  AllWorkHistory,
+  SearchAllWorkHistoryInput,
+  WorkHistory,
+  SearchWorkHistoryInput,
+} from "./work-history";
 import { TimeSummary, TimeSummaryQuery } from "./time-summary";
 import { TimesheetCsvQuery } from "./timesheet-csv";
 import { SetTimerDetailsInput, TeamTimerSnapshot, TimerSnapshot, UpdateTimerInput } from "./timers";
@@ -396,6 +401,8 @@ const components = {
   WorkHistory,
   DailyWorkEnvelope: dataEnvelope(DailyWork),
   TaskSearchEnvelope: dataEnvelope(TaskSearch),
+  AllWorkHistory,
+  AllWorkHistoryEnvelope: dataEnvelope(AllWorkHistory),
   WorkHistoryEnvelope: dataEnvelope(WorkHistory),
   TimeSummaryEnvelope: dataEnvelope(TimeSummary),
   UninvoicedWorkEnvelope: dataEnvelope(UninvoicedWork),
@@ -410,6 +417,7 @@ const writeSchemas = {
   SearchProjectsInput,
   SearchWorkspaceInvoicesInput,
   ExportWorkspaceInvoicesInput,
+  SearchAllWorkHistoryInput,
   SearchWorkHistoryInput,
   SearchTasksInput,
   CreateHerdrProfile,
@@ -2858,6 +2866,26 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           requestBody: writeBody("SearchTasksInput"),
           responses: {
             "200": successResponse("Up to 50 tasks and their saved links.", "TaskSearchEnvelope"),
+            ...PROJECT_ERRORS,
+            "413": payloadTooLarge,
+            "404": errorResponse("The workspace was not found."),
+          },
+        },
+      },
+      "/api/v1/work-history/search": {
+        post: {
+          operationId: "searchAllWorkHistory",
+          summary: "Search saved work across workspaces or in one workspace.",
+          description:
+            "Use a browser session and exact Origin. Send filters in JSON. Select up to 366 local dates. The default is 30 dates. Each page includes totals and counts by local end date. Billing filters and financial totals apply only to owned workspaces. In other Teams, only the recorder sees the work. A stale access cursor gives work_access_changed.",
+          security: SESSION_SECURITY,
+          parameters: [originParameter],
+          requestBody: writeBody("SearchAllWorkHistoryInput"),
+          responses: {
+            "200": successResponse(
+              "Work history in descending end time order.",
+              "AllWorkHistoryEnvelope",
+            ),
             ...PROJECT_ERRORS,
             "413": payloadTooLarge,
             "404": errorResponse("The workspace was not found."),

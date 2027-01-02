@@ -63,3 +63,36 @@ export const WorkHistory = z.object({
   totals: z.object({ rows: z.int().nonnegative(), inRangeSeconds: seconds, ...pricing }).optional(),
 });
 export type WorkHistory = z.infer<typeof WorkHistory>;
+
+export const SearchAllWorkHistoryInput = SearchWorkHistoryInput.extend({
+  workspaceId: z.uuid().optional(),
+});
+export type SearchAllWorkHistoryInput = z.infer<typeof SearchAllWorkHistoryInput>;
+
+const historyWorkspace = z.object({ id: z.uuid(), name: z.string() });
+const ownWork = WorkHistoryRow.omit({
+  invoice: true,
+  billable: true,
+  amounts: true,
+  hasMissingRate: true,
+})
+  .extend({ workspace: historyWorkspace.extend({ owner: z.literal(false) }) })
+  .strict();
+const ownerWork = WorkHistoryRow.required().extend({
+  workspace: historyWorkspace.extend({ owner: z.literal(true) }),
+  mixedBilling: z.boolean(),
+});
+const workCounts = z.object({ rows: seconds, inRangeSeconds: seconds });
+export const AllWorkHistory = WorkHistory.extend({
+  items: z.array(z.union([ownerWork, ownWork])).max(50),
+  days: z.array(workCounts.extend({ date: TimeSummaryDate })),
+  totals: workCounts.extend({
+    owned: EarningsTotal.extend({
+      nonBillableSeconds: seconds,
+      undecidedSeconds: seconds,
+      hasMissingRate: z.boolean(),
+    }).optional(),
+  }),
+  totalsKey: z.base64url(),
+});
+export type AllWorkHistory = z.infer<typeof AllWorkHistory>;
