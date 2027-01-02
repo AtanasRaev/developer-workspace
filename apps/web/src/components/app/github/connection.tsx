@@ -29,12 +29,15 @@ import { invalidatesConnection, Failure, message, request } from "./request";
 import { visible } from "./display";
 import { status, loss, reason } from "./status";
 
+import { useRepositoryChange } from "@/lib/api/connection-status";
+import type { Draft } from "./browser";
 import type { Selection } from "./dialogs";
 const Dialogs = lazy(() => import("./dialogs"));
 const Browser = lazy(() => import("./browser"));
 
 type Sharing = typeof GITHUB_TEAM_SHARING;
 type Props = {
+  projectId: string;
   api: string;
   archived: boolean;
   owner: boolean;
@@ -154,6 +157,7 @@ function Discovery({
 }
 
 export function Connection({
+  projectId,
   api,
   archived: initialArchive,
   owner,
@@ -164,8 +168,13 @@ export function Connection({
   const path = api + "/github-repository";
   const [state, setState] = useState<State>();
   const [flow, setFlow] = useState<GitHubFlow>();
-  const [preview, setPreview] = useState<GitHubRepositoryResult["preview"]>();
-  const [asking, ask] = useState<"change" | "disconnect">();
+  const [question, ask] = useState<{
+    name: State["name"];
+    revision: number;
+    confirmation?: string;
+    change?: boolean;
+  }>();
+  const [draft, setDraft] = useState<Draft>();
   const [error, setError] = useState("");
   const [disabled, setDisabled] = useState(false);
   const [dialog, open] = useState<Selection>();
@@ -201,7 +210,6 @@ export function Connection({
         if (refreshNeeded.current !== "dialog") open(undefined);
       } else return false;
       ask(undefined);
-      setPreview(undefined);
       setFlow(undefined);
       setPending(false);
       router.refresh();
@@ -209,6 +217,12 @@ export function Connection({
     },
     [router, deny],
   );
+  const accept = useRepositoryChange(projectId, () => {
+    if (action.current) return false;
+    router.refresh();
+    refresh(undefined, true);
+    return true;
+  });
   const [failedList, fail] = useState<{ path: string; error: string }>();
   const dismiss = useEffectEvent((event: Event) => {
     if (refreshNeeded.current === "dialog") {
@@ -270,6 +284,7 @@ export function Connection({
       try {
         const { data } = await request<State>(path, { signal });
         if (signal.aborted) return;
+        accept(data);
         setState(data);
         if (owner && !archived && data.status === "disconnected") {
           const { data: result } = await request<GitHubFlow>(path + "/flow", { signal });
@@ -287,11 +302,13 @@ export function Connection({
       if (!signal.aborted) void load();
     });
     return () => controller.abort();
-  }, [path, owner, archived, generation, returned, restrict]);
-  function refresh(failure?: { path: string; error: string }) {
+  }, [path, owner, archived, generation, returned, restrict, accept]);
+  function refresh(failure?: { path: string; error: string }, fromBar = false) {
     fail(failure);
-    ask(undefined);
-    setPreview(undefined);
+    if (!fromBar) {
+      ask(undefined);
+      setDraft(undefined);
+    }
     setPending(true);
     setError("");
     setState(undefined);
@@ -308,7 +325,6 @@ export function Connection({
     const origin = location.href;
     setPending(true);
     setError("");
-    setPreview(undefined);
 
     ask(undefined);
     try {
@@ -330,8 +346,9 @@ export function Connection({
       }
       if (input.action === "preview") {
         if (!data.preview?.name || !data.preview.confirmation) throw new Error();
-        setPreview(data.preview);
+        ask({ ...data.preview, revision: input.revision });
       } else {
+        if (data.state) accept(data.state, true);
         router.refresh();
         refresh();
         return;
@@ -361,7 +378,6 @@ export function Connection({
   const url = state?.status === "verified" ? githubRepositoryUrl(state.name, state.url) : null;
   function cancel() {
     ask(undefined);
-    setPreview(undefined);
     requestAnimationFrame(() => document.getElementById("gh-" + trigger.current)?.focus());
   }
   return (
@@ -409,7 +425,7 @@ export function Connection({
                 </p>
               )}
             </div>
-            {owner && !asking && !preview && (
+            {owner && !question && (
               <div className="flex flex-wrap gap-2">
                 {disconnected && !archived && !pending && (
                   <>
@@ -450,7 +466,7 @@ export function Connection({
                         id="gh-change"
                         onClick={() => {
                           trigger.current = "change";
-                          ask("change");
+                          ask({ name: state.name, revision: state.revision, change: true });
                         }}
                       >
                         Change repository
@@ -462,7 +478,7 @@ export function Connection({
                       id="gh-disconnect"
                       onClick={() => {
                         trigger.current = "disconnect";
-                        ask("disconnect");
+                        ask({ name: state.name, revision: state.revision });
                       }}
                     >
                       Disconnect
@@ -473,40 +489,38 @@ export function Connection({
             )}
           </div>
         )}
-        {owner && state && (asking || preview) && (
+        {owner && question && (
           <div className="grid gap-2 rounded-xl border bg-card p-4">
             <p>
-              {preview ? (
+              {question.confirmation ? (
                 <>
-                  Connect <bdi>{preview.name}</bdi> to this project?
+                  Connect <bdi>{question.name}</bdi> to this project?
                 </>
               ) : (
                 <>
-                  Disconnect <bdi>{state.name}</bdi>? Tasks, sessions and saved links stay in this
-                  project. To withdraw access on GitHub, remove the installation there.{" "}
-                  {asking === "change" && "Then connect the new repository."}
+                  Disconnect <bdi>{question.name}</bdi>? Tasks, sessions and saved links stay in
+                  this project. To withdraw access on GitHub, remove the installation there.{" "}
+                  {question.change && "Then connect the new repository."}
                 </>
               )}
             </p>
             <div className="flex flex-wrap gap-2">
               <Button
-                disabled={!!dialog}
-                ref={(node) => {
-                  node?.focus();
-                }}
+                disabled={!!dialog || pending}
+                autoFocus
                 onClick={() =>
                   void save(
-                    preview
+                    question.confirmation
                       ? {
                           action: "connect",
-                          confirmation: preview.confirmation,
-                          revision: state.revision,
+                          confirmation: question.confirmation,
+                          revision: question.revision,
                         }
-                      : { action: "disconnect", revision: state.revision },
+                      : { action: "disconnect", revision: question.revision },
                   )
                 }
               >
-                {preview ? "Connect repository" : "Confirm disconnect"}
+                {question.confirmation ? "Connect repository" : "Confirm disconnect"}
               </Button>
               <Button variant="outline" onClick={cancel}>
                 Cancel
@@ -561,7 +575,7 @@ export function Connection({
               : "The Team Owner can connect a repository to this project."}
           </EmptyState>
         )}
-        {owner && flow && !pending && !preview && (
+        {owner && flow && !pending && !question && (
           <Discovery flow={flow} sharing={sharing} save={save} />
         )}
         <noscript>Enable JavaScript to use GitHub.</noscript>
@@ -569,6 +583,8 @@ export function Connection({
       {state && url && !archived && !pending && !error && (
         <Suspense fallback={<p role="status">Loading GitHub items…</p>}>
           <Browser
+            draft={draft}
+            remember={setDraft}
             updateDialog={open}
             open={(selection) => {
               if (refreshNeeded.current) refreshNeeded.current = "page";

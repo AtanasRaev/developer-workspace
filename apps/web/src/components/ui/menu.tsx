@@ -28,7 +28,38 @@ export function Menu({
     function dismiss(event: Event) {
       if (!element.contains(event.target as Node)) element.open = false;
     }
-    document.addEventListener("focusin", dismiss, options);
+    const list = element.querySelector<HTMLElement>(".menu-list")!;
+    const opener = element.querySelector("summary")!;
+    let focused: Node | null = list.contains(document.activeElement)
+      ? document.activeElement
+      : null;
+    document.addEventListener(
+      "focusin",
+      (event) => {
+        dismiss(event);
+        const target = event.target as Node;
+        if (element.open && target === opener && focused && opener.matches(":focus-visible")) {
+          const a = opener.getBoundingClientRect();
+          const b = list.getBoundingClientRect();
+          if (a.top < b.bottom && a.bottom > b.top && a.left < b.right && a.right > b.left)
+            element.open = false;
+        }
+        focused = list.contains(target) ? target : null;
+      },
+      options,
+    );
+    // Removing a focused link can leave focus on body without a focusin event.
+    const rows = new MutationObserver(() => {
+      if (
+        element.open &&
+        focused &&
+        !list.contains(focused) &&
+        document.activeElement === document.body
+      )
+        list.focus({ preventScroll: true });
+    });
+    rows.observe(list, { childList: true, subtree: true });
+    signal.addEventListener("abort", () => rows.disconnect());
     if (!element.parentElement?.classList.contains("sidebar-content"))
       document.addEventListener("pointerdown", dismiss, options);
     // Chromium can send a tap to a different control after the list changes.

@@ -14,7 +14,7 @@ import type {
 import type { HerdrMonitoring } from "@devws/contracts/herdr-monitoring";
 import { directoryReader } from "@/components/app/directory-read";
 import { checkList, query, type List } from "@/components/app/github/model";
-import { request } from "@/components/app/github/request";
+import { invalidatesConnection, request } from "@/components/app/github/request";
 import { liveRows } from "@/components/app/herdr-live-rows";
 import { statuses, total } from "@/components/app/task-directory/query";
 import { hasElapsed, readSnapshot } from "@/components/app/time-entries/use-timer";
@@ -167,9 +167,13 @@ export function readers(
     },
     async github() {
       const repo = path + "/github-repository";
-      const { data: state } = await request<GitHubRepositoryState>(repo, { signal });
-      signal.throwIfAborted();
-      onRepository(state);
+      async function connection() {
+        const { data } = await request<GitHubRepositoryState>(repo, { signal });
+        signal.throwIfAborted();
+        onRepository(data);
+        return data;
+      }
+      const state = await connection();
       if (state.status !== "verified")
         return {
           state,
@@ -188,7 +192,10 @@ export function readers(
         list("commits"),
         list("pull-requests"),
         list("issues"),
-      ]);
+      ]).catch(async (error) => {
+        if (!signal.aborted && invalidatesConnection(error)) await connection();
+        throw error;
+      });
       return { state, commits, pulls, issues };
     },
   };

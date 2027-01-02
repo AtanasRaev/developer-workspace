@@ -573,9 +573,13 @@ The page renders `PageHead` in the first HTML response. It contains the page hea
 
 **Beta** opens the beta notice. **Team** opens the team list in Personal. In a Team, it opens the current Team. The workspace switch shows **Workspace settings** after the workspace list if you have access. Use **Settings** for your account. **Help & feedback** contains **Get started**, **Send feedback**, **My feedback** and **About the beta**. Open your profile to select **Settings** or **Sign out**.
 
-After the page loads, the top bar reads `GET /api/v1/connection-status`. It reads again when you return to the tab and once a minute while the tab is visible. When you open **GitHub** or **Herdr**, the list shows **Checking** until the new status arrives. If the read fails, the bar and the list show **Unknown**. After you change a device or a repository connection in this tab, the bar reads the status again. A hidden tab waits until you return. A GitHub problem takes priority over an unknown status. Herdr shows how many devices are online if only some are online.
+After the page loads, the top bar reads `GET /api/v1/connection-status`. It reads again when you return to the tab and once a minute while the tab is visible. When you open **GitHub** or **Herdr**, the list shows **Checking** until the new status arrives. This also applies when you return to a tab with an open list. If the read fails, the bar and the list show **Unknown**. A hidden tab waits until you return. A GitHub problem takes priority over an unknown status. Herdr shows how many devices are online if only some are online.
 
-Only **Check now** starts GitHub checks. The button applies to the most recent 50 connections. It checks up to 20 **Unknown** connections that you can check. The oldest check comes first. At most two checks run at the same time. Leaving the page stops the queue. Open the project for connections outside this list.
+If a list update removes the row with keyboard focus, the list gets focus. Press Escape to close the list. If Shift+Tab moves focus to a control under the list, the list closes.
+
+When a page confirms a change to a device or a repository connection, the bar reads the status again. This includes a change that the page confirms after a lost response. If the bar detects a change, the open project or device page updates the applicable data. A project that loses access no longer shows the GitHub lists. An open question still applies to the original record.
+
+In the bar, only **Check now** starts GitHub checks. The button applies to the most recent 50 connections. It checks up to 20 **Unknown** connections that you can check. The oldest check comes first. At most two checks run at the same time. Leaving the page stops the queue. Open the project for connections outside this list.
 
 ## Components and accessibility (Implemented, U1)
 

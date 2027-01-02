@@ -271,6 +271,13 @@ test("the frame has one heading and the correct destination for Owners and Membe
       else await opener.click();
       const profile = page.getByRole("group", { name: "Profile options" });
       if (width === 390) await expect(profile).toBeFocused();
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Shift+Tab");
+      await expect(opener).toBeFocused();
+      if (width === 390) {
+        await expect(profile).toBeHidden();
+        await opener.press("Enter");
+      } else await expect(profile).toBeVisible();
       const signOut = profile.getByRole("button", { name: "Sign out" });
       await expect(signOut).toBeEnabled();
       await expect(signOut).toHaveCSS("display", "flex");
@@ -281,8 +288,15 @@ test("the frame has one heading and the correct destination for Owners and Membe
       );
       await page.keyboard.press("Escape");
       const feedback = await menuItem(page, "Send feedback");
-      if (width === 390)
-        await expect(page.getByRole("group", { name: "Help options" })).toBeFocused();
+      if (width === 390) {
+        const help = page.getByRole("group", { name: "Help options" });
+        await expect(help).toBeFocused();
+        await page.keyboard.press("Tab");
+        await page.keyboard.press("Shift+Tab");
+        await expect(help).toBeHidden();
+        await expect(page.locator("#menu-get-started")).toBeFocused();
+        await page.keyboard.press("Enter");
+      }
       await expect(page.getByRole("group", { name: "Help options" }).getByRole("link")).toHaveText([
         "Get started",
         "My feedback",
@@ -428,6 +442,36 @@ test("only a press checks visible Unknown connections and refreshes the counts",
   await expect(git).toContainText("Unknown");
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await expect(list.getByRole("link")).toHaveCount(3);
+  const visibleReadsBefore = reads;
+  const link = list.getByRole("link").first();
+  await link.focus();
+  await page.clock.fastForward(60001);
+  await expect.poll(() => reads).toBe(visibleReadsBefore + 1);
+  await expect(link).toBeFocused();
+  await page.route("**/api/v1/connection-status*", (route) => route.abort(), { times: 1 });
+  await page.clock.fastForward(60001);
+  await expect(list).toHaveText("GitHub · Unknown");
+  await expect(list).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(git).toBeFocused();
+  await git.press("Enter");
+  await expect(link).toBeVisible();
+  let resolveAnswer!: () => void;
+  const answer = new Promise<void>((resolve) => {
+    resolveAnswer = resolve;
+  });
+  await page.route(
+    "**/api/v1/connection-status*",
+    async (route) => {
+      await answer;
+      await route.fallback();
+    },
+    { times: 1 },
+  );
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(list).toHaveText("GitHub · Checking");
+  resolveAnswer();
+  await expect(link).toBeVisible();
   const visibleReads = reads;
   await page.clock.fastForward(60001);
   await expect.poll(() => reads).toBe(visibleReads + 1);

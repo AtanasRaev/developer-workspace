@@ -1,6 +1,7 @@
 "use client";
 import { PageHead } from "@/components/app/shell/page-head";
 
+import { useConnectionChange } from "@/lib/api/connection-status";
 import { apiFetch } from "@/lib/api/client";
 import type { ProjectSearch, SearchProjectsInput } from "@devws/contracts";
 import {
@@ -71,6 +72,9 @@ export function ProjectDirectory({ workspace: { id, team, owner }, initial, firs
     clearNotice: clearChange,
   } = useDirectory(request, findPage, loadDetails);
 
+  useConnectionChange("page", ({ projects }) => {
+    if (!archived && page.items.some((item) => projects.includes(item.id))) retry();
+  });
   const notice = useRef<HTMLParagraphElement>(null);
   useLayoutEffect(() => {
     notice.current?.focus();

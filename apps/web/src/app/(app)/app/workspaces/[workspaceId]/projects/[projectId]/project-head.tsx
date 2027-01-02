@@ -3,7 +3,6 @@ import { SettingsTitle } from "./settings/saved-head";
 import { OverviewMark, OverviewClient, OverviewRepository } from "./overview/mark";
 import { ProjectGuard, SettingsBookmark, Icon, ProjectMark } from "./project-guard";
 import type { IconName } from "@/components/ui/icon";
-import { status } from "@/components/app/github/status";
 import { address } from "@/components/app/task-directory/query";
 import { listClients } from "@/modules/clients";
 import { readGitHubRepository } from "@/modules/github-repositories";
@@ -155,14 +154,12 @@ export async function renderProjectHead({
               </span>
               <span className="flex min-w-0 flex-wrap items-center gap-1">
                 <Icon name="githubMark" className="size-4" />
-                {current === "Overview" ? (
-                  <OverviewRepository initial={{ name: repo.name, status: repo.status }} />
-                ) : (
-                  <>
-                    <bdi>{repo.name}</bdi>
-                    <span>GitHub · {status[repo.status]}</span>
-                  </>
-                )}
+                <OverviewRepository
+                  initial={{ name: repo.name, status: repo.status }}
+                  projectId={
+                    current === "Overview" || current === "GitHub" ? undefined : project.id
+                  }
+                />
               </span>
               {isOwner && (
                 <span className="flex min-w-0 items-center gap-1">

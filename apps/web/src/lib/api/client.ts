@@ -1,4 +1,3 @@
-import { CONNECTION_CHANGED, snapshots } from "./connection-status";
 import { EXPECTED_USER_ID_HEADER } from "./expected-user";
 
 export const ACCOUNT_CHANGED = "devaxis:account-changed";
@@ -41,17 +40,6 @@ export async function apiFetch(path: string, init?: RequestInit) {
   const headers = new Headers(init?.headers);
   headers.set(EXPECTED_USER_ID_HEADER, account);
   const response = await fetch(path, { ...init, headers });
-  if (
-    response.ok &&
-    init?.method &&
-    ["POST", "PATCH", "DELETE"].includes(init.method) &&
-    /^\/api\/v1\/workspaces\/[^/]+\/(?:herdr-devices(?:\/[^/]+)?|projects\/[^/]+\/github-repository(?:\/flow)?)$/.test(
-      path,
-    )
-  ) {
-    snapshots.delete(marker);
-    marker.dispatchEvent(new Event(CONNECTION_CHANGED));
-  }
   if (response.status === 401) {
     const body = await response
       .clone()

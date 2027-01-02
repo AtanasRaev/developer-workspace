@@ -5,7 +5,14 @@ import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { herdrBaseline, herdrObservation, herdrSignal } from "../fixtures/herdr-monitoring";
 import { E2E_USERS, BASE_URL } from "./support/env";
-import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
+import {
+  expect,
+  expectNoHorizontalScroll,
+  expectPageCsp,
+  pressDisabled,
+  signUp,
+  test,
+} from "./support/fixtures";
 import { scanAccessibility } from "./support/scan-accessibility";
 import { deleteE2eUsers, seedAlertEvents, setE2eTimeZone } from "./support/test-db";
 
@@ -212,7 +219,7 @@ test("keeps filters and the first read boundary across paging, a later arrival a
   await expect(page.getByText("Alerts changed")).toBeVisible();
   await expect(button).toBeFocused();
   await expect(eventRows(page).getByText("Unread")).toHaveCount(0);
-  await button.press("Enter");
+  await pressDisabled(button, "Enter");
   await expect(tab(page)).toHaveAccessibleName("Alerts 1 unread");
   expect(puts).toEqual([newestId, newestId]);
   expect((await summary()).unread).toBe(1);

@@ -1,6 +1,7 @@
 "use client";
 import { PageHead } from "@/components/app/shell/page-head";
 
+import { connectionsChanged, useConnectionChange } from "@/lib/api/connection-status";
 import { apiFetch } from "@/lib/api/client";
 import type { HerdrDeviceItem as Device } from "@devws/contracts/herdr-values";
 import { type ReactNode, useContext, useLayoutEffect, useRef, useState } from "react";
@@ -154,13 +155,18 @@ export function HerdrDevices({ initial, workspaceId, userId, children }: Props) 
     return data;
   }
 
-  async function refresh(change?: Change) {
+  async function refresh(change?: Change, fromBar = false) {
     if (running.current || !ready || (change && (blocked || changed))) return;
     const controller = new AbortController();
     running.current = controller;
     const signal = () => AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]);
     setBusy(true);
     let text = "";
+    let notified = fromBar;
+    function notify() {
+      if (!notified) connectionsChanged("page");
+      notified = true;
+    }
     const target = change && change.method !== "POST" ? change.edit : undefined;
     const subject = target ?? edit;
     const id = subject?.device.id;
@@ -177,8 +183,16 @@ export function HerdrDevices({ initial, workspaceId, userId, children }: Props) 
     }
 
     function applyDevices(rows: Device[], message?: string) {
+      if (
+        rows.length !== devices.length ||
+        rows.some((row, i) => {
+          const old = devices[i];
+          return row.id !== old?.id || row.name !== old.name || row.revokedAt !== old.revokedAt;
+        })
+      )
+        notify();
       const confirmed =
-        subject?.action === "revoke" && rows.some((d) => d.id === id && d.revokedAt)
+        !fromBar && subject?.action === "revoke" && rows.some((d) => d.id === id && d.revokedAt)
           ? "Device revoked."
           : message;
       flushSync(() => {
@@ -209,8 +223,10 @@ export function HerdrDevices({ initial, workspaceId, userId, children }: Props) 
       if (change && !text) {
         try {
           const saved = await save(change, signal());
-          if (typeof saved === "string") text = saved;
-          else {
+          if (typeof saved === "string") {
+            text = saved;
+            if (change.method === "POST" && !text) notify();
+          } else {
             const message =
               change.method === "DELETE"
                 ? "Device revoked."
@@ -239,6 +255,13 @@ export function HerdrDevices({ initial, workspaceId, userId, children }: Props) 
       if (list.status === "rejected") throw list.reason;
       applyDevices(list.value);
       if (status.status === "rejected") throw status.reason;
+      if (
+        status.value.monitoring.devices.some((row) => {
+          const old = states.get(row.id);
+          return old?.freshness !== row.freshness || old.lastHeartbeatAt !== row.lastHeartbeatAt;
+        })
+      )
+        notify();
       setPage((previous) => ({ ...previous, ...status.value }));
       setFailed(false);
     } catch {
@@ -252,6 +275,10 @@ export function HerdrDevices({ initial, workspaceId, userId, children }: Props) 
       }
     }
   }
+
+  useConnectionChange("page", (change) => {
+    if (change.devices) void refresh(undefined, true);
+  });
 
   const message = result && (
     <span id="device-result" tabIndex={-1}>

@@ -1,4 +1,4 @@
-import { CONNECTION_CHANGED, snapshots } from "@/lib/api/connection-status";
+import { CONNECTION_CHANGED, connectionsChanged, snapshots } from "@/lib/api/connection-status";
 import { readdirSync, readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import { apiFetch, guardNavigation } from "@/lib/api/client";
@@ -89,7 +89,7 @@ it("prevents a prefetched response for another account from entering the router"
   expect(window.fetch).toBe(send);
 });
 
-it("drops status for every scope only after a successful connection write", async () => {
+it("drops status for every scope only when the page accepts a connection change", async () => {
   const marker = Object.assign(new EventTarget(), { dataset: { userId: "page" } });
   vi.stubGlobal("document", { getElementById: () => marker });
   const changed = vi.fn();
@@ -106,6 +106,8 @@ it("drops status for every scope only after a successful connection write", asyn
   expect(changed).not.toHaveBeenCalled();
   expect(snapshots.get(marker)).toBe(cache);
   await apiFetch(path + "/flow", { method: "POST" });
+  expect(changed).not.toHaveBeenCalled();
+  connectionsChanged("page");
   expect(changed).toHaveBeenCalledTimes(1);
   expect(snapshots.has(marker)).toBe(false);
 });

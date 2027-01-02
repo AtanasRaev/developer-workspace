@@ -39,6 +39,7 @@ function checkStatus(row: Row, ci: GitHubCiStatus) {
   return ci.status === "available" ? (ci.items.find((item) => item.sha === id)?.ci ?? null) : null;
 }
 
+export type Draft = { page: string; branch?: string; search?: string };
 type Recovery = {
   updateDialog: (update: (current?: Selection) => Selection | undefined) => void;
   restrict: (error: unknown) => boolean;
@@ -115,11 +116,24 @@ export default function Browser({
   restrict,
   open,
   updateDialog,
+  draft,
+  remember,
   ...props
-}: Props & Recovery & { open: (selection?: Selection) => void }) {
+}: Props &
+  Recovery & {
+    draft?: Draft;
+    remember: (draft: Draft) => void;
+    open: (selection?: Selection) => void;
+  }) {
   const loadButton = useRef<HTMLButtonElement>(null);
   const current = readView(new URLSearchParams(useSearchParams()));
   const { view, page, branch, state: filter } = current;
+  const key = query(current);
+  const fields = draft?.page === key ? draft : { page: key };
+  // Only a connection refresh restores the fields. Leaving the view discards them.
+  useEffect(() => {
+    if (draft && draft.page !== key) remember({ page: key });
+  }, [draft, key, remember]);
   const path = props.api + "/github-repository/" + view + "?" + query(current, state.revision);
   const { list, error, ci, reload } = useList(path, view, state, {
     failedList,
@@ -187,7 +201,14 @@ export default function Browser({
               <option value="all">All</option>
             </Select>
           )}
-          {view === "commits" && <BranchFilter key={branch} branch={branch} />}
+          {view === "commits" && (
+            <BranchFilter
+              key={branch}
+              branch={branch}
+              value={fields.branch ?? branch}
+              set={(value) => remember({ ...fields, branch: value })}
+            />
+          )}
           <Button
             variant="outline"
             ref={loadButton}
@@ -225,6 +246,8 @@ export default function Browser({
         {list && (
           <Results
             key={path}
+            search={fields.search ?? ""}
+            find={(value) => remember({ ...fields, search: value })}
             list={list}
             status={status}
             view={view}
@@ -294,8 +317,15 @@ export default function Browser({
     </div>
   );
 }
-function BranchFilter({ branch }: { branch: string }) {
-  const [value, set] = useState(branch);
+function BranchFilter({
+  branch,
+  value,
+  set,
+}: {
+  branch: string;
+  value: string;
+  set: (value: string) => void;
+}) {
   return (
     <form
       className="flex min-w-0 flex-wrap gap-2"
@@ -328,6 +358,8 @@ function BranchFilter({ branch }: { branch: string }) {
 }
 
 function Results({
+  search,
+  find,
   list,
   status,
   view,
@@ -335,12 +367,13 @@ function Results({
   open,
 }: {
   view: View;
+  search: string;
+  find: (value: string) => void;
   list: List;
   status: (row: Row) => import("./model").CI | undefined;
   repository: string | null;
   open: (row: Row, link: boolean, trigger: HTMLElement) => void;
 }) {
-  const [search, find] = useState("");
   const [sort, order] = useState("");
   const [filter, select] = useState("");
   const term = search.replace(/^[\t-\r ]+|[\t-\r ]+$/g, "").toLowerCase();

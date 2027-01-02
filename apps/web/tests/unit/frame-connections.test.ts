@@ -1,4 +1,5 @@
 import { expect, it, vi, beforeEach } from "vitest";
+import { statusChanges } from "@/lib/api/connection-status";
 import { ConnectionStatus } from "@devws/contracts";
 import { request } from "@/components/app/github/request";
 import { summary, candidates, checkRows, problemText } from "@/components/app/shell/connections";
@@ -113,4 +114,46 @@ it("never posts after losing permission while the page is active", async () => {
   expect(failed).toEqual(new Set([row.projectId]));
   expect(request).toHaveBeenCalledTimes(1);
   expect(vi.mocked(request).mock.calls[0]?.[1]?.method).toBeUndefined();
+});
+
+it("notifies only the pages whose connection changed, including removal and recovery", () => {
+  const row = rows[0]!;
+  const second = rows[1]!;
+  const saved = { ...empty, github: { ...empty.github, connections: [row, second] } };
+  const expected = { projects: [row.projectId], devices: false };
+  for (const connections of [
+    [second],
+    [second, { ...row, canCheck: !row.canCheck }],
+    [second, { ...row, verifiedAt: null }],
+    [second, { ...row, state: "problem" as const }],
+    [second, { ...row, reason: "access_lost" as const }],
+  ]) {
+    const next = { ...empty, github: { ...empty.github, connections } };
+    expect(statusChanges(saved, next)).toEqual(expected);
+    expect(statusChanges(next, saved)).toEqual(expected);
+  }
+  expect(
+    statusChanges(saved, {
+      ...saved,
+      github: { ...saved.github, connections: [second, { ...row, name: "New" }] },
+    }),
+  ).toEqual({ projects: [], devices: false });
+  expect(statusChanges(saved, { ...saved, herdr: { ...saved.herdr, total: 1 } })).toEqual({
+    projects: [],
+    devices: true,
+  });
+});
+
+it("reports a changed check once and ignores an equal reply", async () => {
+  const state = { revision: 1, canVerify: true };
+  const changed = vi.fn();
+  const row = rows[0]!;
+  for (const revision of [1, 2]) {
+    vi.mocked(request)
+      .mockResolvedValueOnce({ data: state })
+      .mockResolvedValueOnce({ data: { state: { ...state, revision } } });
+    await checkRows([row], new AbortController().signal, changed);
+    expect(changed).toHaveBeenCalledTimes(revision - 1);
+  }
+  expect(changed).toHaveBeenCalledWith(row.projectId);
 });

@@ -388,7 +388,13 @@ test("checks limits, clears a name and protects an unsaved rename", async ({ pag
 test("uses the last server list after each lost answer without repeating the change", async ({
   page,
 }) => {
-  const { api } = await setup(page, E2E_USERS.devicesLost, [], "drop");
+  const { api, add } = await setup(page, E2E_USERS.devicesLost, [], "drop");
+  const bar = page.locator(".connection-status summary").last();
+  await expect(bar).toContainText("Not connected");
+  let reads = 0;
+  page.on("request", (request) => {
+    if (request.url().includes("/api/v1/connection-status?")) reads++;
+  });
   const changes: string[] = [];
   await page.route("**/herdr-devices**", async (route) => {
     const method = route.request().method();
@@ -417,13 +423,30 @@ test("uses the last server list after each lost answer without repeating the cha
   await checkDraftSignOut(page, true);
   await expect(button(page, "Save Office")).toBeDisabled();
   await button(page, "Cancel rename Office").press("Enter");
+  await expect(bar).toContainText("Offline");
   await button(page, "Revoke device Desk").press("Enter");
   await button(page, "Confirm revoke device Desk").press("Enter");
   await expectRevoked(page, "Desk");
+  await expect(bar).toContainText("Not connected");
+  await refresh(page);
+  await expect(button(page, "Refresh")).toBeEnabled();
+  expect(reads).toBe(3);
   expect(changes).toEqual(["POST", "PATCH", "DELETE"]);
   const list = (await (await page.request.get(api)).json()).data;
   expect(list).toHaveLength(1);
   expect(list[0].revokedAt).toBeTruthy();
+  await add("Studio");
+  await bar.press("Enter");
+  await expect(button(page, "Rename Studio")).toBeVisible();
+  await expect(input).toHaveValue("Other desk");
+  expect(reads).toBe(4);
+  await page.keyboard.press("Escape");
+  await button(page, "Revoke device Studio").press("Enter");
+  await add("Annex");
+  await bar.press("Enter");
+  await expect(button(page, "Rename Annex")).toBeVisible();
+  await expect(button(page, "Confirm revoke device Studio")).toBeEnabled();
+  expect(reads).toBe(5);
 });
 
 async function expectRevoked(page: Page, name: string) {
