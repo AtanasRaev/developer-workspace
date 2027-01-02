@@ -2,59 +2,64 @@ import "server-only";
 import { projectObject } from "@/modules/projects/display";
 import type { WorkHistory, ProjectCurrency, SearchWorkHistoryInput } from "@devws/contracts";
 import { Prisma } from "@/generated/prisma/client";
-import { visibleSessionIds, workEntryScope } from "./work-read";
-import { foldCase } from "@/lib/search";
+import { workAccess, type WorkScope } from "./work-read";
+import { foldCase, type CursorKey } from "@/lib/search";
 
-export type Boundary = { endedAt: Date; id: string; session: boolean };
-type Prices = { currency: ProjectCurrency | null; units: string }[] | null;
+type Prices = { currency: ProjectCurrency | null; units: string; seconds: number }[] | null;
 export type HistoryResult = {
   items:
-    | (Omit<Boundary, "endedAt"> & {
+    | {
+        id: string;
+        session: boolean;
+        workspaceId: string;
+        name: string;
+        owner: boolean;
         startedAt: string;
         endedAt: string;
         workedSeconds: number;
         inRangeSeconds: number;
         intervalCount: number;
         billable: boolean | null;
+        mixedBilling: boolean;
         prices: Prices;
-        projectId: string;
         project: WorkHistory["items"][number]["project"];
         taskId: string | null;
         title: string;
         taskArchived: boolean;
         description: string | null;
-      })[]
+      }[]
     | null;
   rows: number;
   seconds: number;
+  billableSeconds: number;
+  nonBillableSeconds: number;
+  undecidedSeconds: number;
   prices: Prices;
+  days: { instant: string; rows: number; inRangeSeconds: number }[] | null;
 };
 
 const { sql, empty } = Prisma;
 
-// Search the record that owns the text. A linked entry has neither field.
-function details(alias: Prisma.Sql, query: SearchWorkHistoryInput, ws: Prisma.Sql) {
-  const task = sql`${alias}."taskId"`;
-  const needle = query.q && foldCase(sql`${query.q}`);
-  const title =
-    needle &&
-    sql`${task} IN (
-    SELECT id FROM "Task" t WHERE t."workspaceId" = ${ws}
-      AND strpos(${foldCase(sql`t.title`)}, ${needle}) > 0
-  )`;
-  return sql`
-    ${query.taskId ? sql`AND ${task} = ${query.taskId}::uuid` : empty}
+// Search only details visible to the caller. A separate Team entry has Owner notes.
+function details({ q, taskId }: SearchWorkHistoryInput) {
+  if (!q && !taskId) return empty;
+  const task = sql`coalesce(s."taskId", e."taskId")`;
+  const needle = q && foldCase(sql`${q}`);
+  return sql`AND (a.owner OR s.id IS NOT NULL)
+    ${taskId ? sql`AND ${task} = ${taskId}::uuid` : empty}
     ${
-      title
-        ? sql`AND (${title} OR strpos(${foldCase(sql`${alias}.description`)}, ${needle}) > 0)`
+      needle
+        ? sql`AND (strpos(${foldCase(sql`coalesce(s.description,e.description)`)}, ${needle}) > 0
+      OR (e."workspaceId",e."projectId",${task}) IN (SELECT t."workspaceId",t."projectId",t.id FROM "Task" t JOIN memberships m ON m.id=t."workspaceId" WHERE strpos(${foldCase(sql`t.title`)}, ${needle}) > 0))`
         : empty
     }`;
 }
 
-// Group the unrounded rate units before conversion to minor currency units.
+// Sum saved rate units before conversion to minor currency units.
 function prices(entries: Prisma.Sql, seconds: Prisma.Sql, condition: Prisma.Sql) {
   return sql`(SELECT json_agg(amount ORDER BY currency::text) FROM (
-    SELECT p.currency, trunc(sum(p."rateAmount" * 10000 * ${seconds}))::text AS units
+    SELECT p.currency, trunc(sum(p."rateAmount" * 10000 * ${seconds}))::text AS units,
+      sum(${seconds}) AS seconds
     FROM ${entries}
     JOIN "TimeEntryPriceSegment" p ON p."workspaceId" = e."workspaceId" AND p."entryId" = e.id
     WHERE e.billable IS TRUE ${condition}
@@ -62,109 +67,110 @@ function prices(entries: Prisma.Sql, seconds: Prisma.Sql, condition: Prisma.Sql)
   ) amount)`;
 }
 
+function dayGroups(timeZone: string) {
+  const zone = /^[+-]/.test(timeZone) ? sql`${timeZone}::interval` : sql`${timeZone}::text`;
+  return sql`(SELECT json_agg(d ORDER BY instant DESC) FROM (
+    SELECT min("endedAt") AS instant, count(*) AS rows, sum("inRangeSeconds") AS "inRangeSeconds"
+    FROM matched GROUP BY ("endedAt" AT TIME ZONE ${zone})::date
+  ) d)`;
+}
+
 export function workHistorySql(
-  workspaceId: string,
-  member: string | null,
+  scope: WorkScope,
   query: SearchWorkHistoryInput,
-  range: { start: Date; end: Date },
-  after?: Boundary,
+  range: { start: Date; end: Date; timeZone: string },
+  includeDays: boolean,
+  after?: CursorKey,
 ) {
-  const ws = sql`${workspaceId}::uuid`;
   const start = sql`to_timestamp(${range.start.getTime() / 1000}::double precision)`;
   const end = sql`to_timestamp(${range.end.getTime() / 1000}::double precision)`;
-  const scope = workEntryScope(workspaceId, member, query.projectId);
+  const user = sql`${scope.principal.userId}::uuid`;
   const overlaps = sql`${start} < ${end} AND e."startsAt" < ${end} AND e."endsAt" > ${start}`;
-  const clipped = sql`least(e."endsAt", ${end}) - greatest(e."startsAt", ${start})`;
-  const checkSession = member || query.taskId || query.q;
-  const sessions = checkSession
-    ? sql`AND e."completedSessionId" IN (${visibleSessionIds(workspaceId, member, details(sql`s`, query, ws))})`
-    : empty;
-  // Only Owners can write details on legacy Team entries. Keep these notes
-  // out of both the Member projection and the search predicates.
-  const entryDetails = member
-    ? query.q || query.taskId
-      ? sql`AND false`
-      : empty
-    : details(sql`e`, query, ws);
-  const missing = sql`e.billable IS TRUE AND e.id IN (
-    SELECT "entryId" FROM "TimeEntryPriceSegment" WHERE "workspaceId" = ${ws} AND currency IS NULL
-  )`;
-  const { billable } = query;
+  const clipped = sql`extract(epoch FROM least(e."endsAt", ${end}) - greatest(e."startsAt", ${start}))`;
+  const { billable, missingRate, projectId } = query;
   const order = sql`"endedAt" DESC, id DESC, session DESC`;
   const rowPrices = prices(
     sql`(
-    SELECT e.id, e."workspaceId", e.billable FROM "TimeEntry" e WHERE h.session AND e."workspaceId" = ${ws}
+    SELECT e.id, e."workspaceId", e.billable FROM "TimeEntry" e WHERE h.session AND e."workspaceId" = h."workspaceId"
       AND e."projectId" = h."projectId" AND e."completedSessionId" = h.id
     UNION ALL
-    SELECT e.id, e."workspaceId", e.billable FROM "TimeEntry" e WHERE NOT h.session AND e."workspaceId" = ${ws} AND e.id = h.id
+    SELECT e.id, e."workspaceId", e.billable FROM "TimeEntry" e WHERE NOT h.session AND e."workspaceId" = h."workspaceId" AND e.id = h.id
   ) e`,
     sql`extract(epoch FROM p."endsAt" - p."startsAt")`,
     empty,
   );
-  // An unfiltered total needs no session join. Each overlapping entry belongs to one row.
-  const filtered = query.q || query.taskId || query.missingRate || billable !== undefined;
   const totalPrices = prices(
-    sql`"TimeEntry" e`,
-    sql`extract(epoch FROM
-    least(p."endsAt", ${end}) - greatest(p."startsAt", ${start}))`,
-    sql`AND ${scope} AND ${overlaps} AND p."startsAt" < ${end} AND p."endsAt" > ${start}
-      ${
-        filtered
-          ? sql`AND (coalesce(e."completedSessionId",e.id), e."completedSessionId" IS NOT NULL)
-        IN (SELECT id, session FROM matched)`
-          : empty
-      }`,
+    sql`visible e JOIN matched m ON m.id=e.key AND m.session=e.session AND m."workspaceId"=e."workspaceId"`,
+    sql`extract(epoch FROM least(p."endsAt", ${end}) - greatest(p."startsAt", ${start}))`,
+    sql`AND e.clipped IS NOT NULL AND p."startsAt" < ${end} AND p."endsAt" > ${start}`,
   );
 
   return sql`
-    WITH matched AS (
+    WITH ${workAccess(scope)}, visible AS (
+      SELECT e.id, e."workspaceId", e."projectId", e."startsAt", e."endsAt",
+        coalesce(e."completedSessionId",e.id) AS key, e."completedSessionId" IS NOT NULL AS session,
+        a.owner, CASE WHEN a.owner THEN e.billable END AS billable,
+        CASE WHEN ${overlaps} THEN ${clipped}::float8 END AS clipped
+      FROM memberships a JOIN "TimeEntry" e ON e."workspaceId"=a.id
+      LEFT JOIN "CompletedTimerSession" s ON s."workspaceId"=e."workspaceId"
+        AND s."projectId"=e."projectId" AND s.id=e."completedSessionId"
+      LEFT JOIN "ProjectTimerRequest" r ON NOT a.owner AND r."workspaceId"=s."workspaceId"
+        AND r."requestKey"=s."startRequestKey" AND r."timerUserId"=${user}
+      WHERE (a.owner OR (a.team AND e."timerUserId"=${user}
+        AND (e."completedSessionId" IS NULL OR r."requestKey" IS NOT NULL)))
+        ${projectId ? sql`AND e."projectId"=${projectId}::uuid` : empty}
+        ${billable !== undefined || missingRate ? sql`AND a.owner` : empty}
+        AND (e."completedSessionId" IS NOT NULL OR (${overlaps}))
+        ${details(query)}
+    ), matched AS (
       -- A correction can move any interval past the original stop. Keep the whole
       -- session and test overlap on work intervals, including gaps between them.
-      SELECT true AS session, e."completedSessionId" AS id, e."projectId",
-        min(e."startsAt") AS "startedAt", max(e."endsAt") AS "endedAt",
-        extract(epoch FROM sum(e."endsAt" - e."startsAt")) AS "workedSeconds",
-        extract(epoch FROM sum(${clipped}) FILTER (WHERE ${overlaps})) AS "inRangeSeconds",
-        count(*) AS "intervalCount"
+      SELECT session, key AS id, "workspaceId", "projectId", owner,
+        min("startsAt") AS "startedAt", max("endsAt") AS "endedAt",
+        extract(epoch FROM sum("endsAt" - "startsAt")) AS "workedSeconds",
+        sum(clipped) AS "inRangeSeconds", count(*) AS "intervalCount",
+        CASE WHEN bool_and(billable IS TRUE) THEN true WHEN bool_and(billable IS FALSE) THEN false END AS billable,
+        NOT (bool_and(billable IS TRUE) OR bool_and(billable IS FALSE) OR bool_and(billable IS NULL)) AS "mixedBilling",
+        sum(clipped) FILTER (WHERE billable IS TRUE) AS yes,
+        sum(clipped) FILTER (WHERE billable IS FALSE) AS no,
+        sum(clipped) FILTER (WHERE owner AND billable IS NULL) AS undecided
+      FROM visible
+      GROUP BY key, session, "workspaceId", "projectId", owner
+      HAVING count(clipped)>0
+        ${billable !== undefined ? sql`AND bool_and(billable IS NOT DISTINCT FROM ${billable})` : empty}
         ${
-          member
-            ? empty
-            : sql`, CASE WHEN bool_and(e.billable IS TRUE) THEN true
-          WHEN bool_and(e.billable IS FALSE) THEN false END AS billable`
+          missingRate
+            ? sql`AND bool_or(billable IS TRUE AND ("workspaceId",id) IN (
+          SELECT "workspaceId","entryId" FROM "TimeEntryPriceSegment" WHERE currency IS NULL))`
+            : empty
         }
-      FROM "TimeEntry" e
-      WHERE ${scope} AND e."completedSessionId" IS NOT NULL ${sessions}
-      GROUP BY e."completedSessionId", e."projectId"
-      HAVING bool_or(${overlaps})
-        ${billable !== undefined ? sql`AND bool_and(e.billable IS NOT DISTINCT FROM ${billable})` : empty}
-        ${query.missingRate ? sql`AND bool_or(${missing})` : empty}
-      UNION ALL
-      SELECT false, e.id, e."projectId", e."startsAt", e."endsAt",
-        extract(epoch FROM e."endsAt" - e."startsAt"), extract(epoch FROM ${clipped}), 1
-        ${member ? empty : sql`, e.billable`}
-      FROM "TimeEntry" e
-      WHERE ${scope} AND e."completedSessionId" IS NULL AND ${overlaps} ${entryDetails}
-        ${billable !== undefined ? sql`AND e.billable = ${billable}` : empty}
-        ${query.missingRate ? sql`AND ${missing}` : empty}
     ), page AS (
       SELECT * FROM matched
-      ${after ? sql`WHERE ("endedAt", id, session) < (${after.endedAt}::timestamptz, ${after.id}::uuid, ${after.session})` : empty}
+      ${after ? sql`WHERE ("endedAt", id, session) < (${after.instant}::timestamptz, ${after.id}::uuid, ${after.flag})` : empty}
       ORDER BY ${order} LIMIT 51
-    ), items AS (
-      SELECT h.*, ${projectObject(sql`pr`, true)} AS project,
+    ), items AS MATERIALIZED (
+      SELECT h.id,h.session,h."workspaceId",a.name,h.owner,h."startedAt",h."endedAt",
+        h."workedSeconds",h."inRangeSeconds",h."intervalCount",${projectObject(sql`pr`, true)} AS project,
         coalesce(s.description,e.description) AS description, t.id AS "taskId",
-        t.title, t."archivedAt" IS NOT NULL AS "taskArchived"
-        ${member ? empty : sql`, ${rowPrices} AS prices`}
-      FROM page h JOIN "Project" pr ON pr."workspaceId" = ${ws} AND pr.id = h."projectId"
-      LEFT JOIN "CompletedTimerSession" s ON h.session AND s."workspaceId" = ${ws} AND s.id = h.id
-      LEFT JOIN "TimeEntry" e ON ${!member} AND NOT h.session AND e."workspaceId" = ${ws} AND e.id = h.id
-      LEFT JOIN "Task" t ON t."workspaceId" = ${ws} AND t.id = coalesce(s."taskId", e."taskId")
+        t.title, t."archivedAt" IS NOT NULL AS "taskArchived",
+        CASE WHEN h.owner THEN jsonb_build_object('billable',h.billable,'mixedBilling',h."mixedBilling",
+          'prices',${rowPrices}) ELSE '{}'::jsonb END AS finance
+      FROM page h JOIN memberships a ON a.id=h."workspaceId"
+      JOIN "Project" pr ON pr."workspaceId"=h."workspaceId" AND pr.id=h."projectId"
+      LEFT JOIN "CompletedTimerSession" s ON h.session AND s."workspaceId"=h."workspaceId" AND s.id=h.id
+      LEFT JOIN "TimeEntry" e ON h.owner AND NOT h.session AND e."workspaceId"=h."workspaceId" AND e.id=h.id
+      LEFT JOIN "Task" t ON t."workspaceId"=h."workspaceId" AND t.id=coalesce(s."taskId",e."taskId")
     )
-    SELECT (SELECT json_agg(items ORDER BY ${order}) FROM items) AS items
+    SELECT (SELECT json_agg((to_jsonb(items)-'finance') || finance ORDER BY ${order}) FROM items) AS items
       ${
-        after
-          ? empty
-          : sql`, count(*)::int AS rows, coalesce(sum("inRangeSeconds"),0)::float8 AS seconds
-        ${member ? empty : sql`, ${totalPrices} AS prices`} FROM matched`
+        includeDays || !after
+          ? sql`, count(*)::int AS rows, coalesce(sum("inRangeSeconds"),0)::float8 AS seconds,
+        coalesce(sum(yes),0)::float8 AS "billableSeconds", coalesce(sum(no),0)::float8 AS "nonBillableSeconds",
+        coalesce(sum(undecided),0)::float8 AS "undecidedSeconds", ${totalPrices} AS prices
+        ${includeDays ? sql`, ${dayGroups(range.timeZone)} AS days` : empty}
+        FROM matched`
+          : empty
       }
+    HAVING EXISTS (SELECT FROM caller)
   `;
 }

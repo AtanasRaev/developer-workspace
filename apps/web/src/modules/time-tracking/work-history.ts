@@ -1,10 +1,16 @@
 import "server-only";
+import { createHash } from "node:crypto";
 import { cursorFor, readCursor } from "@/lib/search";
-import type { WorkHistory, SearchWorkHistoryInput } from "@devws/contracts";
+import type {
+  AllWorkHistory,
+  SearchAllWorkHistoryInput,
+  WorkHistory,
+  SearchWorkHistoryInput,
+} from "@devws/contracts";
 import { ApiError } from "@/lib/api/errors";
-import { calendarRange } from "@/lib/calendar-range";
+import { calendarRange, localCalendar } from "@/lib/calendar-range";
 import { invoiceMarkers } from "@/modules/invoices/markers";
-import { workRead } from "./work-read";
+import { workSnapshot } from "./work-read";
 import { roundEarnings } from "@/modules/finance/summary-totals";
 import type { Principal } from "@/modules/workspaces/authorization";
 import { type HistoryResult, workHistorySql } from "./work-history-query";
@@ -17,36 +23,67 @@ function pricing(prices: HistoryResult["prices"]) {
   return { amounts, hasMissingRate: prices?.some((p) => p.currency === null) ?? false };
 }
 
-export async function searchWorkHistory(
+function digest(value: unknown) {
+  return createHash("sha256").update(JSON.stringify(value)).digest("base64url");
+}
+
+// A fixed prefix keeps the key within the existing cursor limit. Bind it to the
+// boundary too, so a filter change and a membership change have distinct errors.
+const accessLength = 24;
+function accessChanged(code: "VALIDATION_ERROR" | "WORKSPACE_NOT_FOUND") {
+  return new ApiError(code, { details: [{ path: ["cursor"], code: "work_access_changed" }] });
+}
+
+function search(
   principal: Principal,
-  requestedId: string,
-  query: SearchWorkHistoryInput,
-): Promise<WorkHistory> {
-  return workRead(principal, requestedId, async (db, { workspaceId, userId, owner, now, zone }) => {
-    if (!owner && (query.billable !== undefined || query.missingRate))
-      throw new ApiError("FORBIDDEN");
+  requestedId: string | undefined,
+  query: SearchAllWorkHistoryInput,
+  across: boolean,
+) {
+  return workSnapshot(principal, requestedId, async (db, scope, { memberships, now, zone }) => {
+    const { workspaceId } = scope;
+    const owner = memberships.some((m) => m.owner);
+    const restrictedFilter =
+      workspaceId && !owner && (query.billable !== undefined || query.missingRate);
+    if (restrictedFilter && !across) throw new ApiError("FORBIDDEN");
     const { start, end, ...dates } = calendarRange(now, zone, query);
     const { cursor, ...filters } = query;
-    const scope = JSON.stringify([workspaceId, userId, owner, dates, filters]);
-    const key = cursor ? readCursor(scope, cursor) : undefined;
-    const after = key && { endedAt: key.instant, id: key.id, session: key.flag };
-    const [result] = await db.$queryRaw<[HistoryResult]>(
-      workHistorySql(workspaceId, owner ? null : userId, query, { start, end }, after),
+    const binding = JSON.stringify(
+      across
+        ? ["sessions", principal.userId, dates, filters]
+        : [workspaceId, principal.userId, owner, dates, filters],
     );
+    const access = across ? digest(memberships).slice(0, accessLength) : "";
+    const prefix = cursor?.slice(0, access.length) ?? "";
+    const after = cursor ? readCursor(binding + prefix, cursor.slice(prefix.length)) : undefined;
+    if (after && prefix !== access) throw accessChanged("VALIDATION_ERROR");
+    if (restrictedFilter) throw new ApiError("FORBIDDEN");
+
+    const [result] = await db.$queryRaw<HistoryResult[]>(
+      workHistorySql(scope, query, { start, end, timeZone: dates.timeZone }, across, after),
+    );
+    if (!result) throw new ApiError("UNAUTHENTICATED");
     const rows = result.items ?? [];
-    const markers = owner
-      ? await invoiceMarkers(
-          db,
-          workspaceId,
-          rows.filter((r) => !r.session).map((r) => r.id),
-          rows.filter((r) => r.session).map((r) => r.id),
-        )
-      : null;
-    const items: WorkHistory["items"] = rows.slice(0, pageSize).map((row) => {
+    const page = rows.slice(0, pageSize);
+    const rights = new Map(memberships.map((m) => [m.id, m]));
+    for (const row of page) {
+      const membership = rights.get(row.workspaceId);
+      if (!membership || membership.owner !== row.owner || (!row.owner && !membership.team))
+        throw new ApiError("FORBIDDEN");
+    }
+    const owned = page.filter((r) => r.owner);
+    const markers = await invoiceMarkers(
+      db,
+      [...new Set(owned.map((r) => r.workspaceId))],
+      owned.filter((r) => !r.session).map((r) => r.id),
+      owned.filter((r) => r.session).map((r) => r.id),
+    );
+    const items = page.map((row): AllWorkHistory["items"][number] => {
       const started = new Date(row.startedAt);
       const ended = new Date(row.endedAt);
-      return {
-        kind: row.session ? "session" : "entry",
+      const workspace = { id: row.workspaceId, name: row.name };
+      const common = {
+        kind: row.session ? ("session" as const) : ("entry" as const),
         id: row.id,
         project: row.project,
         task: row.taskId ? { id: row.taskId, title: row.title, archived: row.taskArchived } : null,
@@ -57,32 +94,96 @@ export async function searchWorkHistory(
         pausedSeconds: (+ended - +started) / 1000 - row.workedSeconds,
         inRangeSeconds: row.inRangeSeconds,
         intervalCount: row.intervalCount,
-        ...(owner
-          ? {
-              invoice: markers?.get(row.session ? "session/" + row.id : row.id) ?? null,
-              billable: row.billable,
-              ...pricing(row.prices),
-            }
-          : {}),
+      };
+      if (!row.owner) return { ...common, workspace: { ...workspace, owner: false } };
+      return {
+        ...common,
+        workspace: { ...workspace, owner: true },
+        invoice: markers.get(row.session ? "session/" + row.id : row.id) ?? null,
+        billable: row.billable,
+        mixedBilling: row.mixedBilling,
+        ...pricing(row.prices),
       };
     });
-    const last = rows[pageSize - 1];
-    return {
-      ...dates,
-      items,
-      nextCursor:
-        last && rows.length > pageSize
-          ? cursorFor(scope, { instant: new Date(last.endedAt), id: last.id, flag: last.session })
-          : null,
-      ...(after
-        ? {}
-        : {
-            totals: {
-              rows: result.rows,
-              inRangeSeconds: result.seconds,
-              ...(owner ? pricing(result.prices) : {}),
-            },
-          }),
-    };
+    const last = page.at(-1);
+    const nextCursor =
+      last && rows.length > pageSize
+        ? access +
+          cursorFor(binding + access, {
+            instant: new Date(last.endedAt),
+            id: last.id,
+            flag: last.session,
+          })
+        : null;
+    return { dates, items, nextCursor, result, owner };
   });
+}
+
+export async function searchWorkHistory(
+  principal: Principal,
+  requestedId: string,
+  query: SearchWorkHistoryInput,
+): Promise<WorkHistory> {
+  const { dates, items, nextCursor, result, owner } = await search(
+    principal,
+    requestedId,
+    query,
+    false,
+  );
+  return {
+    ...dates,
+    items: items.map(({ workspace: _workspace, ...row }) => {
+      void _workspace;
+      if (!("mixedBilling" in row)) return row;
+      const { mixedBilling: _mixed, ...legacy } = row;
+      void _mixed;
+      return legacy;
+    }),
+    nextCursor,
+    ...(query.cursor
+      ? {}
+      : {
+          totals: {
+            rows: result.rows,
+            inRangeSeconds: result.seconds,
+            ...(owner ? pricing(result.prices) : {}),
+          },
+        }),
+  };
+}
+
+export async function searchAllWorkHistory(
+  principal: Principal,
+  query: SearchAllWorkHistoryInput,
+): Promise<AllWorkHistory> {
+  const { dates, items, nextCursor, result, owner } = await search(
+    principal,
+    query.workspaceId,
+    query,
+    true,
+  ).catch((error: unknown) => {
+    if (query.cursor && error instanceof ApiError && error.code === "WORKSPACE_NOT_FOUND")
+      throw accessChanged(error.code);
+    throw error;
+  });
+  const days = (result.days ?? []).map(({ instant, ...counts }) => ({
+    ...counts,
+    date: localCalendar(new Date(instant), dates.timeZone).local.toPlainDate().toString(),
+  }));
+  const totals = {
+    rows: result.rows,
+    inRangeSeconds: result.seconds,
+    ...(owner
+      ? {
+          owned: {
+            billableSeconds: result.billableSeconds,
+            nonBillableSeconds: result.nonBillableSeconds,
+            undecidedSeconds: result.undecidedSeconds,
+            noRateSeconds: result.prices?.find((p) => p.currency === null)?.seconds ?? 0,
+            ...pricing(result.prices),
+          },
+        }
+      : {}),
+  };
+  return { ...dates, items, nextCursor, totals, days, totalsKey: digest([totals, days]) };
 }
