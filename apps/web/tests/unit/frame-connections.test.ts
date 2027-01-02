@@ -121,17 +121,33 @@ const row = { ...rows[0]!, repositoryName: verified.name };
 const saved = { ...empty.github, total: 1, connections: [row] };
 const { workspaceId, projectId } = row;
 
-it("reads the older side once until the repository names agree", () => {
+it("retries the bar first when the page reply arrives late, then corrects the page", () => {
+  const compare = repositoryComparison();
+  const disconnected = { status: "disconnected", name: null } as const;
+  expect(compare(workspaceId, projectId, verified, empty.github, "page")).toBe("bar");
+  expect(compare(workspaceId, projectId, verified, empty.github, "bar")).toBe("page");
+  expect(compare(workspaceId, projectId, disconnected, empty.github, "page")).toBeUndefined();
+  expect(compare(workspaceId, projectId, verified, empty.github, "page")).toBe("bar");
+});
+
+it("retries the page first when the bar reply arrives late, then corrects the bar", () => {
+  const compare = repositoryComparison();
+  const lost = { ...verified, status: "access_lost" } as const;
+  expect(compare(workspaceId, projectId, lost, saved, "bar")).toBe("page");
+  expect(compare(workspaceId, projectId, lost, saved, "page")).toBe("bar");
+  expect(compare(workspaceId, projectId, lost, empty.github, "bar")).toBeUndefined();
+});
+
+it("stops after one read per side until the pair changes", () => {
   const compare = repositoryComparison();
   const next = { ...verified, name: "test/two" };
-  const lost = { ...verified, status: "access_lost" } as const;
   expect(compare(workspaceId, projectId, verified, saved, "bar")).toBeUndefined();
   expect(compare(workspaceId, projectId, next, saved, "page")).toBe("bar");
+  expect(compare(workspaceId, projectId, next, saved, "page")).toBeUndefined();
+  expect(compare(workspaceId, projectId, next, saved, "bar")).toBe("page");
+  expect(compare(workspaceId, projectId, next, saved, "page")).toBeUndefined();
   expect(compare(workspaceId, projectId, next, saved, "bar")).toBeUndefined();
-  expect(compare(workspaceId, projectId, lost, saved, "bar")).toBe("page");
-  expect(compare(workspaceId, projectId, lost, saved, "page")).toBeUndefined();
-  expect(compare(workspaceId, projectId, lost, empty.github, "page")).toBeUndefined();
-  expect(compare(workspaceId, projectId, lost, saved, "bar")).toBe("page");
+  expect(compare(workspaceId, projectId, next, empty.github, "bar")).toBe("page");
 });
 
 it("uses a missing row only in a complete answer and separates projects and workspaces", () => {

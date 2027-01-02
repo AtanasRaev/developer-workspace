@@ -1196,6 +1196,52 @@ for (const first of ["hidden", "late", "failed", "lost reply"]) {
   });
 }
 
+test("A late first repository reply cannot restore a disconnected project", async ({ page }) => {
+  const workspace = await prepareGitHubWorkspace(page);
+  const api = "/api/v1/workspaces/" + workspace + "/projects";
+  const id = await create(page, api, { name: "Harbour" });
+  await seedGitHubRepository(id, true);
+  const repo = api + "/" + id + "/github-repository";
+  const disconnected = hold();
+  const late = hold();
+  const reads: string[] = [];
+  await page.route(repo, async (route) => {
+    reads.push("page");
+    if (reads.length > 1) return route.continue();
+    const response = await route.fetch();
+    expect((await response.json()).data.status).toBe("verified");
+    const result = await page.request.post(repo, {
+      headers,
+      data: { action: "disconnect", revision: 1 },
+    });
+    expect(result.status()).toBe(200);
+    disconnected.release();
+    await late.wait;
+    await route.fulfill({ response });
+  });
+  await page.route("**/api/v1/connection-status?*", async (route) => {
+    await disconnected.wait;
+    reads.push("bar");
+    await route.continue();
+  });
+  await page.route(repo + "/pull-requests?*", (route) =>
+    route.fulfill({ json: { data: pages["pull-requests"] } }),
+  );
+  await page.route(repo + "/flow", (route) =>
+    route.fulfill({ json: { data: { status: "expired" } } }),
+  );
+  await page.goto(api.replace("/api/v1", "/app") + "/" + id + "/github");
+  const bar = page.locator(".connection-status summary").first();
+  await expect(bar).toContainText("Not connected");
+  late.release();
+  const panel = page.getByRole("region", { name: "GitHub App repository" });
+  await expect(panel).toContainText("Not connected");
+  await expect(bar).toContainText("Not connected");
+  await expect(page.getByRole("button", { name: /#84/ })).toHaveCount(0);
+  expect(reads).toEqual(["page", "bar", "bar", "page"]);
+  await deleteE2eUsers([E2E_USERS.githubPullRequests.email]);
+});
+
 test("A minute on project Overview keeps the focused project link after access loss", async ({
   page,
 }) => {

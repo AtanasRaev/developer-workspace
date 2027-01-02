@@ -31,6 +31,7 @@ export function saveStatus(
 
 export function repositoryComparison() {
   let previous: string | undefined;
+  const retried = new Set<"bar" | "page">();
   return (
     workspace: string,
     project: string,
@@ -45,9 +46,14 @@ export function repositoryComparison() {
     const bar = row?.repositoryName ?? null;
     const page = repo.status === "verified" ? repo.name : null;
     const pair = JSON.stringify([workspace, project, page, bar]);
-    if (previous === pair) return;
+    if (previous !== pair) retried.clear();
     previous = pair;
-    if (bar !== page) return newer === "bar" ? "page" : "bar";
+    if (bar === page) return;
+    // The last reply can contain older data. Give each side one retry.
+    const older = newer === "bar" ? "page" : "bar";
+    if (retried.has(older)) return;
+    retried.add(older);
+    return older;
   };
 }
 

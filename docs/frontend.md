@@ -577,7 +577,7 @@ After the page loads, the top bar reads `GET /api/v1/connection-status`. It read
 
 If a list update removes the row with keyboard focus, the list gets focus. Press Escape to close the list. If Shift+Tab moves focus to a control under the list, the list closes.
 
-The open project and the bar compare the repository name after each read. They use the name only while access is verified. A missing project means no connection only if the bar received the full list. If the values differ, the side with the older answer reads again once for that pair. This applies to the project heading, project **Overview** and **GitHub**. A new check time leaves text, filters and dialogs in place. **Projects**, the main **Overview** and **Devices** keep their own results.
+The open project and the bar compare the repository name after each read. They use the name only while access is verified. A missing project means no connection only if the bar received the full list. If the values differ, the side that received its answer first reads again. If the same difference remains, the other side reads again. Each side tries only once until the values agree or the pair changes. This applies to the project heading, project **Overview** and **GitHub**. A new check time leaves text, filters and dialogs in place. **Projects**, the main **Overview** and **Devices** keep their own results.
 
 The page also asks the bar to read again after a confirmed repository or device change, or if GitHub refuses access or permission for a list. If a check or Team sharing changes only the time or permissions and the reply is lost, the bar can show the previous result until its next read.
 
