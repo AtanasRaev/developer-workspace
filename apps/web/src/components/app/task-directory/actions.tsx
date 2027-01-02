@@ -1,4 +1,5 @@
 import { changeDocument } from "@/components/app/work-history/use-leave-warning";
+import { Icon } from "@/components/ui/icon";
 import {
   useContext,
   useLayoutEffect,
@@ -246,6 +247,7 @@ export function useActions(
         aria-disabled={!!opening}
         onClick={() => !opening && open("create")}
       >
+        <Icon name="plus" className="size-4" />
         {opening === "create" ? "Loading…" : "New task"}
       </Button>
     ),

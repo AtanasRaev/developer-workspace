@@ -1,3 +1,4 @@
+import { menuItem } from "./support/frame";
 import { randomUUID } from "node:crypto";
 import { BASE_URL, E2E_USERS } from "./support/env";
 import { expect, expectPageCsp, signIn, signUp, test } from "./support/fixtures";
@@ -26,7 +27,7 @@ test("the server renders dark pages on a light system and prints a light invoice
     await expect(body).toHaveCSS("background-color", "rgb(14, 14, 20)");
   }
   await checkDark("/app");
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await (await menuItem(page, "Sign out")).click();
   await expect(page).toHaveURL("/sign-in");
   await checkDark("/sign-in");
   await context.addCookies([{ name: "devws-appearance", value: "%64ark", url: BASE_URL }]);

@@ -1,4 +1,5 @@
 import { responseBeforeNavigation } from "./support/response-before-navigation";
+import { menuItem } from "./support/frame";
 import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
 import { BASE_URL, E2E_USERS, serverLogFile } from "./support/env";
@@ -1589,7 +1590,7 @@ for (const retry of [false, true])
         await button(page, "Create task").click();
         await expect(button(page, "Try again")).toBeEnabled();
       }
-      await button(second, "Sign out").click();
+      await (await menuItem(second, "Sign out")).click();
       await expect(second).toHaveURL("/sign-in");
       await signIn(second, member.email);
       await expect(second).toHaveURL("/app");

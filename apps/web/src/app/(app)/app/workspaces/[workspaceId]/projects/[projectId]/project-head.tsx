@@ -1,8 +1,8 @@
+import { PageHead } from "@/components/app/shell/page-head";
 import { SettingsTitle } from "./settings/saved-head";
 import { OverviewMark, OverviewClient, OverviewRepository } from "./overview/mark";
 import { ProjectGuard, SettingsBookmark, Icon, ProjectMark } from "./project-guard";
 import type { IconName } from "@/components/ui/icon";
-import { status } from "@/components/app/github/status";
 import { address } from "@/components/app/task-directory/query";
 import { listClients } from "@/modules/clients";
 import { readGitHubRepository } from "@/modules/github-repositories";
@@ -24,7 +24,7 @@ export function projectTasks({ project, workspace }: Detail) {
   });
 }
 
-export async function ProjectHead({
+export async function renderProjectHead({
   principal,
   project,
   workspace,
@@ -59,115 +59,131 @@ export async function ProjectHead({
   }
   tab(path, "Overview", "grid-2x2");
   tab(projectTasks({ project, workspace }), "Tasks", "tasks");
-  tab(path + "/github", "GitHub", "orbit");
+  tab(path + "/github", "GitHub", "githubMark");
   tab(base + "/time" + filter, "Time", "time");
   if (isOwner && workspace.type === "PERSONAL")
-    tab(base + "/herdr-monitoring/history" + filter, "AI agents", "activity");
-  if (isOwner) tab(base + "/finances" + filter, "Finances", "clients");
+    tab(base + "/herdr-monitoring/history" + filter, "AI agents", "bot");
+  if (isOwner) tab(base + "/finances" + filter, "Finances", "wallet");
   tab(path + "/reports", "Reports", "report");
   if (isOwner) tab(path + "/settings", "Settings", "settings");
 
   return (
-    <WorkspaceTabs
-      userId={principal.userId}
-      guardedByWorkPage
-      label="Project sections"
-      current={active}
-      tabs={tabs}
-      heading={
-        <header className="mb-2 grid min-w-0 gap-2 text-sm wrap-anywhere">
-          {current !== "Settings" && current !== "Time" && current !== "Overview" && (
-            <ProjectGuard
-              access={{
-                workspaceId,
-                userId: principal.userId,
-                role: workspace.role,
-                owner: isOwner,
-              }}
-            />
-          )}
-          {current === "Overview" && isOwner && <SettingsBookmark settings={path + "/settings"} />}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex min-w-0 flex-wrap items-center gap-3">
-              <h1 className="min-w-0 text-2xl font-semibold tracking-tight [&_svg]:size-7">
-                {current === "Settings" ? (
-                  <SettingsTitle />
-                ) : current === "Overview" ? (
-                  <OverviewMark />
-                ) : (
-                  <ProjectMark
-                    id={project.id}
-                    name={project.name}
-                    icon={project.icon}
-                    color={project.color}
-                  />
-                )}
-              </h1>
-              <span
-                className={
-                  project.archivedAt
-                    ? "rounded-md bg-muted px-2 py-1 text-xs"
-                    : "rounded-md bg-emerald-500/10 px-2 py-1 text-xs text-emerald-800 dark:text-emerald-300"
-                }
-              >
-                {project.archivedAt ? (
-                  "Archived"
-                ) : (
+    <>
+      <PageHead
+        title={
+          current === "Overview" ? (
+            <OverviewMark nameOnly />
+          ) : current === "Settings" ? (
+            <SettingsTitle nameOnly />
+          ) : (
+            project.name
+          )
+        }
+        parent={{
+          href: base + "/projects" + (project.archivedAt ? "?archived=true" : ""),
+          label: "Projects",
+          icon: "folders",
+        }}
+      />
+      <WorkspaceTabs
+        userId={principal.userId}
+        guardedByWorkPage
+        label="Project sections"
+        current={active}
+        tabs={tabs}
+        heading={
+          <header className="mb-2 grid min-w-0 gap-2 text-sm wrap-anywhere">
+            {current !== "Settings" && current !== "Time" && current !== "Overview" && (
+              <ProjectGuard
+                access={{
+                  workspaceId,
+                  userId: principal.userId,
+                  role: workspace.role,
+                  owner: isOwner,
+                }}
+              />
+            )}
+            {current === "Overview" && isOwner && (
+              <SettingsBookmark settings={path + "/settings"} />
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-3">
+                <h1 className="min-w-0 text-2xl font-semibold tracking-tight [&_svg]:size-7">
+                  {current === "Settings" ? (
+                    <SettingsTitle />
+                  ) : current === "Overview" ? (
+                    <OverviewMark />
+                  ) : (
+                    <ProjectMark
+                      id={project.id}
+                      name={project.name}
+                      icon={project.icon}
+                      color={project.color}
+                    />
+                  )}
+                </h1>
+                <span
+                  className={
+                    project.archivedAt
+                      ? "rounded-md bg-muted px-2 py-1 text-xs"
+                      : "rounded-md bg-emerald-500/10 px-2 py-1 text-xs text-emerald-800 dark:text-emerald-300"
+                  }
+                >
+                  {project.archivedAt ? (
+                    "Archived"
+                  ) : (
+                    <>
+                      <span aria-hidden>● </span>Active
+                    </>
+                  )}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-3 text-xs text-muted-foreground [&_a:hover]:underline">
+                {isOwner && (
                   <>
-                    <span aria-hidden>● </span>Active
+                    <a href={path + "/time-entries"}>All entries</a>
+                    <a href={base + "/invoices" + filter}>Invoices</a>
                   </>
                 )}
-              </span>
+              </div>
             </div>
-            <div className="flex flex-wrap gap-3 text-xs text-muted-foreground [&_a:hover]:underline">
-              <a href={base + "/projects" + (project.archivedAt ? "?archived=true" : "")}>
-                Back to projects
-              </a>
-              {isOwner && (
-                <>
-                  <a href={path + "/time-entries"}>All entries</a>
-                  <a href={base + "/invoices" + filter}>Invoices</a>
-                </>
-              )}
-            </div>
-          </div>
-          <div className="flex min-w-0 flex-wrap gap-x-4 gap-y-1 text-muted-foreground sm:pl-9">
-            <span className="flex min-w-0 items-center gap-1">
-              <Icon name="team" className="size-4" />
-              <bdi>{workspace.name}</bdi>
-            </span>
-            <span className="flex min-w-0 flex-wrap items-center gap-1">
-              <Icon name="orbit" className="size-4" />
-              {current === "Overview" ? (
-                <OverviewRepository initial={{ name: repo.name, status: repo.status }} />
-              ) : (
-                <>
-                  <bdi>{repo.name}</bdi>
-                  <span>GitHub · {status[repo.status]}</span>
-                </>
-              )}
-            </span>
-            {isOwner && (
+            <div className="flex min-w-0 flex-wrap gap-x-4 gap-y-1 text-muted-foreground sm:pl-9">
               <span className="flex min-w-0 items-center gap-1">
-                <Icon name="clients" className="size-4" />
-                {current === "Settings" ? (
-                  <SettingsTitle client />
-                ) : current === "Overview" ? (
-                  <OverviewClient
-                    initial={
-                      client?.name ?? (project.clientId ? "Client unavailable" : "No client")
-                    }
-                  />
-                ) : (
-                  <bdi>
-                    {client?.name ?? (project.clientId ? "Client unavailable" : "No client")}
-                  </bdi>
-                )}
+                <Icon name="team" className="size-4" />
+                <bdi>{workspace.name}</bdi>
               </span>
-            )}
-          </div>
-        </header>
-      }
-    />
+              <span className="flex min-w-0 flex-wrap items-center gap-1">
+                <Icon name="githubMark" className="size-4" />
+                <OverviewRepository
+                  workspaceId={workspaceId}
+                  initial={{ name: repo.name, status: repo.status }}
+                  projectId={
+                    current === "Overview" || current === "GitHub" ? undefined : project.id
+                  }
+                />
+              </span>
+              {isOwner && (
+                <span className="flex min-w-0 items-center gap-1">
+                  <Icon name="clients" className="size-4" />
+                  {current === "Settings" ? (
+                    <SettingsTitle client />
+                  ) : current === "Overview" ? (
+                    <OverviewClient
+                      initial={
+                        client?.name ?? (project.clientId ? "Client unavailable" : "No client")
+                      }
+                    />
+                  ) : (
+                    <bdi>
+                      {client?.name ?? (project.clientId ? "Client unavailable" : "No client")}
+                    </bdi>
+                  )}
+                </span>
+              )}
+            </div>
+          </header>
+        }
+      />{" "}
+    </>
   );
 }

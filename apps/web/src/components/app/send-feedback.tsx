@@ -1,6 +1,7 @@
 "use client";
 
 import { changeDocument, useLeaveWarning } from "./work-history/use-leave-warning";
+import { createPortal } from "react-dom";
 import { useRecovery } from "./use-recovery";
 import { apiFetch } from "@/lib/api/client";
 import {
@@ -53,7 +54,7 @@ const unknownResultWarning = (
 
 const subscribeToHydration = () => () => {};
 
-export function SendFeedback({ icon }: { icon: React.ReactNode }) {
+export default function SendFeedback({ icon }: { icon: React.ReactNode }) {
   const [refused, setRefused] = useState(false);
   if (useContext(ExpiredSession) && !refused) return null;
   return <FeedbackDialog icon={icon} refused={refused} setRefused={setRefused} />;
@@ -75,6 +76,7 @@ function FeedbackDialog({
     () => true,
     () => false,
   );
+  const expired = useContext(ExpiredSession);
   const dialog = useRef<HTMLDialogElement>(null);
   const notice = useRef<HTMLParagraphElement>(null);
   // Each controller identifies one request. A retry can use the same submission ID.
@@ -127,6 +129,13 @@ function FeedbackDialog({
     }
     setOpen(false);
     dialog.current?.close();
+    const menu = document.getElementById("open-menu");
+    const trigger = expired
+      ? document.getElementById("feedback-trigger")
+      : menu?.offsetWidth
+        ? menu
+        : document.getElementById("menu-get-started");
+    trigger?.focus({ preventScroll: true });
     if (result.kind === "sent" && refused) {
       setRefused(false);
       document.getElementById("session-expired-notice")?.focus();
@@ -226,22 +235,30 @@ function FeedbackDialog({
     }
   }
 
+  const trigger = (
+    <button
+      id="feedback-trigger"
+      type="button"
+      disabled={!ready}
+      onClick={() => {
+        const slot = document.getElementById("feedback-slot");
+        slot?.closest("details")?.removeAttribute("open");
+        document.getElementById("server-menu")?.hidePopover?.();
+        setOpen(true);
+        dialog.current?.showModal();
+        if (closedWithUnknownResult) notice.current?.focus();
+        setClosedWithUnknownResult(false);
+      }}
+      className="flex min-h-9 shrink-0 items-center gap-2 rounded-lg px-2 text-sm enabled:hover:bg-muted disabled:invisible"
+    >
+      {icon}
+      <span>Send feedback</span>
+    </button>
+  );
+  const slot = ready && !expired ? document.getElementById("feedback-slot") : null;
   return (
     <>
-      <button
-        type="button"
-        disabled={!ready}
-        onClick={() => {
-          setOpen(true);
-          dialog.current?.showModal();
-          if (closedWithUnknownResult) notice.current?.focus();
-          setClosedWithUnknownResult(false);
-        }}
-        className="flex min-h-9 shrink-0 items-center gap-2 rounded-lg px-2 text-sm enabled:hover:bg-muted disabled:invisible"
-      >
-        {icon}
-        <span className="max-sm:sr-only">Send feedback</span>
-      </button>
+      {slot ? createPortal(trigger, slot) : expired ? trigger : null}
       {closedWithUnknownResult && (
         <p role="alert" className="w-full text-sm text-destructive">
           {unknownResultWarning}

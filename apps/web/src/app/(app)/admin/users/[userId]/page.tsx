@@ -1,3 +1,4 @@
+import { PageHead } from "@/components/app/shell/page-head";
 import { AdminUserParams, ListPlanGrantsQuery, MAX_PLAN_REASON_LENGTH } from "@devws/contracts";
 import { notFound } from "next/navigation";
 import { ApiError } from "@/lib/api/errors";
@@ -46,9 +47,7 @@ export default async function AdminUserPage({
 
   return (
     <main id="main-content" tabIndex={-1} className="grid gap-6">
-      <a href="/admin" className="w-fit underline underline-offset-4">
-        User search
-      </a>
+      <PageHead title="User" parent={{ href: "/admin", label: "Users", icon: "team" }} />
       <h1 className="text-2xl font-semibold wrap-anywhere">{user.name}</h1>
       <dl className="grid gap-1 wrap-anywhere">
         <dt className="font-medium">Email</dt>

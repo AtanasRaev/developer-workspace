@@ -16,7 +16,7 @@ On **Members**, press Enter on a member name to open **Member details**. Press E
 
 If a change to your role cancels an action, the page moves focus to the message. Each result or refusal on the page receives focus once. A list update keeps the same message in place. Opening **Member details** clears the message.
 
-Use the **Teams** link in the Personal sidebar to open **My teams**. The workspace menu can move focus to **Create Team**. Tab moves between the name field and the submit button. The app warns you before you leave with unsaved text. If the app cannot save the creation key, the sign-out dialog tells you to stay and retry.
+Use the **Team** link in the Personal sidebar to open **My teams**. The workspace menu can move focus to **Create Team**. Tab moves between the name field and the submit button. The app warns you before you leave with unsaved text. If the app cannot save the creation key, the sign-out dialog tells you to stay and retry.
 
 In **Management**, use the keyboard to select a Member in **Transfer ownership**. The confirmation stays disabled until you select a Member. Similar names have an ID suffix. Escape closes the dialog and returns focus to the button. In **Rename Team** and **Invite member**, confirm before you discard text. The invitation lists show the time zone with the expiry time.
 
@@ -56,7 +56,7 @@ If a description is invalid, the entry, timer and session forms mark **Descripti
 
 The browser asks before you leave an unsaved entry. Cancel to continue the edit. The browser checks cover the filled form, a correction and a session interval in both color schemes at 360 and 1440 pixels.
 
-## Timer on Time overview (Implemented)
+## Timer on Time tracking (Implemented)
 
 Use Tab to go to **Your timer**. Select a project with the arrow keys. Press Enter on **Select task** to open the task search. Tab to a result and press Enter. Focus returns to the task button.
 
@@ -64,7 +64,7 @@ Use Tab to go to **Your timer**. Select a project with the arrow keys. Press Ent
 
 ## Work history (Implemented)
 
-**Time overview** has a **Sessions** link. Owners also have a **Week** link. The current link has `aria-current="page"`. In **Sessions**, use Tab to go to the period controls, search field and filters. Use the arrow keys to select a period. After you apply valid custom dates, focus returns to **Period**. An invalid range moves focus to the error message.
+**Time tracking** has a **Sessions** link. Owners also have a **Week** link. The current link has `aria-current="page"`. In **Sessions**, use Tab to go to the period controls, search field and filters. Use the arrow keys to select a period. After you apply valid custom dates, focus returns to **Period**. An invalid range moves focus to the error message.
 
 Search leaves focus in the field. A status message gives the length limits or the read status. Use **Try again** after a failed read. Day headings separate the results. Press Enter on **Show more** to read the next page. Focus moves to the status message below the rows. A late response does not move focus back.
 
@@ -80,7 +80,7 @@ Press Enter on a session title or its stop time to open the page. The ordered li
 
 Use Tab to move through **Project sections**. Press Enter to open a page. The current section has `aria-current="page"`. The links wrap on small screens.
 
-On Personal **Overview**, use **Log time** or **New project** from the keyboard. After an unconfirmed save, closing the dialog moves focus to a message with a **Projects** link. The message stays until you open **New project** again or leave the page. Otherwise, focus returns to **New project**. A checklist update keeps your draft and focus. The figures share one loading message for screen readers. Project names use up to two lines. The full name remains in the link and its title. Use **Help / Get started** to show the checklist and move focus to its heading. Each failed section has a **Try again** button. Project rows have text labels on narrow screens. The timer shows its state in text.
+On Personal **Overview**, use **Log time** or **New project** from the keyboard. After an unconfirmed save, closing the dialog moves focus to a message with a **Projects** link. The message stays until you open **New project** again or leave the page. Otherwise, focus returns to **New project**. A checklist update keeps your draft and focus. The figures share one loading message for screen readers. Project names use up to two lines. The full name remains in the link and its title. Use **Get started** in **Help & feedback** to show the checklist and move focus to its heading. Each failed section has a **Try again** button. Project rows have text labels on narrow screens. The timer shows its state in text.
 
 Use **Previous day** and **Next day** or the **Activity day** field to change the timelines. Use the links below the work chart in time order. Each link gives the project, work description or task, and time. **Show all** and **Show fewer** keep keyboard focus. An update for the same day or month keeps the lists, agent details and **Daily values** open. Focus stays on the same row. If an update moves that row past the first six work links or five agents, the list opens. If the row disappears, focus moves to the section heading. A new date starts with the lists closed. If the clock rules differ, the list gives the server totals without the chart. The legends keep the full project name for screen readers and in the title. In narrow areas, the value moves below the name and the total moves below the ring. Open an agent row for the times of each state. **Activity month** controls both monthly charts. Select **Group work by** to change the bars. Open **Daily values** for a table. The project list gives the time and share of each segment in the ring.
 
@@ -128,9 +128,9 @@ Use Tab to move through the project controls. Press Enter to open a menu. Press 
 
 During a project, security or CLI token action, focus moves to **Working…** while the controls are disabled. Tab and Shift+Tab keep focus on this status until the action returns a result or the request times out. Each write request has a 30-second limit. After you create a project, focus moves to the result above the list. Press Tab to go to **Open project**. The link includes the project name for screen readers. If you cancel a dialog after its control disappears, focus moves to the Projects heading.
 
-## Account settings (Implemented)
+## Settings (Implemented)
 
-The **Settings** navigation contains links to six tabs. The selected link has `aria-current="page"`. Each tab retains the **Account settings** heading and one skip target. Use Tab to move between links. Press Enter to open a tab.
+The **Settings** navigation contains links to six tabs. The selected link has `aria-current="page"`. Each tab retains the **Settings** heading and one skip target. Use Tab to move between links. Press Enter to open a tab.
 
 The theme buttons use `aria-pressed`. The checklist and notification switches use `aria-checked`. Press Space to change a switch. Status messages announce saves. Alerts identify errors near the controls.
 

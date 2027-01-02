@@ -79,7 +79,9 @@ export function SignOutButton({ children }: { children: React.ReactNode }) {
         disabled={!ready || pending}
       >
         {children}
-        <span className="sidebar-label sr-only">{pending ? "Signing out…" : "Sign out"}</span>
+        <span className="sr-only in-[.sidebar-profile]:not-sr-only">
+          {pending ? "Signing out…" : "Sign out"}
+        </span>
       </Button>
       {question && (
         <div className="grid w-full gap-2 text-sm">

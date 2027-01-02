@@ -1,4 +1,7 @@
 "use client";
+import { Icon } from "@/components/ui/icon";
+import { PageHead } from "@/components/app/shell/page-head";
+
 import { useRef, useState, type ComponentProps } from "react";
 import { OnboardingChecklist } from "@/components/app/onboarding-checklist";
 import { Blocks, link } from "@/components/app/overview/blocks";
@@ -80,34 +83,29 @@ export function Home({
   }
   return (
     <main id="main-content" tabIndex={-1} className="@container grid min-w-0 grid-cols-1 gap-5">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Overview</h1>
-          {ready && (
-            <time className="text-sm text-muted-foreground" dateTime={period.today}>
-              {new Date(period.today).toLocaleDateString("en-US", {
-                dateStyle: "full",
-                timeZone: "UTC",
-              })}
-            </time>
-          )}
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <a href={base + "/time/new"} className={buttonVariants({ variant: "outline" })}>
-            Log time
-          </a>
-          <Button
-            ref={trigger}
-            disabled={!ready}
-            onClick={() => {
-              confirm(undefined);
-              open(true);
-            }}
-          >
-            New project
-          </Button>
-        </div>
-      </header>
+      <PageHead
+        title="Overview"
+        actions={
+          <>
+            <a href={base + "/time/new"} className={buttonVariants({ variant: "outline" })}>
+              <Icon name="time" className="size-4" />
+              Log time
+            </a>
+            <Button
+              variant="outline"
+              ref={trigger}
+              disabled={!ready}
+              onClick={() => {
+                confirm(undefined);
+                open(true);
+              }}
+            >
+              <Icon name="plus" className="size-4" />
+              New project
+            </Button>
+          </>
+        }
+      />
       {checklist && (
         <OnboardingChecklist
           {...checklist}
@@ -161,7 +159,7 @@ export function Home({
             {status("timer")}
             {timer && (
               <div
-                className="flex-1 [&_[data-timer]>div>fieldset]:basis-full [&>[data-timer]]:h-full [&>[data-timer]]:content-start"
+                className="flex-1 [&_[data-timer]>div>fieldset]:basis-full [&_[data-timer]>div>fieldset>label:first-child]:basis-56 [&>[data-timer]]:h-full [&>[data-timer]]:content-start"
                 hidden={!!results.timer?.error}
               >
                 <TimeTimer

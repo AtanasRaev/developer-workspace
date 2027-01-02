@@ -1,3 +1,4 @@
+import { PageHead } from "@/components/app/shell/page-head";
 import { HerdrMonitoringQuery } from "@devws/contracts/herdr-monitoring";
 import { HerdrMonitoring } from "@/components/app/herdr-monitoring";
 import { monitoringSnapshot } from "@/components/app/herdr-snapshot";
@@ -35,7 +36,7 @@ export default async function HerdrMonitoringPage({
     await loadProjectPage(() => listHerdrDevices(principal, workspaceId));
     return (
       <main id="main-content" tabIndex={-1} className="grid min-w-0 gap-4">
-        <h1 className="text-2xl font-semibold tracking-tight">AI agents</h1>
+        <PageHead title="AI agents" />
         <p role="alert">Invalid monitoring query.</p>
       </main>
     );

@@ -4,6 +4,7 @@ import { apiFetch } from "@/lib/api/client";
 import type { WorkspaceListItem, Pagination } from "@devws/contracts";
 import { useRef, useState, useEffect, useLayoutEffect, type ReactNode } from "react";
 import { shouldRedirectOnExpiry } from "../session-keep-alive";
+import { Icon } from "@/components/ui/icon";
 import { Menu } from "@/components/ui/menu";
 import { WORKSPACE_ROLE_LABELS } from "../workspace-role-labels";
 
@@ -11,11 +12,14 @@ type Choice = Pick<WorkspaceListItem, "id" | "name" | "role" | "type">;
 
 export function WorkspaceSwitch({
   summary,
-  children,
+  settings,
+  teamId,
 }: {
+  settings?: ReactNode;
   summary: ReactNode;
-  children: ReactNode;
+  teamId?: string;
 }) {
+  const separator = useRef<HTMLHRElement>(null);
   const request = useRef<AbortController | null>(null);
   const [items, setItems] = useState<Choice[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -43,7 +47,10 @@ export function WorkspaceSwitch({
   useLayoutEffect(() => {
     if (focusTarget.current) document.querySelector<HTMLElement>(focusTarget.current)?.focus();
     focusTarget.current = null;
-  }, [items]);
+    const list = separator.current?.parentElement;
+    if (list?.querySelector("hr ~ a:focus")) list.scrollTop = list.scrollHeight;
+    else if (list) list.style.height = "";
+  }, [items, status]);
   async function load(after: string | null, keyboard = false) {
     request.current?.abort();
     const controller = new AbortController();
@@ -97,19 +104,37 @@ export function WorkspaceSwitch({
     <Menu
       onToggle={(open) => {
         request.current?.abort();
+        // A footer link can already have focus or a press before hydration.
+        // Keep it under the pointer while the Teams appear above it.
+        const list = separator.current!.parentElement!;
+        list.style.height =
+          open && list.querySelector("hr ~ a:focus") ? list.offsetHeight + "px" : "";
         setItems([]);
         setCursor(null);
         if (open) void load(null);
       }}
       summary={summary}
     >
-      {children}
+      <a href="/app" aria-current={!teamId || undefined}>
+        <Icon name="person" />
+        Personal
+        {!teamId && <Icon name="check" className="ml-auto" />}
+      </a>
       {items.map((team) => (
-        <a id={"choice-" + team.id} key={team.id} href={"/app/workspaces/" + team.id + "/projects"}>
-          {team.name}{" "}
-          <span className="block text-xs text-muted-foreground">
-            Team · {WORKSPACE_ROLE_LABELS[team.role]}
+        <a
+          id={"choice-" + team.id}
+          key={team.id}
+          aria-current={team.id === teamId || undefined}
+          href={"/app/workspaces/" + team.id + "/projects"}
+        >
+          <Icon name="team" />
+          <span className="pointer-events-none">
+            {team.name}{" "}
+            <span className="pointer-events-auto block text-xs text-muted-foreground">
+              Team · {WORKSPACE_ROLE_LABELS[team.role]}
+            </span>
           </span>
+          {team.id === teamId && <Icon name="check" className="ml-auto" />}
         </a>
       ))}
       {status === "end" ? (
@@ -119,7 +144,6 @@ export function WorkspaceSwitch({
       ) : (
         (cursor || status !== "idle") && (
           <button
-            className="text-left text-accent-foreground"
             type="button"
             aria-disabled={loading}
             onKeyDown={(event) => {
@@ -139,11 +163,22 @@ export function WorkspaceSwitch({
               if (!loading) void load(cursor, event.detail === 0);
             }}
           >
+            <Icon name="down" />
             {loading ? "Loading…" : cursor ? "More Teams" : "Retry"}
           </button>
         )
       )}
       {status === "error" && <p role="alert">Could not load Teams. Try again.</p>}
+      <hr ref={separator} />
+      <a href="/app/teams/invitations">
+        <Icon name="bell" />
+        Team invitations
+      </a>
+      <a href="/app/teams?help=team-workspaces">
+        <Icon name="plus" />
+        Create Team
+      </a>
+      {settings}
     </Menu>
   );
 }

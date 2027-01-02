@@ -19,6 +19,7 @@ test("shares foreground Team activity and clears the indicator without reloading
   await expect(page.getByRole("button", { name: "Create team workspace" })).toBeEnabled();
   await page.getByRole("button", { name: "Create team workspace" }).press("Enter");
   await expect(page).toHaveURL(/\/team$/);
+  await expect(page.getByText("Team workspace created.", { exact: true })).toBeVisible();
   await page.getByRole("link", { name: "Sharing", exact: true }).press("Enter");
   await expect(page).toHaveURL(/\/workspaces\/[^/]+\/team\/sharing$/);
   const presenceUrl = new URL(page.url());

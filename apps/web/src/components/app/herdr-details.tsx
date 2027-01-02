@@ -1,4 +1,5 @@
 "use client";
+import { PageHead } from "@/components/app/shell/page-head";
 
 import { apiFetch } from "@/lib/api/client";
 import type {
@@ -205,13 +206,15 @@ export function AgentDetails(props: Props) {
       tabIndex={-1}
       className="grid min-w-0 gap-6 wrap-anywhere [overflow-anchor:none]"
     >
+      <PageHead
+        parent={{
+          label: "AI agents",
+          icon: "bot",
+          href: `/app/workspaces/${workspaceId}/herdr-monitoring`,
+        }}
+        title="Agent details"
+      />
       <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
-        <a
-          className="underline underline-offset-4"
-          href={`/app/workspaces/${workspaceId}/herdr-monitoring`}
-        >
-          Back to AI agents
-        </a>
         <div className="flex flex-wrap items-center gap-3 text-muted-foreground">
           {head.stale && <span>Data are old</span>}
           <span>Checked at {time(head.checkedAt)}</span>

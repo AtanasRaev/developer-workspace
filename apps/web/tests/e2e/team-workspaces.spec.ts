@@ -10,7 +10,7 @@ test("creates a Team from the keyboard, recovers a lost response, and lists it o
 }) => {
   await signUp(page, E2E_USERS.teamWorkspace);
   await expect(page).toHaveURL("/app");
-  await (await navigation(page)).getByRole("link", { name: "Teams", exact: true }).press("Enter");
+  await (await navigation(page)).getByRole("link", { name: "Team", exact: true }).press("Enter");
   const field = page.getByLabel("Team workspace name");
   await expect(page.getByText(/No teams yet/)).toBeVisible();
   await field.fill("First team");
@@ -70,7 +70,7 @@ test("creates a Team from the keyboard, recovers a lost response, and lists it o
   await membersLink.focus();
   await membersLink.press("Enter");
   await expect(page.getByRole("heading", { name: "Team", exact: true })).toBeVisible();
-  await expect(page.getByRole("banner")).toContainText(name);
+  await expect(page.locator(".page-head")).toContainText(name);
   const roster = page.getByRole("table", { name: "Team members" });
   await expect(roster.locator("tbody tr")).toHaveCount(1);
   await expect(roster).toContainText(E2E_USERS.teamWorkspace.name);
@@ -114,7 +114,7 @@ test("opens the Team after creation and recovery from a later workspace page", a
   await moreTeams(page, "Seed Team 21");
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
-  await (await navigation(page)).getByRole("link", { name: "Teams", exact: true }).press("Enter");
+  await (await navigation(page)).getByRole("link", { name: "Team", exact: true }).press("Enter");
   await expect(page.getByRole("list", { name: "My teams" }).getByRole("listitem")).toHaveCount(21);
   // The write succeeds, but both the response and the first recovery read are lost.
   let savedKey: string | undefined;
@@ -157,7 +157,7 @@ test("opens the Team after creation and recovery from a later workspace page", a
   await moreTeams(page, "Seed Team 21");
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
-  await (await navigation(page)).getByRole("link", { name: "Teams", exact: true }).press("Enter");
+  await (await navigation(page)).getByRole("link", { name: "Team", exact: true }).press("Enter");
   const successName = "New Team";
   await field.fill(successName);
   await create.click();

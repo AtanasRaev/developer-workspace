@@ -565,6 +565,7 @@ it("checks every permitted response for private Team data", async () => {
     if (input.contains) expect(answer, op).toContain(input.contains);
     if (op === "getConnectionStatus") {
       expect(result.github.connections[0]).toEqual({
+        workspaceId: team.id,
         projectId: team.projectId,
         name: "Bridge",
         color: null,

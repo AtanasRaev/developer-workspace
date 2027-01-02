@@ -1,10 +1,18 @@
+import { menuItem } from "./support/frame";
 import { goBackAndSignOut } from "./support/go-back-and-sign-out";
 import { enrollDevice, sendObservation } from "./support/enrollment";
 import { randomUUID } from "node:crypto";
 import type { Page, Locator, TestInfo } from "@playwright/test";
 import { herdrBaseline } from "../fixtures/herdr-monitoring";
 import { BASE_URL, E2E_USERS } from "./support/env";
-import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
+import {
+  expect,
+  expectNoHorizontalScroll,
+  expectPageCsp,
+  pressDisabled,
+  signUp,
+  test,
+} from "./support/fixtures";
 import { scanAccessibility } from "./support/scan-accessibility";
 import { checkUnsavedSignOut } from "./support/unsaved-sign-out";
 
@@ -160,11 +168,11 @@ test("limits the batch to ten distinct names", async ({ page }) => {
   await pair.first().check();
   await expect(pair.last()).toBeDisabled();
   await expect(page.getByText(/Another selected run/)).toBeVisible();
-  await pair.last().press("Space");
+  await pressDisabled(pair.last(), "Space");
   await expect(pair.last()).not.toBeChecked();
   for (let i = 0; i < 9; i++) await box(page, "Star" + i).check();
   await expect(box(page, "Star9")).toBeDisabled();
-  await box(page, "Star9").press("Space");
+  await pressDisabled(box(page, "Star9"), "Space");
   await expect(confirm(page, 10)).toBeEnabled();
   await confirm(page, 10).click();
   await expect(page.getByRole("checkbox")).toHaveCount(1);
@@ -350,7 +358,7 @@ test("queues Refresh, blocks stale choices after a failed read and protects a dr
   });
   await page.getByRole("link", { name: "Live", exact: true }).click({ noWaitAfter: true });
   expect(await dialog).toBe("beforeunload");
-  await button(page, "Sign out").click();
+  await (await menuItem(page, "Sign out")).click();
   await expect(button(page, "Stay")).toBeVisible();
   await button(page, "Cancel").click();
   await button(page, "Discard changes").click();
@@ -358,7 +366,7 @@ test("queues Refresh, blocks stale choices after a failed read and protects a dr
   await button(row(page, "South"), "Archive South").press("Enter");
   await refresh.click();
   await expect(button(page, "Archive name South")).toHaveCount(0);
-  await button(page, "Sign out").click();
+  await (await menuItem(page, "Sign out")).click();
   await expect(page).toHaveURL(/\/sign-in/);
 });
 

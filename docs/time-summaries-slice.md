@@ -2,7 +2,7 @@
 
 ## Scope (Implemented, v0.1 fifth slice)
 
-Open **Time overview** from the Personal workspace card. The calendar shows one week, from Monday to Sunday. The first view selects today in the owner's time zone. Use **Previous week**, **Next week**, **Today**, or the date field to change the selection.
+Open **Time tracking** from the Personal workspace card. The calendar shows one week, from Monday to Sunday. The first view selects today in the owner's time zone. Use **Previous week**, **Next week**, **Today**, or the date field to change the selection.
 
 The overview shows the week total, the total for each date, and project totals for the week and selected date. The selected date shows the saved entries and how much time each entry contributes to that date. Open an entry to view its details or make a correction. Archived projects appear with an **Archived** label.
 

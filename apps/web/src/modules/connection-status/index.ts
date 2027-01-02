@@ -118,8 +118,11 @@ export async function readConnectionStatus(
       github.oldestCheckAt = saved.verifiedAt;
     if (github.connections.length < limit)
       github.connections.push({
+        workspaceId: row.workspaceId,
         projectId: row.projectId,
         ...projectDisplay({ name: row.projectName, color: row.color, icon: row.icon }),
+        repositoryName:
+          scope && saved.status === "verified" ? (saved.name ?? undefined) : undefined,
         state,
         canCheck,
         reason,

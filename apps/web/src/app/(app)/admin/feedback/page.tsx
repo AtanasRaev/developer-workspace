@@ -1,3 +1,4 @@
+import { PageHead } from "@/components/app/shell/page-head";
 import { FeedbackCategory, FeedbackStatus, ListAdminFeedbackQuery } from "@devws/contracts";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -43,10 +44,14 @@ export default async function AdminFeedbackPage({
 
   return (
     <main id="main-content" tabIndex={-1} className="grid gap-5">
-      <a href="/admin" className="w-fit underline underline-offset-4">
-        Platform administration
-      </a>
-      <h1 className="text-2xl font-semibold">Feedback</h1>
+      <PageHead
+        title="Feedback"
+        actions={
+          <a href="/admin" className="w-fit underline underline-offset-4">
+            Platform administration
+          </a>
+        }
+      />
       <form method="get" action="/admin/feedback" className="flex flex-wrap items-end gap-3">
         <div className="grid gap-2">
           <Label htmlFor="filter-status">Status</Label>

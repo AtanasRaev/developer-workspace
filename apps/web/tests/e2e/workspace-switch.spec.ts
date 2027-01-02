@@ -1,3 +1,4 @@
+import { menuItem } from "./support/frame";
 import type { Locator, Page } from "@playwright/test";
 import { E2E_USERS } from "./support/env";
 import { expect, signUp, test } from "./support/fixtures";
@@ -287,7 +288,7 @@ test("two fingers release independently and leave the next tap available", async
   const loaded = page.waitForResponse(endpoint);
   await summary.click();
   await loaded;
-  await expect(page.locator("aside details button")).toHaveCount(0);
+  await expect(list.locator("button")).toHaveCount(0);
   await expect(page.getByText("All Teams shown")).toHaveCount(0);
   await check(address, 1);
   await seedWorkspacePageTeams("shellEvents", "Collection", 20);
@@ -297,8 +298,6 @@ test("two fingers release independently and leave the next tap available", async
     await expect(teams).toHaveCount(20);
     const team = teams.first();
     const url = (await team.getAttribute("href"))!;
-    const { x, y } = (await team.boundingBox())!;
-    const second = { x: x + 60, y: y + 10, id: 1 };
     const listeners = async () => {
       const { result } = await session.send("Runtime.evaluate", {
         expression: 'document.querySelector(".workspace-list a[id]")',
@@ -321,6 +320,9 @@ test("two fingers release independently and leave the next tap available", async
       el.style.height = "";
     });
     expect(await page.pageErrors()).toEqual([]);
+    await team.scrollIntoViewIfNeeded();
+    const { x, y } = (await team.boundingBox())!;
+    const second = { x: x + 60, y: y + 10, id: 1 };
     for (let i = 0; i < 16; i++) await (await press(team, false, 2))();
     expect(await listeners()).toEqual([]);
     const up = await press(team, false, 2);
@@ -344,7 +346,7 @@ test("two fingers release independently and leave the next tap available", async
     await team.tap();
     await check(url, 1, 1);
   }
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await (await menuItem(page, "Sign out")).click();
   await expect(page).toHaveURL("/sign-in");
   await page.locator("label").filter({ hasText: "Email" }).click();
   await expect(page.getByLabel("Email")).toBeFocused();
@@ -361,11 +363,21 @@ test("a held key on Loading… cannot start a request when the button changes", 
         const gate = await hold(page, error);
         await summary.press("Enter");
         await gate.started;
-        for (let i = 0; i < 4; i++) await page.keyboard.press("Tab");
+        await page.keyboard.press("Tab");
+        const personal = page.locator('.workspace-list > a[aria-current="true"]');
+        await expect(personal).toHaveText("Personal");
+        await expect(personal).toBeFocused();
+        await expect(personal.locator("svg")).toHaveCount(2);
+        await page.keyboard.press("Tab");
         await expect(loading).toBeFocused();
         await page.keyboard.down(key);
         gate.release();
         await expect(error ? retry : more).toBeFocused();
+        await expect(page.locator(".workspace-list > hr ~ a")).toHaveText([
+          "Team invitations",
+          "Create Team",
+          "Workspace settings",
+        ]);
         if (key === "Enter") await page.keyboard.down(key);
         await page.keyboard.up(key);
         await check(address, 1);
@@ -528,7 +540,9 @@ test("a touch anywhere in the switch can activate only its original control", as
     // The padding point exposes Finances on a narrow screen after Escape.
     ["padding", teams.first(), "div", -6, 13],
     ["above Personal", list.locator("a").first(), "div", 36, -5],
+    // Workspace settings is now the last row. Check both the gap and the bottom padding.
     ["below More Teams", more, "div", 36, 5],
+    ["below settings", list.getByRole("link", { name: "Workspace settings" }), "div", 36, 5],
     ["gap", teams.first(), "div", 0, -2],
     ["gap above Team", teams.first(), "div", 40, -2],
     ["line", list.locator("hr"), "hr", 0, 0],
@@ -546,7 +560,8 @@ test("a touch anywhere in the switch can activate only its original control", as
   for (const width of [390, 1280]) {
     for (const [area, target, tag, dx, dy] of areas) {
       const actions = ["Escape", "resize", "response"];
-      if (area === "below More Teams") actions.push("tap", "hold");
+      const below = area === "below More Teams" || area === "below settings";
+      if (below) actions.push("tap", "hold");
       for (const action of actions) {
         await test.step(`${width} ${area} ${action}`, async () => {
           await visit(width);
@@ -575,13 +590,15 @@ test("a touch anywhere in the switch can activate only its original control", as
             ).toBeGreaterThan(3);
           }
           const x = box.x + dx + (area === "scroll bar" ? box.width : 0);
-          const y = box.y + (area === "below More Teams" ? box.height : 0) + dy;
+          const y = box.y + (below ? box.height : 0) + dy;
           const url =
             tag === "a" && action === "response" ? await target.getAttribute("href") : null;
           const { hit, target: origin } = await startTouch(page, session, x, y, tag, !closed);
           expect(hit).toBe(tag);
           if (area === "Team role") expect(origin).toBe("span");
           else if (area === "gap above Team") expect(origin).toBe("a");
+          // Chromium gives the new gap to the nearby button. Releasing must not page.
+          else if (width === 390 && area === "below More Teams") expect(origin).toBe("button");
           else if (width === 390 && tag !== "summary") expect(origin).toBe(tag);
           if (action === "Escape") await page.keyboard.press("Escape");
           if (action === "resize")
@@ -620,7 +637,7 @@ test("a touch anywhere in the switch can activate only its original control", as
               [x, y] as const,
             ));
           await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-          if (area === "below More Teams" && !["Escape", "resize"].includes(action)) {
+          if (below && !["Escape", "resize"].includes(action)) {
             await expect(list).toBeVisible();
           }
           if (reopen) {
@@ -646,10 +663,10 @@ test("the cover blocks the header and the narrow menu backdrop until the next pr
       await visit(width);
       if (wide && device === "pen")
         await page.getByRole("button", { name: "Collapse sidebar" }).click();
-      const target = page.getByRole("button", {
-        name: wide ? "Send feedback" : "Dismiss navigation",
-      });
-      const dialog = page.getByRole("dialog", { name: "Send feedback" });
+      const target = wide
+        ? page.locator(".connection-status summary").last()
+        : page.getByRole("button", { name: "Dismiss navigation" });
+      const dialog = page.getByRole("group", { name: "Herdr connections" });
       const loaded = page.waitForResponse(endpoint);
       await summary.click();
       expect((await loaded).ok()).toBe(true);
@@ -664,7 +681,7 @@ test("the cover blocks the header and the narrow menu backdrop until the next pr
       await releaseTarget();
       if (wide) {
         await expect(dialog).toBeVisible();
-        await dialog.getByRole("button", { name: "Cancel" }).click();
+        await target.press("Escape");
         await expect(dialog).toBeHidden();
       } else {
         await expect(page.locator("#open-menu")).toBeFocused();
@@ -782,7 +799,7 @@ test("sidebar hints, keyboard outlines and the menu close button stay in view", 
   await seedWorkspacePageTeams("shellBounds", "Collection", 20);
   const { summary, list, teams, visit } = await picker(page);
   const sidebar = page.locator("aside");
-  const account = sidebar.getByRole("link", { name: "Account settings" });
+  const account = sidebar.getByRole("link", { name: "Settings" });
   async function checkOutline(link: Locator) {
     await expect(link).toBeFocused();
     await expect(link).toBeInViewport({ ratio: 1 });
@@ -809,7 +826,7 @@ test("sidebar hints, keyboard outlines and the menu close button stay in view", 
     expect(await scanAccessibility(page)).toEqual([]);
     await page.keyboard.press("Escape");
     await account.press("Shift+Tab");
-    await checkOutline(sidebar.getByRole("link", { name: "Workspace settings" }));
+    await checkOutline(sidebar.getByRole("link", { name: "Team", exact: true }));
     await page.getByRole("button", { name: "Collapse sidebar" }).click();
     await summary.press("Tab");
     await checkOutline(sidebar.getByRole("link", { name: "Overview", exact: true }));
@@ -819,7 +836,7 @@ test("sidebar hints, keyboard outlines and the menu close button stay in view", 
     await account.hover();
     await checkHint();
     await page.mouse.move(400, 10);
-    await sidebar.getByRole("link", { name: "Workspace settings" }).press("Tab");
+    await sidebar.getByRole("link", { name: "Team", exact: true }).press("Tab");
     await expect(account).toBeFocused();
     await checkHint();
     await sidebar.evaluate((el) => el.scrollBy(0, -50));
@@ -842,6 +859,9 @@ test("sidebar hints, keyboard outlines and the menu close button stay in view", 
       const close = sidebar.getByRole("button", { name: "Close menu" });
       await expect(close).toBeInViewport({ ratio: 1 });
       await sidebar.getByRole("link", { name: "DevAxis" }).press("Tab");
+      const beta = sidebar.getByRole("link", { name: "Beta", exact: true });
+      await expect(beta).toBeFocused();
+      await beta.press("Tab");
       await expect(close).toBeFocused();
       await expect(sidebar).toHaveJSProperty("scrollLeft", 0);
       expect(await scanAccessibility(page)).toEqual([]);

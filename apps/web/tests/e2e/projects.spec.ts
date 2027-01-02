@@ -1,12 +1,11 @@
 import { leaveWarning } from "./support/unsaved-sign-out";
-import { personalOverview, openPersonal } from "./support/overview";
-import { projectSettings, editProject, changeProjectState } from "./support/new-project";
+import { navigation, personalOverview, openPersonal } from "./support/overview";
+import { projectSettings, editProject, changeProjectStateAndWait } from "./support/new-project";
 import { newProject, openCreatedProject } from "./support/new-project";
 import { defaultProjectMark } from "@devws/contracts/project-mark";
 import type { Locator, Page } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, signUp, test } from "./support/fixtures";
-import { pressEnabled } from "./support/press-enabled";
 import { seedReceivedReports, withTestDatabase } from "./support/test-db";
 
 test.use({ viewport: { width: 320, height: 640 } });
@@ -106,7 +105,7 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
     { times: 1 },
   );
   await page.getByLabel("New client name").fill("First client");
-  await pressEnabled(page.getByRole("button", { name: "Create client" }));
+  await page.getByRole("button", { name: "Create client" }).press("Enter");
   const firstClient = page.getByRole("link", { name: "First client", exact: true });
   try {
     await expect(page.getByRole("status").filter({ hasText: "Client created." })).toBeVisible();
@@ -120,7 +119,7 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
   const clientName = page.getByLabel("Client name", { exact: true });
   await expect(clientName).toHaveValue("First client");
   await clientName.fill("Renamed client");
-  await pressEnabled(page.getByRole("button", { name: "Save client name" }));
+  await page.getByRole("button", { name: "Save client name" }).press("Enter");
   await expect(page.getByRole("button", { name: "Save client name" })).toBeEnabled();
   await page.reload();
   await expect(clientName).toHaveValue("Renamed client");
@@ -168,7 +167,11 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
   }
   await expectNoHorizontalScroll(page);
 
-  await page.getByRole("link", { name: "Back to projects" }).press("Enter");
+  await (
+    await navigation(page)
+  )
+    .getByRole("link", { name: "Projects", exact: true })
+    .press("Enter");
   await page.getByRole("link", { name: renamed }).press("Enter");
   await projectSettings(page);
   const client = page.getByLabel("Client", { exact: true });
@@ -244,7 +247,7 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
   const secret = tokens.getByRole("textbox", { name: "New terminal token" });
   await tokens.getByRole("button", { name: "Create terminal token", exact: true }).press("Enter");
   await expect(secret).toBeVisible();
-  await changeProjectState(page);
+  await changeProjectStateAndWait(page);
   await expect(page.getByRole("button", { name: "Save rate" })).toHaveCount(0);
   await expect(secret).toHaveCount(0);
   await expect(saveBudget).toHaveCount(0);
@@ -272,7 +275,7 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
   await expect(history.getByText("0.0000 USD", { exact: true })).toBeVisible();
   await expect(history.getByText("0.0000 EUR", { exact: true })).toBeVisible();
 
-  await changeProjectState(page, true);
+  await changeProjectStateAndWait(page, true);
   await expect(page.getByRole("button", { name: "Edit project" })).toBeVisible();
   await expect(tokens.getByText("Revoked", { exact: true })).toBeVisible();
   await expect(secret).toHaveCount(0);

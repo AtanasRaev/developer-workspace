@@ -1,4 +1,5 @@
 import { checkDraftSignOut } from "./support/unsaved-sign-out";
+import { menuItem } from "./support/frame";
 import { randomUUID } from "node:crypto";
 import type { Browser, Page } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
@@ -380,7 +381,7 @@ for (const action of [
         } else if (action === "rename") {
           await expect(page.locator("dialog[open]")).toHaveCount(0);
           await expect(page.locator("main h2")).toHaveText(name);
-          await expect(page.getByRole("banner")).toContainText(name);
+          await expect(page.locator(".page-head")).toContainText(name);
         } else if (action === "transfer") {
           await expect(button(page, "Leave Team")).toBeVisible();
           await expect(button(page, "Transfer ownership")).toHaveCount(0);
@@ -422,7 +423,7 @@ test("Two Owner tabs keep typed names and show the last server name in the sideb
     await button(second, "Rename Team").click();
     await second.getByLabel("Team name", { exact: true }).fill("Lake Road");
     await button(second, "Save name").click();
-    await expect(second.getByRole("banner")).toContainText("Lake Road");
+    await expect(second.locator(".page-head")).toContainText("Lake Road");
     await expect(page.getByRole("dialog")).toContainText("The Team name changed to Lake Road", {
       timeout: 12000,
     });
@@ -433,7 +434,7 @@ test("Two Owner tabs keep typed names and show the last server name in the sideb
     await button(page, "Save name").click();
     await expect(field).toHaveCount(0);
     await expect(page.locator("main h2")).toHaveText("Green Park");
-    await expect(page.getByRole("banner")).toContainText("Green Park");
+    await expect(page.locator(".page-head")).toContainText("Green Park");
     await second.reload();
     await expect(second.locator("main h2")).toHaveText("Green Park");
   } finally {
@@ -475,7 +476,7 @@ test("Typed text survives navigation cancellation and disappears after sign-out 
     page.once("dialog", (prompt) => prompt.dismiss());
     await button(page, "Cancel").click();
     await expect(page.getByLabel("Invitee email")).toHaveValue(other.email);
-    await button(second, "Sign out").click();
+    await (await menuItem(second, "Sign out")).click();
     await expect(second).toHaveURL("/sign-in");
     await expect(page).toHaveURL("/sign-in", { timeout: 12000 });
     for (const signedIn of [false, true]) {
@@ -996,6 +997,7 @@ for (const storage of ["blocked", "full", "ignored"]) {
     );
     await expect(alert(page)).not.toContainText(/reload/i);
     await checkDraftSignOut(page);
+    await page.keyboard.press("Escape");
     const cancel = page.waitForEvent("dialog").then(async (question) => {
       await question.dismiss();
       expect(question.message()).toBe(

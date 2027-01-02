@@ -1,3 +1,4 @@
+import { menuItem } from "./support/frame";
 import { openTeamProjects, openPersonal } from "./support/overview";
 import { projectTab, changeProjectState } from "./support/new-project";
 import { newProject, openCreatedProject } from "./support/new-project";
@@ -12,7 +13,6 @@ import {
   signUp,
   test,
 } from "./support/fixtures";
-import { pressEnabled } from "./support/press-enabled";
 import { addE2eTimerInterval, setE2eTimeZone } from "./support/test-db";
 
 test.use({ viewport: { width: 320, height: 640 }, timezoneId: "America/Los_Angeles" });
@@ -72,19 +72,19 @@ test("keeps running after navigation, browser closure, and sign-out", async ({ p
     await expect(recovered.getByRole("status")).toHaveText("Timer running.");
     await expect(recovered.getByText("Timer recovery", { exact: true })).toBeVisible();
     await tab.getByRole("button", { name: "Open menu" }).press("Enter");
-    await tab.getByRole("button", { name: "Sign out" }).press("Enter");
+    await (await menuItem(tab, "Sign out")).press("Enter");
     await expect(tab).toHaveURL("/sign-in");
     await signIn(tab, user.email);
     await expect(tab).toHaveURL("/app");
     await tab.goto(timePath);
     await expect(recovered.getByRole("status")).toHaveText("Timer running.");
     await expect(recovered.getByText(/Elapsed work/)).not.toHaveText("Elapsed work 0 s");
-    await pressEnabled(recovered.getByRole("button", { name: "Pause timer" }));
+    await recovered.getByRole("button", { name: "Pause timer" }).press("Enter");
     await expect(recovered.getByRole("status")).toHaveText("Timer paused.");
     await tab.reload();
     await expect(recovered.getByRole("status")).toHaveText("Timer paused.");
     const paused = await recovered.getByText(/Elapsed work/).textContent();
-    await pressEnabled(recovered.getByRole("button", { name: "Resume timer" }));
+    await recovered.getByRole("button", { name: "Resume timer" }).press("Enter");
     await expect(recovered.getByRole("status")).toHaveText("Timer running.");
     await expect(recovered.getByText(/Elapsed work/)).not.toHaveText(paused ?? "");
     await recovered.getByRole("button", { name: "Stop timer" }).press("Enter");
@@ -120,7 +120,7 @@ test("retries a lost start and recovers a stale view of another project", async 
       },
       { times: 1 },
     );
-    await pressEnabled(timer.getByRole("button", { name: "Start timer" }));
+    await timer.getByRole("button", { name: "Start timer" }).press("Enter");
     await expect(timer.getByRole("alert")).toContainText("Retry to check the result.");
     await page.route(apiPath, (route) => route.abort(), { times: 1 });
     const reload = timer.getByRole("button", { name: "Reload timer", exact: true });
@@ -141,7 +141,7 @@ test("retries a lost start and recovers a stale view of another project", async 
     await expect(timer.getByRole("status")).toHaveText("Timer running.");
 
     const otherTimer = timerSection(stale);
-    await pressEnabled(otherTimer.getByRole("button", { name: "Start timer" }));
+    await otherTimer.getByRole("button", { name: "Start timer" }).press("Enter");
     await expect(otherTimer.getByRole("alert")).toContainText("The timer changed");
     await expect(otherTimer.getByRole("link", { name: "Timer project" })).toHaveAttribute(
       "href",
@@ -173,7 +173,7 @@ test("shows a stopped interval across the Sofia offset change and in Kathmandu",
   await setE2eTimeZone(user.email, "Europe/Sofia");
   await page.goto(`${project}/time-entries`);
   const timer = timerSection(page);
-  await pressEnabled(timer.getByRole("button", { name: "Start timer" }));
+  await timer.getByRole("button", { name: "Start timer" }).press("Enter");
   await timer.getByRole("button", { name: "Pause timer" }).press("Enter");
   await expect(timer.getByRole("status")).toHaveText("Timer paused.");
   await addE2eTimerInterval("2024-10-27T00:59:59Z", "2024-10-27T01:00:01Z");

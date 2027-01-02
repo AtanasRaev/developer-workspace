@@ -1,3 +1,4 @@
+import { menuItem } from "./support/frame";
 import { randomUUID } from "node:crypto";
 import type { Locator, Page, Request } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
@@ -33,12 +34,11 @@ test("keyboard navigation, long names and a second page of Teams", async ({ page
   await expect(navigation(page).getByRole("link")).toHaveText([
     "Overview",
     "Tasks",
-    "Teams",
     "Projects",
-    "Time overview",
-    "Finances",
+    "Time tracking",
     "AI agents",
-    "Workspace settings",
+    "Finances",
+    "Team",
   ]);
   const collapse = page.getByRole("button", { name: "Collapse sidebar" });
   await expect(collapse).toBeEnabled();
@@ -46,15 +46,15 @@ test("keyboard navigation, long names and a second page of Teams", async ({ page
   const expand = page.getByRole("button", { name: "Expand sidebar" });
   await expect(expand).toBeFocused();
   await expect(navigation(page)).toBeVisible();
-  await expect(page.locator("aside")).toHaveCSS("width", "70px");
+  await expect(page.locator("aside")).toHaveCSS("width", "68px");
   const current = navigation(page).getByRole("link", { name: "Overview", exact: true });
   await expect(current).toHaveAttribute("aria-current", "page");
   await current.hover();
   await expect(current.locator(".sidebar-label")).toHaveCSS("position", "fixed");
-  const signOut = page.getByRole("button", { name: "Sign out" });
+  const signOut = page.locator(".sidebar-profile summary");
   const hint = signOut.locator(".sidebar-label");
   await signOut.hover();
-  await expect(hint).toHaveText("Sign out");
+  await expect(hint).toHaveText(E2E_USERS.shellPages.name);
   await expect(hint).toHaveCSS("position", "fixed");
   await expect(hint).toBeInViewport();
   await page.mouse.move(350, 100);
@@ -71,7 +71,7 @@ test("keyboard navigation, long names and a second page of Teams", async ({ page
   await page.keyboard.press("Escape");
   await navigation(page).getByRole("link", { name: "Projects" }).click();
   await expect(page).toHaveURL(/\/projects$/);
-  await expect(page.locator("aside")).toHaveCSS("width", "70px");
+  await expect(page.locator("aside")).toHaveCSS("width", "68px");
   const cookie = (await page.context().cookies()).find(({ name }) => name === "devaxis-sidebar");
   expect(cookie).toMatchObject({ value: "collapsed", sameSite: "Lax", secure: false, path: "/" });
   const response = await page.goto("/app");
@@ -103,16 +103,14 @@ test("keyboard navigation, long names and a second page of Teams", async ({ page
     "Overview",
     "Tasks",
     "Projects",
-    "Time overview",
+    "Time tracking",
     "Finances",
     "Team",
-    "Workspace settings",
   ]);
-  await expect(page.getByRole("banner")).toContainText(prefix + " 21");
-  await expect(page.getByRole("banner").getByText("Projects", { exact: true })).toHaveAttribute(
-    "aria-hidden",
-    "true",
-  );
+  await expect(page.locator(".page-head")).toContainText(prefix + " 21");
+  await expect(
+    page.locator(".page-head").getByRole("heading", { level: 1, name: "Projects" }),
+  ).toBeVisible();
   await page.setViewportSize({ width: 320, height: 640 });
   await expectNoHorizontalScroll(page);
   const open = page.getByRole("button", { name: "Open menu" });
@@ -120,7 +118,7 @@ test("keyboard navigation, long names and a second page of Teams", async ({ page
   const panel = page.getByRole("dialog", { name: "Navigation" });
   await expect(panel.getByRole("link", { name: "DevAxis" })).toBeFocused();
   await page.keyboard.press("Shift+Tab");
-  await expect(panel.getByRole("button", { name: "Sign out" })).toBeFocused();
+  await expect(panel.locator(".sidebar-profile summary")).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(panel.getByRole("link", { name: "DevAxis" })).toBeFocused();
   await picker.press("Enter");
@@ -202,7 +200,7 @@ test("the frame follows current membership and preserves the page policy", async
         await viewer.goto(teamPath + "/herdr-monitoring" + suffix);
         await expect(viewer.getByRole("heading", { name: "Page not found" })).toBeVisible();
         await expect(viewer).toHaveTitle("Page not found · DevAxis");
-        await expect(viewer.getByRole("banner").getByText("Page not found")).toBeVisible();
+        await expect(viewer.locator(".page-head").getByText("Page not found")).toBeVisible();
         await expect(viewer.getByRole("link", { name: "AI agents" })).toHaveCount(0);
       }
       await viewer.goto(teamPath + "/herdr-devices");
@@ -218,7 +216,7 @@ test("the frame follows current membership and preserves the page policy", async
       "Overview",
       "Tasks",
       "Projects",
-      "Time overview",
+      "Time tracking",
       "Team",
     ]);
     await expect(
@@ -227,14 +225,14 @@ test("the frame follows current membership and preserves the page policy", async
     await expect(page.getByRole("link", { name: "Atlas website" })).toBeVisible();
     await page.goto(teamPath + "/clients");
     await expect(page).toHaveTitle("Page not found · DevAxis");
-    await expect(page.getByRole("banner").getByText("Finances", { exact: true })).toBeHidden();
-    await expect(page.getByRole("banner").getByText("Page not found")).toBeVisible();
+    await expect(page.locator(".page-head").getByText("Finances", { exact: true })).toBeHidden();
+    await expect(page.locator(".page-head").getByText("Page not found")).toBeVisible();
     await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
     await expect(navigation(page).getByRole("link")).toHaveText([
       "Overview",
       "Tasks",
       "Projects",
-      "Time overview",
+      "Time tracking",
       "Team",
     ]);
     const personal = await page.request.get("/api/v1/workspaces");
@@ -256,6 +254,7 @@ test("the frame follows current membership and preserves the page policy", async
       for (const [label, path] of routes) {
         await page.setViewportSize({ width: 1440, height: 960 });
         await expectPageCsp(page, await page.goto(path));
+        await expect(page.getByRole("main")).toHaveCSS("width", "1193px");
         await expect(page.getByRole("main")).toBeVisible();
         await expect(page).toHaveTitle(/ · DevAxis$/);
         await expect(page.locator("body")).toHaveCSS(
@@ -264,7 +263,7 @@ test("the frame follows current membership and preserves the page policy", async
         );
         expect(
           await page
-            .getByRole("button", { name: "Sign out" })
+            .locator(".sidebar-profile button")
             .evaluate((button) => Number.parseFloat(getComputedStyle(button).transitionDuration)),
         ).toBeLessThan(0.001);
         if (label === "team-member") expect(await scanAccessibility(page)).toEqual([]);
@@ -327,18 +326,17 @@ test("page failures keep navigation and frame failures keep recovery controls", 
   await expect(projects).toBeVisible();
   await scanFrame(page, "not-found");
   const failure = page.getByRole("heading", { name: "Something went wrong" });
-  const signOut = page.getByRole("button", { name: "Sign out" });
   await withFailedShellRead("Project", async () => {
     await page.goto(path);
     await expect(failure).toBeVisible();
     await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
     await scanFrame(page, "error");
     await expect(workspaceSwitch(page)).toBeVisible();
-    await page.getByRole("button", { name: "Send feedback" }).click();
+    await (await menuItem(page, "Send feedback")).click();
     await expect(page.getByRole("dialog", { name: "Send feedback" })).toBeVisible();
     await page.keyboard.press("Escape");
-    await page.getByRole("link", { name: "Account settings" }).click();
-    await expect(page.getByRole("heading", { name: "Account settings" })).toBeVisible();
+    await page.getByRole("link", { name: "Settings" }).click();
+    await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
     await page.goto("/app");
     await expect(failure).toBeVisible();
     await expect(projects).toBeVisible();
@@ -351,7 +349,7 @@ test("page failures keep navigation and frame failures keep recovery controls", 
       el.append(" ");
     });
     await expect(failure).not.toBeFocused();
-    await signOut.click();
+    await (await menuItem(page, "Sign out")).click();
     await expect(page).toHaveURL("/sign-in");
   });
   await signIn(page, E2E_USERS.shellFailures.email);
@@ -389,6 +387,7 @@ test("page failures keep navigation and frame failures keep recovery controls", 
     await off.close();
   }
   const retry = page.getByRole("link", { name: "Try again" });
+  const signOut = page.getByRole("button", { name: "Sign out" });
   for (const width of [390, 1280]) {
     const address = "/app/settings?search=studio&n=" + (width === 390 ? 1 : 2) + "#main-content";
     await page.setViewportSize({ width, height: 820 });
@@ -434,7 +433,7 @@ test("page failures keep navigation and frame failures keep recovery controls", 
     if (width === 390) await page.keyboard.press("Enter");
     else await retry.click();
     expect((await reload).url()).toBe(BASE_URL + address.split("#")[0]);
-    await expect(page.getByRole("heading", { name: "Account settings" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
     await expect(page).toHaveURL(address);
   }
   await withFailedShellRead("Workspace", async () => {
@@ -454,7 +453,7 @@ test("page failures keep navigation and frame failures keep recovery controls", 
       "href",
       "/app",
     );
-    await signOut.click();
+    await (await menuItem(page, "Sign out")).click();
     await expect(page).toHaveURL("/sign-in");
   });
 });
@@ -479,11 +478,7 @@ for (const hasTouch of [false, true]) {
         const choices = page.locator("details[open]");
         const links = navigation(page)
           .getByRole("link")
-          .or(
-            page
-              .locator("aside,dialog")
-              .getByRole("link", { name: "Account settings", exact: true }),
-          );
+          .or(page.locator("aside,dialog").getByRole("link", { name: "Settings", exact: true }));
         for (const count of [0, 20]) {
           if (count) await seedWorkspacePageTeams(user, "Studio", count);
           await page.goto("/app");
@@ -498,7 +493,7 @@ for (const hasTouch of [false, true]) {
           const destinations = await links.evaluateAll((items) =>
             items.map((item) => item.getAttribute("href")!),
           );
-          expect(destinations).toHaveLength(count ? 8 : 9);
+          expect(destinations).toHaveLength(count ? 7 : 8);
           expect(destinations.includes("/app/teams")).toBe(count === 0);
           for (const href of destinations) {
             if (page.url() !== start) {
@@ -599,7 +594,7 @@ test("long names wrap and invoice figures stay intact on narrow cards", async ({
   });
   const invoice = await create(project + "/invoices", { clientId, entryIds: [entry] });
   await page.goto("/app" + team + "/development-cost-report");
-  const header = page.getByRole("banner");
+  const header = page.locator(".page-head");
   const title = header.getByText("Finances", { exact: true });
   const name = header.getByText("T".repeat(200), { exact: true });
   await scanFrame(page, "cost report");
@@ -636,13 +631,10 @@ test("long names wrap and invoice figures stay intact on narrow cards", async ({
     const teamBox = (await name.boundingBox())!;
     expect(teamBox.width).toBeGreaterThanOrEqual(64);
     const titleBox = (await title.boundingBox())!;
-    const beta = (await header.getByRole("link", { name: "Beta" }).boundingBox())!;
-    const send = (await header.getByRole("button", { name: "Send feedback" }).boundingBox())!;
+    const beta = (await header.locator("summary").first().boundingBox())!;
+    const send = (await header.locator("summary").last().boundingBox())!;
     expect(Math.abs(beta.y + beta.height / 2 - send.y - send.height / 2)).toBeLessThan(1);
-    for (const action of [
-      header.getByRole("link", { name: "Beta" }),
-      header.getByRole("button", { name: "Send feedback" }),
-    ]) {
+    for (const action of [header.locator("summary").first(), header.locator("summary").last()]) {
       const box = (await action.boundingBox())!;
       for (const text of [titleBox, teamBox]) {
         expect(box.x >= text.x + text.width - 1 || box.y >= text.y + text.height - 1).toBe(true);
@@ -718,8 +710,11 @@ test.describe("narrow navigation", () => {
         ),
       ).toBe(modal);
       expect(exposed.some((node) => node.role?.value === "main")).toBe(!modal);
+      expect(exposed.some((node) => node.name?.value === "Beta")).toBe(
+        await page.locator("aside").isVisible(),
+      );
       if (modal) expect(exposed.some((node) => node.role?.value === "alert")).toBe(false);
-      for (const name of ["Open menu", "Beta", "Skip to main content"])
+      for (const name of ["Open menu", "Skip to main content"])
         expect(
           exposed.some((node) => node.name?.value === name),
           name,
@@ -737,7 +732,8 @@ test.describe("narrow navigation", () => {
     await expect(page.getByRole("dialog")).toHaveCount(0);
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
     await open.tap();
-    await panel.getByRole("link", { name: "Help / Get started" }).press("Enter");
+    await panel.locator("#menu-get-started").press("Enter");
+    await panel.getByRole("link", { name: "Get started", exact: true }).press("Enter");
     await expect(panel).toBeHidden();
     await expect(page).toHaveURL("/app?help=get-started");
     await expect(page.locator("#get-started")).toBeFocused();
@@ -747,10 +743,14 @@ test.describe("narrow navigation", () => {
       await expect(feedback).toBeHidden();
       await open.tap();
       await expect(navigation(page)).toBeVisible();
+      await expect(open).toBeFocused();
+      await page.locator(".sidebar-profile summary").press("Enter");
       const signOut = page.getByRole("button", { name: "Sign out" });
       await expect(signOut).toBeVisible();
       await expect(signOut).toBeDisabled();
       await expect(signOut).toHaveJSProperty("form", null);
+      await page.locator(".sidebar-profile summary").press("Enter");
+      await open.focus();
       await expect(open).toBeFocused();
       // The server can send the menu before the overview content.
       await expect(page.getByRole("main")).toBeVisible();
@@ -761,15 +761,15 @@ test.describe("narrow navigation", () => {
     }
     await expect(panel).toBeVisible();
     await expect(panel.getByRole("link", { name: "DevAxis" })).toBeFocused();
-    await expect(panel.getByRole("button", { name: "Sign out" })).toBeEnabled();
+    await expect(panel.locator(".sidebar-profile button")).toBeEnabled();
     await expect(page.locator("next-route-announcer")).toHaveJSProperty("inert", true);
     await checkTree(true);
-    await page.locator('header a[href="/beta"]').focus();
+    await page.locator(".page-head a").first().focus();
     await expect(panel.getByRole("link", { name: "DevAxis" })).toBeFocused();
     await page.keyboard.press("Shift+Tab");
-    await expect(panel.getByRole("button", { name: "Sign out" })).toBeFocused();
+    await expect(panel.locator(".sidebar-profile summary")).toBeFocused();
     await panel.getByRole("button", { name: "Close menu" }).tap();
-    await expect(feedback).toBeVisible();
+    await expect(page.locator("#feedback-trigger")).toBeEnabled();
     await expect(open).toBeFocused();
     await checkTree(false);
     await expect(page.locator("next-route-announcer")).toHaveJSProperty("inert", false);
@@ -808,11 +808,12 @@ test.describe("narrow navigation", () => {
       await navigation(fallback).getByRole("link", { name: "Projects" }).click();
       await expect(fallback).toHaveURL(/\/projects$/);
       await show.click();
+      await fallback.locator(".sidebar-profile summary").press("Enter");
       await expect(fallback.getByRole("button", { name: "Sign out" })).toBeDisabled();
       expect((await fallback.request.get("/api/v1/me")).status()).toBe(200);
       await open.tap();
       const request = page.waitForRequest("/api/auth/sign-out");
-      await page.getByRole("button", { name: "Sign out" }).tap();
+      await (await menuItem(page, "Sign out")).tap();
       expect((await request).method()).toBe("POST");
       expect((await request).postDataJSON()).toEqual({});
       await expect(page).toHaveURL("/sign-in");
@@ -858,6 +859,7 @@ test("a sign-out that the server cannot confirm stays on the page and can be rep
   });
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/app");
+  await menuItem(page, "Sign out");
   await expect(button).toBeEnabled();
   await button.focus();
   await page.keyboard.press("Enter");
@@ -884,7 +886,7 @@ test("a sign-out that the server cannot confirm stays on the page and can be rep
   );
   await expect(button).toBeFocused();
 
-  const settings = page.getByRole("link", { name: "Account settings" });
+  const settings = profile.getByRole("link", { name: "Settings" });
   await page.route(
     path,
     async (route) => {
@@ -899,6 +901,7 @@ test("a sign-out that the server cannot confirm stays on the page and can be rep
   await expect(settings).toBeFocused();
 
   async function retrySignOut() {
+    await menuItem(page, "Sign out");
     await button.evaluate((element) => element.scrollIntoView({ block: "end" }));
     await Promise.all([page.waitForResponse(path), button.press("Enter")]);
     await checkSignOutAlert(alert, button);
@@ -909,20 +912,16 @@ test("a sign-out that the server cannot confirm stays on the page and can be rep
     await page.evaluate((value) => {
       document.documentElement.style.fontSize = value;
     }, size);
-    await scanFrame(page, `failed sign-out at ${size}`, async (width) => {
-      if (width < 1280) {
-        if (await button.isVisible()) await page.keyboard.press("Escape");
-        await page.getByRole("button", { name: "Open menu" }).click();
-      }
+    await scanFrame(page, `failed sign-out at ${size}`, async () => {
       await retrySignOut();
-      const role = profile.getByText("Owner", { exact: true });
+      const role = profile.getByRole("link", { name: "Settings" });
       await expect(role).toBeVisible();
       const owner = (await role.boundingBox())!;
       const box = (await alert.boundingBox())!;
       expect(box.y).toBeGreaterThanOrEqual(owner.y + owner.height);
       const control = (await button.boundingBox())!;
       expect(owner.x + owner.width <= control.x || owner.y + owner.height <= control.y).toBe(true);
-      const contentWidth = await profile.evaluate((element) => {
+      const contentWidth = await profile.locator(".menu-list").evaluate((element) => {
         const style = getComputedStyle(element);
         return element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
       });
@@ -935,18 +934,18 @@ test("a sign-out that the server cannot confirm stays on the page and can be rep
   await page.getByRole("button", { name: "Collapse sidebar" }).click();
   await retrySignOut();
   expect((await alert.boundingBox())!.width).toBeGreaterThan(160);
-  const hint = (await button.locator(".sidebar-label").boundingBox())!;
-  const control = (await button.boundingBox())!;
+  const hint = (await button.boundingBox())!;
+  const control = (await profile.locator("summary").boundingBox())!;
   expect(hint.x).toBeGreaterThanOrEqual(control.x + control.width);
   expect(await scanAccessibility(page)).toEqual([]);
 
   const cookie = (await page.context().cookies()).find(({ name }) => name === "devaxis-sidebar");
   expect(cookie?.value).toBe("collapsed");
   await page.reload();
-  await expect(page.locator("aside")).toHaveCSS("width", "70px");
+  await expect(page.locator("aside")).toHaveCSS("width", "68px");
 
   await page.unroute(path);
-  await button.click();
+  await (await menuItem(page, "Sign out")).click();
   await expect(page).toHaveURL("/sign-in");
   expect((await page.request.get("/api/v1/me")).status()).toBe(401);
 });
@@ -990,7 +989,7 @@ test("navigation and the open switch pass accessibility checks in both themes", 
       await page.mouse.move(width - 2, 1);
       expect(await scanAccessibility(page)).toEqual([]);
       if (wide) {
-        await page.getByRole("button", { name: "Sign out" }).hover();
+        await page.locator(".sidebar-profile summary").hover();
         expect(await scanAccessibility(page)).toEqual([]);
         await page.getByRole("button", { name: "Expand sidebar" }).click();
       }
@@ -1031,13 +1030,16 @@ async function holdScripts(page: Page) {
   return release;
 }
 
-async function dismissOverBeta(page: Page) {
-  const beta = page.locator('header a[href="/beta"]');
-  const box = (await beta.boundingBox())!;
+async function dismissOverAction(page: Page) {
+  // Log time is the live header link before hydration. Place it over the backdrop.
+  await page.setViewportSize({ width: 540, height: 700 });
+  const action = page.locator(".page-head .page-actions a");
+  await expect(action).toBeVisible();
+  const box = (await action.boundingBox())!;
   const x = box.x + box.width - 4;
   const y = box.y + box.height / 2;
   expect(
-    await beta.evaluate((link, point) => link.contains(document.elementFromPoint(...point)), [
+    await action.evaluate((link, point) => link.contains(document.elementFromPoint(...point)), [
       x,
       y,
     ] as const),
@@ -1053,6 +1055,7 @@ async function dismissOverBeta(page: Page) {
   await page.touchscreen.tap(x, y);
   await expect(navigation(page)).toBeHidden();
   await expect(page).toHaveURL("/app");
+  await page.setViewportSize({ width: 390, height: 700 });
 }
 
 test.describe("navigation during hydration", () => {
@@ -1105,19 +1108,19 @@ test.describe("navigation during hydration", () => {
     }
   });
 
-  test("the backdrop consumes a tap over Beta with scripts pending, ready or off", async ({
+  test("the backdrop consumes a tap over the page action with scripts pending, ready or off", async ({
     page,
     browser,
   }) => {
     await signUp(page, E2E_USERS.shellBackdrop);
     const release = await holdScripts(page);
     try {
-      await dismissOverBeta(page);
+      await dismissOverAction(page);
     } finally {
       release();
     }
-    await expect(page.getByRole("button", { name: "Send feedback" })).toBeVisible();
-    await dismissOverBeta(page);
+    await expect(page.locator("#feedback-trigger")).toBeEnabled();
+    await dismissOverAction(page);
     const off = await browser.newPage({
       baseURL: BASE_URL,
       storageState: await page.context().storageState(),
@@ -1127,7 +1130,7 @@ test.describe("navigation during hydration", () => {
     });
     try {
       await off.goto("/app");
-      await dismissOverBeta(off);
+      await dismissOverAction(off);
     } finally {
       await off.close();
     }
@@ -1141,7 +1144,7 @@ test.describe("navigation during hydration", () => {
     } finally {
       hydrateWide();
     }
-    await expect(page.getByRole("button", { name: "Send feedback" })).toBeVisible();
+    await expect(page.locator("#feedback-trigger")).toBeEnabled();
     await expect(page.locator(":popover-open,details[open]")).toHaveCount(0);
     await page.setViewportSize({ width: 390, height: 700 });
     await page.addInitScript(() => {
@@ -1210,7 +1213,7 @@ test.describe("navigation during hydration", () => {
       });
     });
     await page.goto("/app");
-    await expect(page.getByRole("button", { name: "Send feedback" })).toBeVisible();
+    await expect(page.locator("#feedback-trigger")).toBeEnabled();
     await expect(page.locator("#open-menu")).toBeHidden();
     await expect(navigation(page)).toBeVisible();
     await scanFrame(page, "inline navigation");
@@ -1252,8 +1255,10 @@ test("streamed headings wait for visibility and respect later input", async ({ p
         await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
         if (narrow) await trigger.click();
         if (id === "team-workspaces") await workspaceSwitch(page).click();
+        else await page.locator("#menu-get-started").click();
         const link = page.locator("aside").getByRole("link", {
-          name: id === "team-workspaces" ? "Create Team" : "Help / Get started",
+          name: id === "team-workspaces" ? "Create Team" : "Get started",
+          exact: true,
         });
         await link.click();
         await expect(page).toHaveURL(
@@ -1261,7 +1266,7 @@ test("streamed headings wait for visibility and respect later input", async ({ p
         );
         await expect(target).toBeAttached();
         await expect(target).toBeHidden();
-        await expect(page.getByRole("button", { name: "Send feedback" })).toBeVisible();
+        await expect(page.locator("#feedback-trigger")).toBeEnabled();
         await expect(menu).toBeHidden();
         if (cancel) {
           if (narrow) await trigger.click();
@@ -1465,8 +1470,10 @@ test("the switch keeps focus through document completion", async ({ page }) => {
       const open = page.locator("#open-menu");
       if (width === 390) await open.click();
       if (id === "team-workspaces") await workspaceSwitch(page).click();
+      else await page.locator("#menu-get-started").click();
       const link = page.locator("aside").getByRole("link", {
-        name: id === "team-workspaces" ? "Create Team" : "Help / Get started",
+        name: id === "team-workspaces" ? "Create Team" : "Get started",
+        exact: true,
       });
       await withDelayedPage(
         async () => {
@@ -1478,6 +1485,7 @@ test("the switch keeps focus through document completion", async ({ page }) => {
           await expect(page.getByText("Loading…", { exact: true })).toBeVisible();
           if (width === 390) {
             await open.press("Enter");
+            await page.keyboard.press("Tab");
             await page.keyboard.press("Tab");
             await page.keyboard.press("Tab");
           } else await workspaceSwitch(page).focus();
@@ -1530,7 +1538,8 @@ test("Help opens the checklist before saving and never redirects a later edit", 
     );
     try {
       const request = page.waitForRequest(preference);
-      await page.getByRole("link", { name: "Help / Get started" }).click();
+      await page.locator("#menu-get-started").click();
+      await page.getByRole("link", { name: "Get started", exact: true }).click();
       await expect(page).toHaveURL("/app?help=get-started");
       await expect(page.locator("#get-started")).toBeFocused();
       const patch = await request;
@@ -1614,6 +1623,7 @@ test("the open switch blocks pointer input on the skip link but keeps Enter befo
         await expect(open).toBeVisible();
         await tab.keyboard.press("Shift+Tab");
         await tab.keyboard.press("Shift+Tab");
+        await tab.keyboard.press("Shift+Tab");
         await expect(skip).toBeFocused();
         await expect(skip).toBeInViewport();
         if (input === "keyboard") {
@@ -1650,9 +1660,7 @@ test("the open switch blocks pointer input on the skip link but keeps Enter befo
   }
 });
 
-test("Account settings keeps one skip target during loading and on the complete page", async ({
-  page,
-}) => {
+test("Settings keeps one skip target during loading and on the complete page", async ({ page }) => {
   await signUp(page, E2E_USERS.shellSettings);
   const scripts = await page.context().newCDPSession(page);
   const download = page.getByRole("link", { name: "Download personal export" });
@@ -1672,7 +1680,7 @@ test("Account settings keeps one skip target during loading and on the complete 
     }
     // Axe needs timers. Enable them only after the browser has skipped the app scripts.
     await scripts.send("Emulation.setScriptExecutionDisabled", { value: false });
-    await scanFrame(page, "Account settings");
+    await scanFrame(page, "Settings");
     if (disabled) await expect(download).toBeHidden();
   }
 });

@@ -1,4 +1,5 @@
 import { checkDraftSignOut } from "./support/unsaved-sign-out";
+import { menuItem } from "./support/frame";
 import { goBackAndSignOut } from "./support/go-back-and-sign-out";
 import { shortenPaste } from "./support/work-description";
 import { randomUUID } from "node:crypto";
@@ -72,7 +73,7 @@ async function personal(
 async function signOutInAnotherTab(page: Page) {
   const tab = await page.context().newPage();
   await tab.goto("/app");
-  await button(tab, "Sign out").click();
+  await (await menuItem(tab, "Sign out")).click();
   await expect(tab).toHaveURL("/sign-in");
   await tab.close();
 }
@@ -155,10 +156,10 @@ test("The Owner opens a filtered session with local times, billing and saved Git
   const current = page
     .getByRole("navigation", { name: "Workspace navigation" })
     .locator("[aria-current]");
-  await expect(current).toHaveText("Time overview");
+  await expect(current).toHaveText("Time tracking");
   await expect(current).toHaveAttribute("aria-current", "location");
-  await expect(page.getByRole("banner").getByText("Work session", { exact: true })).toBeVisible();
-  await expect(link(page, "Back to Time")).toHaveAttribute("href", time + filters);
+  await expect(page.locator(".page-head").getByText("Work session", { exact: true })).toBeVisible();
+  await expect(link(page, "Back to Time tracking")).toHaveAttribute("href", time + filters);
   await expect(link(page, "Atlas mobile")).toHaveAttribute("href", path);
   await expect(link(page, "Review the map")).toHaveAttribute("href", path + "/tasks/" + taskId);
   await expect(page.getByText("Night survey")).toBeVisible();
@@ -190,7 +191,7 @@ test("The Owner opens a filtered session with local times, billing and saved Git
   await inspect(page, "billing");
   await page.setViewportSize({ width: 1440, height: 900 });
   for (const name of [
-    "Back to Time",
+    "Back to Time tracking",
     "Review the map",
     "Draft invoice · Changed",
     "Correct",
@@ -220,7 +221,7 @@ test("The Owner opens a filtered session with local times, billing and saved Git
   await expect(page.getByRole("link", { name: /^Stopped / })).toHaveAttribute("href", url);
   const legacy = await seedLegacySession(id, projectId);
   await page.goto(path + "/sessions/" + legacy);
-  await expect(link(page, "Back to Time")).toHaveAttribute("href", time);
+  await expect(link(page, "Back to Time tracking")).toHaveAttribute("href", time);
   await expect(page.getByText("No recorded intervals")).toBeVisible();
   await expect(page.getByText(/Timer stopped/)).toContainText("2024-03-30 14:00:00 UTC+02:00");
   await expect(page.getByRole("main")).not.toContainText(/0 s\b|Pauses|Correct/);
@@ -240,7 +241,7 @@ test("The Owner opens a filtered session with local times, billing and saved Git
   await link(page, "Atlas mobile").click();
   await expect(page).toHaveURL(path);
   await expect(current).toHaveText("Projects");
-  await expect(page.getByRole("banner").getByText("Project", { exact: true })).toBeVisible();
+  await expect(page.locator(".page-head").getByText("Projects", { exact: true })).toBeVisible();
   await signOutInAnotherTab(page);
   await page.goBack();
   await expect(page).toHaveURL(/\/sign-in/);
@@ -359,15 +360,14 @@ test("Edit sends changes only, keeps a stale draft and never repeats an uncertai
     { revision: 2, description: "Keep these notes" },
     { revision: 3, description: long },
   ]);
-  const feedback = button(page, "Send feedback");
   const message = page.getByRole("dialog").getByLabel("Message");
-  await feedback.click();
+  await (await menuItem(page, "Send feedback")).click();
   await message.fill("Keep during session reload");
   await page.keyboard.press("Escape");
   await checkDraftSignOut(page);
   await link(page, "Atlas mobile").click();
   await expect.poll(() => dialogs).toEqual(["beforeunload", "beforeunload"]);
-  await feedback.click();
+  await (await menuItem(page, "Send feedback")).click();
   await expect(message).toHaveValue("Keep during session reload");
   await message.clear();
   expect(await canLeave(page)).toBe(false);
@@ -425,6 +425,8 @@ test("Only the recorder edits Team work. Billing stays with the Owner", async ({
     const url = new URL(owner.url()).pathname;
     await link(owner, "Atlas mobile").click();
     await expect(owner).toHaveURL(url.split("/sessions/")[0]!);
+    // Finish the initial project access check before changing the role in the other tab.
+    await expect(owner.getByText("Current hourly rate", { exact: true })).toBeVisible();
     const members = "/api/v1/workspaces/" + id + "/members";
     const roster = (await (await owner.request.get(members)).json()).data;
     await peer.goto(url);

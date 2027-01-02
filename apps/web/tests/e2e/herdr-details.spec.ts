@@ -1,3 +1,4 @@
+import { isFrameStatus, menuItem } from "./support/frame";
 import { goBackAndSignOut } from "./support/go-back-and-sign-out";
 import { enrollDevice, sendObservation } from "./support/enrollment";
 import { randomUUID } from "node:crypto";
@@ -587,7 +588,8 @@ function watchReads(page: Page) {
   const calls: string[] = [];
   page.on("request", (r) => {
     const { pathname, search } = new URL(r.url());
-    if (r.resourceType() === "fetch") calls.push(r.method() + " " + pathname + search);
+    if (r.resourceType() === "fetch" && !isFrameStatus(page, r))
+      calls.push(r.method() + " " + pathname + search);
   });
   return calls;
 }
@@ -733,6 +735,6 @@ test("signs out directly after saving an agent draft", async ({ page }) => {
   await draft(page).fill("Orion");
   await button(page, "Create and assign").press("Enter");
   await expect(title(page)).toHaveText("Orion");
-  await button(page, "Sign out").click();
+  await (await menuItem(page, "Sign out")).click();
   await expect(page).toHaveURL(/\/sign-in/);
 });

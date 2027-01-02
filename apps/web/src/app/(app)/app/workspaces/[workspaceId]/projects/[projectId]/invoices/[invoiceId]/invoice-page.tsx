@@ -1,3 +1,4 @@
+import { PageHead } from "@/components/app/shell/page-head";
 import { CheckOnHistory } from "@/components/app/work-history/work-page-access";
 import type { ReactNode } from "react";
 import { localCalendar } from "@/lib/calendar-range";
@@ -54,13 +55,23 @@ export function InvoicePage({
         access={{ workspaceId: data.workspaceId, userId: data.userId, role: "OWNER", owner: true }}
       />
       <div className="grid gap-4 print:hidden">
-        <FinanceHeader workspaceId={data.workspaceId} userId={data.userId} current="invoices" />
-        <div className="flex flex-wrap items-center gap-4">
-          <a href={data.filtered} className="underline">
-            All invoices of this project
-          </a>
-          {actions}
-        </div>
+        <FinanceHeader
+          workspaceId={data.workspaceId}
+          userId={data.userId}
+          current="invoices"
+          heading={
+            <PageHead
+              title="Invoice"
+              parent={{
+                href: data.filtered,
+                label: "Invoices",
+                accessible: "All invoices of this project",
+                icon: "wallet",
+              }}
+              actions={actions}
+            />
+          }
+        />
       </div>
       {children}
     </main>

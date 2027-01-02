@@ -3,7 +3,6 @@ import { changeProjectState } from "./support/new-project";
 import { newProject, openCreatedProject } from "./support/new-project";
 import { E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
-import { pressEnabled } from "./support/press-enabled";
 import { addE2eUnreviewedEntry, setE2eTimeZone } from "./support/test-db";
 
 test.use({ viewport: { width: 320, height: 640 }, timezoneId: "America/Los_Angeles" });
@@ -34,10 +33,10 @@ test("classifies saved time, excludes unfinished work, and shows historical Earn
   await create.getByRole("button", { name: "Create time entry" }).press("Enter");
   await expect(page.getByRole("heading", { level: 1, name: "Time entry" })).toBeVisible();
   await expect(page.getByText("Billable · Time without a rate", { exact: true })).toBeVisible();
-  await page.getByRole("link", { name: "Back to time entries" }).press("Enter");
+  await page.getByRole("link", { name: "Back to Time entries" }).press("Enter");
   const timePath = new URL(page.url()).pathname;
   const timer = page.getByRole("region", { name: "Project timer" });
-  await pressEnabled(timer.getByRole("button", { name: "Start timer" }));
+  await timer.getByRole("button", { name: "Start timer" }).press("Enter");
   await expect(timer.getByRole("status")).toHaveText("Timer running.");
   const stopBillable = timer.getByRole("checkbox", { name: "Billable", exact: true });
   await expect(stopBillable).not.toBeChecked();
@@ -56,7 +55,7 @@ test("classifies saved time, excludes unfinished work, and shows historical Earn
   await expect(page.getByRole("list", { name: "Time entries" }).getByRole("link")).toHaveCount(3);
 
   await page.goto("/app");
-  await openPersonal(page, "Time overview");
+  await openPersonal(page, "Time tracking");
   await page.getByRole("link", { name: "Week", exact: true }).press("Enter");
   const date = page.getByLabel("Date", { exact: true });
   await date.fill("2024-12-30");
@@ -78,7 +77,7 @@ test("classifies saved time, excludes unfinished work, and shows historical Earn
   await page.getByRole("button", { name: "Save correction" }).press("Enter");
   await expect(page.getByText("Billable · Time without a rate", { exact: true })).toBeVisible();
   await expect(page.getByRole("checkbox", { name: "Billable", exact: true })).toBeChecked();
-  await page.getByRole("link", { name: "Back to time overview" }).press("Enter");
+  await page.getByRole("link", { name: "Back to time tracking" }).press("Enter");
   await expect(page).toHaveURL(summaryUrl);
   await expect(earnings).toContainText("3 s");
 

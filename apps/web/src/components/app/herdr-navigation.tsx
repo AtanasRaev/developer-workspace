@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import type { HerdrAlertSummary } from "@devws/contracts/herdr-alerts";
+import { Icon } from "@/components/ui/icon";
 import { Badge, Tabs } from "@/components/ui/surfaces";
 import type { directoryReader } from "./directory-read";
 
@@ -42,6 +43,7 @@ export function AgentTabs({
   return (
     <Tabs label="AI agent views">
       <a href={path} aria-current={alerts || names || history || devices ? undefined : "page"}>
+        <Icon name="activity" />
         Live
       </a>
       <a
@@ -49,6 +51,7 @@ export function AgentTabs({
         aria-current={alerts ? "page" : undefined}
         className="flex items-center gap-2"
       >
+        <Icon name="bell" />
         Alerts
         {unread !== 0 && (
           <Badge>
@@ -58,15 +61,18 @@ export function AgentTabs({
         )}
       </a>
       <a href={path + "/names"} aria-current={names ? "page" : undefined}>
+        <Icon name="person" />
         Names
       </a>
       <a href={path + "/history"} aria-current={history ? "page" : undefined}>
+        <Icon name="time" />
         History
       </a>
       <a
         href={`/app/workspaces/${workspaceId}/herdr-devices`}
         aria-current={devices ? "page" : undefined}
       >
+        <Icon name="device" />
         Devices
       </a>
     </Tabs>

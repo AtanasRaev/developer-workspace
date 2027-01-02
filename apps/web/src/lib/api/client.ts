@@ -33,7 +33,8 @@ export function withReturnCheck<T>(check: Promise<Response> | undefined, start: 
 
 /** Use the account of the signed-in layout, even if another tab replaced the cookie. */
 export async function apiFetch(path: string, init?: RequestInit) {
-  const account = document.getElementById("page-account")?.dataset.userId;
+  const marker = document.getElementById("page-account");
+  const account = marker?.dataset.userId;
   if (!account) return Response.json({ error: { code: "UNAUTHENTICATED" } }, { status: 401 });
   if (returning && path === me && !init?.method) return (await returning).clone();
   const headers = new Headers(init?.headers);

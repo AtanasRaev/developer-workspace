@@ -118,7 +118,7 @@ test("Personal list and totals agree with search, including reversed payments, d
       ]),
     );
   }
-  const details = main.locator("details");
+  const details = main.locator("details").filter({ hasText: "Prepare an invoice" });
   await expect(details).not.toHaveAttribute("open", "");
   async function capture(view: string) {
     for (const width of [1440, 360]) {
@@ -217,8 +217,12 @@ test("Team Owner filters the whole list, downloads confirmed results and restart
   });
   const applied = page.url();
   await main.locator("summary").press("Enter");
-  await expect(main.locator("details")).toContainText("243.37 EUR");
-  await expect(main.locator("details")).toContainText("Invoice filters and search do not change");
+  await expect(main.locator("details").filter({ hasText: "Prepare an invoice" })).toContainText(
+    "243.37 EUR",
+  );
+  await expect(main.locator("details").filter({ hasText: "Prepare an invoice" })).toContainText(
+    "Invoice filters and search do not change",
+  );
   const first = (
     await (await page.request.post(api, { headers, data: { ...query, state: "draft" } })).json()
   ).data;
@@ -661,7 +665,10 @@ test("Archived work requires restoration only for client assignment", async ({ p
     await db.query('UPDATE "Project" SET "clientId"=null WHERE id IN ($1,$2)', [project, archived]);
   });
   await page.goto(path);
-  const details = page.getByRole("main").locator("details");
+  const details = page
+    .getByRole("main")
+    .locator("details")
+    .filter({ hasText: "Prepare an invoice" });
   await details.locator("summary").click();
   await expect(details.getByRole("link", { name: /Assign a client first/ })).toHaveAttribute(
     "href",

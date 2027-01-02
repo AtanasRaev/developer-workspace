@@ -1,5 +1,7 @@
 "use client";
+import { Icon } from "@/components/ui/icon";
 import { useContext, useEffect, useRef, useState, useTransition } from "react";
+import { TeamHeader } from "../team-header";
 import { useOverview } from "../overview";
 import { AccessDenied } from "@/components/app/workspace-access";
 import { confirmDiscard, useLeaveWarning } from "@/components/app/work-history/use-leave-warning";
@@ -84,16 +86,24 @@ export function Invitations({
   }
   return (
     <>
+      <TeamHeader
+        workspaceId={workspaceId}
+        userId={userId}
+        owner
+        current="team/invitations"
+        actions={
+          <Button disabled={checking || blocked} onClick={() => open("invite")}>
+            <Icon name="person" className="size-4" />
+            Invite member
+          </Button>
+        }
+      />
       <Panel title="Pending invitations" icon="team">
         <Row
           title={team}
           hint="Invitations expire in 7 days. Only verified accounts can join. No email will be sent."
           feedback={!dialog && <Feedback change={change} />}
-        >
-          <Button disabled={checking || blocked} onClick={() => open("invite")}>
-            Invite member
-          </Button>
-        </Row>
+        ></Row>
         {items.length ? (
           <ul aria-label="Pending invitations" className="divide-y">
             {items.map((item) => (

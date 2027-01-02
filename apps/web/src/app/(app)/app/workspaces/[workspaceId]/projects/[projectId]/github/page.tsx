@@ -1,4 +1,4 @@
-import { ProjectHead } from "../project-head";
+import { renderProjectHead } from "../project-head";
 import { GITHUB_TEAM_SHARING } from "@devws/contracts";
 import { Connection } from "@/components/app/github/connection";
 import { requirePageSession } from "@/lib/page-session";
@@ -21,13 +21,15 @@ export default async function GitHubPage({
   const path = `/workspaces/${workspaceId}/projects/${projectId}`;
   return (
     <main id="main-content" tabIndex={-1} className="grid min-w-0 gap-5">
-      <ProjectHead {...{ principal, project, workspace }} current="GitHub" />
+      {await renderProjectHead({ principal, project, workspace, current: "GitHub" })}
       {workspace.isOwner && workspace.type === "PERSONAL" && (
         <a className="w-fit text-sm underline" href={"/app" + path + "/settings#repository-links"}>
           Repository links
         </a>
       )}
       <Connection
+        workspaceId={workspaceId}
+        projectId={projectId}
         key={path}
         api={"/api/v1" + path}
         owner={workspace.isOwner}

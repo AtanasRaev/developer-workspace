@@ -1,3 +1,5 @@
+import { request } from "@/components/app/github/request";
+import { READ_STATUS, requestStatus, snapshots } from "@/lib/api/connection-status";
 import { readdirSync, readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import { apiFetch, guardNavigation } from "@/lib/api/client";
@@ -86,4 +88,44 @@ it("prevents a prefetched response for another account from entering the router"
   expect(router).not.toHaveBeenCalled();
   restore();
   expect(window.fetch).toBe(send);
+});
+
+it("drops status for every scope only when the page accepts a connection change", async () => {
+  const marker = Object.assign(new EventTarget(), { dataset: { userId: "page" } });
+  vi.stubGlobal("document", { getElementById: () => marker });
+  const changed = vi.fn();
+  marker.addEventListener(READ_STATUS, changed);
+  const send = vi.fn().mockResolvedValue(new Response());
+  vi.stubGlobal("fetch", send);
+  const path = "/api/v1/workspaces/team/projects/project/github-repository";
+  const cache = new Map();
+  snapshots.set(marker, cache);
+  await apiFetch(path);
+  await apiFetch(path + "/ci-status", { method: "POST" });
+  send.mockResolvedValueOnce(new Response(null, { status: 403 }));
+  await apiFetch(path, { method: "POST" });
+  expect(changed).not.toHaveBeenCalled();
+  expect(snapshots.get(marker)).toBe(cache);
+  await apiFetch(path + "/flow", { method: "POST" });
+  expect(changed).not.toHaveBeenCalled();
+  requestStatus();
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(changed.mock.calls[0]![0]).not.toHaveProperty("detail");
+  expect(snapshots.has(marker)).toBe(false);
+});
+
+it("requests status after a GitHub refusal only on a list", async () => {
+  const marker = Object.assign(new EventTarget(), { dataset: { userId: "page" } });
+  vi.stubGlobal("document", { getElementById: () => marker });
+  const read = vi.fn();
+  marker.addEventListener(READ_STATUS, read);
+  const code = "github_binding_unavailable";
+  vi.stubGlobal("fetch", async () =>
+    Response.json({ error: { details: [{ code }] } }, { status: 409 }),
+  );
+  const path = "/api/v1/workspaces/team/projects/project/github-repository";
+  await expect(request(path)).rejects.toMatchObject({ code });
+  expect(read).not.toHaveBeenCalled();
+  await expect(request(path + "/issues", { list: true })).rejects.toMatchObject({ code });
+  expect(read).toHaveBeenCalledOnce();
 });

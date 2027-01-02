@@ -3,15 +3,21 @@ import type { Page } from "@playwright/test";
 import {
   projectSettings,
   projectTab,
-  changeProjectState,
+  changeProjectStateAndWait,
   newProjectTask,
   openCreatedTask,
 } from "./support/new-project";
 import { newProject, openCreatedProject } from "./support/new-project";
 import { prFields, issueFields, linkedWork } from "./support/github-items";
 import { E2E_USERS } from "./support/env";
-import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
-import { pressEnabled } from "./support/press-enabled";
+import {
+  expect,
+  expectNoHorizontalScroll,
+  expectPageCsp,
+  pressDisabled,
+  signUp,
+  test,
+} from "./support/fixtures";
 import {
   ageGitHubE2eTimer,
   ageSessionPullRequestMerge,
@@ -89,7 +95,7 @@ test("disconnects a saved connection on an archived project with GitHub unconfig
   await expect(pilot.getByRole("button", { name: "Check access" })).toHaveCount(0);
 
   await page.goto(projectPath);
-  await changeProjectState(page);
+  await changeProjectStateAndWait(page);
   await expect(page.getByText("Archived", { exact: true })).toBeVisible();
   await expectNoHorizontalScroll(page);
   await page.getByRole("link", { name: "GitHub", exact: true }).press("Enter");
@@ -397,7 +403,7 @@ test("links a PR from a populated second page with the keyboard at 320 px", asyn
   await expect(page.getByRole("button", { name: "Link work" })).toHaveCount(0);
   await expect(page.getByRole("region", { name: "GitHub App repository" })).toHaveCount(0);
   expect(pages).toEqual(["1", "2", "1", "2", "2"]);
-  await pressEnabled(links.getByRole("button", { name: "Edit link" }));
+  await links.getByRole("button", { name: "Edit link" }).press("Enter");
   await links.getByLabel("Label (optional)").fill("Reviewed");
   await links.getByRole("button", { name: "Save link" }).press("Enter");
   await expect(links.getByRole("link")).toContainText("Reviewed");
@@ -410,7 +416,7 @@ test("links a PR from a populated second page with the keyboard at 320 px", asyn
   expect(pages).toEqual(["1", "2", "1", "2", "2"]);
   pages.length = 0;
   await readOverview(page, "pull-requests", pages, projectPath);
-  await changeProjectState(page);
+  await changeProjectStateAndWait(page);
   await expect(page.getByText("Archived", { exact: true })).toBeVisible();
   await page.goto(taskPath);
   await expect(page.getByText("Links in an archived project are read-only.")).toBeVisible();
@@ -494,7 +500,7 @@ test("links and removes a completed timer session PR with the keyboard at 320 px
   await page.getByRole("link", { name: "All entries", exact: true }).press("Enter");
   const sessions = page.getByRole("region", { name: "Completed timer sessions" });
   await expect(sessions.getByText("No completed timer sessions on this page.")).toBeVisible();
-  await pressEnabled(page.getByRole("button", { name: "Start timer" }));
+  await page.getByRole("button", { name: "Start timer" }).press("Enter");
   await expect(page.getByRole("button", { name: "Stop timer" })).toBeVisible();
   await ageGitHubE2eTimer(projectId);
   await page.getByRole("button", { name: "Stop timer" }).press("Enter");
@@ -636,7 +642,7 @@ test("loads branches only on request, with keyboard paging at 320 px", async ({ 
 
   await expect(previous).toBeDisabled();
   await load.press("Tab");
-  await previous.press("Tab");
+  await pressDisabled(previous, "Tab");
   await expect(next).toBeFocused();
   reason = "temporary";
   await next.press("Enter");

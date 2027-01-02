@@ -12,7 +12,7 @@ export default function BetaNoticePage() {
     >
       <p>
         Sign in and select <strong>Send feedback</strong> in the app header to report an error or
-        share an idea. You can see the status in <strong>My feedback</strong> in Account settings.
+        share an idea. You can see the status in <strong>My feedback</strong> in Settings.
       </p>
       <p>
         Platform admins use your message and account details to review feedback. The app saves its

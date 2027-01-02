@@ -1,3 +1,4 @@
+import { menuItem } from "./support/frame";
 import { openPersonal } from "./support/overview";
 import { changeProjectState } from "./support/new-project";
 import { controlDeadline } from "./support/deadline";
@@ -106,13 +107,14 @@ test("all tabs support reading without scripts, both themes, and a narrow screen
       const url = name === "Account" ? root : root + "?tab=" + name.toLowerCase().split(" ")[0];
       await page.setViewportSize({ width: 1440, height: 940 });
       await expectPageCsp(page, await page.goto(url));
-      await expect(page).toHaveTitle("Account settings · DevAxis");
-      await expect(page.getByRole("heading", { level: 1 })).toHaveText("Account settings");
+      await expect(page).toHaveTitle("Settings · DevAxis");
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings");
       await expect(
         page.getByRole("navigation", { name: "Settings", exact: true }).getByRole("link"),
       ).toHaveText(tabs.map(([label]) => label));
       await expect(page.locator("main a[aria-current=page]")).toHaveText(name);
-      await expect(page.getByRole("button", { name: "Send feedback" })).toBeVisible();
+      await expect(await menuItem(page, "Send feedback")).toBeVisible();
+      await page.keyboard.press("Escape");
       await page.evaluate(() => document.fonts.ready.then(() => true));
       if (name === "Preferences") await checkSwitchContrast(page);
       await page.screenshot({
@@ -140,7 +142,7 @@ test("all tabs support reading without scripts, both themes, and a narrow screen
   );
 });
 
-test("a Team Member without a workspace sees account settings and only authorized export links", async ({
+test("a Team Member without a workspace sees Settings and only authorized export links", async ({
   page,
   browser,
 }) => {
@@ -606,7 +608,7 @@ test("An expired frame check removes unsent feedback and focuses the Security no
   try {
     await signUp(page, user);
     const expire = await changeBeforeExpiry(page);
-    await page.getByRole("button", { name: "Send feedback" }).click();
+    await (await menuItem(page, "Send feedback")).click();
     await page.getByLabel("Message", { exact: true }).fill("Private feedback");
     await page.context().clearCookies();
     expire();
@@ -631,7 +633,7 @@ async function reopenRefusedFeedback(page: Page) {
   await confirm(page, change).click();
   await expect(page.getByText(confirmedText, { exact: true })).toBeVisible();
   await page.context().clearCookies();
-  await page.getByRole("button", { name: "Send feedback" }).click();
+  await (await menuItem(page, "Send feedback")).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Message").fill("Test feedback from Settings");
   const denial = page.waitForResponse("/api/v1/feedback");
@@ -715,7 +717,7 @@ test("a feedback refusal after a password change keeps the confirmation and the 
   const loaded = page.waitForEvent("load");
   await dialog.getByRole("button", { name: "Try again" }).click();
   await loaded;
-  await open.click();
+  await (await menuItem(page, "Send feedback")).click();
   await expect(field).toHaveValue("");
   await other.close();
 });
@@ -914,10 +916,10 @@ for (const width of [360, 1280]) {
         expect((await checked).status()).toBe(200);
         await expect(result(tab)).toHaveText(confirmedText);
         if (feedback) {
-          await tab.getByRole("button", { name: "Send feedback" }).click();
+          await (await menuItem(tab, "Send feedback")).click();
           await tab.getByLabel("Message", { exact: true }).fill("Unsent survey notes");
         }
-        await page.getByRole("button", { name: "Sign out", exact: true }).click();
+        await (await menuItem(page, "Sign out")).click();
         await expect(page).toHaveURL("/sign-in");
         await expectSignIn(tab);
         await expect(result(tab)).toHaveText(confirmedText);

@@ -1,3 +1,4 @@
+import { PageHead } from "@/components/app/shell/page-head";
 import { SUPPORTED_PROJECT_CURRENCIES } from "@devws/contracts/project-values";
 import type { Metadata } from "next";
 import { Integrations } from "@/components/app/settings/integrations";
@@ -20,8 +21,17 @@ import { getAccountBilling } from "@/modules/billing/account";
 import { isPlatformAdmin } from "@/modules/plans/authorization";
 import { listWorkspacesForUser } from "@/modules/workspaces/queries";
 
-export const metadata: Metadata = { title: "Account settings · DevAxis" };
+export const metadata: Metadata = { title: "Settings · DevAxis" };
 
+import { Icon } from "@/components/ui/icon";
+const tabIcons = {
+  account: "person",
+  preferences: "settings",
+  security: "shield",
+  integrations: "layers",
+  billing: "wallet",
+  data: "archive",
+} as const;
 const tabs = [
   ["account", "Account"],
   ["preferences", "Preferences"],
@@ -46,8 +56,8 @@ export default async function AccountSettingsPage({
         : (tabs.find(([key]) => key === query.tab)?.[0] ?? "account");
   return (
     <main id="main-content" tabIndex={-1} className="grid min-w-0 gap-6">
-      <SignedIn>
-        <h1 className="text-2xl font-semibold tracking-tight">Account settings</h1>
+      <SignedIn fallback={<PageHead title="DevAxis" simple />}>
+        <PageHead title="Settings" across />
         <Tabs label="Settings">
           {tabs.map(([key, label]) => (
             <a
@@ -55,6 +65,7 @@ export default async function AccountSettingsPage({
               href={key === "account" ? "/app/settings" : `/app/settings?tab=${key}`}
               aria-current={tab === key ? "page" : undefined}
             >
+              <Icon name={tabIcons[key]} />
               {label}
             </a>
           ))}

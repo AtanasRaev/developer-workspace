@@ -1,3 +1,4 @@
+import { menuItem } from "./support/frame";
 import { openPersonal } from "./support/overview";
 import { goBackAndSignOut } from "./support/go-back-and-sign-out";
 import { herdrBaseline, herdrSignal } from "../fixtures/herdr-monitoring";
@@ -86,6 +87,8 @@ test("enrolls and revokes a Herdr device without exposing the credential in raw 
   // A second device proves the accessible names identify the individual device.
   const { id: secondId } = await enrollDevice(page, issued.url());
   await page.reload();
+  const bar = page.locator(".connection-status summary").last();
+  await expect(bar).toContainText("1 / 2 online");
   const label = "Unnamed device · " + deviceId.slice(0, 8);
   const row = page
     .getByRole("listitem")
@@ -141,6 +144,7 @@ test("enrolls and revokes a Herdr device without exposing the credential in raw 
   await expect(confirm).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(row.getByText("Revoked", { exact: true })).toBeVisible();
+  await expect(bar).toContainText("Offline");
   await expect(row.getByRole("heading")).toBeFocused();
   await expect(row.locator("time")).toHaveCount(2);
   await expectNoHorizontalScroll(page);
@@ -178,6 +182,7 @@ async function setup(
   const session = page.waitForResponse("/api/v1/me");
   await expectPageCsp(page, await page.goto(path));
   expect((await session).ok()).toBe(true);
+  await expect(button(page, "Refresh")).toBeEnabled();
   const enrollment = await interceptEnrollment(page, reply);
   return { api, path, ids, add, enrollment };
 }
@@ -285,10 +290,12 @@ test("keeps a named credential in this document and asks before leaving", async 
   expect(surfaces.some((s) => s.includes(token) || s.includes(credential))).toBe(false);
   await checkReact(page);
   await button(page, "Open menu").click();
-  await button(page, "Sign out").click();
+  await (await menuItem(page, "Sign out")).click();
   await expect(page.getByText(leaveWarning, { exact: true })).toBeVisible();
   await button(page, "Stay").click();
   await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#open-menu")).toBeFocused();
   const dialog = page.waitForEvent("dialog");
   const leave = page.getByRole("link", { name: "Live", exact: true }).press("Enter");
   const warning = await dialog;
@@ -381,7 +388,13 @@ test("checks limits, clears a name and protects an unsaved rename", async ({ pag
 test("uses the last server list after each lost answer without repeating the change", async ({
   page,
 }) => {
-  const { api } = await setup(page, E2E_USERS.devicesLost, [], "drop");
+  const { api, add } = await setup(page, E2E_USERS.devicesLost, [], "drop");
+  const bar = page.locator(".connection-status summary").last();
+  await expect(bar).toContainText("Not connected");
+  let reads = 0;
+  page.on("request", (request) => {
+    if (request.url().includes("/api/v1/connection-status?")) reads++;
+  });
   const changes: string[] = [];
   await page.route("**/herdr-devices**", async (route) => {
     const method = route.request().method();
@@ -410,13 +423,27 @@ test("uses the last server list after each lost answer without repeating the cha
   await checkDraftSignOut(page, true);
   await expect(button(page, "Save Office")).toBeDisabled();
   await button(page, "Cancel rename Office").press("Enter");
+  await expect(bar).toContainText("Offline");
   await button(page, "Revoke device Desk").press("Enter");
   await button(page, "Confirm revoke device Desk").press("Enter");
   await expectRevoked(page, "Desk");
+  await expect(bar).toContainText("Not connected");
+  await refresh(page);
+  await expect(button(page, "Refresh")).toBeEnabled();
+  expect(reads).toBe(3);
   expect(changes).toEqual(["POST", "PATCH", "DELETE"]);
   const list = (await (await page.request.get(api)).json()).data;
   expect(list).toHaveLength(1);
   expect(list[0].revokedAt).toBeTruthy();
+  await add("Studio");
+  await bar.press("Enter");
+  await expect(bar).toContainText("Offline");
+  await page.keyboard.press("Escape");
+  await expect(button(page, "Rename Studio")).toHaveCount(0);
+  await expect(input).toHaveValue("Other desk");
+  expect(reads).toBe(4);
+  await refresh(page);
+  await expect(button(page, "Rename Studio")).toBeVisible();
 });
 
 async function expectRevoked(page: Page, name: string) {
@@ -441,13 +468,14 @@ test("keeps one sign-out warning until both the credential and rename draft are 
   await expect(button(page, "Rename West")).toBeEnabled();
   await button(page, "Rename West").press("Enter");
   await rename(page).fill("New West");
-  await button(page, "Sign out").click();
+  await (await menuItem(page, "Sign out")).click();
   const credential = page.getByText(/Save the credential before you hide it, leave or sign out/);
   const draft = page.getByText(leaveWarning, { exact: true });
   await expect(credential).toBeVisible();
   await expect(draft).toBeVisible();
   const old = await field(page).elementHandle();
   await button(page, "Hide credential").click();
+  await menuItem(page, "Sign out");
   await expect(credential).toHaveCount(0);
   await expect(draft).toBeVisible();
   await expect(button(page, "Sign out anyway")).toBeVisible();
@@ -455,6 +483,7 @@ test("keeps one sign-out warning until both the credential and rename draft are 
     true,
   );
   await button(page, "Cancel rename West").press("Enter");
+  await menuItem(page, "Sign out");
   await expect(draft).toHaveCount(0);
   await expect(button(page, "Sign out anyway")).toHaveCount(0);
 });
@@ -520,7 +549,7 @@ test("keeps confirmed changes when the next summary fails and retires the creden
     ),
   ).toBe(true);
   await button(page, "Open menu").click();
-  await button(page, "Sign out").click();
+  await (await menuItem(page, "Sign out")).click();
   await expect(page).toHaveURL(/sign-in/);
 });
 

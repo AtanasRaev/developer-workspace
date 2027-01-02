@@ -5,17 +5,19 @@ import { type ReactNode, useEffect, useEffectEvent, useRef } from "react";
 export function Menu({
   summary,
   onToggle,
+  label = "Workspace choices",
   children,
 }: {
   summary: ReactNode;
-  onToggle: (open: boolean) => void;
+  label?: string;
+  onToggle?: (open: boolean) => void;
   children: ReactNode;
 }) {
   const menu = useRef<HTMLDetailsElement>(null);
   const lastPress = useRef<{ link: Element; time: number } | null>(null);
   const restore = useEffectEvent(() => {
     // The native disclosure can open before hydration.
-    if (menu.current?.open) onToggle(true);
+    if (menu.current?.open) onToggle?.(true);
   });
   useEffect(() => {
     restore();
@@ -26,7 +28,40 @@ export function Menu({
     function dismiss(event: Event) {
       if (!element.contains(event.target as Node)) element.open = false;
     }
-    document.addEventListener("focusin", dismiss, options);
+    const list = element.querySelector<HTMLElement>(".menu-list")!;
+    const opener = element.querySelector("summary")!;
+    let focused: Node | null = list.contains(document.activeElement)
+      ? document.activeElement
+      : null;
+    document.addEventListener(
+      "focusin",
+      (event) => {
+        dismiss(event);
+        const target = event.target as Node;
+        if (element.open && target === opener && focused && opener.matches(":focus-visible")) {
+          const a = opener.getBoundingClientRect();
+          const b = list.getBoundingClientRect();
+          if (a.top < b.bottom && a.bottom > b.top && a.left < b.right && a.right > b.left)
+            element.open = false;
+        }
+        focused = list.contains(target) ? target : null;
+      },
+      options,
+    );
+    // Removing a focused link can leave focus on body without a focusin event.
+    const rows = new MutationObserver(() => {
+      if (
+        element.open &&
+        focused &&
+        !list.contains(focused) &&
+        document.activeElement === document.body
+      )
+        list.focus({ preventScroll: true });
+    });
+    rows.observe(list, { childList: true, subtree: true });
+    signal.addEventListener("abort", () => rows.disconnect());
+    if (!element.parentElement?.classList.contains("sidebar-content"))
+      document.addEventListener("pointerdown", dismiss, options);
     // Chromium can send a tap to a different control after the list changes.
     const controls = "a,button,summary";
     function start(event: TouchEvent) {
@@ -56,7 +91,15 @@ export function Menu({
   return (
     <details
       ref={menu}
-      onToggle={(event) => onToggle(event.currentTarget.open)}
+      onToggle={({ currentTarget }) => {
+        onToggle?.(currentTarget.open);
+        // A fixed phone menu can cover the summary that opened it.
+        if (currentTarget.open && currentTarget.querySelector("summary:focus-visible")) {
+          const list = currentTarget.querySelector<HTMLElement>(".menu-list")!;
+          if (getComputedStyle(list).position === "fixed" && matchMedia("(width < 64rem)").matches)
+            list.focus({ preventScroll: true });
+        }
+      }}
       className="workspace-menu relative my-4 text-sm"
       onAuxClick={(event) => {
         if (
@@ -104,7 +147,12 @@ export function Menu({
     >
       {summary}
       {/* On wide screens the layer is fixed beside the sidebar. */}
-      <div className="workspace-list" role="group" aria-label="Workspace choices" tabIndex={-1}>
+      <div
+        className={label === "Workspace choices" ? "menu-list workspace-list" : "menu-list"}
+        role="group"
+        aria-label={label}
+        tabIndex={-1}
+      >
         {children}
       </div>
     </details>

@@ -4,7 +4,7 @@ import { historyLabels } from "@/components/app/herdr-labels";
 import { ownerRead } from "@/modules/finance/owner-read";
 import { searchWorkspaceInvoices } from "@/modules/invoices/search";
 import { projectDisplay, projectDisplaySelect } from "@/modules/projects/display";
-import { FinanceHeader } from "../../finance-header";
+
 import { ProjectMark } from "../../finances/chart";
 import { Invoices } from "../../finances/figures";
 import { loadProjectPage } from "../../projects/page-data";
@@ -48,8 +48,8 @@ export default async function ClientPage({
       tabIndex={-1}
       className="grid min-w-0 grid-cols-1 gap-5 text-sm wrap-anywhere"
     >
-      <FinanceHeader workspaceId={workspaceId} userId={principal.userId} current="clients" />
       <Directory
+        userId={principal.userId}
         workspaceId={workspaceId}
         clients={[...clients.values()]}
         clientId={clientId}

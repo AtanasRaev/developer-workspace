@@ -1,3 +1,4 @@
+import { PageHead } from "@/components/app/shell/page-head";
 import Link from "next/link";
 import { ListAdminUsersQuery, MAX_ADMIN_EMAIL_PREFIX_LENGTH } from "@devws/contracts";
 import { Button } from "@/components/ui/button";
@@ -33,10 +34,7 @@ export default async function AdminPage({
 
   return (
     <main id="main-content" tabIndex={-1} className="grid gap-6">
-      <a href="/app/settings" className="w-fit underline underline-offset-4">
-        Account settings
-      </a>
-      <h1 className="text-2xl font-semibold">Platform administration</h1>
+      <PageHead title="Platform administration" />
       <Link href="/admin/feedback" prefetch={false} className="w-fit underline underline-offset-4">
         Feedback
       </Link>

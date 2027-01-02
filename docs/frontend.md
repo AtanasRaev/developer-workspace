@@ -6,7 +6,7 @@ This document describes the web user interface of `apps/web`. The security rules
 
 The root layout reads the appearance cookie for the initial HTML response. It sets `data-theme` on `<html>` only for `light` or `dark`. If the cookie is missing or has a different value, the page uses the system setting. The layout and proxy make no database request for appearance. The browser needs no script or inline style to select the theme. Printed invoices always use light colors.
 
-In **Account settings**, open **Preferences**. Select **System** (default), **Light** or **Dark**. The page uses the [preferences API](api.md#time-zone-currency-and-appearance-implemented-f1-and-p4b) to save the choice. The page applies the saved theme immediately. Sign-out keeps the theme. Another device with an active session gets the saved choice at the next sign-in.
+In **Settings**, open **Preferences**. Select **System** (default), **Light** or **Dark**. The page uses the [preferences API](api.md#time-zone-currency-and-appearance-implemented-f1-and-p4b) to save the choice. The page applies the saved theme immediately. Sign-out keeps the theme. Another device with an active session gets the saved choice at the next sign-in.
 
 ## Pages (Implemented, v0.0.5)
 
@@ -33,7 +33,7 @@ The start page, account forms, [guide](getting-started.md) and beta notice use `
 
 ### Account checks and browser history (Implemented)
 
-The app and admin layouts use one `AccountMarker` per document. The guard adds no request on open or during an idle minute. On Account settings, the number of automatic `GET /api/v1/me` requests on open, in an idle minute and on return was 1, 0 and 0. It is now 1, 0 and 1. The frame shares the return request with automatic page checks. A focus event and a visibility event in the same frame use one request. A session message also starts a check. The check leaves the page and focus in place. If the account changes, the frame removes its content and loads a new document.
+The app and admin layouts use one `AccountMarker` per document. The guard adds no request on open or during an idle minute. On Settings, the number of automatic `GET /api/v1/me` requests on open, in an idle minute and on return was 1, 0 and 0. It is now 1, 0 and 1. The frame shares the return request with automatic page checks. A focus event and a visibility event in the same frame use one request. A session message also starts a check. The check leaves the page and focus in place. If the account changes, the frame removes its content and loads a new document.
 
 If the latest check for a session message returns `401`, the guard sends `SESSION_EXPIRED` immediately. The window does not need focus. A network failure or a server error does not cause sign-out.
 
@@ -88,7 +88,7 @@ Task details and the Time page show [saved attachments](github-attachments.md#sl
 
 ## My teams and Team management (Implemented)
 
-Open **Teams** in the Personal sidebar. **My teams** at `/app/teams` lists all your Teams and your role in each one. Select **Switch to team** to open **Members**.
+Open **Team** in the Personal sidebar. **My teams** at `/app/teams` lists all your Teams and your role in each one. Select **Switch to team** to open **Members**.
 
 To create a Team, enter a name in **Team workspace name**. Select **Create team workspace**. You become the Owner. Sharing starts off. Your Personal workspace stays separate. If the reply is lost, the app checks your Teams for the creation key. **Retry creation** uses the same key. To end the attempt, select **Cancel** and confirm. The app deletes the key. You can then create another Team with the same name.
 
@@ -228,7 +228,7 @@ The page shows the task, its project and who can see it. Creation and update tim
 
 Only the Personal or Team Owner can add or correct time. A manual entry has one start and one end.
 
-1. Open **Time overview**. In **Sessions**, select **Add time**. **Back to Time** keeps the period and filters. It excludes the search text.
+1. Open **Time tracking**. In **Sessions**, select **Add time**. **Back to Time** keeps the period and filters. It excludes the search text.
 2. Select an active project. The form selects the project in the address or the only active project. If there are no active projects, open **Projects**.
 3. If necessary, select a task and enter a description. Use one line of up to 200 characters. A change of project clears the task. The description and times stay in the form.
 4. Enter **Start** and **End** in the account time zone. You can enter different dates. If a local time does not exist, enter a different time. If it occurs twice, select the UTC offset. An unsupported time zone prevents changes.
@@ -274,7 +274,7 @@ Each Team member can control their own timer. Only the Team Owner can open **All
 
 Stop all unfinished timers in a project before you archive it. An archived project is read-only. When a member leaves or the Owner removes them, the app closes their timer and saves the worked intervals as non-billable time.
 
-## Timer on Time overview (Implemented)
+## Timer on Time tracking (Implemented)
 
 **Sessions** and **Week** show your timer for this workspace. The Team project overview and the Personal project entry list use the same timer. The clock uses the time from the server. It excludes pauses.
 
@@ -288,7 +288,7 @@ Stop all unfinished timers in a project before you archive it. An archived proje
 
 ## Work history (Implemented)
 
-Open **Time overview** in the workspace menu. **Sessions** shows saved work in this workspace for the last 30 days. The running timer is excluded. The Team Owner sees all saved work in the Team. Other Team members see only their own work. The rows have no recorder names.
+Open **Time tracking** in the workspace menu. **Sessions** shows saved work in this workspace for the last 30 days. The running timer is excluded. The Team Owner sees all saved work in the Team. Other Team members see only their own work. The rows have no recorder names.
 
 - Select **Today**, **This week**, **This month** or **Last 30 days**. For **Custom dates**, enter **From** and **To**. Select **Apply dates**. The limit is 366 days, including both dates.
 - Each relative period uses the current date in your account time zone. Sessions checks the date when you select a period, start a search, use **Back** or **Forward**, or restore the page. If a change to the account time zone changes the dates, Sessions repeats the search once. The server uses UTC if the time zone is unavailable.
@@ -302,7 +302,7 @@ Open **Time overview** in the workspace menu. **Sessions** shows saved work in t
 
 ## Completed timer session (Implemented)
 
-On **Time overview**, select a session title in **Sessions**. You can also select **Stopped** in **All entries**. Both links load a new document. The header shows **Work session**. The menu marks **Time overview**. **Back to Time** keeps the period and filters from **Sessions**. It excludes search text.
+On **Time tracking**, select a session title in **Sessions**. You can also select **Stopped** in **All entries**. Both links load a new document. The header shows **Work session**. The menu marks **Time tracking**. **Back to Time** keeps the period and filters from **Sessions**. It excludes search text.
 
 - The Owner can read all sessions in the workspace. Other Team members can read their own sessions. The page shows no recorder name.
 - The start, end, work and pauses cover the full session. The page lists intervals and pauses in time order. Each time includes the UTC offset for your account time zone. Older sessions without intervals show the stop time and **No recorded intervals**.
@@ -318,13 +318,13 @@ The session page renders the timeline on the server. Its JavaScript budget inclu
 
 ## Time summaries and calendar (Implemented, v0.1 fifth slice)
 
-- As Owner, open **Time overview**. Select **Week**. The calendar shows the current week in your time zone and selects today. Links with a date still open **Week** for the Owner.
+- As Owner, open **Time tracking**. Select **Week**. The calendar shows the current week in your time zone and selects today. Links with a date still open **Week** for the Owner.
 - Select a date in the week to see its saved entries. Use **Previous week**, **Next week**, **Today**, or **Go to date** to select a different week. **Today** opens the current week at `?view=week`. If you reload the page, **Week** stays open.
-- Open a saved entry to see its details or correct it. Select **Back to time overview** to return to the same date.
+- Open a saved entry to see its details or correct it. Select **Back to time tracking** to return to the same date.
 
 ## Timesheet CSV export (Implemented, v0.6 first slice)
 
-Open **Time overview**. Select **Week**. In **Timesheet export**, enter **Start date (UTC)** and **End date (UTC)**. Select **Download CSV**. Only the current workspace owner can export its saved entries. The export includes both dates in UTC. Refer to the [CSV columns and limits](api.md#timesheet-csv-export-implemented-v06-first-slice).
+Open **Time tracking**. Select **Week**. In **Timesheet export**, enter **Start date (UTC)** and **End date (UTC)**. Select **Download CSV**. Only the current workspace owner can export its saved entries. The export includes both dates in UTC. Refer to the [CSV columns and limits](api.md#timesheet-csv-export-implemented-v06-first-slice).
 
 ## Finances (Implemented)
 
@@ -390,12 +390,12 @@ If you stay after you select a workspace with the keyboard, focus returns to the
 
 ## Personal workspace Overview
 
-Open `/app` to see your Personal workspace. The date uses your saved time zone. If the server cannot use that zone, it uses UTC and shows a notice. Old workspace cursors have no effect. Use the workspace switch or **Teams** in the sidebar to open a Team.
+Open `/app` to see your Personal workspace. The date uses your saved time zone. If the server cannot use that zone, it uses UTC and shows a notice. Old workspace cursors have no effect. Use the workspace switch or **Team** in the sidebar to open a Team.
 
 - Use **Log time** to open the time entry form. Use **New project** to open the Projects dialog. If you close the dialog after an unconfirmed save, follow **Projects** in the message. Check the first project before you try again. The default list shows the most recently updated active project first, even if it has no saved work.
-- **Help / Get started** shows the checklist again. The checklist uses the project that the page creates or reads. It marks the timer step **Done** when the page confirms a web start and stop with saved work. If it cannot confirm both actions and the saved time, reload the page to check the step. A hidden checklist stays hidden.
-- The timer is the same timer as in **Time overview**. The rate is the latest saved project rate. The estimate uses the rates saved with the work. A rate change applies to future work.
-- Select an **Activity day** from January 1, 1970 through today. Select an **Activity month** from January 1970 through the current month. For earlier work, use **Time overview**. An incomplete date or a date outside these limits stays in the field during an update. It starts no read. Press Escape or leave the field to restore the selected date. The arrows and date picker select a date immediately.
+- **Get started** in **Help & feedback** shows the checklist again. The checklist uses the project that the page creates or reads. It marks the timer step **Done** when the page confirms a web start and stop with saved work. If it cannot confirm both actions and the saved time, reload the page to check the step. A hidden checklist stays hidden.
+- The timer is the same timer as in **Time tracking**. The rate is the latest saved project rate. The estimate uses the rates saved with the work. A rate change applies to future work.
+- Select an **Activity day** from January 1, 1970 through today. Select an **Activity month** from January 1970 through the current month. For earlier work, use **Time tracking**. An incomplete date or a date outside these limits stays in the field during an update. It starts no read. Press Escape or leave the field to restore the selected date. The arrows and date picker select a date immediately.
 - In **Daily activity**, **You** shows saved work in your time zone. Each block gives the time for one interval. A gap in a session shows a pause. Overlapping work uses separate rows. A line marks the current time today. The list starts with the earliest work. Each session link gives the total for that day. Open a link to see the session or entry.
 - On a day when the clock changes, the times include the UTC offset. The page checks each session against work history. This includes the first start and last end. If the details disagree, the page reads the day again once. If they still disagree, the row shows the saved total and reports that the intervals are unavailable. Select **Try again** to repeat the read. The page checks for a clock difference only when all rows have consistent intervals. If the intervals give a different total or the day is too short, the page explains the clock difference. It hides the chart and keeps the totals from the server.
 - The **AI agents** timeline uses the same time scale. The page shows the first six work links and the first five agents. Select **Show all** to see more. Select **Show fewer** to close the extra rows. Agent time does not increase your work or earnings. A gap means **No observations**. If the history has totals only, the page explains why. Agent history covers up to 13 months.
@@ -405,7 +405,7 @@ Open `/app` to see your Personal workspace. The date uses your saved time zone. 
 - **Projects** shows up to five active projects. The last day with saved work in the 62-day report comes first. For the same day, more time this month comes first. The next sort key is the name. If a project is unavailable, the next active project with saved work takes its place. Recently updated projects fill the remaining places. Each row keeps the time from the report. If the report groups other projects together, **Unknown** appears for projects outside the individual results. Select a row to open the project.
 - **AI agents** shows up to five current sessions. Sessions that need input come first. Use **Add a device** if you have no device.
 
-Use the sidebar to open **Projects**, **Time overview** or **Workspace settings**. For the development cost report, open **Finances** and select **Reports**. For device settings, open **AI agents** and select **Devices**.
+Use the sidebar to open **Projects** or **Time tracking**. Open the workspace switch for **Workspace settings**. For the development cost report, open **Finances** and select **Reports**. For device settings, open **AI agents** and select **Devices**.
 
 The page reads current data when you open it, when you return and every minute while it is visible. Each read of a day includes the details of each session with pauses. You can move an interval without a change to the session start, end, interval count or total. Work history has no revision for these corrections. Earlier days and months stay selected. The page reads them when you select them, retry or change the time zone. A session correction can also cause one more read of the selected day. Placeholders show where the figures will appear. **Unknown** means that a value is unavailable. Use **Try again** in the affected section. A date or time zone change clears both time and earnings before the new reads. A timer change starts a new read of the timer, time and earnings. A stop in another tab can take until the next read to appear. A notice about an external change replaces the previous timer message.
 
@@ -504,9 +504,9 @@ Opening the page leaves all read marks unchanged. **Mark all as read** includes 
 - In the browser, the user interface uses the REST API like other clients: `SessionKeepAlive` sends `GET /api/v1/me` and reads the response body to its end, so that the request finishes (refer to "Page sessions" in [docs/security.md](security.md)).
 - The forms call the Better Auth endpoints under `/api/auth` with plain `fetch`.
 
-## Account settings (Implemented)
+## Settings (Implemented)
 
-Open **Account settings** from the sidebar. Each tab has a link. The server sends the selected tab as HTML. You can read the settings without JavaScript. Enable JavaScript to change settings or download an export.
+Open **Settings** from the sidebar. Each tab has a link. The server sends the selected tab as HTML. You can read the settings without JavaScript. Enable JavaScript to change settings or download an export.
 
 - **Account** (`/app/settings`) shows your display name, sign-in email, verification status and membership date. You can change your display name. To verify your email, request a code and enter it on this tab. If you lose the reply, select **Verify email** again with the same code.
 - **Preferences** (`?tab=preferences`) saves each change separately. The controls show the values that the server returns. You can select a theme, time zone and default currency. Existing amounts keep their original currency. You can show or hide the setup checklist. Agent notifications for requests, verified errors and finished turns appear only in DevAxis.
@@ -535,9 +535,9 @@ A reset link request keeps all sessions active. When you complete the reset, Dev
 
 ## Account billing (Implemented in the repository, v1.0)
 
-In **Account settings**, open **Billing** to read the effective plan and its source. If the account has a Stripe subscription, the Billing section shows the saved status and current period end in UTC. When the test-mode billing configuration is complete, **Upgrade to Pro** is available for Free accounts. **Manage billing** is available for accounts that have a saved Stripe customer. The buttons open the corresponding Stripe session. A pending request disables both buttons.
+In **Settings**, open **Billing** to read the effective plan and its source. If the account has a Stripe subscription, the Billing section shows the saved status and current period end in UTC. When the test-mode billing configuration is complete, **Upgrade to Pro** is available for Free accounts. **Manage billing** is available for accounts that have a saved Stripe customer. The buttons open the corresponding Stripe session. A pending request disables both buttons.
 
-After Checkout, the account settings page shows a success or cancel notice. The plan comes from the saved plan grants. The webhook updates the Stripe grant when Stripe confirms the subscription. With test billing, the page shows **Test mode**. When billing is disabled, the page shows **Production billing is off.** The buttons and return notices are hidden.
+After Checkout, the Settings page shows a success or cancel notice. The plan comes from the saved plan grants. The webhook updates the Stripe grant when Stripe confirms the subscription. With test billing, the page shows **Test mode**. When billing is disabled, the page shows **Production billing is off.** The buttons and return notices are hidden.
 
 The platform admin user page shows the source of each grant and labels the reserved Stripe service actor as **Stripe**. An active admin grant has a revoke control regardless of which grant gives the effective plan.
 
@@ -567,9 +567,21 @@ When the workspace switch is open, a press outside its list closes only the swit
 
 A tap can activate only the control that you touched first. When you select a workspace link with a pointer, the list stays above the page until navigation. A double tap follows the link once. A press on **Loading…** does nothing. If you use the keyboard to load more Teams, focus moves to the first new Team or to **All Teams shown**. If you use the keyboard to retry the first page and there are no Teams, focus moves to **Personal**. You can cancel this focus change with a key, a pointer, the scroll wheel or a change of focus.
 
-The server checks membership before it builds the workspace links. A Team Member sees **Projects**, **Time overview** and **Team**. The project page shows the timer and links to tasks, personal time records and received reports. The owner also has links to **Finances** and workspace settings. A Team administrator has a link to workspace settings. Each page and API operation checks access separately.
+The server checks membership before it builds the workspace links. A Team Member sees **Projects**, **Time tracking** and **Team**. The project page shows the timer and links to tasks, personal time records and received reports. The owner also has links to **Finances** and workspace settings. A Team administrator has a link to workspace settings. Each page and API operation checks access separately.
 
-The header shows the page title, workspace name, **Beta**, and **Send feedback**. The bottom of the sidebar has **Account settings**, **Help / Get started**, your profile, and **Sign out**.
+The page renders `PageHead` in the first HTML response. It contains the page heading, workspace name and page actions. **Tasks** and **Settings** show **Across workspaces**. A detail page shows a link to its parent. The heading stays in the detail view. Page tabs start below the top bar. The main area uses the available width. Text and single-column forms have a shorter line length.
+
+**Beta** opens the beta notice. **Team** opens the team list in Personal. In a Team, it opens the current Team. The workspace switch shows **Workspace settings** after the workspace list if you have access. Use **Settings** for your account. **Help & feedback** contains **Get started**, **Send feedback**, **My feedback** and **About the beta**. Open your profile to select **Settings** or **Sign out**.
+
+After the page loads, the top bar reads `GET /api/v1/connection-status`. It reads again when you return to the tab and once a minute while the tab is visible. When you open **GitHub** or **Herdr**, the list shows **Checking** until the new status arrives. This also applies when you return to a tab with an open list. If the read fails, the bar and the list show **Unknown**. A hidden tab waits until you return. A GitHub problem takes priority over an unknown status. Herdr shows how many devices are online if only some are online.
+
+If a list update removes the row with keyboard focus, the list gets focus. Press Escape to close the list. If Shift+Tab moves focus to a control under the list, the list closes.
+
+The open project and the bar compare the repository name after each read. They use the name only while access is verified. A missing project means no connection only if the bar received the full list. If the values differ, the side that received its answer first reads again. If the same difference remains, the other side reads again. Each side tries only once until the values agree or the pair changes. This applies to the project heading, project **Overview** and **GitHub**. A new check time leaves text, filters and dialogs in place. **Projects**, the main **Overview** and **Devices** keep their own results.
+
+The page also asks the bar to read again after a confirmed repository or device change, or if GitHub refuses access or permission for a list. If a check or Team sharing changes only the time or permissions and the reply is lost, the bar can show the previous result until its next read.
+
+In the bar, only **Check now** starts GitHub checks. The button applies to the most recent 50 connections. It checks up to 20 **Unknown** connections that you can check. The oldest check comes first. At most two checks run at the same time. Leaving the page stops the queue. Open the project for connections outside this list.
 
 ## Components and accessibility (Implemented, U1)
 
@@ -671,11 +683,11 @@ The initial period is the full current month in the Owner's account time zone. T
 
 ## Beta notice and feedback (Implemented, v0.9 slice 2)
 
-- Select **Beta** in the app header to open the public notice. The notice explains beta testing, feedback, and data handling.
-- Select **Send feedback** to open the form. Select a category and enter a message. **Include current page path** is selected by default. Clear it to omit the path. The form sends the pathname without the query string or fragment. The dialog supports keyboard focus and Escape.
+- Select **Beta** next to the logo to open the public notice. The notice explains beta testing, feedback, and data handling.
+- Open **Help & feedback**. Select **Send feedback** to open the form. Select a category and enter a message. **Include current page path** is selected by default. Clear it to omit the path. The form sends the pathname without the query string or fragment. The dialog supports keyboard focus and Escape.
 - **Cancel** and Escape keep your feedback text in memory. Until you clear the message or the server confirms the submission, **Sign out** asks before you leave. The browser can also ask when you follow a link to another document, use Back or Forward, reload the page in the browser or close the tab.
 - The app can open or reload a page after an action, when your session ends or when you lose access. This includes a **Reload** button in the app. You lose unsent feedback without a question when the app changes the page. Other forms keep their usual warnings.
 - If the session ends after a password change, you can copy a refused message. Each time you open **Send feedback** again, the app checks the account before it shows the message. You can see the text if you are signed out or use the same account. The app discards the draft when you send it successfully, clear the field, leave the page or change accounts.
 - Escape, **Cancel**, the request deadline and leaving the document stop a pending send. This also applies when the page reloads after an account change. The server can still save a message that it has received. Check **My feedback** before you send the message again.
-- In **Account settings**, open **Data**. Use the link under **My feedback** to see your submissions and their current status.
+- In **Settings**, open **Data**. Use the link under **My feedback** to see your submissions and their current status.
 - In **Platform administration**, select **Feedback** to filter submissions by status and category. Select a submission to see its details and update its status or admin note. The page shows message text, notes, and paths as plain text.

@@ -18,6 +18,7 @@ export function useFinanceDenial(resource: "budget" | "client" | "invoice") {
     deny?.(
       message,
       <main id="main-content">
+        <h1>Access changed</h1>
         <p
           role="alert"
           tabIndex={-1}

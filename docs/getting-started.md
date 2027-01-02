@@ -36,7 +36,7 @@ chmod 600 .env
 5. Use the browser’s Back button to return to the project. Select **Time**.
 6. Under **Your timer**, select your project in **Timer project**. Select **Start timer**.
 7. Work for at least one second. Select **Stop** to save the entry.
-8. Select **DevAxis** to return to the overview. **Get started** shows the completed steps. Select **Hide checklist** to hide it. Select **Help / Get started** to show it again.
+8. Select **DevAxis** to return to the overview. **Get started** shows the completed steps. Select **Hide checklist** to hide it. Select **Get started** in **Help & feedback** to show it again.
 
 ## Check finances (Implemented)
 
@@ -55,7 +55,7 @@ workspace() { node "$DEVWS_CHECKOUT/apps/cli/src/workspace.ts" "$@"; }
 
 For saved sign-in, unlock your Linux keyring. Make sure that `/usr/bin/secret-tool` is available. Use a configured HTTPS origin for CLI access. For self-hosted HTTPS, see the [reverse proxy guide](https://github.com/AtanasRaev/developer-workspace/blob/main/docs/self-hosting.md#reverse-proxy-implemented-v08).
 
-You can also create a timer token in **Account settings**. Open **Integrations**. Select **Create token**. Select your Personal project in **Project**. Select **Timer start** in **Permission**. Select **Create token** again. Select **Copy token** before you close the dialog. Continue at step 2.
+You can also create a timer token in **Settings**. Open **Integrations**. Select **Create token**. Select your Personal project in **Project**. Select **Timer start** in **Permission**. Select **Create token** again. Select **Copy token** before you close the dialog. Continue at step 2.
 
 1. Open your active Personal project. Select **Settings**. In **Terminal tokens**, select **Create terminal token**. Copy the value from **New terminal token**.
 2. In the Git worktree for that project, run the commands below. Replace each placeholder with the matching value. The workspace and project IDs are in the project page URL.

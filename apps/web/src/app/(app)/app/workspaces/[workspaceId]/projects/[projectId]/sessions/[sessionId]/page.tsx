@@ -1,3 +1,4 @@
+import { PageHead } from "@/components/app/shell/page-head";
 import { CheckOnHistory } from "@/components/app/work-history/work-page-access";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
@@ -79,12 +80,13 @@ export default async function SessionPage({
       key={principal.userId + session.id + workspace.role}
       id="main-content"
       tabIndex={-1}
-      className="mx-auto grid w-full max-w-5xl min-w-0 gap-5 wrap-anywhere"
+      className="grid w-full min-w-0 gap-5 wrap-anywhere"
     >
       <CheckOnHistory access={access} projectId={projectId} archived={archived} />
-      <a href={back} className="w-fit text-sm font-medium text-accent-foreground hover:underline">
-        <span aria-hidden="true">← </span>Back to Time
-      </a>
+      <PageHead
+        title="Work session"
+        parent={{ href: back, label: "Time tracking", icon: "time" }}
+      />
       <header className="grid gap-3 text-sm">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 font-medium">
           <span className="flex min-w-0 items-center gap-2">

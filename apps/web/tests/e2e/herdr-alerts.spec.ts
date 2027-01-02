@@ -1,11 +1,18 @@
+import { isFrameStatus } from "./support/frame";
 import { goBackAndSignOut } from "./support/go-back-and-sign-out";
 import { enrollDevice, sendObservation } from "./support/enrollment";
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { herdrBaseline, herdrObservation, herdrSignal } from "../fixtures/herdr-monitoring";
 import { E2E_USERS, BASE_URL } from "./support/env";
-import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
-import { pressEnabled } from "./support/press-enabled";
+import {
+  expect,
+  expectNoHorizontalScroll,
+  expectPageCsp,
+  pressDisabled,
+  signUp,
+  test,
+} from "./support/fixtures";
 import { scanAccessibility } from "./support/scan-accessibility";
 import { deleteE2eUsers, seedAlertEvents, setE2eTimeZone } from "./support/test-db";
 
@@ -160,11 +167,11 @@ test("lists observations in server order across release, archive and revocation"
   await page.goto(path);
   await page.getByRole("combobox", { name: "Profile", exact: true }).selectOption(profile.id);
   const apply = page.getByRole("button", { name: "Apply filters" });
-  await pressEnabled(apply);
+  await apply.press("Enter");
   await expect(rows).toHaveCount(1);
   await expect(rows).toContainText("Atlas");
   await page.getByRole("combobox", { name: "Kind", exact: true }).selectOption("finished");
-  await pressEnabled(apply);
+  await apply.press("Enter");
   await expect(page.getByText("No alerts match these filters.")).toBeVisible();
   await views("empty");
   await page.getByRole("link", { name: "AI agent notifications" }).click();
@@ -212,7 +219,7 @@ test("keeps filters and the first read boundary across paging, a later arrival a
   await expect(page.getByText("Alerts changed")).toBeVisible();
   await expect(button).toBeFocused();
   await expect(eventRows(page).getByText("Unread")).toHaveCount(0);
-  await button.press("Enter");
+  await pressDisabled(button, "Enter");
   await expect(tab(page)).toHaveAccessibleName("Alerts 1 unread");
   expect(puts).toEqual([newestId, newestId]);
   expect((await summary()).unread).toBe(1);
@@ -253,14 +260,14 @@ test("uses local midnight, a custom period, UTC fallback and strict addresses", 
   await range.selectOption("custom");
   await page.getByLabel("From", { exact: true }).fill(day);
   await page.getByLabel("To", { exact: true }).fill(day);
-  await pressEnabled(page.getByRole("button", { name: "Apply filters" }));
+  await page.getByRole("button", { name: "Apply filters" }).press("Enter");
   await expect(rows).toHaveCount(2);
   await expect(rows.first()).toContainText("23:59:59");
   await expect(rows.last()).toContainText("00:00:00");
   await expect(rows.last()).toContainText(name);
   await expectNoHorizontalScroll(page);
   await range.selectOption("today");
-  await pressEnabled(page.getByRole("button", { name: "Apply filters" }));
+  await page.getByRole("button", { name: "Apply filters" }).press("Enter");
   await expect(page.getByText("No alerts match these filters.")).toBeVisible();
   expect(page.url()).toBe(BASE_URL + path + "?period=today");
   const { newestId } = await summary();
@@ -321,7 +328,8 @@ test("checks only visible summaries, keeps focus and list, and clears private hi
   await field.selectOption("today");
   await field.focus();
   page.on("request", (r) => {
-    if (r.resourceType() === "fetch") calls.push(new URL(r.url()).pathname.split("/").pop()!);
+    if (r.resourceType() === "fetch" && !isFrameStatus(page, r))
+      calls.push(new URL(r.url()).pathname.split("/").pop()!);
   });
   await visibility(true);
   await tick();
@@ -462,7 +470,7 @@ test("restores applied alert controls on Back, Forward and reload", async ({ pag
   await select("Device").selectOption(device.id);
   await select("Profile").selectOption(profile.id);
   await state("Outcome unknown").press("Space");
-  await pressEnabled(page.getByRole("button", { name: "Apply filters" }));
+  await page.getByRole("button", { name: "Apply filters" }).press("Enter");
   await expect(page).toHaveURL(/period=custom/);
   const applied = page.url();
   await check(true);
@@ -497,7 +505,8 @@ test("distinguishes settings at page load from the latest unread count", async (
   expect(change.ok()).toBe(true);
   const calls: string[] = [];
   page.on("request", (r) => {
-    if (r.resourceType() === "fetch") calls.push(new URL(r.url()).pathname.split("/").pop()!);
+    if (r.resourceType() === "fetch" && !isFrameStatus(page, r))
+      calls.push(new URL(r.url()).pathname.split("/").pop()!);
   });
   await page.clock.fastForward(60001);
   await expect(tab(page)).toHaveAccessibleName("Alerts 1 unread");

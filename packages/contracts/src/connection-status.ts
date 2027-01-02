@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { GitHubRepositoryState } from "./github-repositories";
+import { GitHubRepositoryName, GitHubRepositoryState } from "./github-repositories";
 import { HerdrDeviceItem } from "./herdr-values";
 import { ProjectResponseName, ProjectDisplay } from "./project-display";
 
@@ -57,9 +57,11 @@ export const ConnectionStatus = z.object({
     connections: z
       .array(
         z.object({
+          workspaceId: z.uuid(),
           projectId: z.uuid(),
           name: ProjectResponseName,
           ...ProjectDisplay.shape,
+          repositoryName: GitHubRepositoryName.optional(),
           canCheck: z.boolean(),
           state: z.enum(["works", "problem", "unknown"]),
           reason: z

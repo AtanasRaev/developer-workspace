@@ -11,14 +11,19 @@ export function FinanceHeader({
   workspaceId,
   userId,
   current,
+  actions,
+  heading,
 }: {
   workspaceId: string;
   userId: string;
+  actions?: React.ReactNode;
+  heading?: React.ReactNode;
   current: keyof typeof tabs;
 }) {
   return (
     <WorkspaceTabs
-      heading="Finances"
+      heading={heading ?? "Finances"}
+      actions={actions}
       label="Finance views"
       tabs={tabs}
       workspaceId={workspaceId}

@@ -1,3 +1,4 @@
+import { PageHead } from "@/components/app/shell/page-head";
 import { InvoiceListQuery } from "@devws/contracts";
 import { notFound } from "next/navigation";
 import { historyLabels } from "@/components/app/herdr-labels";
@@ -61,13 +62,17 @@ export default async function InvoicePickerPage({
       tabIndex={-1}
       className="grid min-w-0 grid-cols-1 gap-5 text-sm wrap-anywhere"
     >
-      <FinanceHeader workspaceId={workspaceId} userId={principal.userId} current="invoices" />
+      <FinanceHeader
+        workspaceId={workspaceId}
+        userId={principal.userId}
+        current="invoices"
+        heading={
+          <PageHead title="New" parent={{ href: list, label: "Invoices", icon: "wallet" }} />
+        }
+      />
       <div className="grid grid-cols-1 gap-4 rounded-xl border bg-card p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-xl font-semibold">Prepare invoice</h2>
-          <a href={list} className="underline">
-            Back to invoices
-          </a>
+          <h1 className="text-xl font-semibold">Prepare invoice</h1>
         </div>
         <dl className="grid gap-3 sm:grid-cols-2 [&_dd]:font-medium [&_dt]:text-xs [&_dt]:text-muted-foreground">
           <div>

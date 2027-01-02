@@ -1,3 +1,4 @@
+import { isFrameStatus } from "./support/frame";
 import { beforeReady } from "./support/before-ready";
 import { openPersonal } from "./support/overview";
 import { editProject, changeProjectState } from "./support/new-project";
@@ -19,7 +20,6 @@ import {
 } from "../fixtures/herdr-monitoring";
 import { E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
-import { pressEnabled } from "./support/press-enabled";
 import { scanAccessibility } from "./support/scan-accessibility";
 import { SERVER_LOG_KEY } from "./support/start-server";
 import { ageGitHubE2eTimer, seedAlertEvents, seedHerdrAlertFixtureLinks } from "./support/test-db";
@@ -344,7 +344,9 @@ async function openLinkPicker(
     await sendObservation(credential, data);
   }
   await page.goto(path);
-  await page.getByRole("combobox", { name: "Agent session", exact: true }).press("ArrowDown");
+  const session = page.getByRole("combobox", { name: "Agent session", exact: true });
+  await session.press("ArrowDown");
+  await expect(session).not.toHaveValue("");
   return {
     target: page.getByRole("combobox", { name: "Target", exact: true }),
     deviceId,
@@ -963,7 +965,7 @@ test("shows both limits and links an alerting agent outside the agent list", asy
 
   await agent.selectOption(overflowKey);
   await page.getByRole("combobox", { name: "Target", exact: true }).selectOption(projectId);
-  await pressEnabled(page.getByRole("button", { name: "Link agent session" }));
+  await page.getByRole("button", { name: "Link agent session" }).press("Enter");
   await expect(
     page.getByRole("list", { name: "Saved agent links" }).getByRole("listitem"),
   ).toContainText(overflow.agentSessionId.slice(0, 8));
@@ -1275,6 +1277,7 @@ test("automatic reads preserve edits, stop when hidden or offline and report old
       (pathname === monitoring + "/associations" || pathname === monitoring + "/targets")
     )
       return;
+    if (isFrameStatus(page, r)) return;
     if (r.resourceType() === "fetch" || pathname.endsWith("/herdr-monitoring"))
       reads.push(r.method() + " " + pathname + search);
   });

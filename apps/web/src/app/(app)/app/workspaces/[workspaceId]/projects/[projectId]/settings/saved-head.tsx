@@ -5,7 +5,13 @@ import { ProjectMark } from "@/components/ui/project-mark";
 
 export const SavedHead = createContext<{ project: ProjectItem; client?: string } | null>(null);
 
-export function SettingsTitle({ client }: { client?: boolean }) {
+export function SettingsTitle({ client, nameOnly }: { client?: boolean; nameOnly?: boolean }) {
   const saved = useContext(SavedHead)!;
-  return client ? <bdi>{saved.client ?? "No client"}</bdi> : <ProjectMark {...saved.project} />;
+  return nameOnly ? (
+    saved.project.name
+  ) : client ? (
+    <bdi>{saved.client ?? "No client"}</bdi>
+  ) : (
+    <ProjectMark {...saved.project} />
+  );
 }

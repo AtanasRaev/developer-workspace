@@ -1,5 +1,7 @@
 "use client";
+import { PageHead } from "@/components/app/shell/page-head";
 
+import { requestStatus } from "@/lib/api/connection-status";
 import { apiFetch } from "@/lib/api/client";
 import type { HerdrDeviceItem as Device } from "@devws/contracts/herdr-values";
 import { type ReactNode, useContext, useLayoutEffect, useRef, useState } from "react";
@@ -160,6 +162,11 @@ export function HerdrDevices({ initial, workspaceId, userId, children }: Props) 
     const signal = () => AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]);
     setBusy(true);
     let text = "";
+    let notified = false;
+    function notify() {
+      if (!notified) requestStatus();
+      notified = true;
+    }
     const target = change && change.method !== "POST" ? change.edit : undefined;
     const subject = target ?? edit;
     const id = subject?.device.id;
@@ -176,6 +183,14 @@ export function HerdrDevices({ initial, workspaceId, userId, children }: Props) 
     }
 
     function applyDevices(rows: Device[], message?: string) {
+      if (
+        rows.length !== devices.length ||
+        rows.some((row, i) => {
+          const old = devices[i];
+          return row.id !== old?.id || row.name !== old.name || row.revokedAt !== old.revokedAt;
+        })
+      )
+        notify();
       const confirmed =
         subject?.action === "revoke" && rows.some((d) => d.id === id && d.revokedAt)
           ? "Device revoked."
@@ -208,8 +223,10 @@ export function HerdrDevices({ initial, workspaceId, userId, children }: Props) 
       if (change && !text) {
         try {
           const saved = await save(change, signal());
-          if (typeof saved === "string") text = saved;
-          else {
+          if (typeof saved === "string") {
+            text = saved;
+            if (change.method === "POST" && !text) notify();
+          } else {
             const message =
               change.method === "DELETE"
                 ? "Device revoked."
@@ -238,6 +255,13 @@ export function HerdrDevices({ initial, workspaceId, userId, children }: Props) 
       if (list.status === "rejected") throw list.reason;
       applyDevices(list.value);
       if (status.status === "rejected") throw status.reason;
+      if (
+        status.value.monitoring.devices.some((row) => {
+          const old = states.get(row.id);
+          return old?.freshness !== row.freshness || old.lastHeartbeatAt !== row.lastHeartbeatAt;
+        })
+      )
+        notify();
       setPage((previous) => ({ ...previous, ...status.value }));
       setFailed(false);
     } catch {
@@ -446,10 +470,23 @@ export function HerdrDevices({ initial, workspaceId, userId, children }: Props) 
 
   return (
     <main id="main-content" tabIndex={-1} className="grid min-w-0 gap-5 text-sm wrap-anywhere">
-      <header>
-        <h1 className="text-title font-semibold tracking-tight">AI agents</h1>
-        <AgentTabs workspaceId={workspaceId} unread={unread} devices />
-      </header>
+      <PageHead
+        title="AI agents"
+        actions={
+          <Button
+            type="button"
+
+            onClick={() => {
+              const section = document.getElementById("enroll-device");
+              section?.focus();
+              section?.scrollIntoView();
+            }}
+          >
+            Go to enrollment
+          </Button>
+        }
+      />
+      <AgentTabs workspaceId={workspaceId} unread={unread} devices />
       <div className={controls + " justify-between"}>
         <p className="text-muted-foreground">Checked at {time(monitoring.checkedAt)}</p>
         <Button variant="outline" disabled={busy || !ready} onClick={() => void refresh()}>
@@ -465,17 +502,6 @@ export function HerdrDevices({ initial, workspaceId, userId, children }: Props) 
       <section className={panel} {...pointer}>
         <div className={controls + " justify-between"}>
           <h2 className="text-lg font-semibold">Herdr devices</h2>
-          <button
-            type="button"
-            className={link}
-            onClick={() => {
-              const section = document.getElementById("enroll-device");
-              section?.focus();
-              section?.scrollIntoView();
-            }}
-          >
-            Go to enrollment
-          </button>
         </div>
         {monitoring.devicesTruncated && (
           <p>Connection and coverage are available for the latest 20 devices only.</p>

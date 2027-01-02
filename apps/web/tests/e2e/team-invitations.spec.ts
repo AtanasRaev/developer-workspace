@@ -4,7 +4,6 @@ import { newProject, openCreatedProject } from "./support/new-project";
 import { randomUUID } from "node:crypto";
 import { E2E_USERS } from "./support/env";
 import { capturedMail, expect, expectNoHorizontalScroll, signUp, test } from "./support/fixtures";
-import { pressEnabled } from "./support/press-enabled";
 import { seedTeamTask } from "./support/test-db";
 
 test.use({ viewport: { width: 320, height: 640 } });
@@ -19,13 +18,9 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     const guest = await guestContext.newPage();
     await signUp(guest, E2E_USERS.invitationGuest);
     await expect(guest).toHaveURL("/app");
-    await (
-      await navigation(guest)
-    )
-      .getByRole("link", { name: "Teams", exact: true })
-      .press("Enter");
+    await (await navigation(guest)).getByRole("link", { name: "Team", exact: true }).press("Enter");
     await guest.getByRole("link", { name: "Incoming invitations" }).press("Enter");
-    await pressEnabled(guest.getByRole("button", { name: "Send verification code" }));
+    await guest.getByRole("button", { name: "Send verification code" }).press("Enter");
     await expect(guest.getByRole("status").filter({ hasText: "Code sent." })).toBeVisible();
     const code = await capturedMail("invitation", E2E_USERS.invitationGuest.email);
     const codeField = guest.getByLabel("Verification code");
@@ -281,7 +276,7 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await expect(guest.getByLabel("Change status")).toHaveValue("DONE");
     await expectNoHorizontalScroll(guest);
     await page.goto(taskPath);
-    await pressEnabled(page.getByRole("button", { name: "Archive task" }));
+    await page.getByRole("button", { name: "Archive task" }).press("Enter");
     await expect(page.getByText("Archived task", { exact: true })).toBeVisible();
     await guest.reload();
     await expect(guest.getByLabel("Change status")).toHaveCount(0);
@@ -371,7 +366,7 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await expect(guest.getByText(/No teams yet/)).toBeVisible();
     await expect(team).toHaveCount(0);
     await guest.goto("/app");
-    const teamsLink = (await navigation(guest)).getByRole("link", { name: "Teams", exact: true });
+    const teamsLink = (await navigation(guest)).getByRole("link", { name: "Team", exact: true });
     await expect(teamsLink).toBeVisible();
 
     await page.goto(rosterPath);

@@ -1,5 +1,7 @@
 "use client";
 import { changeDocument } from "@/components/app/work-history/use-leave-warning";
+import { PageHead } from "@/components/app/shell/page-head";
+
 import type { HerdrAlert, HerdrAlertsQuery } from "@devws/contracts/herdr-alerts";
 import { useCallback, useContext, useRef, useState } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -59,7 +61,7 @@ export function InvalidAlerts({ path, userId }: { path: string; userId: string }
   useHerdrVisibility(userId, "", false, () => {});
   return (
     <main id="main-content" tabIndex={-1} className="grid gap-4">
-      <h1 className="text-title font-semibold">AI agents</h1>
+      <PageHead title="AI agents" />
       <p role="alert">Invalid alert filters or page.</p>
       <a className="w-fit underline" href={path}>
         Clear filters
@@ -371,10 +373,8 @@ export function AgentAlerts(props: Props) {
   }
   return (
     <main id="main-content" tabIndex={-1} className="grid min-w-0 gap-5 text-sm wrap-anywhere">
-      <header>
-        <h1 className="text-title font-semibold tracking-tight">AI agents</h1>
-        <AgentTabs workspaceId={workspaceId} unread={summary.unread} alerts />
-      </header>
+      <PageHead title="AI agents" />
+      <AgentTabs workspaceId={workspaceId} unread={summary.unread} alerts />
       <div className="grid min-w-0 gap-2">
         <AlertFilters {...props} />
         <p className="text-muted-foreground">

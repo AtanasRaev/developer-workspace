@@ -3,7 +3,7 @@ import { ApiError } from "@/lib/api/errors";
 import { requirePageSession } from "@/lib/page-session";
 import { withPageErrors } from "@/lib/page-errors";
 import { teamAccess } from "../access";
-import { TeamHeader } from "../team-header";
+
 import { listOutgoingTeamInvitations } from "@/modules/workspaces/invitations";
 import { invitationZone } from "@/components/app/teams/zone";
 import { Invitations } from "./invitations";
@@ -33,7 +33,6 @@ export default async function TeamInvitations({
       tabIndex={-1}
       className="grid min-w-0 grid-cols-1 gap-6 text-sm wrap-anywhere"
     >
-      <TeamHeader userId={userId} workspaceId={workspaceId} owner current="team/invitations" />
       <Invitations
         key={userId}
         workspaceId={workspaceId}

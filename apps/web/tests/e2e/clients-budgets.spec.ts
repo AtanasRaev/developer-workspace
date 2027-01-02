@@ -1,4 +1,5 @@
 import { checkDraftSignOut, leaveWarning } from "./support/unsaved-sign-out";
+import { menuItem } from "./support/frame";
 import { goBackAndSignOut } from "./support/go-back-and-sign-out";
 import { randomUUID } from "node:crypto";
 import type { Dialog, Page, Route } from "@playwright/test";
@@ -7,7 +8,6 @@ import { formatDuration } from "../../src/components/app/time-entries/duration";
 import { BASE_URL, E2E_USERS } from "./support/env";
 import { seed } from "./support/finance";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
-import { pressEnabled } from "./support/press-enabled";
 import { scanAccessibility } from "./support/scan-accessibility";
 import { withTestDatabase } from "./support/test-db";
 
@@ -110,7 +110,7 @@ test("Team client and budget figures agree with both reports and keep saved invo
   await link(page, label).press("Enter");
   expect((await documentRead).url()).toBe(BASE_URL + clients + "/" + client);
   await expect(main.getByRole("heading", { name: label })).toBeVisible();
-  await expect(page.getByRole("banner")).toContainText("Finances");
+  await expect(page.locator(".page-head")).toContainText("Clients");
   await page.setViewportSize({ width: 1440, height: 840 });
   await expect(link(page, "Finances")).toHaveAttribute("aria-current", "location");
   await expect(rows).toHaveCount(2);
@@ -196,7 +196,7 @@ test("Team client and budget figures agree with both reports and keep saved invo
     "3",
   ]);
   await page.getByLabel("Client name", { exact: true }).fill("Renamed");
-  await pressEnabled(button(page, "Save client name"));
+  await button(page, "Save client name").press("Enter");
   await expect(main.getByRole("heading", { name: "Renamed" })).toBeVisible();
   await expect(main).toContainText("Valley");
   await page.goto(clients + "/" + other);
@@ -702,7 +702,7 @@ test("client and budget writes clear protected content when the session or role 
     for (const status of [403, 404]) {
       await page.goto(path + "/clients" + suffix);
       await expect(main).toContainText("300.00");
-      if (!suffix) await main.locator("summary").click();
+      if (!suffix) await main.locator("summary").filter({ hasText: "New client" }).click();
       await page
         .getByLabel(suffix ? "Client name" : "New client name", { exact: true })
         .fill("Fir");
@@ -755,7 +755,7 @@ test("client and budget writes clear protected content when the session or role 
     check: () => expect(main).toContainText("300.00"),
     signOut: async () => {
       await other.goto("/app");
-      await button(other, "Sign out").click();
+      await (await menuItem(other, "Sign out")).click();
       await expect(other).toHaveURL(/\/sign-in/);
     },
   });
@@ -791,7 +791,7 @@ test("both limits retain a way to manage records", async ({ page }) => {
   const main = page.getByRole("main");
   await page.goto(path + "/clients?currency=JPY");
   await main.getByRole("searchbox").fill("Client 20");
-  await main.locator("summary").click();
+  await main.locator("summary").filter({ hasText: "New client" }).click();
   await page.getByLabel("New client name").fill("Rowan");
   await button(page, "Create client").click();
   await expect(main).toContainText("more than 500 clients");

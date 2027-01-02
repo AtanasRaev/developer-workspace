@@ -6,7 +6,7 @@ export const address = "/app/settings";
 
 export async function picker(page: Page) {
   const session = await page.context().newCDPSession(page);
-  const summary = page.locator("aside summary");
+  const summary = page.locator('aside summary[aria-label^="Switch workspace"]');
   const list = page.locator("aside details[open] > div");
   const teams = list.locator("a[id]");
   const more = list.getByRole("button", { name: "More Teams" });
@@ -28,7 +28,7 @@ export async function picker(page: Page) {
   async function press(target: Locator, mouse: boolean | "pen" = false, fingers = 1) {
     await target.scrollIntoViewIfNeeded();
     const box = (await target.boundingBox())!;
-    const x = box.x + 40,
+    const x = box.x + Math.min(40, box.width / 2),
       y = box.y + 10;
     if (mouse === "pen") {
       const pen = { x, y, button: "left", pointerType: "pen", clickCount: 1 } as const;

@@ -1,3 +1,4 @@
+import { menuItem } from "./support/frame";
 import type { Page } from "@playwright/test";
 import { personalOverview } from "./support/overview";
 import { BASE_URL, E2E_PASSWORD, E2E_USERS } from "./support/env";
@@ -13,7 +14,6 @@ import {
   test,
   verifyEmail,
 } from "./support/fixtures";
-import { pressEnabled } from "./support/press-enabled";
 import { countUsers, withTestDatabase } from "./support/test-db";
 
 const USER = E2E_USERS.flow;
@@ -120,7 +120,7 @@ test.describe("one account", () => {
     const session = (await context.cookies()).find((cookie) => cookie.name === SESSION_COOKIE);
     expect(session, "session cookie after sign-in").toBeDefined();
 
-    await page.getByRole("button", { name: "Sign out" }).click();
+    await (await menuItem(page, "Sign out")).click();
     await expect(page).toHaveURL("/sign-in");
     expect((await context.cookies()).some((cookie) => cookie.name === SESSION_COOKIE)).toBe(false);
 
@@ -221,7 +221,7 @@ test("requests a password reset, changes the password and signs in again", async
   await signIn(otherPage, user.email);
   await expect(otherPage).toHaveURL("/app");
   await deleteCapturedMail("reset", user.email);
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await (await menuItem(page, "Sign out")).click();
   await page.getByRole("link", { name: "Forgot password?" }).click();
   await expect(page).toHaveURL("/forgot-password");
   await page.getByLabel("Email").fill(user.email);
@@ -272,7 +272,7 @@ test("field errors identify the first invalid field and clear on input", async (
   const name = page.getByLabel("Name");
   const email = page.getByLabel("Email");
   const submit = page.getByRole("button", { name: "Create account" });
-  await pressEnabled(submit);
+  await submit.press("Enter");
   await expect(name).toBeFocused();
   await expect(name).toHaveAccessibleDescription(/.+/);
   await expect(page.locator("form [role=alert]")).toHaveCount(2);

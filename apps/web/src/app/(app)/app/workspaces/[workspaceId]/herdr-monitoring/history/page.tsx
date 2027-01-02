@@ -1,3 +1,4 @@
+import { PageHead } from "@/components/app/shell/page-head";
 import { HerdrHistoryQuery } from "@devws/contracts/herdr-history";
 import { HistoryGuard } from "@/components/app/history-guard";
 import { AgentHistory } from "@/components/app/herdr-history";
@@ -28,7 +29,7 @@ export default async function HistoryPage({
   const invalid = (
     <main id="main-content" tabIndex={-1} className="grid gap-4">
       {guard}
-      <h1 className="text-title font-semibold">AI agents</h1>
+      <PageHead title="AI agents" />
       <p>
         Check the history filters and date. Choose a date from the last 13 months through today.
       </p>

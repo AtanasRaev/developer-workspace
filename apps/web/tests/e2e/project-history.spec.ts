@@ -50,6 +50,7 @@ for (const change of ["archive", "role", "removal", "expiry"]) {
           if (change === "expiry") {
             await tab.goto("/app/settings");
             await expect(tab.getByLabel("Display name")).toBeVisible();
+            await expect(tab.getByLabel("Display name")).toBeEnabled();
             await tab.evaluate((path) => Reflect.get(window, "next").router.push(path), path);
             await expect(tab).toHaveURL(path);
           } else await tab.goto(path);
@@ -57,11 +58,14 @@ for (const change of ["archive", "role", "removal", "expiry"]) {
           const main = tab.getByRole("main");
           await expect(main).toBeVisible();
           await expect(main).not.toContainText("Page not found");
+          // Wait for this page to hydrate before storing it in the router cache.
+          await expect(main.locator(".connection-status summary").first()).toBeVisible();
           const title = await main.locator("h1").innerText();
           const origin = await tab.evaluate(() => performance.timeOrigin);
           if (change === "expiry") await tab.goBack();
           else await tab.evaluate(() => Reflect.get(window, "next").router.push("/app/settings"));
           await expect(tab.getByLabel("Display name")).toBeVisible();
+          await expect(tab.getByLabel("Display name")).toBeEnabled();
           tabs.push({ path, tab, title, origin });
         }
         if (change === "archive") {
@@ -108,6 +112,7 @@ for (const change of ["archive", "role", "removal", "expiry"]) {
               expect(await tab.evaluate(() => performance.timeOrigin)).toBe(origin);
               await tab.goForward();
               await expect(tab.getByLabel("Display name")).toBeVisible();
+              await expect(tab.getByLabel("Display name")).toBeEnabled();
             }
             const checked = tab.waitForResponse("/api/v1/me", { timeout: 5000 });
             if (change === "expiry") await tab.goForward();

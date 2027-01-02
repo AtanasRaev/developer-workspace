@@ -1,4 +1,8 @@
 "use client";
+import { PageHead } from "@/components/app/shell/page-head";
+
+import { FinanceHeader } from "../finance-header";
+import { buttonVariants } from "@/components/ui/button";
 import { clientLabels } from "@/components/app/clients/client-labels";
 import type { ClientItem, ClientTotals } from "@devws/contracts";
 import { useCallback, useState, useContext, useLayoutEffect, useRef, useMemo } from "react";
@@ -9,6 +13,7 @@ import { AccessDenied } from "@/components/app/workspace-access";
 import { Figures, Filters } from "../finance-list";
 
 type Props = {
+  userId: string;
   workspaceId: string;
   clients: ClientItem[];
   allClients?: ClientItem[];
@@ -21,6 +26,7 @@ type Props = {
 const amounts = ["estimated", "invoiced", "received", "outstanding", "overdue"] as const;
 
 export function Directory({
+  userId,
   workspaceId,
   clients,
   allClients,
@@ -116,12 +122,36 @@ export function Directory({
     }
   return (
     <>
+      <FinanceHeader
+        workspaceId={workspaceId}
+        userId={userId}
+        current="clients"
+        heading={
+          detail ? (
+            <PageHead title="Client" parent={{ href: path, label: "Clients", icon: "clients" }} />
+          ) : undefined
+        }
+        actions={
+          !detail && (
+            <details id="client-toggle">
+              <summary
+                className={buttonVariants({
+                  className: "cursor-pointer list-none [&::-webkit-details-marker]:hidden",
+                })}
+                aria-controls="add-client"
+              >
+                New client
+              </summary>
+            </details>
+          )
+        }
+      />
       <noscript>Turn on JavaScript to save changes and search.</noscript>
       {detail ? (
         <section className="grid gap-3">
-          <h2 ref={title} tabIndex={-1} className="text-xl font-semibold">
+          <h1 ref={title} tabIndex={-1} className="text-xl font-semibold">
             <bdi>{label(detail)}</bdi>
-          </h2>
+          </h1>
           <ClientNameForm
             key={detail.name}
             client={detail}
@@ -137,8 +167,7 @@ export function Directory({
         </section>
       ) : (
         <>
-          <details className="rounded-xl border bg-card p-4">
-            <summary className="w-fit cursor-pointer font-semibold">New client</summary>
+          <div id="add-client" className="rounded-xl border bg-card p-4">
             <div className="mt-4">
               <ClientNameForm
                 workspaceId={workspaceId}
@@ -147,7 +176,7 @@ export function Directory({
                 onSaved={created}
               />
             </div>
-          </details>
+          </div>
           <Filters
             label="Search clients"
             path={limited ? undefined : path}
