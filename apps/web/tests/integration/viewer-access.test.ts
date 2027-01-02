@@ -396,6 +396,7 @@ it("checks every permitted response for private Team data", async () => {
     getCompletedTimerSession: session,
     listCompletedTimerSessions: { contains: sessionId },
     searchWorkHistory: { ...session, body: range },
+    searchAllWorkHistory: { ...session, body: { ...range, workspaceId: team.id } },
     getDailyWork: { contains: team.projectId, query: "?" + new URLSearchParams(range) },
     updateCompletedTimerSession: { body: { revision: 0, description: "My edit" } },
     getProjectTimer: { fields: { state: "idle", recordedSeconds: 0 } },
@@ -523,7 +524,7 @@ it("checks every permitted response for private Team data", async () => {
       expect(result.projects[0].days).toEqual(days);
       expect(result.otherProjects).toEqual([]);
     }
-    if (op === "searchWorkHistory") {
+    if (op === "searchWorkHistory" || op === "searchAllWorkHistory") {
       expect(result.totals).toEqual({ rows: 1, inRangeSeconds: 3600 });
       expect(result.items).toMatchObject([
         {
@@ -582,6 +583,7 @@ it("checks every permitted response for private Team data", async () => {
         "searchProjects",
         "getDailyWork",
         "searchWorkHistory",
+        "searchAllWorkHistory",
       ].includes(op)
     ) {
       expect(answer, op).not.toMatch(

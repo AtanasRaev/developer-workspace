@@ -10,6 +10,7 @@ import { GET as work } from "@/app/api/v1/workspaces/[id]/uninvoiced-work/route"
 import { GET as budgets } from "@/app/api/v1/workspaces/[id]/project-budgets/route";
 import { GET as personal } from "@/app/api/v1/account/export.zip/route";
 import { PATCH as transfer } from "@/app/api/v1/workspaces/[id]/members/route";
+import { POST as allHistory } from "@/app/api/v1/work-history/search/route";
 import { POST as history } from "@/app/api/v1/workspaces/[id]/work-history/search/route";
 import { GET as sessionDetail } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/completed-timer-sessions/[sessionId]/route";
 import { POST as issue } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/terminal-tokens/route";
@@ -697,4 +698,39 @@ it("extends an active session on both time entry reads", async () => {
     const session = await db.session.findFirstOrThrow({ where });
     expect(+session.expiresAt).toBeGreaterThan(Date.now() + 6 * dayMs);
   }
+});
+
+it("batches markers for owned workspaces and excludes partial claims and recorder invoices", async () => {
+  const p = await fixture();
+  const member = await createSignedInUser(db, "recorder@example.com");
+  const team = await createTeamWorkspace(db, p.owner.userId, [
+    { userId: member.userId, role: "MEMBER" },
+  ]);
+  const q = await project({ id: team, cookie: p.cookie });
+  const get = async (cookie: string) =>
+    data(
+      await apiRequest(allHistory, "/work-history/search", {
+        method: "POST",
+        headers,
+        cookie,
+        body: JSON.stringify({ from: day, to: day }),
+      }),
+    );
+  const partial = await session(p);
+  const a = await entry(p, 0, 60, undefined, partial);
+  await entry(p, 120, 180, undefined, partial);
+  const plain = await entry(p, 180, 240);
+  const linked = await session(q, member.userId);
+  const b = await entry(q, 0, 60, undefined, linked);
+  const c = await entry(q, 80, 120, undefined, linked);
+  const first = await draft(p, [a, plain]);
+  const second = await draft(q, [b, c]);
+  expect((await get(p.cookie)).items).toMatchObject([
+    { id: plain, invoice: { id: first.id } },
+    { id: partial.completedSessionId, invoice: null },
+    { id: linked.completedSessionId, invoice: { id: second.id } },
+  ]);
+  const own = await get(member.cookie);
+  expect(own.items).toMatchObject([{ id: linked.completedSessionId }]);
+  expect(JSON.stringify(own)).not.toContain("invoice");
 });

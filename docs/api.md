@@ -800,6 +800,17 @@ The Owner can read all work in the workspace. Other current Team members can rea
 - Only Owner rows include `billable`, `hasMissingRate` and `amounts` for the whole row. Each amount has a `currency` and a decimal string `amount`. Only saved price segments of billable intervals contribute. The server sums each currency before rounding.
 - Only the first page includes `data.totals`. It gives `rows` and `inRangeSeconds` for all matching rows. Owner totals also include `hasMissingRate` and `amounts`. These totals use only the part of each price segment inside the range. The server rounds once per currency across all matching rows.
 
+## Work history across workspaces (Implemented, Q4)
+
+Send `POST /api/v1/work-history/search` with the same browser session, Origin and JSON body as [work history](#work-history-implemented-s3). Send `x-expected-user-id` to check the signed-in account. A mismatch gives `401`. The response uses `no-store`. Keep the search text in the body.
+
+- Omit `workspaceId` to search all current memberships. Supply one workspace UUID to limit the search. A workspace without membership gives `404 WORKSPACE_NOT_FOUND`. The same account time zone, 30-day default and 366-day limit apply.
+- Read up to 50 items in the same order across all workspaces. Each item includes `workspace.id`, `workspace.name` and `workspace.owner`. Only Owner rows include billing, amounts and an invoice marker. For these rows, `mixedBilling` is true if the saved billing decisions differ. If all decisions are unknown, `billable` is null and `mixedBilling` is false.
+- Label billing filters and financial figures “Owned workspaces only”. With no workspace selection, either billing filter excludes all other workspaces. For a selected workspace without Owner access, either filter gives `403`.
+- Each page includes `totals.rows` and `totals.inRangeSeconds` for all visible matches. Each element of `days` gives the local end `date`, `rows` and `inRangeSeconds` for the full group, newest first. A session can end after the selected range. Its group includes only the time inside that range.
+- Only a search that includes an owned workspace returns `totals.owned`. It gives `billableSeconds`, `nonBillableSeconds`, `undecidedSeconds`, `noRateSeconds`, `amounts` and `hasMissingRate` for owned work in the range. Time without a rate is part of billable time. If `hasMissingRate` is true, the amounts are partial. The server sums saved prices and rounds once per currency.
+- Send `nextCursor` as `cursor` with the same selection and filters. Each page uses a new snapshot. If `totalsKey` changes, load the first page again. A change to membership, role or ownership invalidates the cursor. The server returns `400 VALIDATION_ERROR` or, for a lost selection, `404 WORKSPACE_NOT_FOUND`. Both errors include the detail code `work_access_changed`. Clear the previous results. Do not expand a lost selection to all workspaces.
+
 ## Tracked time per project (Implemented, P3)
 
 Send `GET /api/v1/workspaces/{id}/project-figures` with the current Personal or Team Owner's web session. The server rejects tokens. A Team Admin, Member or Viewer gets `403 FORBIDDEN`. A caller without membership gets `404 WORKSPACE_NOT_FOUND`.

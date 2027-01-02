@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type {
+  AllWorkHistory,
   DailyWork,
   DevelopmentCostReport,
   ProjectCurrency,
@@ -13,11 +14,13 @@ import { GET as projectFigures } from "@/app/api/v1/workspaces/[id]/project-figu
 import { GET as dailyWork } from "@/app/api/v1/workspaces/[id]/daily-work/route";
 import { GET as timeSummary } from "@/app/api/v1/workspaces/[id]/time-summary/route";
 import { GET as costReport } from "@/app/api/v1/workspaces/[id]/development-cost-report/route";
+import { POST as searchAll } from "@/app/api/v1/work-history/search/route";
 import { GET, POST } from "@/app/api/v1/workspaces/[id]/work-history/search/route";
 import { DELETE as remove, PATCH as transfer } from "@/app/api/v1/workspaces/[id]/members/route";
 import { POST as issue } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/terminal-tokens/route";
 import { PATCH as correct } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/time-entries/[entryId]/route";
 import { PATCH as timer } from "@/app/api/v1/workspaces/[id]/timer/route";
+import { dayBounds } from "@/lib/calendar-range";
 import { getDb } from "@/lib/db";
 import * as clock from "@/modules/invoices/clock";
 import { API_BASE_URL, apiRequest } from "../setup/api-request";
@@ -496,7 +499,16 @@ it("uses the caller's time zone, clips both clock changes and validates local da
         endsAt: new Date(midnight + 172800000),
       },
     });
-    expect(await history({ from: date, to: date })).toMatchObject({
+    const single = await history({ from: date, to: date });
+    const combined = await all(owner.cookie, {
+      from: date,
+      to: date,
+      workspaceId: scope.workspaceId,
+    });
+    expect(combined.items).toMatchObject(single.items);
+    expect(combined.days).toMatchObject([{ rows: 1, inRangeSeconds: hours * 3600 }]);
+    expect(combined.totals.inRangeSeconds).toBe(hours * 3600);
+    expect(single).toMatchObject({
       timeZone: timezone,
       timeZoneFallback: false,
       from: date,
@@ -1196,5 +1208,496 @@ it("reads one entry group for a selected project and skips entries when no proje
     expect(counts).toEqual([1]);
   } finally {
     spy.mockRestore();
+  }
+});
+
+function readAll(cookie: string, query: Query, extraHeaders: Record<string, string> = {}) {
+  return apiRequest(searchAll, "/work-history/search", {
+    method: "POST",
+    cookie,
+    headers: { ...headers, ...extraHeaders },
+    body: JSON.stringify(query),
+  });
+}
+
+async function all(cookie: string, query: Query = day): Promise<AllWorkHistory> {
+  const response = await readAll(cookie, query);
+  const body = await response.json();
+  expect(response.status, JSON.stringify(body.error)).toBe(200);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  expect(response.headers.has("set-cookie")).toBe(false);
+  return body.data;
+}
+
+it("matches each workspace search and isolates both recorder checks, notes and billing in one page", async () => {
+  const { owner, scope } = await fixture();
+  const userId = owner.userId;
+  const other = await createSignedInUser(db, "other@example.com");
+  const personal = await entry(scope, 0, 9, {}, [[9, "EUR", "1"]]);
+  const team = await project(
+    await createTeamWorkspace(db, userId, [{ userId: other.userId, role: "MEMBER" }]),
+  );
+  const shared = await entry(team.scope, 10, 19, { timerUserId: other.userId }, [[19, "EUR", "1"]]);
+  const roles = ["MEMBER", "ADMIN", "VIEWER"] as const;
+  const workspaces = [scope.workspaceId, team.scope.workspaceId];
+  const visible = [personal.id, shared.id];
+  for (const role of roles) {
+    const id = await createTeamWorkspace(db, other.userId, [{ userId, role }]);
+    workspaces.push(id);
+    const { scope: s, task } = await project(id);
+    const mine = await session(s, { timerUserId: userId, description: "Recorded" });
+    const theirs = await session(s, {
+      timerUserId: other.userId,
+      description: "Private",
+      taskId: task.id,
+    });
+    await entry(s, 20, 30, { timerUserId: userId, completedSessionId: mine.id }, [
+      [30, "USD", "72"],
+    ]);
+    await entry(s, 30, 40, { timerUserId: userId, completedSessionId: theirs.id }, [[40]]);
+    await entry(s, 40, 50, { timerUserId: other.userId, completedSessionId: mine.id });
+    const separate = await entry(
+      s,
+      50,
+      60,
+      { timerUserId: userId, description: "Private", taskId: task.id },
+      [[60]],
+    );
+    visible.push(mine.id, separate.id);
+    await db.project.update({ where: { id: s.projectId }, data: { archivedAt: at(300) } });
+    await db.task.update({ where: { id: task.id }, data: { archivedAt: at(300) } });
+    const billingFilters: Query[] = [
+      { billable: true },
+      { billable: false },
+      { missingRate: true },
+    ];
+    for (const filter of billingFilters)
+      expect((await readAll(owner.cookie, { ...day, workspaceId: id, ...filter })).status).toBe(
+        403,
+      );
+    const byTask = await all(owner.cookie, { ...day, taskId: task.id });
+    expect(byTask).toMatchObject({
+      items: [],
+      days: [],
+      totals: { rows: 0, inRangeSeconds: 0 },
+      nextCursor: null,
+    });
+  }
+  const combined = await all(owner.cookie);
+  expect(combined.items.map((r) => r.id).sort()).toEqual(visible.sort());
+  expect(combined.days).toEqual([{ date: day.from, rows: 8, inRangeSeconds: 78 }]);
+  expect(combined.totals).toEqual({
+    rows: 8,
+    inRangeSeconds: 78,
+    owned: {
+      billableSeconds: 18,
+      nonBillableSeconds: 0,
+      undecidedSeconds: 0,
+      noRateSeconds: 0,
+      amounts: [{ currency: "EUR", amount: "0.01" }],
+      hasMissingRate: false,
+    },
+  });
+  for (const [index, id] of workspaces.entries()) {
+    const single = await all(owner.cookie, { ...day, workspaceId: id });
+    const previous: WorkHistory = (
+      await (
+        await apiRequest(POST, `/workspaces/${id}/work-history/search`, {
+          method: "POST",
+          params: { id },
+          cookie: owner.cookie,
+          headers,
+          body: JSON.stringify(day),
+        })
+      ).json()
+    ).data;
+    const { name } = await db.workspace.findUniqueOrThrow({ where: { id } });
+    expect(single.items).toEqual(combined.items.filter((r) => r.workspace.id === id));
+    expect(single.items).toEqual(
+      previous.items.map((r) => ({
+        ...r,
+        workspace: { id, name, owner: index < 2 },
+        ...(index < 2 ? { mixedBilling: false } : {}),
+      })),
+    );
+    if (index >= 2) {
+      expect(single.totals).toEqual(previous.totals);
+      expect(JSON.stringify(single)).not.toMatch(
+        /billable|amount|currency|rate|invoice|price|private|überprüfung|mixedBilling/i,
+      );
+      expect(single.items).toMatchObject([
+        { task: null, description: null, project: { archived: true } },
+        { description: "Recorded", workedSeconds: 10 },
+      ]);
+    } else expect(single.totals.owned).toMatchObject({ amounts: previous.totals!.amounts });
+  }
+  const hiddenFilters: Query[] = [
+    { q: "private" },
+    { q: "überprüfung" },
+    { billable: false },
+    { missingRate: true },
+  ];
+  for (const filter of hiddenFilters) {
+    const empty = await all(owner.cookie, { ...day, ...filter });
+    expect(empty).toMatchObject({
+      items: [],
+      days: [],
+      totals: { rows: 0, inRangeSeconds: 0, owned: { amounts: [], noRateSeconds: 0 } },
+      nextCursor: null,
+    });
+  }
+  expect((await all(owner.cookie, { ...day, q: "recorded" })).items).toHaveLength(3);
+  expect((await all(owner.cookie, { ...day, billable: true })).totals).toEqual({
+    ...combined.totals,
+    rows: 2,
+    inRangeSeconds: 18,
+  });
+  expect((await readAll(other.cookie, { workspaceId: scope.workspaceId })).status).toBe(404);
+});
+
+it("groups ends once per account date across clock changes and fractional offsets", async () => {
+  const { owner, scope } = await fixture();
+  for (const [timezone, from, to, midnight] of [
+    ["America/Winnipeg", "2026-12-01", "2026-12-02", "2026-12-02T05:00Z"],
+    ["America/New_York", "2025-03-09", "2025-03-10", "2025-03-10T04:00Z"],
+    ["America/New_York", "2025-11-02", "2025-11-03", "2025-11-03T05:00Z"],
+    ["Asia/Kathmandu", "2025-05-01", "2025-05-02", "2025-05-01T18:15Z"],
+    ["-03:30", "2025-06-01", "2025-06-02", "2025-06-02T03:30Z"],
+  ] as const) {
+    await db.userPreferences.update({ where: { userId: owner.userId }, data: { timezone } });
+    const boundary = (Date.parse(midnight) - +at(0)) / 1000;
+    for (const offset of [-1800, 1800, 5400])
+      await entry(scope, boundary + offset - 600, boundary + offset);
+    // Some releases of the account calendar still use UTC-06 in Winnipeg.
+    const rows =
+      timezone === "America/Winnipeg" && +dayBounds(to, timezone).start > Date.parse(midnight)
+        ? 1
+        : 2;
+    const latest = { date: to, rows, inRangeSeconds: rows * 600 };
+    expect((await all(owner.cookie, { from, to })).days).toEqual([
+      latest,
+      { date: from, rows: 3 - rows, inRangeSeconds: (3 - rows) * 600 },
+    ]);
+    expect((await all(owner.cookie, { from: to, to })).days).toEqual([latest]);
+  }
+});
+
+it("combines distinct ends after the range only on the same local date", async () => {
+  const { owner, scope } = await fixture();
+  for (const end of [86400, 86401, 172800]) await entry(scope, 86390, end);
+  expect((await all(owner.cookie)).days).toEqual([
+    { date: "2025-01-04", rows: 1, inRangeSeconds: 10 },
+    { date: "2025-01-03", rows: 2, inRangeSeconds: 20 },
+  ]);
+});
+
+it("groups whole sessions by local end date and clips saved segments and billing decisions", async () => {
+  const { owner, scope } = await fixture();
+  const link = { completedSessionId: (await session(scope)).id };
+  await db.userPreferences.update({
+    where: { userId: owner.userId },
+    data: { timezone: "Asia/Tokyo" },
+  });
+  await entry(scope, -32410, -32370, link, [
+    [-32390, "EUR", "36"],
+    [-32380],
+    [-32370, "USD", "72"],
+  ]);
+  await entry(scope, 54000, 54060, { ...link, billable: false });
+  await entry(scope, 0, 20, { billable: null });
+  await entry(scope, 40, 50);
+  const result = await all(owner.cookie);
+  expect(result.items).toMatchObject([
+    { mixedBilling: true, billable: null, pausedSeconds: 86370 },
+    { mixedBilling: false, billable: false },
+    { mixedBilling: false, billable: null },
+  ]);
+  expect(result.days).toEqual([
+    { date: "2025-01-03", rows: 1, inRangeSeconds: 30 },
+    { date: day.from, rows: 2, inRangeSeconds: 30 },
+  ]);
+  expect(result.totals).toEqual({
+    rows: 3,
+    inRangeSeconds: 60,
+    owned: {
+      billableSeconds: 30,
+      nonBillableSeconds: 10,
+      undecidedSeconds: 20,
+      noRateSeconds: 10,
+      hasMissingRate: true,
+      amounts: [
+        { currency: "EUR", amount: "0.10" },
+        { currency: "USD", amount: "0.20" },
+      ],
+    },
+  });
+  const prior = await all(owner.cookie, {
+    from: "2025-01-01",
+    to: "2025-01-01",
+    missingRate: true,
+  });
+  expect(prior.items).toMatchObject([{ hasMissingRate: true }]);
+  expect(prior.totals.owned).toMatchObject({
+    noRateSeconds: 0,
+    hasMissingRate: false,
+    amounts: [{ currency: "EUR", amount: "0.10" }],
+  });
+  expect((await all(owner.cookie, { ...day, billable: true })).items).toEqual([]);
+});
+
+it("pages ties across workspaces and kinds without counting hidden matches or leaking them through the cursor", async () => {
+  const { owner, scope } = await fixture();
+  const other = await createSignedInUser(db, "other@example.com");
+  const team = await project(
+    await createTeamWorkspace(db, other.userId, [{ userId: owner.userId, role: "VIEWER" }]),
+  );
+  const timerUserId = owner.userId;
+  const linked = await session(team.scope, { timerUserId });
+  await entry(team.scope, 0, 10, { timerUserId, completedSessionId: linked.id });
+  const entries = Array.from({ length: 50 }, (_, i) => ({
+    ...(i % 2 ? scope : team.scope),
+    timerUserId: i % 2 ? null : timerUserId,
+    id: i === 49 ? linked.id : "ffffffff" + randomUUID().slice(8),
+    creationKey: randomUUID(),
+    startsAt: at(0),
+    endsAt: at(10),
+    billable: false,
+  }));
+  await db.timeEntry.createMany({ data: entries });
+  const first = await all(owner.cookie);
+  const cursor = first.nextCursor!;
+  expect(first.items).toHaveLength(50);
+  expect(first.items.at(-1)).toMatchObject({ kind: "session", id: linked.id });
+  expect(first.days).toEqual([{ date: day.from, rows: 51, inRangeSeconds: 510 }]);
+  await db.timeEntry.createMany({
+    data: entries.map(() => ({
+      ...team.scope,
+      creationKey: randomUUID(),
+      timerUserId: other.userId,
+      startsAt: at(0),
+      endsAt: at(30),
+      description: "Secret",
+    })),
+  });
+  expect(await all(owner.cookie)).toEqual(first);
+  expect(await all(owner.cookie, { ...day, q: "Secret" })).toMatchObject({
+    items: [],
+    days: [],
+    nextCursor: null,
+    totals: { rows: 0, inRangeSeconds: 0 },
+  });
+  const last = await all(owner.cookie, { ...day, cursor });
+  expect(last.items).toMatchObject([{ kind: "entry", id: linked.id }]);
+  expect(last.nextCursor).toBeNull();
+  expect(last.days).toEqual(first.days);
+  expect(last.totalsKey).toBe(first.totalsKey);
+  expect([...first.items, ...last.items].map((r) => r.id)).toEqual(
+    [...entries.map((e) => e.id), linked.id].sort().reverse(),
+  );
+  await entry(scope, 10, 20);
+  expect((await all(owner.cookie, { ...day, cursor })).totalsKey).not.toBe(first.totalsKey);
+  const changes: Query[] = [
+    { workspaceId: scope.workspaceId },
+    { projectId: scope.projectId },
+    { q: "hi" },
+    { from: "2025-01-01" },
+    { taskId: team.task.id },
+    { billable: true },
+    { missingRate: true },
+    { cursor: cursor.slice(1) },
+  ];
+  for (const change of changes)
+    expect((await readAll(owner.cookie, { ...day, cursor, ...change })).status).toBe(400);
+  expect((await readAll(other.cookie, { ...day, cursor })).status).toBe(400);
+  await db.userPreferences.update({
+    where: { userId: timerUserId },
+    data: { timezone: "Europe/Sofia" },
+  });
+  expect((await readAll(owner.cookie, { ...day, cursor })).status).toBe(400);
+});
+
+it("refuses cursors on role, version, rejoin, removal and transfer before reading work", async () => {
+  const { id, owner, scope } = await fixture(true);
+  const member = await createSignedInUser(db, "member@example.com");
+  const key = { workspaceId: id, userId: member.userId };
+  const where = { workspaceId_userId: key };
+  await db.workspaceMember.create({
+    data: { ...key, role: "MEMBER", membershipVersion: null, createdAt: at(1) },
+  });
+  await db.timeEntry.createMany({
+    data: Array.from({ length: 51 }, () => ({
+      ...scope,
+      creationKey: randomUUID(),
+      timerUserId: member.userId,
+      startsAt: at(0),
+      endsAt: at(10),
+      billable: false,
+    })),
+  });
+  const rejected = async (cookie: string, cursor: string, query: Query = day, status = 400) => {
+    const response = await readAll(cookie, { ...query, cursor });
+    expect(response.status).toBe(status);
+    const body = await response.json();
+    expect(body).not.toHaveProperty("data");
+    expect(body.error.details).toEqual([{ path: ["cursor"], code: "work_access_changed" }]);
+  };
+  const old = (await all(member.cookie)).nextCursor!;
+  await db.workspaceMember.update({ where, data: { role: "ADMIN" } });
+  await rejected(member.cookie, old);
+  await db.workspaceMember.update({ where, data: { role: "MEMBER", createdAt: at(2) } });
+  await rejected(member.cookie, old);
+  const before = await all(member.cookie);
+  const selected = { ...day, workspaceId: id };
+  const chosen = await all(member.cookie, selected);
+  await db.workspaceMember.delete({ where });
+  await rejected(member.cookie, before.nextCursor!);
+  await rejected(member.cookie, chosen.nextCursor!, selected, 404);
+  expect((await all(member.cookie)).items).toEqual([]);
+  expect((await readAll(member.cookie, selected)).status).toBe(404);
+  const { membershipVersion } = await db.workspaceMember.create({
+    data: { ...key, role: "MEMBER", createdAt: at(2) },
+  });
+  await rejected(member.cookie, before.nextCursor!);
+  const versioned = await all(member.cookie);
+  await db.workspaceMember.update({ where, data: { membershipVersion: randomUUID() } });
+  await rejected(member.cookie, versioned.nextCursor!);
+  await db.workspaceMember.update({ where, data: { membershipVersion } });
+  const previousOwner = await all(owner.cookie, { ...selected, billable: false });
+  const response = await apiRequest(transfer, `/workspaces/${id}/members`, {
+    params: { id },
+    method: "PATCH",
+    headers,
+    cookie: owner.cookie,
+    body: JSON.stringify({ userId: member.userId, membershipVersion }),
+  });
+  expect(response.status).toBe(200);
+  await rejected(owner.cookie, previousOwner.nextCursor!, { ...selected, billable: false });
+  await rejected(member.cookie, versioned.nextCursor!);
+  expect((await all(owner.cookie, selected)).items).toEqual([]);
+  expect((await all(member.cookie, selected)).totals.owned).toMatchObject({
+    nonBillableSeconds: 510,
+  });
+});
+
+it("skips receipt checks and cross-workspace totals for a workspace Owner", async () => {
+  const { history } = await fixture();
+  const client: { query(config: QueryConfig): Promise<QueryResult> } = Client.prototype;
+  const spy = vi.spyOn(client, "query");
+  try {
+    await history();
+    await history({ ...day, q: "review" });
+    const statements = spy.mock.calls
+      .map(([config]) => config.text)
+      .filter((text) => text?.includes('"TimeEntryPriceSegment"'));
+    expect(statements).toHaveLength(2);
+    for (const [index, text] of statements.entries()) {
+      expect(text).not.toMatch(/ProjectTimerRequest|mixedBilling|billableSeconds|width_bucket/);
+      expect(text.match(/"CompletedTimerSession"/g)).toHaveLength(index + 1);
+      expect(text.match(/FROM matched/g)).toHaveLength(index + 2);
+    }
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it("checks the live session and membership in the main query and reads one snapshot", async () => {
+  const { owner, scope } = await fixture();
+  const other = await createSignedInUser(db, "other@example.com");
+  await createTeamWorkspace(db, other.userId, [{ userId: owner.userId, role: "MEMBER" }]);
+  await entry(scope, 0, 10);
+  const client: { query(config: QueryConfig): Promise<QueryResult> } = Client.prototype;
+  const run = client.query;
+  let main = 0,
+    markers = 0;
+  const spy = vi.spyOn(client, "query").mockImplementation(async function (
+    this: Client,
+    config,
+    ...rest: unknown[]
+  ) {
+    const text = config.text ?? "";
+    if (text.includes('"InvoiceLine"')) markers++;
+    else if (text.includes('FROM "TimeEntry"')) {
+      main++;
+      for (const table of ["Session", "WorkspaceMember", "Workspace", "ProjectTimerRequest"])
+        expect(text).toContain('"' + table + '"');
+      await entry(scope, 10, 20);
+    }
+    return Reflect.apply(run, this, [config, ...rest]);
+  });
+  try {
+    expect((await all(owner.cookie)).totals.rows).toBe(1);
+    expect([main, markers]).toEqual([1, 1]);
+  } finally {
+    spy.mockRestore();
+  }
+  expect((await all(owner.cookie)).totals.rows).toBe(2);
+});
+
+it("checks the expected account, private body, zone fallback and local date limits", async () => {
+  const { owner } = await fixture();
+  const expected = { "x-expected-user-id": owner.userId };
+  expect((await readAll(owner.cookie, day, expected)).status).toBe(200);
+  expect((await readAll(owner.cookie, day, { "x-expected-user-id": randomUUID() })).status).toBe(
+    401,
+  );
+  expect((await readAll(owner.cookie, day, { origin: "https://example.net" })).status).toBe(403);
+  const logs = captureLogs();
+  try {
+    const text = "PrivateHistoryProbe";
+    for (const [q, status] of [
+      [text, 200],
+      [text.repeat(8), 400],
+    ] as const) {
+      const response = await readAll(owner.cookie, { q });
+      expect(response.status).toBe(status);
+      expect(await response.text()).not.toContain(text);
+    }
+    expect(JSON.stringify(logs.lines())).not.toContain(text);
+  } finally {
+    logs.restore();
+  }
+  const invalid: Query[] = [
+    { unknown: true },
+    { q: "x" },
+    { workspaceId: "bad" },
+    { ...day, to: "2026-01-03" },
+  ];
+  for (const query of invalid) expect((await readAll(owner.cookie, query)).status).toBe(400);
+  await db.userPreferences.update({
+    where: { userId: owner.userId },
+    data: { timezone: "Invalid/Zone" },
+  });
+  const defaults = await all(owner.cookie, {});
+  expect(defaults).toMatchObject({ timeZone: "UTC", timeZoneFallback: true });
+  expect(Date.parse(defaults.to) - Date.parse(defaults.from)).toBe(29 * 86400000);
+});
+
+it("requires both ownership checks and excludes invalid Personal memberships", async () => {
+  const { owner, scope, id } = await fixture();
+  const other = await createSignedInUser(db, "other@example.com");
+  const team = await project(await createTeamWorkspace(db, owner.userId));
+  for (const s of [scope, team.scope]) {
+    await entry(s, 0, 10, { timerUserId: owner.userId, description: "Hidden" });
+    await entry(s, 10, 20, { timerUserId: other.userId, description: "Other" });
+    await db.workspaceMember.update({
+      where: { workspaceId_userId: { workspaceId: s.workspaceId, userId: owner.userId } },
+      data: { role: "MEMBER" },
+    });
+    await db.workspaceMember.create({
+      data: { workspaceId: s.workspaceId, userId: other.userId, role: "OWNER" },
+    });
+  }
+  for (const user of [owner, other]) {
+    const result = await all(user.cookie);
+    expect(result.items).toMatchObject([
+      { workspace: { id: team.scope.workspaceId, owner: false }, description: null },
+    ]);
+    expect(result.totals.inRangeSeconds).toBe(10);
+    expect(
+      (await readAll(user.cookie, { workspaceId: team.scope.workspaceId, billable: true })).status,
+    ).toBe(403);
+    expect((await readAll(user.cookie, { workspaceId: id })).status).toBe(
+      user === owner ? 403 : 404,
+    );
   }
 });

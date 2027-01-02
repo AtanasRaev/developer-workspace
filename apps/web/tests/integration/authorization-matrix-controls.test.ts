@@ -1347,6 +1347,12 @@ async function prepare(operation: Operation) {
         },
       ],
     },
+    searchAllWorkHistory: {
+      body: { from: date, to: date, workspaceId: id },
+      changes: [],
+      effects: [],
+      data: record({ items: includes({ id: entryId }), totals: record({ inRangeSeconds: 3600 }) }),
+    },
     searchWorkHistory: {
       body: { from: date, to: date },
       changes: [],
