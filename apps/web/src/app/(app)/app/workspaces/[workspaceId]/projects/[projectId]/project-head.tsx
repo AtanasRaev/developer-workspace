@@ -60,7 +60,7 @@ export async function ProjectHead({
   }
   tab(path, "Overview", "grid-2x2");
   tab(projectTasks({ project, workspace }), "Tasks", "tasks");
-  tab(path + "/github", "GitHub", "orbit");
+  tab(path + "/github", "GitHub", "githubMark");
   tab(base + "/time" + filter, "Time", "time");
   if (isOwner && workspace.type === "PERSONAL")
     tab(base + "/herdr-monitoring/history" + filter, "AI agents", "bot");
@@ -154,7 +154,7 @@ export async function ProjectHead({
                 <bdi>{workspace.name}</bdi>
               </span>
               <span className="flex min-w-0 flex-wrap items-center gap-1">
-                <Icon name="orbit" className="size-4" />
+                <Icon name="githubMark" className="size-4" />
                 {current === "Overview" ? (
                   <OverviewRepository initial={{ name: repo.name, status: repo.status }} />
                 ) : (

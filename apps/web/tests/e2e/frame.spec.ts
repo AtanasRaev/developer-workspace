@@ -115,7 +115,27 @@ test("the frame has one heading and the correct destination for Owners and Membe
         await expect(
           tab.locator("main").getByRole("heading", { name: await h1.innerText(), exact: true }),
         ).toHaveCount(1);
-        const active = tab.locator("aside [aria-current]");
+        const active = tab.locator('aside :is([aria-current="location"], [aria-current="page"])');
+        await expect(tab.locator(".connection-status")).toContainText("GitHub");
+        await expect(
+          tab.locator(".connection-status").getByText("Herdr", { exact: false }),
+        ).toHaveCount(id === team ? 0 : 1);
+        if (path === base + "time/new") {
+          await expect(tab.locator(".page-context")).toHaveText(/Time tracking\s*\/\s*Add time/);
+        }
+        if (path === project + "/github") {
+          const mark = await tab.locator(".connection-status path").first().getAttribute("d");
+          await expect(tab.locator('.page-tabs a[href$="/github"] path')).toHaveAttribute(
+            "d",
+            mark!,
+          );
+          await expect(
+            tab
+              .getByText(/^GitHub · /)
+              .locator("..")
+              .locator("path"),
+          ).toHaveAttribute("d", mark!);
+        }
         await expect(active).toHaveCount(1);
         if (current) await expect(active).toHaveText(current);
         else {
@@ -138,7 +158,16 @@ test("the frame has one heading and the correct destination for Owners and Membe
         }
       }
     }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/app/workspaces/" + team + "/projects");
+    await page.locator('summary[aria-label^="Switch workspace"]').click();
+    const currentTeam = page.locator('.workspace-list a[aria-current="true"]');
+    await expect(currentTeam).toHaveAttribute("href", "/app/workspaces/" + team + "/projects");
+    await expect(currentTeam.locator("svg")).toHaveCount(2);
     await page.goto("/app/tasks");
+    const main = page.getByRole("main");
+    await main.focus();
+    await expect(main).toHaveCSS("outline-style", "none");
     for (const [width, sidebar, gutter, tabGap] of [
       [1440, 211, 18, 19],
       [1500, 211, 18, 19],
@@ -164,7 +193,10 @@ test("the frame has one heading and the correct destination for Owners and Membe
       if (width === 390) await page.locator("#open-menu").click();
       await page.locator(".sidebar-profile summary").click();
       const profile = page.getByRole("group", { name: "Profile options" });
-      await expect(profile.getByRole("button", { name: "Sign out" })).toBeEnabled();
+      const signOut = profile.getByRole("button", { name: "Sign out" });
+      await expect(signOut).toBeEnabled();
+      await expect(signOut).toHaveCSS("display", "flex");
+      await expect(signOut).toHaveCSS("border-width", "0px");
       await expect(profile.getByRole("link", { name: "Settings" })).toHaveAttribute(
         "href",
         "/app/settings",
@@ -203,6 +235,7 @@ test("only a press checks visible Unknown connections and refreshes the counts",
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
+  const problemId = randomUUID();
   let posts = 0,
     reads = 0,
     done = false;
@@ -222,12 +255,20 @@ test("only a press checks visible Unknown connections and refreshes the counts",
         data: {
           github: {
             total: 53,
-            unknown: done ? 2 : 3,
-            checkableUnknown: done ? 1 : 2,
-            problems: 0,
-            connections: [row, { ...row, projectId: other, canCheck: false, state: "unknown" }],
+            unknown: done ? 21 : 22,
+            checkableUnknown: done ? 20 : 21,
+            problems: 1,
+            connections: [
+              row,
+              { ...row, projectId: problemId, state: "problem", reason: "access_lost" },
+              { ...row, projectId: other, canCheck: false, state: "unknown" },
+            ],
           },
-          herdr: { online: 0, total: 0, devices: [] },
+          herdr: {
+            online: 1,
+            total: 1,
+            devices: [{ id: other, name: "Desk", online: true, lastHeartbeatAt: row.verifiedAt }],
+          },
         },
       },
     });
@@ -248,11 +289,29 @@ test("only a press checks visible Unknown connections and refreshes the counts",
   await page.clock.install();
   await page.goto("/app/workspaces/" + id + "/projects");
   const git = page.locator(".connection-status summary").first();
-  await expect(git).toContainText("Unknown");
+  await expect(git).toContainText("1 problem");
+  const herdr = page.locator(".connection-status summary").last();
+  await herdr.press("Enter");
+  const device = page.getByRole("group", { name: "Herdr connections" }).getByRole("link");
+  await expect(device.locator(".bg-success")).toBeVisible();
+  await expect(device).toHaveAccessibleName(/Connected\s*, Checked/);
   await git.press("Enter");
   const list = page.getByRole("group", { name: "GitHub connections" });
   const check = list.getByRole("button", { name: "Check now" });
-  await expect(list.getByText("1 more: check them on their project page.")).toBeVisible();
+  await expect(list.getByText("20 more: check them on their project page.")).toBeVisible();
+  await expect(list.getByRole("status")).toHaveText("21 left to check");
+  const problem = list.getByRole("link").nth(1);
+  await expect(problem.locator(".bg-warning")).toBeVisible();
+  await expect(problem.locator("time.text-muted-foreground")).toBeVisible();
+  await expect(problem).toHaveAccessibleName(/Access lost\s*, Checked/);
+  for (const colorScheme of ["dark", "light"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await check.hover();
+    await expect(check).toHaveCSS(
+      "background-color",
+      colorScheme === "dark" ? "rgb(202, 177, 255)" : "rgb(100, 59, 185)",
+    );
+  }
   await expect(list.getByRole("link").first()).toHaveAttribute(
     "href",
     "/app/workspaces/" + id + "/projects/" + projectId + "/github",
@@ -262,22 +321,32 @@ test("only a press checks visible Unknown connections and refreshes the counts",
   await expect(list.getByRole("link").last()).toContainText(other.slice(-8));
   await check.dblclick();
   await expect(check).toBeDisabled();
+  await expect(list).toBeFocused();
   await expect(list.getByRole("link").first()).toContainText("Checking");
   await expect(list.getByRole("link").last()).toContainText("Unknown");
   await expect.poll(() => posts).toBe(1);
   release();
   await expect(list.getByText("Check failed. Try again.")).toBeVisible();
-  await expect(git).toContainText("Unknown");
+  await expect(git).toContainText("1 problem");
   await check.press("Enter");
   await expect(list.getByRole("link").first()).toContainText("Connected");
   await expect(check).toHaveCount(0);
+  await expect(list.getByText(/left to check/)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(git).toBeFocused();
+  await git.press("Enter");
   expect(posts).toBe(2);
+  done = false;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await check.focus();
+  done = true;
   await page.route("**/api/v1/connection-status*", (route) => route.abort(), { times: 1 });
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await expect(list.getByRole("link")).toHaveCount(0);
+  await expect(list).toBeFocused();
   await expect(git).toContainText("Unknown");
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-  await expect(list.getByRole("link")).toHaveCount(2);
+  await expect(list.getByRole("link")).toHaveCount(3);
   const visibleReads = reads;
   await page.clock.fastForward(60001);
   await expect.poll(() => reads).toBe(visibleReads + 1);

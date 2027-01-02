@@ -49,15 +49,9 @@ export default async function NewTimeEntryPage({
   return (
     <main id="main-content" tabIndex={-1} className="grid w-full min-w-0 gap-5 wrap-anywhere">
       {(!projects.length || !supported) && <WorkPageAccess access={access} />}
-      <PageHead
-        title="Add time"
-        actions={
-          <a href={back} className="underline">
-            Back to Time tracking
-          </a>
-        }
-      />
+      <PageHead title="Add time" parent={{ href: back, label: "Time tracking", icon: "time" }} />
       <header>
+        <h1 className="text-2xl font-semibold tracking-tight">Add time</h1>
         <TimeEntryZone timeZone={timeZone} supported={supported} />
       </header>
       {!projects.length ? (
