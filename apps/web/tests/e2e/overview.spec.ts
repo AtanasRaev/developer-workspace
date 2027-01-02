@@ -492,6 +492,7 @@ for (const [path, label] of [
     } else await expect(main(page)).toContainText("Could not load " + label + ".");
     if (path === "daily-work")
       await expect(metric(page, "Worked this month")).toHaveText("Unknown");
+    await expect(main(page)).not.toContainText("Loading GitHub");
     requests.length = 0;
     const retry =
       path === "daily-work" || path === "finance-history"
@@ -837,6 +838,7 @@ test("only the running project moves first and the focused row follows it", asyn
   await expect(rows(page).first().getByRole("link")).toHaveAttribute("href", p.path);
   await expect(rows(page)).toHaveCount(5);
   await expect(timer(page)).toContainText("Saved rate · No rate");
+  await expect(main(page)).not.toContainText("Loading GitHub");
   const reads: string[] = [];
   page.on("request", (r) => {
     if (r.url().includes(p.api)) reads.push(new URL(r.url()).pathname);
@@ -906,6 +908,9 @@ test("sign-out in a second tab clears Overview before Back, Forward and another 
     .getByRole("region", { name: "Daily activity" })
     .getByRole("button", { name: "Show details" })
     .click();
+  const previous = main(page).getByRole("button", { name: "Previous day" });
+  await expect(main(page).getByRole("link", { name: /Update dashboard/ })).toBeVisible();
+  await previous.press("Enter");
   await expect(main(page).getByRole("link", { name: /Update dashboard/ })).toBeVisible();
   const other = await page.context().newPage();
   await other.goto("/app");
@@ -953,6 +958,12 @@ test("sign-out in a second tab clears Overview before Back, Forward and another 
   await expect(page.locator("body")).not.toContainText("Coastal survey");
   await page.goto("/app");
   await expect(main(page)).toContainText("No active projects.");
+  await previous.press("Enter");
+  await expect(main(page).getByRole("link", { name: "Connect GitHub" })).toBeVisible();
+  await main(page)
+    .getByRole("region", { name: "Daily activity" })
+    .getByRole("button", { name: "Show details" })
+    .click();
   await expect(page.locator("body")).not.toContainText("Coastal survey");
   await expect(page.locator("body")).not.toContainText("Update dashboard");
   await expect(page.locator('input[value="Private route"]')).toHaveCount(0);

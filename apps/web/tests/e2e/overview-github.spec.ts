@@ -204,3 +204,157 @@ test("a late GitHub reply cannot replace the selected day", async ({ page }) => 
   await expect(daily(page)).not.toContainText("Update dashboard");
   await expect(counts(page)).toHaveText("Open PRs0");
 });
+
+async function fixedDay(page: Page) {
+  const p = await personal(page);
+  await setE2eTimeZone(owner.email, "UTC");
+  await page.clock.install({ time: new Date("2026-10-25T18:00:00Z") });
+  return p;
+}
+const move = (page: Page, direction = "Previous") =>
+  daily(page)
+    .getByRole("button", { name: direction + " day" })
+    .press("Enter");
+const waiting = "GitHub activity loads shortly";
+
+async function openDay(page: Page, initial: string) {
+  await page.goto("/app");
+  await expect(daily(page)).toContainText(initial);
+  await page.clock.pauseAt(new Date("2026-10-25T18:00:30Z"));
+}
+
+test("only settled days cost a read and a cached day never rolls back Open PRs", async ({
+  page,
+}) => {
+  const p = await fixedDay(page);
+  const days: string[] = [];
+  await page.route(path, (route) => {
+    const from = new URL(route.request().url()).searchParams.get("from")!;
+    days.push(from.slice(8, 10));
+    const data = sampleActivity([p.id], Date.parse(from));
+    const project = data.projects[0]!;
+    if (project.status === "read") {
+      project.openPullRequests = days.length - 1;
+      if (days.length === 3) project.incomplete = ["history"];
+    }
+    return route.fulfill({ json: { data } });
+  });
+  await openDay(page, "2 commits, 1 PR event");
+  await expect(counts(page)).toHaveText("Open PRs0");
+  for (let i = 0; i < 3; i++) {
+    await page.clock.runFor(300);
+    await move(page);
+  }
+  await page.clock.runFor(450);
+  expect(days).toEqual(["25"]);
+  await page.clock.runFor(100);
+  await expect(counts(page)).toHaveText("Open PRs1");
+  await move(page);
+  await expect(counts(page)).toHaveText("Open PRs1");
+  await page.clock.runFor(550);
+  await expect(daily(page)).toContainText("Incomplete");
+  await move(page, "Next");
+  await expect(daily(page)).toContainText("2 commits, 1 PR event");
+  await page.clock.runFor(600);
+  expect(days).toEqual(["25", "22", "21"]);
+  await expect(counts(page)).toHaveText("Open PRs2");
+  await move(page);
+  await page.clock.runFor(550);
+  await expect(counts(page)).toHaveText("Open PRs3");
+  const field = page.getByLabel("Activity day", { exact: true });
+  await field.fill("2026-10-25");
+  await page.clock.runFor(550);
+  await expect(counts(page)).toHaveText("Open PRs4");
+  await move(page);
+  await move(page, "Next");
+  await page.clock.runFor(550);
+  await expect(counts(page)).toHaveText("Open PRs5");
+  expect(days).toEqual(["25", "22", "21", "21", "25", "25"]);
+});
+
+test("429 keeps marks only on the same day and retries only the final day once", async ({
+  page,
+}) => {
+  const p = await fixedDay(page);
+  const days: string[] = [];
+  await page.route(path, (route) => {
+    const from = new URL(route.request().url()).searchParams.get("from")!;
+    days.push(from.slice(8, 10));
+    if (days.length === 2) return route.fulfill({ status: 429, json: {} });
+    const data = sampleActivity([p.id], Date.parse(from));
+    const project = data.projects[0]!;
+    if (project.status === "read" && days.length === 1) project.incomplete = ["branches"];
+    return route.fulfill({ json: { data } });
+  });
+  await openDay(page, "Incomplete");
+  const area = daily(page);
+  const card = area.locator("..");
+  const mark = area.getByRole("button", { name: /Update dashboard/ });
+  await expect(mark).toBeVisible();
+  await retry(page).press("Enter");
+  await page.clock.runFor(50);
+  await expect(area.getByRole("status")).toHaveText(waiting);
+  await expect(retry(page)).toHaveCount(0);
+  await expect(mark).toBeVisible();
+  expect((await card.boundingBox())!.height).toBe(254);
+  await move(page);
+  await page.clock.runFor(800);
+  await move(page);
+  await page.clock.fastForward(28500);
+  await expect(mark).toHaveCount(0);
+  await expect(area).not.toContainText(/Incomplete|PR event|Unknown/);
+  await expect(area).toContainText(waiting);
+  await expect(counts(page)).toHaveText("Open PRs1");
+  expect(days).toEqual(["25", "25"]);
+  await page.clock.fastForward(1000);
+  await expect(area).toContainText("2 commits, 1 PR event");
+  await page.clock.fastForward(61000);
+  expect(days).toEqual(["25", "25", "23"]);
+});
+
+test("a second 429 needs Try again and leaving cancels the next wait", async ({ page }) => {
+  const p = await fixedDay(page);
+  let calls = 0;
+  await page.route(path, (route) => {
+    calls++;
+    return route.fulfill({ status: 429, json: {} });
+  });
+  await openDay(page, waiting);
+  const area = daily(page);
+  await page.clock.fastForward(30500);
+  await expect(area).toContainText("Could not load GitHub activity.");
+  await page.clock.fastForward(61000);
+  expect(calls).toBe(2);
+  await retry(page).press("Enter");
+  await page.clock.runFor(50);
+  await expect(area).toContainText(waiting);
+  await page.goto(p.root + "/projects");
+  await page.clock.fastForward(61000);
+  expect(calls).toBe(3);
+});
+
+test("a saved time zone change discards even complete earlier days", async ({ page }) => {
+  const p = await fixedDay(page);
+  const starts: string[] = [];
+  await page.route(path, (route) => {
+    const from = new URL(route.request().url()).searchParams.get("from")!;
+    starts.push(from);
+    return route.fulfill({ json: { data: sampleActivity([p.id], Date.parse(from)) } });
+  });
+  await openDay(page, "2 commits, 1 PR event");
+  await move(page);
+  await page.clock.runFor(550);
+  await expect(daily(page)).toContainText("2 commits, 1 PR event");
+  await expect(counts(page)).toHaveText("Open PRs1");
+  await setE2eTimeZone(owner.email, "Europe/Sofia");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(daily(page)).toContainText("Loading GitHub");
+  await expect(counts(page)).toHaveText("Open PRs");
+  await page.clock.runFor(550);
+  await expect(counts(page)).toHaveText("Open PRs1");
+  expect(starts).toEqual([
+    "2026-10-25T00:00:00.000Z",
+    "2026-10-24T00:00:00.000Z",
+    "2026-10-23T21:00:00.000Z",
+  ]);
+});

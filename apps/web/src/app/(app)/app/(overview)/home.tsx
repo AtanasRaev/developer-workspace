@@ -39,10 +39,8 @@ export function Home({
   >;
 }) {
   const ready = useHydrated();
-  const { period, results, timerPending, refresh, publish, more, picked, choose } = useHome(
-    workspaceId,
-    zone,
-  );
+  const { period, results, github, openPRs, timerPending, refresh, publish, more, picked, choose } =
+    useHome(workspaceId, zone);
   const base = "/app/workspaces/" + workspaceId;
   const [dialog, open] = useState(false);
   const [created, confirm] = useState<Created | "recent">();
@@ -69,7 +67,6 @@ export function Home({
   const choices = available(projects, details);
   const labels = historyLabels(choices);
   const rate = results.rate?.value;
-  const github = results.github;
   function status(key: keyof Data) {
     const result = results[key];
     if (!result)
@@ -298,7 +295,7 @@ export function Home({
             {projects && !results.projects?.error && (
               <Projects
                 loading={!results.work}
-                {...{ projects, work, period, details, base, running, github }}
+                {...{ projects, work, period, details, base, running, github: openPRs }}
               />
             )}
           </section>

@@ -1,11 +1,12 @@
 import { useContext, useRef, useState } from "react";
+import { DirectoryError } from "@/components/app/directory-read";
 import { AccessDenied } from "@/components/app/workspace-access";
 import { useLoader } from "@/components/app/overview/use-loader";
 import { useProjectVisibility } from "@/components/app/overview/visibility";
 import { month, dataReader } from "@/components/app/overview/read";
 import { sameDetails } from "@/components/app/time-entries/use-timer";
 import { useConnectionChange } from "@/lib/api/connection-status";
-import { returnCheck } from "@/lib/api/client";
+import { returnCheck, withReturnCheck } from "@/lib/api/client";
 import { readers, recent, type Data } from "./read";
 import { activityMinimum } from "./activity-data";
 
@@ -49,6 +50,10 @@ export function useHome(workspaceId: string, zone: string) {
   const values = useRef<Partial<Data>>({});
   const pages = useRef(1);
   const githubDay = useRef("");
+  const complete = useRef(new Map<string, Data["github"]>());
+  const retryAt = useRef(0);
+  const [waiting, wait] = useState(false);
+  const [latest, remember] = useState<Data["github"]>();
   const lastCheck = useRef<Promise<Response> | undefined>(undefined);
 
   function store<K extends Key>(key: K, value: Data[K]) {
@@ -60,6 +65,7 @@ export function useHome(workspaceId: string, zone: string) {
     key: K,
     read: (source: ReturnType<typeof readers>) => Promise<Data[K]>,
     done?: (value: Data[K]) => void,
+    handleError?: (error: unknown) => boolean,
   ) {
     const target = current.current;
     const check = returnCheck();
@@ -82,7 +88,8 @@ export function useHome(workspaceId: string, zone: string) {
         if (done) done(value);
         else store(key, value);
       },
-      () => {
+      (error) => {
+        if (handleError?.(error)) return;
         if (key !== "timer" && key !== "projects") delete values.current[key];
         set((prev) => ({
           ...prev,
@@ -153,6 +160,65 @@ export function useHome(workspaceId: string, zone: string) {
     } else void rate();
   }
 
+  // Home is keyed by Personal workspace. Keep both the cache and the minute
+  // deadline local to this page. A different day replaces any scheduled read.
+  function selectGitHub(day: string, changedZone: boolean, retry: boolean) {
+    const changed = changedZone || githubDay.current !== day;
+    if (!changed && !retry) return;
+    if (changedZone) {
+      complete.current.clear();
+      remember(undefined);
+    }
+    githubDay.current = day;
+    active.current.github?.abort();
+    if (changed || !values.current.github) clear(["github"]);
+    const cached = !retry && complete.current.get(day);
+    if (cached) {
+      wait(false);
+      store("github", cached);
+      return;
+    }
+    const check = returnCheck();
+    function receive(value: Data["github"]) {
+      wait(false);
+      remember(value);
+      if (
+        day < current.current.today &&
+        value.projects.every((p) => p.status === "read" && !p.incomplete.length)
+      )
+        complete.current.set(day, value);
+      store("github", value);
+    }
+    function schedule(delay: number, automatic: boolean) {
+      // The loader aborts this reservation on pagehide, unmount or a new selection.
+      const controller = reserve("github");
+      const timeout = window.setTimeout(() => {
+        retryAt.current = 0;
+        withReturnCheck(returnCheck() ?? check, () => {
+          void run("github", (source) => source.github(day), receive, failed);
+        });
+      }, delay);
+      controller.signal.addEventListener("abort", () => window.clearTimeout(timeout), {
+        once: true,
+      });
+      function failed(error: unknown) {
+        if (!automatic && error instanceof DirectoryError && error.status === 429) {
+          const now = Date.now();
+          const untilNextMinute = 60000 - (now % 60000) + 100;
+          retryAt.current = now + untilNextMinute;
+          wait(true);
+          schedule(untilNextMinute, true);
+          return true;
+        }
+        wait(false);
+        return false;
+      }
+    }
+    const remaining = retryAt.current - Date.now();
+    wait(remaining > 0);
+    schedule(Math.max(changed ? 500 : 0, remaining), remaining > 0);
+  }
+
   function details() {
     const { work, projects } = values.current;
     if (!work || !projects) return;
@@ -185,14 +251,7 @@ export function useHome(workspaceId: string, zone: string) {
     } else if (keys === primary && !selection.current.day) keys = [...keys, "observations"];
     const day = selection.current.day || next.today;
     const selectedMonth = selection.current.month;
-    // Keep this metered read out of the minute and focus refreshes.
-    const scope = [workspaceId, next.zone, day].join("/");
-    const readGitHub = githubDay.current !== scope || keys.includes("github");
-    if (readGitHub) {
-      githubDay.current = scope;
-      clear(["github"]);
-      if (!keys.includes("github")) keys = [...keys, "github"];
-    }
+    selectGitHub(day, changedZone, keys.includes("github"));
     if (keys.includes("work") || keys.includes("projects")) active.current.details?.abort();
     // With an active timer, keep the last pair until we know if a stop
     // invalidated this sample. The initial reads can render independently.
@@ -248,8 +307,6 @@ export function useHome(workspaceId: string, zone: string) {
             if (selectedMonth) return run("previous", (source) => source.previous(selectedMonth));
             return;
           case "github":
-            // A slow GitHub response must not delay the next refresh.
-            void run("github", (source) => source.github(day));
             return;
           case "timer":
             return timer;
@@ -283,6 +340,8 @@ export function useHome(workspaceId: string, zone: string) {
     picked,
     choose,
     results,
+    github: waiting ? { value: results.github?.value, waiting: true } : results.github,
+    openPRs: latest ? { value: latest } : results.github,
     timerPending,
     refresh,
     publish,

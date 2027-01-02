@@ -9,7 +9,7 @@ type Project = GitHubActivity["projects"][number];
 type Read = Extract<Project, { status: "read" }>;
 type Event = Read["events"][number];
 type Choices = ReturnType<typeof available>;
-export type GitHubResult = { value?: GitHubActivity; error?: string };
+export type GitHubResult = { value?: GitHubActivity; error?: string; waiting?: boolean };
 
 const symbols = {
   commit: ["Commit", "M2 12h6m8 0h6M8 12a4 4 0 1 0 8 0 4 4 0 1 0-8 0"],
@@ -163,15 +163,15 @@ export function GitHubLane({
           GitHub
         </h3>
         <span
-          title={linked && !partial ? summary : undefined}
-          className="block truncate text-[0.65625rem] leading-4 text-muted-foreground"
+          title={linked && !partial && !result?.waiting ? summary : undefined}
+          className="block text-[0.65625rem] leading-4 whitespace-nowrap text-muted-foreground"
         >
-          {partial ? (
+          {result?.waiting ? null : partial ? (
             <>Incomplete · {again}</>
           ) : result?.error ? (
             "Unknown"
           ) : linked ? (
-            summary
+            <span className="block truncate">{summary}</span>
           ) : null}
         </span>
       </div>
@@ -182,13 +182,31 @@ export function GitHubLane({
           <span>
             {result.error} {again}
           </span>
-        ) : !linked ? (
+        ) : !linked && !result.waiting ? (
           link(connect, "Connect GitHub")
         ) : (
           <>
-            {events.length && width ? (
-              <div className="absolute inset-0 flex items-center">
+            {(events.length || result.waiting) && width ? (
+              <div
+                className={
+                  result.waiting && events.length
+                    ? "absolute inset-x-0 bottom-0 flex h-6 items-center"
+                    : "absolute inset-0 flex items-center"
+                }
+              >
                 <div className="w-full border-t" />
+                {result.waiting && (
+                  <span
+                    role="status"
+                    className={
+                      events.length
+                        ? "absolute bottom-full left-0 z-10 bg-card pr-1 text-[10px] leading-3"
+                        : "absolute left-0 bg-card pr-2"
+                    }
+                  >
+                    GitHub activity loads shortly
+                  </span>
+                )}
                 {marks(events, width, fraction).map(({ left, start, items }) => {
                   const { tone, event } = items[0]!;
                   const group = items.length > 1 ? groupLabel(items) : undefined;
@@ -232,7 +250,7 @@ export function GitHubLane({
                 })}
               </div>
             ) : null}
-            {!events.length && (
+            {!events.length && !result.waiting && (
               <span>{partial ? "Some activity is unavailable." : "No events"}</span>
             )}
           </>
