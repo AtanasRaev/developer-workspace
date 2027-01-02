@@ -1446,9 +1446,17 @@ test("ordered agents share five rows, project colors and exact gaps at both widt
   await expect(area.getByText("1 running", { exact: true })).toHaveCSS("top", "-4px");
   await expect(button(page, "Show all 11 agents")).toBeVisible();
   await expect(area.getByText("Idle or finished")).toBeVisible();
-  for (const width of [1180, 1200, 1440]) {
+  await toggle.focus();
+  await expect(toggle).toHaveCSS("outline-offset", "-2px");
+  for (const width of [768, 1024, 1180, 1200, 1440]) {
     await page.setViewportSize({ width, height: 960 });
-    expect((await area.locator("..").boundingBox())!.height).toBe(254);
+    expect((await area.boundingBox())!.height).toBe(252);
+    if (width >= 1180) expect((await area.locator("..").boundingBox())!.height).toBe(254);
+    // The timer shares the row at these widths. The key moves into Show details.
+    const compact = width === 1180 || width === 1200;
+    if (compact) await openDay(page);
+    await expect(area.getByText("Idle or finished")).toBeVisible();
+    if (compact) await area.getByRole("button", { name: "Hide details" }).press("Enter");
   }
   await page.setViewportSize({ width: 700, height: 960 });
   const header = page.locator("main .page-head");

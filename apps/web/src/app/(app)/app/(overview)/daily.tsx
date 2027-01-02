@@ -343,7 +343,7 @@ export function Daily({
   const agentTitleRow = (
     <h3 className="font-semibold">
       <button
-        className="flex min-h-6 items-center gap-2"
+        className="-mx-1 flex min-h-6 items-center gap-2 px-1 focus-visible:-outline-offset-2!"
         aria-expanded={expanded && !!lanes.length}
         disabled={!lanes.length}
         type="button"

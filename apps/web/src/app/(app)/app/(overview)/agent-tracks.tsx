@@ -97,7 +97,7 @@ export function Legend({ thin, details }: { thin: boolean; details: boolean }) {
     <div
       data-key=""
       className={
-        "flex-wrap items-center justify-center gap-2 text-[0.6875rem] text-muted-foreground @min-[42rem]:flex @min-[48rem]:gap-3 " +
+        "flex-wrap items-center justify-center gap-1 text-[0.6875rem] text-muted-foreground @min-[42rem]:flex @min-[46rem]:gap-2 @min-[48rem]:gap-3 @max-[46rem]:[&>span]:gap-0.5 " +
         (details ? "flex" : "hidden")
       }
     >

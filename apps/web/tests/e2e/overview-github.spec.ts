@@ -14,6 +14,12 @@ const counts = (page: Page) =>
 const retry = (page: Page) =>
   daily(page).getByRole("button", { name: "Try again for GitHub" }).first();
 const path = "**/github-activity?*";
+async function prepareProject(page: Page) {
+  const project = await personal(page);
+  // Finish the sign-up visit before observing requests from the test visit.
+  await page.goto(project.root + "/projects");
+  return project;
+}
 function gate() {
   let resolve!: () => void;
   const promise = new Promise<void>((done) => {
@@ -25,7 +31,7 @@ function gate() {
 test("the saved day groups nearby events and keeps all links and project counts", async ({
   page,
 }) => {
-  const p = await personal(page);
+  const p = await prepareProject(page);
   await setE2eTimeZone(owner.email, "Europe/Sofia");
   await page.clock.install({ time: new Date("2026-10-25T18:00Z") });
   const ids = [p.id];
@@ -95,7 +101,7 @@ test("the saved day groups nearby events and keeps all links and project counts"
 test("no connection, partial results, missing permission and a failed read keep distinct states", async ({
   page,
 }) => {
-  const p = await personal(page);
+  const p = await prepareProject(page);
   let calls = 0;
   const unavailable = gate();
   await page.route(path, async (route) => {
@@ -169,7 +175,7 @@ test("no connection, partial results, missing permission and a failed read keep 
 });
 
 test("a late GitHub reply cannot replace the selected day", async ({ page }) => {
-  const p = await personal(page);
+  const p = await prepareProject(page);
   const held = gate();
   const sent = gate();
   let calls = 0;
@@ -206,7 +212,7 @@ test("a late GitHub reply cannot replace the selected day", async ({ page }) => 
 });
 
 async function fixedDay(page: Page) {
-  const p = await personal(page);
+  const p = await prepareProject(page);
   await setE2eTimeZone(owner.email, "UTC");
   await page.clock.install({ time: new Date("2026-10-25T18:00:00Z") });
   return p;
