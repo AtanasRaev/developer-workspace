@@ -129,6 +129,7 @@ async function readDirectory(
       if (!session) throw new ApiError("UNAUTHENTICATED");
       let page: ProjectSearch;
       if ("sort" in query) {
+        if (query.filter === "budget" && !workspace.isOwner) throw new ApiError("FORBIDDEN");
         page = await directoryPage(
           db,
           workspace,

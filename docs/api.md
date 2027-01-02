@@ -264,6 +264,8 @@ Use `POST /api/v1/workspaces/{id}/projects/search` with a browser session and th
 
 - Set `archived` to `"exclude"` (default), `"only"` or `"include"`.
 - Set `text` to part of a project name or a visible saved repository name. Supply 2 to 100 Unicode characters after trimming. The search ignores case. It treats `%`, `_` and `\` as ordinary characters. It excludes client names and manual links.
+- Omit `filter` for all projects. Use `"repository"` for a saved repository or `"no-repository"` for none. Use `"open-tasks"` for at least one task that is not done or archived. Only the Owner can use `"budget"` for projects with a budget. Other workspace members receive `403 FORBIDDEN` without a count.
+- Use `"repository"` or `"-repository"` to sort by the visible saved repository name. Use `"completion"` or `"-completion"` to sort by the fraction of tasks that are done. The calculation excludes archived tasks. The minus sign selects descending order. Projects without a visible name or without tasks come last in the applicable order.
 - Set `sort` to `"newest"` (default) or `"oldest"` for creation time. Use `"updated"` for the latest project change first. Use `"name"` or `"-name"` for ascending or descending name order. The server folds case with the fixed `und-x-icu` collation. It treats both forms of lowercase Greek sigma as equal. The project ID breaks ties in the same direction.
 - Set `limit` to an integer from 1 to 50. The default is 50. Send `data.nextCursor` as `cursor` with the same account, workspace, filters, sort and limit. A null cursor indicates the last page. An invalid cursor gives `400 VALIDATION_ERROR`.
 

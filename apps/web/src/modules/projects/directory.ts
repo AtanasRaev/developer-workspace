@@ -22,41 +22,87 @@ type Row = Saved & {
   updatedAt: Date;
   connectorOwner: boolean;
   started: Date;
-  position: string;
+  position: string | null;
   total: number;
 };
 
 export function searchOrder(workspaceId: string, userId: string, input: SearchProjectsInput) {
-  const { cursor, archived, sort, text, limit } = input;
-  const scope = JSON.stringify(["projects", workspaceId, userId, archived, sort, text, limit]);
-  const ascending = sort === "oldest" || sort === "name";
+  const { cursor, archived, sort, text, limit, filter } = input;
+  const parts = ["projects", workspaceId, userId, archived, sort, text, limit];
+  if (filter) parts.push(filter);
+  const scope = JSON.stringify(parts);
+  const ascending = ["oldest", "name", "repository", "completion"].includes(sort);
   const direction = ascending ? sql`ASC` : sql`DESC`;
   const comparison = ascending ? sql`>` : sql`<`;
-  const name = sort === "name" || sort === "-name";
   const date = sort === "updated" ? "updatedAt" : "createdAt";
-  const column = name ? folded : date === "updatedAt" ? sql`p."updatedAt"` : sql`p."createdAt"`;
+  const repository = sort === "repository" || sort === "-repository";
+  const completion = sort === "completion" || sort === "-completion";
+  const byValue = repository || completion || sort === "name" || sort === "-name";
+  const column = byValue
+    ? sql`sort_key.value`
+    : date === "updatedAt"
+      ? sql`p."updatedAt"`
+      : sql`p."createdAt"`;
   const key = cursor
-    ? name
+    ? byValue
       ? readCursor(scope, cursor, "name")
       : readCursor(scope, cursor)
     : null;
+  // Empty positions identify the last group. No visible repository or share is an empty string.
+  const nullable = repository || completion;
+  const after =
+    key && nullable && "name" in key && key.name === ""
+      ? sql`AND ${column} IS NULL AND p.id ${comparison} ${key.id}::uuid`
+      : key
+        ? sql`AND ((${column},p.id) ${comparison} (${"name" in key ? key.name : key.instant}, ${key.id}::uuid)
+        ${nullable ? sql`OR ${column} IS NULL` : empty})`
+        : empty;
+  const value = repository
+    ? sql`CASE WHEN ${visibleRepository} THEN ${foldCase(sql`slot.name`)} END`
+    : completion
+      ? completionShare
+      : folded;
   return {
-    position: name ? folded : sql`NULL`,
-    after: key
-      ? sql`AND (${column},p.id) ${comparison} (${"name" in key ? key.name : key.instant}, ${key.id}::uuid)`
-      : empty,
-    order: sql`${column} ${direction}, p.id ${direction}`,
+    join: byValue ? sql`CROSS JOIN LATERAL (SELECT ${value} AS value) sort_key` : empty,
+    position: byValue ? column : sql`NULL`,
+    after,
+    order: sql`${column} ${direction} NULLS LAST, p.id ${direction}`,
     count: !cursor,
     encode: (row: Row) =>
       cursorFor(
         scope,
-        name ? { name: row.position, id: row.id } : { instant: row[date], id: row.id, flag: false },
+        byValue
+          ? { name: row.position ?? "", id: row.id }
+          : { instant: row[date], id: row.id, flag: false },
       ),
   };
 }
 
+const visibleRepository = sql`slot.binding IS NOT NULL AND slot.name COLLATE "C" ~ ${REPOSITORY_NAME.source}`;
+const activeTasks = sql`FROM "Task" t WHERE t."workspaceId"=p."workspaceId" AND t."projectId"=p.id AND t."archivedAt" IS NULL`;
+// All shares have the same scale and one digit before the decimal point. Text order preserves
+// the numeric order and keeps the full position in the cursor, including ties.
+const completionShare = sql`(SELECT ((count(*) FILTER (WHERE t.status='DONE'))::numeric(60,40)
+  / nullif(count(*),0))::numeric(60,40)::text COLLATE "C" ${activeTasks})`;
+
+function projectFilter(filter: SearchProjectsInput["filter"]) {
+  switch (filter) {
+    case "repository":
+      return sql`AND slot.binding IS NOT NULL`;
+    case "no-repository":
+      return sql`AND slot.binding IS NULL`;
+    case "open-tasks":
+      return sql`AND EXISTS (SELECT 1 ${activeTasks} AND t.status <> 'DONE')`;
+    case "budget":
+      return sql`AND p."budgetAmount" IS NOT NULL`;
+    default:
+      return empty;
+  }
+}
+
 export function listOrder(after?: string) {
   return {
+    join: empty,
     position: sql`NULL`,
     after: after ? sql`AND p.id < ${after}::uuid` : empty,
     order: sql`p.id DESC`,
@@ -70,7 +116,7 @@ function textFilter(text?: string) {
   const needle = foldCase(sql`${text}`);
   // Apply the project page's name validator before counting or paging matches.
   return sql`AND (strpos(${folded}, ${needle}) > 0 OR
-    (slot.binding IS NOT NULL AND slot.name COLLATE "C" ~ ${REPOSITORY_NAME.source}
+    (${visibleRepository}
       AND strpos(${foldCase(sql`slot.name`)}, ${needle}) > 0))`;
 }
 
@@ -79,7 +125,12 @@ export async function directoryPage(
   workspace: { workspaceId: string; type: string; isOwner: boolean },
   userId: string,
   order: ReturnType<typeof searchOrder>,
-  { archived, limit, text }: Pick<SearchProjectsInput, "archived" | "limit" | "text">,
+  {
+    archived,
+    limit,
+    text,
+    filter,
+  }: Pick<SearchProjectsInput, "archived" | "limit" | "text" | "filter">,
 ) {
   const { workspaceId } = workspace;
   const sent = performance.now();
@@ -93,8 +144,10 @@ export async function directoryPage(
     JOIN "Workspace" w ON w.id = p."workspaceId"
     JOIN "WorkspaceMember" m ON m."workspaceId" = w.id AND m."userId" = ${userId}::uuid
     ${savedJoins}
+    ${order.join}
     WHERE p."workspaceId" = ${workspaceId}::uuid
       ${archived === "include" ? empty : archived === "only" ? sql`AND p."archivedAt" IS NOT NULL` : sql`AND p."archivedAt" IS NULL`}
+      ${projectFilter(filter)}
       ${textFilter(text)}
       ${order.after}
     ORDER BY ${order.order}

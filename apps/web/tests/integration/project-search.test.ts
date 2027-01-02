@@ -277,6 +277,7 @@ it("orders ties by ID with limit one for every sort and binds all cursor inputs"
     { limit: 2 },
     { archived: "include" },
     { sort: "-name" },
+    { filter: "no-repository" },
     { text: "be" },
     { cursor: cursor + "x" },
   ]) {
@@ -461,6 +462,7 @@ it("requires a live web session, exact Origin and strict body and keeps text out
     [],
     { unknown: true },
     { sort: "client" },
+    { filter: "unknown" },
     { archived: true },
     { limit: 0 },
     { limit: 51 },
@@ -496,4 +498,87 @@ it("requires a live web session, exact Origin and strict body and keeps text out
   } finally {
     logs.restore();
   }
+});
+
+it("pages filtered projects by saved repository and completed share without disclosing budgets", async () => {
+  const owner = await personal();
+  const member = await createSignedInUser(db, "member@example.com");
+  const viewer = await createSignedInUser(db, "viewer@example.com");
+  const stranger = await createSignedInUser(db, "outside@example.com");
+  const id = await createTeamWorkspace(db, owner.userId, [
+    { userId: member.userId, role: "MEMBER" },
+    { userId: viewer.userId, role: "VIEWER" },
+  ]);
+  const ids = Array.from({ length: 5 }, () => randomUUID()).sort();
+  for (const [i, projectId] of ids.entries()) {
+    await db.project.create({
+      data: {
+        id: projectId,
+        workspaceId: id,
+        creationKey: randomUUID(),
+        name: "Release " + i,
+        ...(i < 2 && { budgetAmount: "100", budgetCurrency: "EUR" as const }),
+      },
+    });
+    if (i < 3) {
+      const name = ["Studio/Zeta", "Studio/alpha", "Studio/Beta"][i]!;
+      await db.projectGitHubRepository.create({
+        data: {
+          ...savedConnection(id, projectId, owner.userId),
+          ...sharingConfirmation(owner.userId),
+          name,
+          url: "https://github.com/" + name,
+          repositoryId: String(i + 1),
+        },
+      });
+    }
+    const statuses = ([["DONE", "IN_PROGRESS"], ["DONE"], ["TODO"], [], []] as const)[i]!;
+    for (const status of [...statuses, null]) {
+      await db.task.create({
+        data: {
+          workspaceId: id,
+          projectId,
+          creationKey: randomUUID(),
+          type: "FEATURE",
+          title: "Work",
+          status: status ?? "TODO",
+          archivedAt: status ? null : new Date(),
+        },
+      });
+    }
+  }
+  async function pages(body: object, indices: number[], cookie = owner.cookie) {
+    let cursor: string | undefined;
+    for (const [i, index] of indices.entries()) {
+      const page: ProjectSearch = await search(id, cookie, { ...body, limit: 1, cursor });
+      expect(
+        page.items.map((row) => row.id),
+        JSON.stringify(body),
+      ).toEqual([ids[index]]);
+      expect(page.total).toBe(i === 0 ? indices.length : undefined);
+      expect(page.nextCursor === null).toBe(i === indices.length - 1);
+      cursor = page.nextCursor ?? undefined;
+    }
+  }
+  await pages({ sort: "repository" }, [1, 2, 0, 3, 4], member.cookie);
+  await pages({ sort: "-repository" }, [0, 2, 1, 4, 3], viewer.cookie);
+  await pages({ sort: "completion" }, [2, 0, 1, 3, 4]);
+  await pages({ sort: "-completion" }, [1, 0, 2, 4, 3]);
+  await pages({ sort: "name", filter: "repository" }, [0, 1, 2], viewer.cookie);
+  await pages({ sort: "name", filter: "no-repository" }, [3, 4], member.cookie);
+  await pages({ sort: "name", filter: "open-tasks" }, [0, 2], member.cookie);
+  await pages({ sort: "name", filter: "budget" }, [0, 1]);
+  for (const { cookie } of [member, viewer]) {
+    const response = await request(id, cookie, { filter: "budget" });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ error: { code: "FORBIDDEN" } });
+    expect((await search(id, cookie)).total).toBe(5);
+  }
+  expect((await request(id, stranger.cookie, { filter: "budget" })).status).toBe(404);
+  await db.project.updateMany({
+    where: { id: { in: ids.slice(0, 2) } },
+    data: { archivedAt: new Date() },
+  });
+  await pages({ archived: "only", text: "release", filter: "open-tasks" }, [0]);
+  await pages({ archived: "only", text: "alpha", filter: "repository" }, [1]);
 });

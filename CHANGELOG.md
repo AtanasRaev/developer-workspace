@@ -4,6 +4,10 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Projects (Implemented)
+
+- Filter the project search by repository or open tasks. The Owner can also filter by budget. Sort by repository name or task completion.
+
 ### Application frame
 
 - App and admin pages use the available width. The top bar shows the page title or the link to the parent page. It also shows page actions and connection status. Open **GitHub** to check connections with an unknown status.

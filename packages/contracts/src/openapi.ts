@@ -1809,7 +1809,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           operationId: "searchProjects",
           summary: "Search projects in one Personal or Team workspace.",
           description:
-            "Use a browser session and exact Origin. Send filters in JSON only. Search project names and visible repository names with 2 to 100 characters. The first page includes the total number of matches.",
+            "Use a browser session and exact Origin. Send filters in JSON only. Search project names and visible repository names with 2 to 100 characters. Only the Owner can filter by budget. Repository and completion sorts put projects without a visible name or tasks last. The first page includes the total number of matches.",
           security: SESSION_SECURITY,
           parameters: [originParameter, workspaceIdParameter],
           requestBody: writeBody("SearchProjectsInput"),

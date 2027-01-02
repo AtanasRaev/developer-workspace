@@ -5,7 +5,20 @@ import { SearchTasksInput } from "./task-search";
 export const SearchProjectsInput = z.strictObject({
   archived: SearchTasksInput.shape.archived,
   text: SearchTasksInput.shape.text,
-  sort: z.enum(["newest", "oldest", "name", "-name", "updated"]).default("newest"),
+  filter: z.enum(["repository", "no-repository", "open-tasks", "budget"]).optional(),
+  sort: z
+    .enum([
+      "newest",
+      "oldest",
+      "name",
+      "-name",
+      "updated",
+      "repository",
+      "-repository",
+      "completion",
+      "-completion",
+    ])
+    .default("newest"),
   limit: SearchTasksInput.shape.limit,
   cursor: z.base64url().min(1).max(2048).optional(),
 });
