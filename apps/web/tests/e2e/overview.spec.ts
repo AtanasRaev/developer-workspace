@@ -54,13 +54,14 @@ test("a new account can use the checklist, Log time and New project from the key
   await page.clock.install({ time: new Date("2026-06-23T14:00Z") });
   await expectPageCsp(page, await page.goto("/app?cursor=old"));
   await expect(timer(page)).toContainText("No timer");
-  await expect(metric(page, "This month")).toHaveText("0 s");
+  await expect(metric(page, "Worked this month")).toHaveText("0m");
+  await expect(main(page).locator(".page-head time")).toHaveText("Tuesday, June 23, 2026");
   await expect(main(page)).toContainText("No active projects.");
   await expect(main(page).getByRole("link", { name: "Add a device" })).toHaveAttribute(
     "href",
     /herdr-devices$/,
   );
-  await expect(metric(page, "Estimated earnings this month")).toHaveText("No amounts reported");
+  await expect(metric(page, "Est. monthly earnings")).toHaveText("No amounts reported");
   await expect(main(page).getByRole("navigation", { name: "Personal workspace" })).toHaveCount(0);
   await expect(main(page)).toContainText("No saved work on this day.");
   await expect(main(page)).toContainText("No observations");
@@ -93,6 +94,27 @@ async function full(page: Page) {
   const baseline = herdrBaseline(Array.from({ length: 6 }, () => randomUUID()));
   await sendObservation(device.credential, baseline);
   await sendObservation(device.credential, herdrSignal(baseline, 1));
+  const task = await page.request.post(p.project + "/tasks", {
+    headers,
+    data: { title: "Check route", type: "FEATURE", creationKey: randomUUID() },
+  });
+  expect(task.ok()).toBe(true);
+  const taskId = (await task.json()).data.id;
+  await withTestDatabase(async (db) => {
+    await db.query(`UPDATE "Task" SET status='IN_PROGRESS' WHERE id=$1`, [taskId]);
+  });
+  const link = await page.request.post(p.api + "/herdr-monitoring/associations", {
+    headers,
+    data: {
+      agent: {
+        deviceId: device.id,
+        streamId: baseline.streamId,
+        agentSessionId: baseline.observations[1]!.agentSessionId,
+      },
+      target: { type: "task", projectId: p.id, taskId },
+    },
+  });
+  expect(link.ok()).toBe(true);
   await seedWorkspacePageTeams("teamPageOwner", "Private studio", 2);
   await seedGitHubRepository(p.id, true, "teamPageOwner");
   expect(
@@ -179,9 +201,27 @@ test("saved time agrees with Time, Finances and Projects while active work stays
   test.setTimeout(75000);
   const p = await full(page);
   await expect(rows(page)).toHaveCount(5);
-  await expect(rows(page).first()).toContainText("1 of 1");
+  await expect(rows(page).first()).toContainText("1 / 2");
+  await expect(rows(page).first().getByRole("link")).toHaveAccessibleName(/1 of 2 tasks completed/);
+  await expect(rows(page).first()).toContainText("Tracking now");
+  await expect(rows(page).first().getByRole("link")).toHaveAccessibleName(
+    /Last saved work · Today/,
+  );
+  await expect(rows(page).first().locator("rect")).toHaveAttribute("width", "50");
+  const session = main(page)
+    .getByRole("list", { name: "Current sessions" })
+    .locator("summary")
+    .filter({ hasText: "Check route" });
+  await expect(session).toContainText("North coast · Check route");
+  await expect(session).toContainText("Codex");
+  await expect(session.locator("time")).toHaveAttribute("datetime", /Z$/);
+  await expect(session.locator("time")).toHaveText(/^Seen /);
+  await session.press("Enter");
+  await expect(session.locator("..")).toContainText(
+    /Last observation · [A-Z][a-z]+ \d+ · \d\d:\d\d:\d\d\.\d{3} (UTC|Pacific\/Kiritimati)/,
+  );
   await expect(rows(page).first()).toContainText("Synthetic/Repo");
-  await expect(rows(page).first()).toContainText("7 min");
+  await expect(rows(page).first()).toContainText("7m");
   const long = rows(page).last().getByText("W".repeat(200));
   await expect(long).toHaveAttribute("title", "W".repeat(200));
   await expect(rows(page).last().getByRole("link")).toHaveAccessibleName(/W{200}/);
@@ -205,27 +245,40 @@ test("saved time agrees with Time, Finances and Projects while active work stays
   await day.getByRole("button", { name: "Show all 7" }).click();
   await expect(day).toContainText("Archived · Archived");
   await expect(day).toContainText("Older work");
-  await expect(day).toContainText("Saved work · 28 min");
-  await expect(main(page).getByRole("region", { name: "Work activity" })).toContainText("28 min");
-  await expect(main(page).getByRole("region", { name: "Time by project" })).toContainText("28 min");
+  await expect(day).toContainText("Saved work · 28m");
+  await expect(main(page).getByRole("region", { name: "Work activity" })).toContainText("28m");
+  await expect(main(page).getByRole("region", { name: "Time by project" })).toContainText("28m");
   await expect(main(page).getByRole("link", { name: "My teams" })).toHaveCount(0);
   await expect(page.locator("aside a[href='/app/teams']")).toHaveAttribute("href", "/app/teams");
   await expect(timer(page)).toContainText("Map the northern route");
   await expect(timer(page)).toContainText(/60(\.0+)? EUR per hour/);
   await expect(main(page).getByText("Needs attention", { exact: true })).toHaveCount(5);
-  for (const label of ["Worked today", "This week", "This month"])
-    await expect(metric(page, label)).toHaveText("28 min");
-  await expect(metric(page, "Billable this month")).toHaveText("18 min");
+  for (const label of ["Worked today", "Worked this week", "Worked this month"])
+    await expect(metric(page, label)).toHaveText("28m");
+  await expect(metric(page, "Billable this month")).toHaveText("18m");
   await expect(main(page)).toContainText("64.3%");
-  await expect(main(page)).toContainText("Without a billing decision · 4 min");
-  await expect(main(page)).toContainText("Billable work without a rate · 5 min");
-  await expect(metric(page, "Estimated earnings this month")).toHaveText("7.00 EUR6.00 USD");
+  const figures = main(page).getByRole("region", { name: "Time and earnings" });
+  await expect(figures.getByRole("link", { name: /Set rate/ })).toHaveAttribute(
+    "href",
+    p.root + "/finances",
+  );
+  expect((await figures.locator("summary").boundingBox())!.height).toBeGreaterThanOrEqual(24);
+  await figures.locator("summary").press("Enter");
+  const amounts = figures
+    .locator("details p")
+    .filter({ hasText: "Estimated earnings this month" })
+    .locator("span");
+  await expect(amounts).toHaveText(["7.00 EUR", "6.00 USD"]);
+  await expect(main(page)).toContainText("Without a billing decision · 4m");
+  await expect(main(page)).toContainText("Billable work without a rate · 5m");
+  await expect(metric(page, "Est. monthly earnings")).toHaveText("€7$6");
   await expect(main(page)).toContainText("Received this month");
   await expect(main(page)).not.toContainText("Loading agent history");
+  await main(page).getByRole("region", { name: "Work activity" }).locator("summary").press("Enter");
   for (const name of ["Time by project", "Work activity"]) {
     const clipped = main(page)
       .getByRole("region", { name })
-      .locator("li [title]")
+      .locator("li > span[title]:first-of-type")
       .filter({ hasText: "W".repeat(200) });
     await expect(clipped).toHaveAttribute("title", "W".repeat(200));
     expect(
@@ -239,16 +292,22 @@ test("saved time agrees with Time, Finances and Projects while active work stays
   await capture(page, "long");
   await button(page, "Pause").press("Enter");
   await expect(timer(page)).toContainText("Paused");
-  await expect(metric(page, "This month")).toHaveText("28 min");
-  const total = await metric(page, "This month").innerText();
-  const estimates = await metric(page, "Estimated earnings this month").innerText();
+  await expect(metric(page, "Worked this month")).toHaveText("28m");
+  const total = (
+    await figures
+      .locator("details p")
+      .filter({ hasText: /^This month ·/ })
+      .innerText()
+  ).split(" · ")[1]!;
+  expect(total).toBe("28m");
+  const estimates = await amounts.allInnerTexts();
   await page.goto(p.root + "/time?period=month");
-  await expect(metric(page, "Total tracked")).toHaveText(total);
+  await expect(metric(page, "Total tracked")).toHaveText(total.replace("m", " min"));
   await page.goto(p.root + "/finances");
   const estimated = main(page)
     .locator("dl > div")
     .filter({ has: page.locator("dt").filter({ hasText: "Estimated earnings" }) });
-  for (const amount of estimates.split("\n")) await expect(estimated).toContainText(amount);
+  for (const amount of estimates) await expect(estimated).toContainText(amount);
   await page.goto(p.root + "/projects");
   await main(page).locator('summary[aria-label^="Tracked time"]').click();
   await main(page).getByRole("link", { name: "This month", exact: true }).click();
@@ -335,11 +394,9 @@ for (const [path, label] of [
         await expect(main(page)).toContainText("No saved work on this day.");
       if (skip !== "herdr-history") await expect(main(page)).toContainText("No observations");
       if (skip !== "timer") await expect(timer(page)).toContainText("No timer");
-      if (skip !== "daily-work") await expect(metric(page, "Worked today")).toHaveText("0 s");
+      if (skip !== "daily-work") await expect(metric(page, "Worked today")).toHaveText("0m");
       if (skip !== "finance-history")
-        await expect(metric(page, "Estimated earnings this month")).toHaveText(
-          "No amounts reported",
-        );
+        await expect(metric(page, "Est. monthly earnings")).toHaveText("No amounts reported");
       if (skip !== "projects/search") await expect(rows(page)).toContainText("Coastal survey");
       if (skip !== "herdr-monitoring") await expect(main(page)).toContainText("Add a device");
     }
@@ -350,26 +407,35 @@ for (const [path, label] of [
       await expect(figures).not.toContainText(/Unknown|Loading work|Loading earnings/);
       const value = metric(
         page,
-        path === "daily-work" ? "This month" : "Estimated earnings this month",
+        path === "daily-work" ? "Worked this month" : "Est. monthly earnings",
       );
       await expect(value).toHaveText("");
       await expect(value.locator('[aria-hidden="true"]')).toBeVisible();
       expect(await value.evaluate((el) => el.clientHeight)).toBe(
         await metric(
           page,
-          path === "daily-work" ? "Estimated earnings this month" : "This month",
+          path === "daily-work" ? "Est. monthly earnings" : "Worked this month",
         ).evaluate((el) => el.clientHeight),
       );
     }
+    const strip = main(page).locator("dl").first();
+    const before = await strip.boundingBox();
     held.open();
-    await expect(main(page)).toContainText("Could not load " + label + ".");
-    if (path === "daily-work" || path === "finance-history")
-      await expect(
-        metric(page, path === "daily-work" ? "This month" : "Estimated earnings this month"),
-      ).toHaveText("Unknown");
+    if (path === "finance-history") {
+      const earnings = metric(page, "Est. monthly earnings");
+      await expect(earnings).toHaveText("Could not load Try again");
+      expect(await strip.boundingBox()).toEqual(before);
+    } else await expect(main(page)).toContainText("Could not load " + label + ".");
+    if (path === "daily-work")
+      await expect(metric(page, "Worked this month")).toHaveText("Unknown");
     requests.length = 0;
-    await button(page, "Try again").press("Enter");
+    const retry =
+      path === "daily-work" || path === "finance-history"
+        ? strip.getByRole("button", { name: "Try again" })
+        : button(page, "Try again");
+    await retry.press("Enter");
     await available();
+    if (path === "finance-history") expect(await strip.boundingBox()).toEqual(before);
     expect(requests).toEqual([p.api + "/" + path]);
   });
 }
@@ -387,10 +453,10 @@ test("a Monday month boundary and a changed zone invalidate both dated answers",
     ),
   );
   await page.goto("/app");
-  await expect(metric(page, "This week")).toHaveText("10 min");
-  await expect(metric(page, "This month")).toHaveText("10 min");
-  await expect(metric(page, "Estimated earnings this month")).toHaveText("No amounts reported");
-  await expect(main(page)).toContainText("Saved work · 10 min");
+  await expect(metric(page, "Worked this week")).toHaveText("10m");
+  await expect(metric(page, "Worked this month")).toHaveText("10m");
+  await expect(metric(page, "Est. monthly earnings")).toHaveText("No amounts reported");
+  await expect(main(page)).toContainText("Saved work · 10m");
   await expect(page.getByLabel("Activity day", { exact: true })).toHaveValue("2026-05-31");
   await expect(page.getByLabel("Activity month", { exact: true })).toHaveValue("2026-05");
   const old = gate(),
@@ -419,13 +485,13 @@ test("a Monday month boundary and a changed zone invalidate both dated answers",
   );
   await page.clock.setSystemTime(new Date("2026-05-31T10:00:01Z"));
   await resume(page);
-  await expect(metric(page, "This week")).toHaveText("0 s");
-  await expect(metric(page, "Estimated earnings this month")).toHaveText("");
+  await expect(metric(page, "Worked this week")).toHaveText("0m");
+  await expect(metric(page, "Est. monthly earnings")).toHaveText("");
   await expect(main(page).locator('time[datetime="2026-06"]')).toHaveText("June 2026");
   old.open();
   money.open();
-  await expect(metric(page, "Estimated earnings this month")).toHaveText("No amounts reported");
-  await expect(metric(page, "This month")).toHaveText("0 s");
+  await expect(metric(page, "Est. monthly earnings")).toHaveText("No amounts reported");
+  await expect(metric(page, "Worked this month")).toHaveText("0m");
   await expect(rows(page)).toContainText("Yesterday");
   await expect(page.getByLabel("Activity day", { exact: true })).toHaveValue("2026-06-01");
   await expect(page.getByLabel("Activity month", { exact: true })).toHaveValue("2026-06");
@@ -434,9 +500,9 @@ test("a Monday month boundary and a changed zone invalidate both dated answers",
   await setE2eTimeZone(owner.email, "Invalid/Zone");
   await resume(page);
   await expect(main(page)).toContainText("The server used UTC.");
-  await expect(main(page)).toContainText("Saved work · 10 min");
+  await expect(main(page)).toContainText("Saved work · 10m");
   await expect(page.getByLabel("Activity month", { exact: true })).toHaveValue("2026-05");
-  await expect(metric(page, "This month")).toHaveText("10 min");
+  await expect(metric(page, "Worked this month")).toHaveText("10m");
 });
 test("an external stop cannot show saved work beside the old clock", async ({ page }) => {
   const p = await personal(page);
@@ -445,7 +511,7 @@ test("an external stop cannot show saved work beside the old clock", async ({ pa
   await button(page, "Start timer").click();
   await expect(timer(page)).toContainText("Timer started.");
   await expect(timer(page).getByRole("timer")).not.toHaveText("00:00:00");
-  await expect(metric(page, "This month")).toHaveText("0 s");
+  await expect(metric(page, "Worked this month")).toHaveText("0m");
   const other = await page.context().newPage();
   await other.goto(p.root + "/time");
   await expect(button(other, "Stop")).toBeEnabled();
@@ -469,21 +535,23 @@ test("an external stop cannot show saved work beside the old clock", async ({ pa
   await resume(page);
   await (await received).finished();
   await expect(timer(page)).toContainText("Working");
-  await expect(metric(page, "This month")).toHaveText("0 s");
+  await expect(metric(page, "Worked this month")).toHaveText("0m");
   held.open();
   await expect(timer(page)).toContainText("No timer");
-  await expect(metric(page, "This month")).toHaveText(/^[1-9]/);
+  await expect(metric(page, "Worked this month")).toHaveText("<1m");
   await expect(timer(page)).toContainText("The timer changed elsewhere. Check the current timer.");
   await expect(timer(page)).not.toContainText("Timer started.");
   await expect(button(page, "New project")).toBeFocused();
+  await openSteps(page);
   await expect(step(page, "Start and stop a web timer")).toContainText("To do");
   expect(reads).toBe(2);
-  const total = await metric(page, "This month").innerText();
+  const total = await metric(page, "Worked this month").innerText();
   await resume(page);
   await expect.poll(() => reads).toBe(3);
-  await expect(metric(page, "This month")).toHaveText(total);
+  await expect(metric(page, "Worked this month")).toHaveText(total);
   await other.close();
   await page.reload();
+  await openSteps(page);
   await expect(step(page, "Start and stop a web timer")).toContainText("Done");
 });
 test("timer drafts survive navigation and retries preserve each change", async ({ page }) => {
@@ -607,6 +675,102 @@ test("checklist and project retries preserve intent, including repeated presses"
     expect(attempts[2]).toBe(attempts[1]);
   }
 });
+test("only the running project moves first and the focused row follows it", async ({ page }) => {
+  const p = await personal(page, "Beacon");
+  await withTestDatabase(async (db) => {
+    await db.query(
+      `INSERT INTO "Project" (id,"workspaceId",name,"creationKey","updatedAt")
+      VALUES(gen_random_uuid(),$1,'Anchor',gen_random_uuid(),now()+interval '1 minute')`,
+      [p.workspaceId],
+    );
+  });
+  const held = gate();
+  await page.route(
+    p.api + "/timer",
+    async (route) => {
+      await held.wait;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  async function change(action: string, revision: number) {
+    const response = await page.request.patch(p.api + "/timer", {
+      headers,
+      data: {
+        action,
+        revision,
+        requestKey: randomUUID(),
+        ...(action === "start" ? { projectId: p.id } : {}),
+      },
+    });
+    expect(response.ok()).toBe(true);
+  }
+  await change("start", 0);
+  await page.reload();
+  const anchor = rows(page).getByRole("link", { name: /Anchor/ });
+  await expect(rows(page).first()).toContainText("Anchor");
+  await anchor.focus();
+  held.open();
+  await expect(rows(page).first()).toContainText("Beacon");
+  await expect(rows(page).first()).toContainText("Tracking now");
+  await expect(anchor).toBeFocused();
+  const waiting = gate();
+  await page.route(
+    p.api + "/timer",
+    async (route) => {
+      await waiting.wait;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await resume(page);
+  await expect(rows(page).first()).toContainText("Anchor");
+  await expect(main(page)).not.toContainText("Tracking now");
+  waiting.open();
+  await expect(rows(page).first()).toContainText("Tracking now");
+  await expect(anchor).toBeFocused();
+  await page.route(p.api + "/timer", (route) => route.fulfill({ status: 503, json: {} }), {
+    times: 1,
+  });
+  await resume(page);
+  await expect(main(page)).toContainText("Could not load the timer.");
+  await expect(rows(page).first()).toContainText("Anchor");
+  await expect(main(page)).not.toContainText("Tracking now");
+  await change("pause", 1);
+  await resume(page);
+  await expect(timer(page)).toContainText("Paused");
+  await expect(rows(page).first()).toContainText("Anchor");
+  await expect(main(page)).not.toContainText("Tracking now");
+  // The timer also identifies a project outside the first search page.
+  await withTestDatabase(async (db) => {
+    await db.query(
+      `INSERT INTO "Project" (id,"workspaceId",name,"creationKey","updatedAt")
+      SELECT gen_random_uuid(),$1,'Other '||i,gen_random_uuid(),now()+interval '1 minute'
+      FROM generate_series(1,50) i`,
+      [p.workspaceId],
+    );
+  });
+  await change("resume", 2);
+  await page.route(
+    p.api + "/finance-history?*",
+    (route) => route.fulfill({ status: 503, json: {} }),
+    { times: 1 },
+  );
+  await page.reload();
+  await expect(rows(page).first()).toContainText("Tracking now");
+  await expect(rows(page).first().getByRole("link")).toHaveAttribute("href", p.path);
+  await expect(rows(page)).toHaveCount(5);
+  await expect(timer(page)).toContainText("Saved rate · No rate");
+  const reads: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes(p.api)) reads.push(new URL(r.url()).pathname);
+  });
+  const earnings = metric(page, "Est. monthly earnings");
+  await earnings.getByRole("button", { name: "Try again" }).click();
+  await expect(earnings).toHaveText("No amounts reported");
+  expect(reads).toEqual([p.api + "/finance-history"]);
+});
+
 test("work outside the first search page wins over updates and ties use the project name", async ({
   page,
 }) => {
@@ -695,6 +859,8 @@ test("sign-out in a second tab clears Overview before Back, Forward and another 
   await other.close();
   await deleteE2eUsers([member.email]);
 });
+const openSteps = (page: Page) =>
+  page.getByRole("region", { name: "Get started" }).locator("summary").press("Enter");
 const step = (page: Page, name: string) =>
   main(page)
     .getByRole("list", { name: "Get started steps" })
@@ -714,6 +880,7 @@ test("the first project and a stopped timer update the checklist and its links o
 }) => {
   await signUp(page, owner);
   await expect(button(page, "New project")).toBeEnabled();
+  await openSteps(page);
   const project = step(page, "Create a project");
   const stop = step(page, "Start and stop a web timer");
   await expect(project).toContainText("To do");
@@ -734,7 +901,7 @@ test("the first project and a stopped timer update the checklist and its links o
   await expect(timer(page)).toContainText("Timer started.");
   await expect(timer(page).getByRole("timer")).not.toHaveText("00:00:00");
   await expect(stop).toContainText("To do");
-  await expect(metric(page, "This month")).toHaveText("0 s");
+  await expect(metric(page, "Worked this month")).toHaveText("0m");
   const held = gate();
   await page.route(
     "**/daily-work?*",
@@ -751,9 +918,9 @@ test("the first project and a stopped timer update the checklist and its links o
     "href",
     href + "/time-entries#project-timer",
   );
-  await expect(metric(page, "This month")).toHaveText("");
+  await expect(metric(page, "Worked this month")).toHaveText("");
   held.open();
-  await expect(metric(page, "This month")).toHaveText(/^[1-9]/);
+  await expect(metric(page, "Worked this month")).toHaveText("<1m");
   await resume(page);
   await expect(timer(page)).toContainText("Timer stopped.");
   expect(reads()).toBe(0);
@@ -769,6 +936,7 @@ test("an external project updates the visible checklist without disturbing an op
   const path = (await main(page)
     .getByRole("link", { name: "View all projects" })
     .getAttribute("href"))!;
+  await openSteps(page);
   await button(page, "New project").click();
   const field = page.getByLabel("Project name");
   await field.fill("Work in progress");
@@ -813,9 +981,10 @@ test("a hidden checklist stays hidden after project and timer changes", async ({
   await timer(page).getByRole("combobox").selectOption({ label: "Beacon" });
   await button(page, "Start timer").click();
   await expect(timer(page)).toContainText("Timer started.");
+  await expect(timer(page).getByRole("timer")).not.toHaveText("00:00:00");
   await button(page, "Stop").click();
   await expect(timer(page)).toContainText("Timer stopped.");
-  await expect(metric(page, "This month")).toHaveText(/^\d/);
+  await expect(metric(page, "Worked this month")).toHaveText("<1m");
   await expect(button(page, "Hide checklist")).toHaveCount(0);
   expect(reads()).toBe(0);
 });
@@ -909,13 +1078,13 @@ for (const scenario of ["failed detail", "archive between reads"]) {
     for (const [index, min] of [6, 5, 4, 3, 2].entries()) {
       const row = rows(page).nth(index);
       await expect(row).toContainText("Survey " + min);
-      await expect(row).toContainText(min + " min");
+      await expect(row).toContainText(min + "m");
       await expect(row).toContainText("Today");
     }
     if (scenario === "failed detail") {
       await button(page, "Try again").click();
       await expect(rows(page).first()).toContainText("Leader");
-      await expect(rows(page).first()).toContainText("7 min");
+      await expect(rows(page).first()).toContainText("7m");
     }
   });
 }
@@ -935,9 +1104,9 @@ test("an omitted project has unknown time only when the server grouped other pro
     { times: 1 },
   );
   await page.reload();
-  await expect(rows(page)).toContainText("This monthUnknownLast workedUnknown");
+  await expect(rows(page)).toContainText("This monthUnknownLast activityUnknown");
   await resume(page);
-  await expect(rows(page)).toContainText("This month0 sLast workedNo work in 62 days");
+  await expect(rows(page)).toContainText("This month0mLast activityNo work in 62 days");
 });
 test("an idle timer with a new revision keeps the unfinished step without a refresh", async ({
   page,
@@ -955,10 +1124,11 @@ test("an idle timer with a new revision keeps the unfinished step without a refr
   });
   await resume(page);
   await expect(timer(page)).toContainText("The timer changed elsewhere.");
-  await expect(metric(page, "This month")).toHaveText("0 s");
+  await expect(metric(page, "Worked this month")).toHaveText("0m");
   const next = page.waitForResponse(p.api + "/timer");
   await resume(page);
   await (await next).finished();
+  await openSteps(page);
   await expect(step(page, "Start and stop a web timer")).toContainText("To do");
   expect(reads()).toBe(0);
 });
@@ -995,7 +1165,8 @@ test("a later daily report excludes a project archived after search", async ({ p
     { times: 1 },
   );
   await page.reload();
-  await expect(metric(page, "Worked today")).toHaveText("1 min 30 s");
+  await expect(metric(page, "Worked today")).toHaveText("1m");
+  await expect(main(page)).toContainText("Worked today · 1m 30s");
   await expect(main(page)).toContainText("No active projects.");
   await expect(rows(page)).toHaveCount(0);
 });
@@ -1046,6 +1217,7 @@ test("a return waits for each local timer reply before announcing a change", asy
     await expect(timer(page)).toContainText(notice);
     await page.unroute(path);
   }
+  await openSteps(page);
   await expect(step(page, "Start and stop a web timer")).toContainText("Done");
   expect(reads()).toBe(0);
 });
@@ -1062,6 +1234,7 @@ test("a lost first creation updates the step on read and keeps the recovery mess
     id = (await response.json()).data.id;
     await route.abort();
   });
+  await openSteps(page);
   await button(page, "New project").click();
   await page.getByLabel("Project name").fill("Channel");
   await button(page, "Create project").click();
@@ -1080,6 +1253,7 @@ test("a lost first creation updates the step on read and keeps the recovery mess
 test("a web stop needs this page's start and evidence of saved seconds", async ({ page }) => {
   const p = await personal(page);
   await page.reload();
+  await openSteps(page);
   const item = step(page, "Start and stop a web timer");
   const reads = countRefreshes(page);
   await timer(page).getByRole("combobox").selectOption(p.id);
@@ -1117,11 +1291,12 @@ test("a web stop needs this page's start and evidence of saved seconds", async (
     ).ok(),
   ).toBe(true);
   await page.reload();
+  await openSteps(page);
   await expect(timer(page)).toContainText("Working");
   await expect(timer(page).getByRole("timer")).not.toHaveText("00:00:00");
   await button(page, "Stop").click();
   await expect(timer(page)).toContainText("Timer stopped.");
-  await expect(metric(page, "This month")).toHaveText(/^[1-9]/);
+  await expect(metric(page, "Worked this month")).toHaveText("<1m");
   await expect(item).toContainText("To do");
   expect(reads()).toBe(0);
 });
@@ -1155,14 +1330,16 @@ for (const scope of ["Personal", "Project"]) {
     held.open();
     await expect(figures).toContainText("No amounts reported");
     if (project) await expect(figures).toContainText("Not connected");
-    await expect(figures).toContainText("0 s");
+    await expect(figures).toContainText(project ? "0 s" : "0m");
     expect(await sizes()).toEqual(before);
     if (!project) await timer(page).getByRole("combobox").selectOption(p.id);
     await button(page, "Start timer").click();
     if (project) await expect(main(page)).toContainText(/Elapsed work [1-9]/);
     else await expect(timer(page).getByRole("timer")).not.toHaveText("00:00:00");
     await button(page, project ? "Stop timer" : "Stop").click();
-    await expect(metric(page, project ? "Tracked this month" : "This month")).toHaveText(/^[1-9]/);
+    await expect(metric(page, project ? "Tracked this month" : "Worked this month")).toHaveText(
+      project ? /^[1-9]/ : "<1m",
+    );
     await expect(figures).toContainText("No amounts reported");
     expect(await sizes()).toEqual(before);
   });
@@ -1299,7 +1476,7 @@ test("the day and month use the same project marks in both themes", async ({ pag
   const day = page.getByRole("region", { name: "Daily activity" });
   const bars = page.getByRole("region", { name: "Work activity" });
   await expect(day.locator("line")).toHaveCount(1);
-  await expect(bars.locator('[aria-current="date"]')).toHaveText("23");
+  await expect(bars.locator('[aria-current="date"] > span:first-child')).toHaveText("23");
   await button(page, "Previous day").click();
   await expect(day.getByRole("button", { name: "Show all 8" })).toBeVisible();
   await expect(day.locator("line")).toHaveCount(0);

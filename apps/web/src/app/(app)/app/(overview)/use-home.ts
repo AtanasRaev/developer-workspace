@@ -15,6 +15,7 @@ export function useHome(workspaceId: string, zone: string) {
   const api = "/api/v1/workspaces/" + workspaceId;
   const deny = useContext(AccessDenied);
   const { results, set, reserve, active, load, mounted } = useLoader<Data>();
+  const [timerPending, setTimerPending] = useState(false);
   const [period, display] = useState(() => month(zone));
   const current = useRef(period);
   const selection = useRef({ day: "", month: "" });
@@ -60,9 +61,11 @@ export function useHome(workspaceId: string, zone: string) {
   ) {
     const target = current.current;
     const check = returnCheck();
+    const controller = reserve(key);
+    if (key === "timer") setTimerPending(true);
     return load(
       key,
-      reserve(key),
+      controller,
       async (signal) => {
         if (check) {
           const response = await check;
@@ -101,7 +104,9 @@ export function useHome(workspaceId: string, zone: string) {
           },
         }));
       },
-    );
+    ).finally(() => {
+      if (key === "timer" && mounted.current && !active.current.timer) setTimerPending(false);
+    });
   }
 
   function rate() {
@@ -173,7 +178,7 @@ export function useHome(workspaceId: string, zone: string) {
     // invalidated this sample. The initial reads can render independently.
     const activeTimer = values.current.timer?.projectId;
     const timer =
-      keys.includes("timer") || (activeTimer && keys.some((k) => k === "work" || k === "money"))
+      keys.includes("timer") || (activeTimer && keys.includes("work"))
         ? run("timer", (source) => source.timer(), publish)
         : undefined;
     await Promise.all(
@@ -251,6 +256,7 @@ export function useHome(workspaceId: string, zone: string) {
     picked,
     choose,
     results,
+    timerPending,
     refresh,
     publish,
     more: () => {

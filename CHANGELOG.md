@@ -24,11 +24,14 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Overview
 
+- Personal **Overview** shows the date, compact figures and the next required step. The checklist closes when all required steps are complete. **Show checklist** in **Settings** opens it again.
+- Select a month or a day in **Work activity**. Open **Daily values** for exact times. **Billable** has a color key. **Projects** shows task completion and repository status. The project with a running timer comes first. **AI agents** shows saved links and the time of the last observation in your time zone.
+
 - Personal **Overview** shows your timer, saved work, monthly earnings, recent projects and current AI agent sessions. Use **Team** in the sidebar or the workspace switch to open a Team.
 - **Daily activity** shows saved work and AI agent observations on the same time scale. Separate rows show overlapping work. Patterns identify projects that have the same color. **Work activity** and **Time by project** show the same month. You can group daily time by billing decision.
 - **Overview** accepts dates from January 1, 1970. Use **Time tracking** for earlier work. Updates keep incomplete date edits and open rows. A list opens if an update would hide the row with keyboard focus.
 - Each work block shows the time for its interval. If session details disagree with work history, the page reads the day again once. If the difference remains, the row keeps its total and you can retry. A clock warning appears only if all rows have consistent intervals and the browser and server disagree about the day limits.
-- Monthly charts keep small shares visible. The legends show project names and times even at double text size on narrow screens.
+- Monthly charts keep small shares visible. The project list and **Daily values** show project names and times at double text size on narrow screens.
 - The page updates current data on return and every minute while visible. You can retry a failed section separately. Each project keeps its reported time if a different project is unavailable.
 - If the server does not confirm a new project, a message links to **Projects** after you close the dialog. Check the first project before you try again.
 - The checklist updates without a page request after the first project or a confirmed web timer session. Project **Overview** hides the old totals after you stop a timer. The timer reports changes from another window. Both Overview pages clear private content when the shared session check reports sign-out.

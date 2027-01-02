@@ -209,10 +209,14 @@ test("forms keep early input and ask before leaving only while a draft differs",
   await expect(page).toHaveURL(path + "/clients");
   await beforeReady(page, "/app", async () => {
     await expect(field("Activity day")).toBeDisabled();
-    await expect(field("Group work by")).toBeDisabled();
+    for (const name of ["By project", "Billable"])
+      await expect(
+        field("Group work by").getByRole("button", { name, exact: true }),
+      ).toBeDisabled();
   });
   await expect(field("Activity day")).toBeEnabled();
-  await expect(field("Group work by")).toBeEnabled();
+  for (const name of ["By project", "Billable"])
+    await expect(field("Group work by").getByRole("button", { name, exact: true })).toBeEnabled();
   await beforeReady(page, "/app/settings?tab=preferences", () =>
     expect(button("Dark")).toBeDisabled(),
   );

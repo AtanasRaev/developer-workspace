@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { HistoryLane } from "@devws/contracts/herdr-history";
 import { axis, historyLabels } from "@/components/app/herdr-history-data";
-import { duration } from "@/components/app/time-entries/duration";
+import { shortDuration } from "@/lib/display";
 import type { SavedDay } from "./activity-reads";
 import { clip, clockMismatch, intervalSeconds } from "./activity-data";
 import { paint, type Palette } from "./project-paint";
@@ -182,7 +182,7 @@ export function TimelineChart({
                     <div className="h-full rounded-r-sm bg-card/90 px-1 py-1.5 text-[11px] leading-4 text-foreground">
                       <div className="truncate font-semibold">{row.name}</div>
                       <div className="truncate">{row.title}</div>
-                      <div className="truncate">{duration(seconds)}</div>
+                      <div className="truncate">{shortDuration(seconds, "exact")}</div>
                     </div>
                   </foreignObject>
                 )}

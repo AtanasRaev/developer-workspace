@@ -63,7 +63,21 @@ export function Patterns({ paints }: { paints: Palette }) {
   );
 }
 
-export function Dot({ tone, project }: { tone: string; project?: Paint }) {
+export function Dot({
+  tone,
+  project,
+  square,
+}: {
+  tone: string;
+  project?: Paint;
+  square?: boolean;
+}) {
+  if (square)
+    return (
+      <svg aria-hidden="true" className={"size-2 shrink-0 " + tone}>
+        <rect width="8" height="8" rx="2" fill={paint(project)} />
+      </svg>
+    );
   return (
     <svg aria-hidden="true" className={"size-3 shrink-0 " + tone}>
       <circle cx="6" cy="6" r="5.5" fill={paint(project)} stroke="currentColor" />

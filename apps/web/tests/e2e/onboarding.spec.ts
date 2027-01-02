@@ -131,11 +131,26 @@ test("a new verified user completes the core checklist and can hide and show it"
   const done = checklist.getByText("Done", { exact: true });
   const overview = page.getByRole("link", { name: "DevAxis", exact: true });
   const help = page.getByRole("link", { name: "Get started", exact: true });
+  const openSteps = () =>
+    page.getByRole("region", { name: "Get started" }).locator("summary").press("Enter");
+  await expect(checklist).toBeHidden();
+  await expect(page.getByText("1 of 4 required")).toBeVisible();
+  const card = page.getByRole("region", { name: "Get started" });
+  for (const expanded of [false, true]) {
+    if (expanded) await openSteps();
+    const box = (await card.boundingBox())!;
+    const hide = (await card.getByRole("button", { name: "Hide checklist" }).boundingBox())!;
+    expect(box.x + box.width - hide.x - hide.width).toBeCloseTo(17, 0);
+    expect(hide.y - box.y).toBeLessThan(16);
+    expect((await card.locator("summary").boundingBox())!.height).toBeGreaterThanOrEqual(24);
+    if (expanded) expect((await checklist.boundingBox())!.width).toBeCloseTo(box.width - 34, 0);
+  }
   await expect(done).toHaveCount(1);
 
   await (await navigation(page)).getByRole("link", { name: "Team", exact: true }).press("Enter");
   await expect(page.getByText(/No teams yet/)).toBeVisible();
   await page.goBack();
+  await openSteps();
   await expect(done).toHaveCount(1);
 
   await checklist.getByRole("link", { name: "Enter a project name" }).press("Enter");
@@ -149,6 +164,7 @@ test("a new verified user completes the core checklist and can hide and show it"
   const projectPath = new URL(page.url()).pathname;
 
   await overview.press("Enter");
+  await openSteps();
   await expect(done).toHaveCount(2);
   await checklist.getByRole("link", { name: "Enter a task title" }).press("Enter");
   await expect(page.getByText("No matching tasks.", { exact: false })).toBeVisible();
@@ -160,6 +176,7 @@ test("a new verified user completes the core checklist and can hide and show it"
   await expect(page.getByRole("heading", { level: 1, name: "First change" })).toBeVisible();
 
   await overview.press("Enter");
+  await openSteps();
   await expect(done).toHaveCount(3);
   const timerLink = checklist.getByRole("link", { name: "Open project timer" });
   const timerStep = checklist.getByRole("listitem").filter({
@@ -172,6 +189,7 @@ test("a new verified user completes the core checklist and can hide and show it"
   await timer.getByRole("button", { name: "Start timer" }).press("Enter");
   await expect(timer.getByRole("status")).toHaveText("Timer running.");
   await overview.press("Enter");
+  await openSteps();
   await expect(done).toHaveCount(3);
   await timerLink.press("Enter");
   await expect(timer.getByText(/^Elapsed work [1-9]/)).toBeVisible();
@@ -179,6 +197,15 @@ test("a new verified user completes the core checklist and can hide and show it"
   await expect(page.getByRole("list", { name: "Time entries" }).getByRole("listitem")).toHaveCount(
     1,
   );
+  await overview.press("Enter");
+  await expect(page.getByRole("region", { name: "Your timer" })).toBeVisible();
+  await expect(heading).toHaveCount(0);
+  await page.goto("/app/settings");
+  await page.getByRole("link", { name: "Preferences", exact: true }).press("Enter");
+  const toggle = page.getByRole("switch", { name: "Show checklist" });
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await toggle.press("Space");
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
   await overview.press("Enter");
   await expect(timerStep.getByText("Done", { exact: true })).toBeVisible();
 

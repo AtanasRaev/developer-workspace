@@ -1,6 +1,7 @@
 import { useHydrated } from "@/components/app/use-hydrated";
 import { useLayoutEffect, useRef } from "react";
 import { Temporal } from "@js-temporal/polyfill";
+import { Icon } from "@/components/ui/icon";
 import { Button } from "@/components/ui/button";
 import { activityMinimum } from "./activity-data";
 
@@ -47,7 +48,7 @@ export function CalendarControl({
         disabled={value <= min}
         onClick={() => move(-1)}
       >
-        ←
+        <Icon name="down" className="size-4 rotate-90" />
       </Button>
       <input
         disabled={!ready}
@@ -80,7 +81,7 @@ export function CalendarControl({
         disabled={value >= max}
         onClick={() => move(1)}
       >
-        →
+        <Icon name="down" className="size-4 -rotate-90" />
       </Button>
     </div>
   );

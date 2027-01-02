@@ -14,6 +14,11 @@ const bars = (page: Page) => region(page, "Work activity");
 const ring = (page: Page) => region(page, "Time by project");
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const day = (page: Page) => page.getByLabel("Activity day", { exact: true });
+const picker = (page: Page) => bars(page).getByRole("button", { name: /^Choose month/ });
+async function openPicker(page: Page) {
+  if (!(await month(page).isVisible())) await picker(page).press("Enter");
+  await expect(month(page)).toBeVisible();
+}
 const month = (page: Page) => page.getByLabel("Activity month", { exact: true });
 const resume = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event("focus")));
 function gate() {
@@ -131,7 +136,7 @@ test("ten overlapping records and simultaneous agents use separate rows and omit
   await expectPageCsp(page, await page.reload());
   await expect(region(page, "Your timer")).toContainText("Working");
   const area = daily(page);
-  await expect(area).toContainText("Saved work · 19 h");
+  await expect(area).toContainText("Saved work · 19h 00m");
   const chart = area.locator("svg:has(rect)");
   await expect(area.getByRole("link")).toHaveCount(6);
   await expect(area.getByRole("link").first()).toContainText("Check maps");
@@ -181,9 +186,9 @@ test("ten overlapping records and simultaneous agents use separate rows and omit
   expect((await chart.boundingBox())!.width).toBe(
     (await area.locator("li > svg").first().boundingBox())!.width,
   );
-  await expect(area).toContainText("Working · 4 h");
-  await expect(area).toContainText("Waiting · 2 h");
-  await expect(area).toContainText("No observations · 2 h");
+  await expect(area).toContainText("Working · 4h 00m");
+  await expect(area).toContainText("Waiting · 2h 00m");
+  await expect(area).toContainText("No observations · 2h 00m");
   await area.locator("summary").first().press("Enter");
   await expect(area.getByText("Waiting · 02:00:00 – 02:30:00").first()).toBeVisible();
   for (const colorScheme of ["dark", "light"] as const) {
@@ -266,7 +271,7 @@ for (const [date, start, end, hours] of [
     await day(page).fill(date);
     const link = daily(page).getByRole("link", { name: /Across nights/ });
     await expect(daily(page)).toContainText(hours + " hours");
-    await expect(link).toContainText(hours + " h");
+    await expect(link).toContainText(hours + "h 00m");
     await expect(link).toContainText("Only this day is included.");
     await expect(link).toContainText(
       hours === 23 ? "00:00:00 GMT-5 – 00:00:00 GMT-4" : "00:00:00 GMT-4 – 00:00:00 GMT-5",
@@ -343,7 +348,7 @@ test("rapid day changes discard late replies and an old selection makes no autom
   const chart = daily(page).locator("svg:has(rect)");
   await expect(chart.locator("line")).toHaveCount(1);
   await expect(chart.locator("rect")).toHaveAttribute("width", "3");
-  await expect(daily(page).getByRole("link")).toContainText("1 min");
+  await expect(daily(page).getByRole("link")).toContainText("1m");
   await button(page, "Previous day").press("Enter");
   await seen.wait;
   await button(page, "Previous day").press("Enter");
@@ -353,7 +358,7 @@ test("rapid day changes discard late replies and an old selection makes no autom
   await expect(daily(page)).toContainText("Some agent data is missing");
   await expect(daily(page)).toContainText("Some sessions may be missing");
   await expect(daily(page)).toContainText("Waiting · Unknown");
-  await expect(daily(page)).toContainText("Working · 5 min");
+  await expect(daily(page)).toContainText("Working · 5m");
   await expect(daily(page)).toContainText("exact observations are unavailable");
   const n = reads;
   const fresh = page.waitForResponse(p.api + "/daily-work?*");
@@ -375,6 +380,7 @@ test("one monthly response powers both charts, billing groups and the keyboard t
   await page.setViewportSize({ width: 360, height: 800 });
   await page.reload();
   await expect(month(page)).toHaveValue("2026-03");
+  await openPicker(page);
   await expect(button(page, "Next month")).toBeDisabled();
   await expect(ring(page)).toContainText("No project time");
   const held = gate(),
@@ -411,20 +417,34 @@ test("one monthly response powers both charts, billing groups and the keyboard t
   await seen.wait;
   await expect(bars(page)).toContainText("Loading monthly work");
   await expect(ring(page)).not.toContainText("March");
+  await expect(ring(page)).toContainText("Loading…");
   await expect(daily(page)).toContainText("No saved work");
   held.open();
   await expect(bars(page)).toContainText("Could not load monthly work.");
+  await expect(ring(page)).toContainText("Could not load monthly work.");
   await bars(page).getByRole("button", { name: "Try again" }).press("Enter");
-  await expect(ring(page)).toContainText("1 h 18 min");
+  await expect(ring(page)).toContainText("1h 18m");
   await expect(ring(page).locator("svg[viewBox] > circle")).toHaveCount(6);
   await expect(ring(page).locator("svg[viewBox] > circle").first()).toHaveClass(/a54908/);
   await expect(bars(page).locator("rect")).toHaveCount(6);
+  await expect(bars(page).locator("rect").last()).toHaveAttribute("width", "26");
+  await expect(bars(page).locator("rect").last()).toHaveCSS("clip-path", /round/);
+  await expect(ring(page).locator("li rect").first()).toHaveAttribute("rx", "2");
   await expect(bars(page).locator("rect").first()).toHaveClass(/a54908/);
-  await expect(ring(page)).toContainText("Other projects28 min · 35.9%");
+  await expect(ring(page)).toContainText("Other projects28m 35.9%");
   await expect(ring(page)).toContainText("Harbour 9 · Archived");
-  const names = await ring(page).locator("li > span[title]").allTextContents();
+  const names = await ring(page).locator("li > span[title]:first-of-type").allTextContents();
   expect(new Set(names).size).toBe(6);
-  await expect(bars(page)).toContainText("February 2026 · 1 h 18 min");
+  await expect(picker(page)).toHaveText("February 2026");
+  await expect(bars(page)).toContainText("Total time · 1h 18m");
+  await expect(bars(page).getByRole("table")).toBeHidden();
+  const days = bars(page).locator("button[title]");
+  await expect(days).toHaveCount(28);
+  await days.first().press("ArrowRight");
+  await expect(days.nth(1)).toBeFocused();
+  await days.nth(1).press("ArrowLeft");
+  await expect(days.first()).toHaveAccessibleName(/Feb 1 · 1h 18m/);
+  await bars(page).locator("summary").press("Enter");
   const fills = await bars(page)
     .locator("rect")
     .evaluateAll((els) => els.slice(0, 5).map((el) => el.getAttribute("fill")));
@@ -446,12 +466,12 @@ test("one monthly response powers both charts, billing groups and the keyboard t
       fill!.replace("-bar", "-ring"),
     );
     for (const card of [ring(page), bars(page)])
-      await expect(card.locator("li circle").nth(i)).toHaveAttribute(
+      await expect(card.locator("li svg > :is(circle,rect)").nth(i)).toHaveAttribute(
         "fill",
         fill!.replace("-bar", ""),
       );
   }
-  for (const tick of ["0", "20 min", "40 min", "1 h", "1 h 20 min"])
+  for (const tick of ["0h", "20m", "40m", "1h", "1h 20m"])
     await expect(bars(page).getByText(tick, { exact: true })).toBeVisible();
   await expect(bars(page).locator('[aria-current="date"]')).toHaveCount(0);
   const lastDay = bars(page).locator("span").filter({ hasText: /^28$/ });
@@ -459,19 +479,28 @@ test("one monthly response powers both charts, billing groups and the keyboard t
   expect(
     await lastDay.evaluate((el) => el.clientHeight <= parseFloat(getComputedStyle(el).lineHeight)),
   ).toBe(true);
-  await bars(page).locator("summary").press("Enter");
-  await expect(bars(page).getByRole("table")).toContainText("Other projects · 28 min");
-  await bars(page).getByRole("combobox").selectOption("billing");
+  await expect(bars(page).getByRole("table")).toContainText("Other projects · 28m");
+  const legend = bars(page).getByRole("list", { name: "Billing legend" });
+  await expect(legend).toHaveCount(0);
+  await bars(page).getByRole("button", { name: "Billable", exact: true }).press("Enter");
+  await expect(legend.locator("li")).toHaveText(["Billable", "Not billable", "No decision"]);
+  await expect(legend.locator("li span").nth(1)).toHaveClass(/text-zinc-500/);
+  await expect(bars(page).locator("details li svg").nth(1)).toHaveClass(/text-zinc-500/);
+  await expect(bars(page).getByRole("button", { name: "Billable", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
   await expect(bars(page).locator("rect")).toHaveCount(3);
-  await expect(bars(page).getByRole("table")).toContainText("No decision · 8 min");
-  await expect(bars(page).getByRole("table")).toContainText("Not billable · 10 min");
-  await expect(bars(page).getByRole("table")).toContainText("Billable · 1 h");
-  await expect(ring(page)).toContainText("1 h 18 min");
+  await expect(bars(page).getByRole("table")).toContainText("No decision · 8m");
+  await expect(bars(page).getByRole("table")).toContainText("Not billable · 10m");
+  await expect(bars(page).getByRole("table")).toContainText("Billable · 1h 00m");
+  await expect(ring(page)).toContainText("1h 18m");
   await expectNoHorizontalScroll(page);
   const refresh = page.waitForResponse(p.api + "/daily-work?*");
   await resume(page);
   await refresh;
   expect(attempts).toBe(2);
+  await openPicker(page);
   await button(page, "Next month").press("Enter");
   await expect(ring(page)).toContainText("No project time");
   await expect(bars(page)).toContainText("No saved work this month.");
@@ -505,6 +534,7 @@ test("typing a day and month keeps temporary values across reads and requests on
   await expect.poll(() => dates).toEqual(["2027-01-01", "2026-12-31"]);
   await expect(ring(page)).toContainText("No project time");
   months.length = 0;
+  await openPicker(page);
   await button(page, "Previous month").press("Tab");
   await page.keyboard.type("12");
   await expect(month(page)).toHaveValue("2027-12");
@@ -519,11 +549,13 @@ test("typing a day and month keeps temporary values across reads and requests on
     [day(page), "2026-12-31", "2027-01-02"],
     [month(page), "2026-12", "2027-02"],
   ] as const) {
+    if ((await field.getAttribute("type")) === "month") await openPicker(page);
     await field.focus();
     await field.fill("");
     await expect(field).toHaveValue("");
     await field.press("Escape");
     await expect(field).toHaveValue(chosen);
+    if ((await field.getAttribute("type")) === "month") await openPicker(page);
     await field.fill(future);
     await expect(field).toHaveValue(future);
     await field.blur();
@@ -550,6 +582,7 @@ test("typing a day and month keeps temporary values across reads and requests on
     [month(page), "month", "2026-12", "1969-12", "1970-01", "1970-02"],
   ] as const) {
     await expect(field).toHaveAttribute("min", min);
+    if ((await field.getAttribute("type")) === "month") await openPicker(page);
     await field.focus();
     await field.fill(old);
     await expect(field).toHaveValue(old);
@@ -614,8 +647,8 @@ test("a day shows each interval duration and keeps the session total in its link
   await page.reload();
   await expect(day(page)).toHaveValue("2026-12-04");
   await day(page).fill(date);
-  await expect(daily(page).getByRole("link")).toContainText("3 h");
-  await expect(daily(page).locator("foreignObject")).toHaveText([/Survey1 h$/, /Survey2 h$/]);
+  await expect(daily(page).getByRole("link")).toContainText("3h 00m");
+  await expect(daily(page).locator("foreignObject")).toHaveText([/Survey1h 00m$/, /Survey2h 00m$/]);
 });
 
 test("Havana keeps server totals when the browser omits the second midnight hour", async ({
@@ -659,8 +692,8 @@ test("Havana keeps server totals when the browser omits the second midnight hour
   await expect(day(page)).toHaveValue("2026-11-04");
   await day(page).fill(date);
   const area = daily(page);
-  await expect(area).toContainText("Saved work · 50 min");
-  await expect(area.getByRole("link")).toHaveText([/10 min/, /10 min/, /30 min/]);
+  await expect(area).toContainText("Saved work · 50m");
+  await expect(area.getByRole("link")).toHaveText([/10m/, /10m/, /30m/]);
   await expect(area).not.toContainText(/crosses midnight|intervals are unavailable/);
   // A browser with updated zone rules can draw all three intervals.
   const repeated = await page.evaluate(
@@ -676,7 +709,9 @@ test("Havana keeps server totals when the browser omits the second midnight hour
   } else {
     await expect(area).toContainText("browser and the server use different rules");
     await expect(area).not.toContainText("24 hours");
-    await expect(area.locator("svg:has(rect),svg:has(path)")).toHaveCount(0);
+    await expect(
+      area.locator("svg:has(rect),svg:has(path)").and(area.locator("svg:not(button svg)")),
+    ).toHaveCount(0);
   }
 });
 
@@ -733,10 +768,71 @@ test("an external stop keeps open reports and restores the focused work link unt
   await expect(last).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Daily activity" })).toBeFocused();
   await expect(daily(page).getByRole("link")).toHaveCount(8);
+  await openPicker(page);
   await button(page, "Previous month").click();
   await button(page, "Next month").click();
   await expect(bars(page).locator("summary")).toBeVisible();
   await expect(table).toBeHidden();
+});
+
+test("the month menu follows the control and changes both charts and Daily values", async ({
+  page,
+}) => {
+  const p = await personal(page);
+  await page.clock.install({ time: new Date("2026-03-05T12:00Z") });
+  await withTestDatabase(async (db) => {
+    await db.query(
+      `INSERT INTO "TimeEntry" (id,"workspaceId","projectId","creationKey","startsAt","endsAt",billable,"updatedAt")
+      VALUES(gen_random_uuid(),$1,$2,gen_random_uuid(),'2026-01-02 12:00','2026-01-02 12:11',false,now()),
+      (gen_random_uuid(),$1,$2,gen_random_uuid(),'2026-02-02 12:00','2026-02-02 12:12',false,now())`,
+      [p.workspaceId, p.id],
+    );
+  });
+  await page.reload();
+  await expect(ring(page)).toContainText("No project time");
+  for (const [width, monthName, time] of [
+    [1440, "Feb", "12m"],
+    [390, "Jan", "11m"],
+  ] as const) {
+    const height = width === 1440 ? 1000 : 844;
+    await page.setViewportSize({ width, height });
+    await picker(page).evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await openPicker(page);
+    const menu = page.locator("#month-picker");
+    await expect
+      .poll(async () => {
+        const a = (await picker(page).boundingBox())!,
+          b = (await menu.boundingBox())!;
+        return (
+          b.x >= 0 &&
+          b.y >= 0 &&
+          b.x + b.width <= width &&
+          b.y + b.height <= height &&
+          Math.abs(a.x + a.width - b.x - b.width) < 2 &&
+          Math.abs(
+            (a.y + a.height + b.height + 8 <= height
+              ? b.y - a.y - a.height
+              : a.y - b.y - b.height) - 4,
+          ) < 2
+        );
+      })
+      .toBe(true);
+    await button(page, monthName).click();
+    await expect(menu).toBeHidden();
+    await expect(ring(page).locator("strong")).toContainText(time);
+    await expect(bars(page).locator("button[title]").nth(1)).toHaveAccessibleName(
+      new RegExp(monthName + " 2 · " + time),
+    );
+    const summary = bars(page).locator("summary");
+    expect((await summary.boundingBox())!.height).toBeGreaterThanOrEqual(24);
+    await summary.press("Enter");
+    await expect(bars(page).getByRole("table").getByRole("row").nth(2)).toContainText(time);
+    await button(page, "Billable").click();
+    await expect(bars(page).getByRole("list", { name: "Billing legend" }).locator("li")).toHaveText(
+      ["Billable", "Not billable"],
+    );
+    await expect(bars(page)).not.toContainText("No decision");
+  }
 });
 
 test("double text leaves room for names and totals, and tiny shares stay visible", async ({
@@ -769,9 +865,10 @@ test("double text leaves room for names and totals, and tiny shares stay visible
   await page.setViewportSize({ width: 320, height: 800 });
   await page.reload();
   await expect(month(page)).toHaveValue("2026-03");
+  await openPicker(page);
   await month(page).fill("2026-02");
-  await expect(ring(page).locator("li")).toHaveText([/8 h · >99.9%/, /2 s · <0.1%/]);
-  await expect(bars(page)).toContainText("8 h 2 s");
+  await expect(ring(page).locator("li")).toHaveText([/8h 00m >99.9%/, /<1m <0.1%/]);
+  await expect(bars(page)).toContainText("8h 00m 2s");
   const tiny = bars(page).locator("rect").last();
   expect((await tiny.boundingBox())!.height).toBeGreaterThanOrEqual(1.95);
   const arc = ring(page).locator("svg[viewBox] > circle").last();
@@ -785,12 +882,14 @@ test("double text leaves room for names and totals, and tiny shares stay visible
   ).toBeGreaterThanOrEqual(2);
   await month(page).fill("2026-01");
   const total = ring(page).locator("strong");
-  await expect(total).toHaveText("5 h 10 min 25 s");
+  await expect(total).toHaveText("5h 10mTotal time");
+  await bars(page).locator("summary").press("Enter");
+  await expect(bars(page)).toContainText("Total time · 5h 10m 25s");
   await page.evaluate(() => (document.documentElement.style.fontSize = "32px"));
   for (const colorScheme of ["dark", "light"] as const) {
     await page.emulateMedia({ colorScheme });
     for (const card of [bars(page), ring(page)]) {
-      const names = card.locator("li > span[title]");
+      const names = card.locator("li > span[title]:first-of-type");
       await expect(names).toHaveCount(5);
       expect(
         await names.evaluateAll((nodes) =>
@@ -867,7 +966,7 @@ test("six paused sessions refresh when an interval moves without a change to the
   await page.clock.fastForward(60000);
   await check(4);
   await expect(first).toContainText("01:25:00 – 01:35:00");
-  await expect(daily(page)).toContainText("Saved work · 3 h");
+  await expect(daily(page)).toContainText("Saved work · 3h 00m");
 });
 
 test("moving left from a partial year never selects the padded year", async ({ page }) => {
@@ -884,9 +983,11 @@ test("moving left from a partial year never selects the padded year", async ({ p
   await page.reload();
   await expect(day(page)).toHaveValue("2027-01-01");
   await button(page, "Previous day").click();
+  await openPicker(page);
   await button(page, "Previous month").click();
-  await expect(daily(page)).toContainText("Saved work · 1 h");
-  await expect(bars(page)).toContainText("December 2026 · 2 h");
+  await expect(daily(page)).toContainText("Saved work · 1h 00m");
+  await expect(picker(page)).toHaveText("December 2026");
+  await expect(bars(page)).toContainText("Total time · 2h 00m");
   const reads: string[] = [];
   page.on("request", (r) => {
     if (r.url().endsWith("/work-history/search") || r.url().includes("/daily-work?"))
@@ -896,6 +997,7 @@ test("moving left from a partial year never selects the padded year", async ({ p
     [day(page), "day", "0020-12-30", "2026-12-31"],
     [month(page), "month", "0020-11", "2026-12"],
   ] as const) {
+    if (unit === "month") await openPicker(page);
     await button(page, "Previous " + unit).press("Tab");
     if (unit === "day") await page.keyboard.press("Tab");
     await page.keyboard.press("Tab");
@@ -907,8 +1009,9 @@ test("moving left from a partial year never selects the padded year", async ({ p
     await field.blur();
     await expect(field).toHaveValue(chosen);
   }
-  await expect(daily(page)).toContainText("Saved work · 1 h");
-  await expect(bars(page)).toContainText("December 2026 · 2 h");
+  await expect(daily(page)).toContainText("Saved work · 1h 00m");
+  await expect(picker(page)).toHaveText("December 2026");
+  await expect(bars(page)).toContainText("Total time · 2h 00m");
   expect(reads).toEqual([]);
 });
 
@@ -932,7 +1035,7 @@ test("an earlier entry keeps the sixth link focused in the expanded list", async
   await target.focus();
   await insert("00:01");
   await resume(page);
-  await expect(daily(page)).toContainText("Saved work · 7 min");
+  await expect(daily(page)).toContainText("Saved work · 7m");
   await expect(links).toHaveCount(7);
   await expect(target).toBeFocused();
   await expect(links.last()).toBeFocused();
@@ -1012,7 +1115,7 @@ test("a correction across midnight retries the day and inconsistent starts keep 
   await day(page).fill(date);
   const area = daily(page);
   const survey = area.getByRole("link").filter({ hasText: "Survey" });
-  await expect(area).toContainText("Saved work · 1 h 30 min");
+  await expect(area).toContainText("Saved work · 1h 30m");
   await expect(survey).toContainText("23:30:00 – 00:00:00");
   await expect(area.locator("rect")).toHaveCount(2);
   expect([histories, details]).toEqual([2, 2]);

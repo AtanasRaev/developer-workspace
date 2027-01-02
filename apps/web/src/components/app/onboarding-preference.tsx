@@ -70,7 +70,7 @@ export function DismissOnboarding({
     <div className="grid gap-1">
       <Button
         type="button"
-        className="w-fit"
+        className="min-h-7 w-fit rounded-md text-xs"
         variant="outline"
         disabled={!ready}
         aria-disabled={pending}

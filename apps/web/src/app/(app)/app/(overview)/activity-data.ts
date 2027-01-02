@@ -85,7 +85,7 @@ export function monthly(work: DailyWork, value: string) {
     ),
     series(
       "Not billable",
-      projectColors.Blue,
+      "text-zinc-500",
       days.map((d) => d.nonBillableSeconds!),
     ),
     series(
@@ -93,7 +93,7 @@ export function monthly(work: DailyWork, value: string) {
       projectColors.Orange,
       days.map((d) => d.undecidedSeconds!),
     ),
-  ];
+  ].filter((item) => item.label !== "No decision" || item.seconds > 0);
   return {
     calendar,
     days,
@@ -111,13 +111,6 @@ export function timeScale(peak: number) {
   ];
   const step = steps.find((s) => 4 * s >= peak) ?? Math.ceil(peak / 14400) * 3600;
   return Array.from({ length: Math.max(2, Math.ceil(peak / step)) + 1 }, (_, i) => i * step);
-}
-
-export function projectShare(seconds: number, total: number) {
-  const rounded = ((100 * seconds) / total).toFixed(1);
-  if (rounded === "0.0" && seconds > 0) return "<0.1%";
-  if (rounded === "100.0" && seconds < total) return ">99.9%";
-  return rounded + "%";
 }
 
 // Reserve a visible segment and its gap for each positive value. Take the
