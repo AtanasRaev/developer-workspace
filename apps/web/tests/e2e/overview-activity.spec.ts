@@ -1719,6 +1719,8 @@ test("a quiet minute on yesterday reads only today's totals", async ({ page }) =
   await button(page, "Previous day").click();
   await expect(daily(page)).toContainText("No saved work on this day.");
   await expect(daily(page)).toContainText("No observations");
+  // Finish the delayed read for the selected day before counting the minute refresh.
+  await expect(daily(page)).toContainText("Connect GitHub");
   await withTestDatabase((db) =>
     db.query(
       `INSERT INTO "TimeEntry" (id,"workspaceId","projectId","creationKey","startsAt","endsAt",billable,"updatedAt")
@@ -1740,6 +1742,7 @@ test("a quiet minute on yesterday reads only today's totals", async ({ page }) =
   await expect(daily(page)).toContainText("Show all 55");
   expect(reads.filter((path) => path === "work-history/search")).toHaveLength(2);
   expect(minute).toContain("projects/search");
+  expect(minute).not.toContain("github-activity");
   expect(minute).toHaveLength(6);
   expect(minute.filter((path) => path === "work-history/search")).toHaveLength(1);
 });
