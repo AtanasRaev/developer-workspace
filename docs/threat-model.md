@@ -108,7 +108,7 @@ The cursor sets a position and gives no access rights. A change of Owner changes
 
 ### Search across workspaces (Implemented, Q4)
 
-A person can own one workspace and have Viewer access in another. A single Owner check could expose the second workspace's prices through filters or totals. The query checks access per workspace before it searches or groups work. It excludes restricted fields from the rows, totals, day groups and their comparison value. A membership change invalidates the cursor. Loss of access to a selected workspace cannot expand the search to other workspaces.
+A person can own one workspace and have Viewer access in another. A single Owner check could expose the second workspace's prices through filters or totals. The query checks access per workspace before it searches or groups work. It excludes restricted fields from the rows, totals, day groups and their comparison value. A membership change invalidates the cursor. Loss of access to a selected workspace cannot expand the search to other workspaces. The interval and daily views exclude all work from other Teams before the server splits the intervals. A list cursor cannot select an interval page.
 
 ## Project directory (Implemented, P2)
 
