@@ -1,16 +1,18 @@
 import "server-only";
-import { Temporal } from "@js-temporal/polyfill";
 import { createHash } from "node:crypto";
 import { cursorFor, readCursor } from "@/lib/search";
 import type {
   AllWorkHistory,
+  WorkHistoryResult,
   SearchAllWorkHistoryInput,
   WorkHistory,
   SearchWorkHistoryInput,
 } from "@devws/contracts";
 import { ApiError } from "@/lib/api/errors";
-import { calendarRange, dayBounds, localCalendar } from "@/lib/calendar-range";
+import { calendarRange, localCalendar } from "@/lib/calendar-range";
 import { invoiceMarkers } from "@/modules/invoices/markers";
+import { dailyCalendar } from "./daily-work";
+import { ownedWorkView } from "./work-history-views";
 import { workSnapshot } from "./work-read";
 import { roundEarnings } from "@/modules/finance/summary-totals";
 import type { Principal } from "@/modules/workspaces/authorization";
@@ -35,14 +37,6 @@ function accessChanged(code: "VALIDATION_ERROR" | "WORKSPACE_NOT_FOUND") {
   return new ApiError(code, { details: [{ path: ["cursor"], code: "work_access_changed" }] });
 }
 
-function dayStarts({ from, to, timeZone }: Pick<AllWorkHistory, "from" | "to" | "timeZone">) {
-  const first = Temporal.PlainDate.from(from);
-  return Array.from(
-    { length: first.until(to).days + 1 },
-    (_, days) => +dayBounds(first.add({ days }).toString(), timeZone).start / 1000,
-  );
-}
-
 function search(
   principal: Principal,
   requestedId: string | undefined,
@@ -53,9 +47,10 @@ function search(
     const { workspaceId } = scope;
     const owner = memberships.some((m) => m.owner);
     const restrictedFilter =
-      workspaceId && !owner && (query.billable !== undefined || query.missingRate);
+      workspaceId && !owner && (query.view || query.billable !== undefined || query.missingRate);
     if (restrictedFilter && !across) throw new ApiError("FORBIDDEN");
-    const { start, end, ...dates } = calendarRange(now, zone, query);
+    const range = calendarRange(now, zone, query);
+    const { start, end, ...dates } = range;
     const { cursor, ...filters } = query;
     const binding = JSON.stringify(
       across
@@ -68,13 +63,16 @@ function search(
     if (after && prefix !== access) throw accessChanged("VALIDATION_ERROR");
     if (restrictedFilter) throw new ApiError("FORBIDDEN");
 
+    if (across && query.view)
+      return ownedWorkView(db, scope, query, range, { after, binding, access });
+
     const [result] = await db.$queryRaw<HistoryResult[]>(
       workHistorySql(
         scope,
         query,
         { start, end },
         {
-          dayStarts: across ? dayStarts(dates) : undefined,
+          dayStarts: across ? dailyCalendar(range).edges.slice(0, -1) : undefined,
           owner,
           members: memberships.some((m) => !m.owner && m.team),
         },
@@ -143,12 +141,9 @@ export async function searchWorkHistory(
   requestedId: string,
   query: SearchWorkHistoryInput,
 ): Promise<WorkHistory> {
-  const { dates, items, nextCursor, result, owner } = await search(
-    principal,
-    requestedId,
-    query,
-    false,
-  );
+  const found = await search(principal, requestedId, query, false);
+  if ("view" in found) throw new ApiError("VALIDATION_ERROR");
+  const { dates, items, nextCursor, result, owner } = found;
   return {
     ...dates,
     items: items.map(({ workspace: _workspace, ...row }) => {
@@ -174,17 +169,14 @@ export async function searchWorkHistory(
 export async function searchAllWorkHistory(
   principal: Principal,
   query: SearchAllWorkHistoryInput,
-): Promise<AllWorkHistory> {
-  const { dates, items, nextCursor, result, owner } = await search(
-    principal,
-    query.workspaceId,
-    query,
-    true,
-  ).catch((error: unknown) => {
+): Promise<WorkHistoryResult> {
+  const found = await search(principal, query.workspaceId, query, true).catch((error: unknown) => {
     if (query.cursor && error instanceof ApiError && error.code === "WORKSPACE_NOT_FOUND")
       throw accessChanged(error.code);
     throw error;
   });
+  if ("view" in found) return found;
+  const { dates, items, nextCursor, result, owner } = found;
   // The query returns groups in descending order. Several ends beyond the
   // range can belong to the same account date.
   const groups = new Map<string, AllWorkHistory["days"][number]>();

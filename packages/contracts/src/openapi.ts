@@ -210,6 +210,7 @@ import { ProjectFigures, ProjectFiguresQuery } from "./project-figures";
 import { DailyWork, DailyWorkQuery } from "./daily-work";
 import {
   AllWorkHistory,
+  WorkHistoryResult,
   SearchAllWorkHistoryInput,
   WorkHistory,
   SearchWorkHistoryInput,
@@ -405,7 +406,7 @@ const components = {
   DailyWorkEnvelope: dataEnvelope(DailyWork),
   TaskSearchEnvelope: dataEnvelope(TaskSearch),
   AllWorkHistory,
-  AllWorkHistoryEnvelope: dataEnvelope(AllWorkHistory),
+  AllWorkHistoryEnvelope: dataEnvelope(WorkHistoryResult),
   WorkHistoryEnvelope: dataEnvelope(WorkHistory),
   TimeSummaryEnvelope: dataEnvelope(TimeSummary),
   UninvoicedWorkEnvelope: dataEnvelope(UninvoicedWork),
@@ -2887,13 +2888,13 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           operationId: "searchAllWorkHistory",
           summary: "Search saved work across workspaces or in one workspace.",
           description:
-            "Use a browser session and exact Origin. Send filters in JSON. Select up to 366 local dates. The default is 30 dates. Each page includes totals and counts by local end date. Billing filters and financial totals apply only to owned workspaces. In other Teams, only the recorder sees the work. A stale access cursor gives work_access_changed.",
+            "Use a browser session and exact Origin. Send filters in JSON. Select up to 366 local dates. The default is 30 dates. Omit view for the list with totals and counts by local end date. Set view to intervals or days for owned workspaces only. Both views accept up to 42 local dates. A selected workspace requires Owner access for these views. Only the list and intervals accept a cursor. Billing filters and financial totals apply only to owned workspaces. In other Teams, only the recorder sees the work. A stale access cursor gives work_access_changed.",
           security: SESSION_SECURITY,
           parameters: [originParameter],
           requestBody: writeBody("SearchAllWorkHistoryInput"),
           responses: {
             "200": successResponse(
-              "Work history in descending end time order.",
+              "The list by descending end time, up to 50 intervals by ascending start time, or daily totals for up to 100 projects and all remaining projects combined.",
               "AllWorkHistoryEnvelope",
             ),
             ...PROJECT_ERRORS,
