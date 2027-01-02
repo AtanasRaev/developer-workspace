@@ -13,6 +13,7 @@ import {
   test,
   verifyEmail,
 } from "./support/fixtures";
+import { pressEnabled } from "./support/press-enabled";
 import { countUsers, withTestDatabase } from "./support/test-db";
 
 const USER = E2E_USERS.flow;
@@ -271,7 +272,7 @@ test("field errors identify the first invalid field and clear on input", async (
   const name = page.getByLabel("Name");
   const email = page.getByLabel("Email");
   const submit = page.getByRole("button", { name: "Create account" });
-  await submit.press("Enter");
+  await pressEnabled(submit);
   await expect(name).toBeFocused();
   await expect(name).toHaveAccessibleDescription(/.+/);
   await expect(page.locator("form [role=alert]")).toHaveCount(2);

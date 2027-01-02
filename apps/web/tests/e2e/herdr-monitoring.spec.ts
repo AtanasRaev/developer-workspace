@@ -19,6 +19,7 @@ import {
 } from "../fixtures/herdr-monitoring";
 import { E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
+import { pressEnabled } from "./support/press-enabled";
 import { scanAccessibility } from "./support/scan-accessibility";
 import { SERVER_LOG_KEY } from "./support/start-server";
 import { ageGitHubE2eTimer, seedAlertEvents, seedHerdrAlertFixtureLinks } from "./support/test-db";
@@ -962,7 +963,7 @@ test("shows both limits and links an alerting agent outside the agent list", asy
 
   await agent.selectOption(overflowKey);
   await page.getByRole("combobox", { name: "Target", exact: true }).selectOption(projectId);
-  await page.getByRole("button", { name: "Link agent session" }).press("Enter");
+  await pressEnabled(page.getByRole("button", { name: "Link agent session" }));
   await expect(
     page.getByRole("list", { name: "Saved agent links" }).getByRole("listitem"),
   ).toContainText(overflow.agentSessionId.slice(0, 8));

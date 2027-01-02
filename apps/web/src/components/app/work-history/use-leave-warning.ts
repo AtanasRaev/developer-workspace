@@ -33,21 +33,37 @@ export function confirmDiscard(question = "Discard?") {
   return window.confirm(LEAVE_WARNING + " " + question);
 }
 
+// The browser can dispatch beforeunload in a later task. If the document stays
+// open, restore the warning on the next interaction or after one second.
+let resumeWarnings: (() => void) | undefined;
+
+function pauseWarnings() {
+  const controller = new AbortController();
+  const resume = () => {
+    controller.abort();
+    window.clearTimeout(timer);
+    resumeWarnings = undefined;
+    if (entries.size) window.addEventListener("beforeunload", warn);
+  };
+  const timer = window.setTimeout(resume, 1000);
+  for (const event of ["keydown", "pointerdown", "input"]) {
+    window.addEventListener(event, resume, { capture: true, signal: controller.signal });
+  }
+  resumeWarnings = resume;
+  window.removeEventListener("beforeunload", warn);
+}
+
 export function changeDocument(
   ...[action, target]: ["assign" | "replace", string | URL] | ["reload", owner?: string]
 ) {
   // A form can reload its own values. Other form drafts still need a question.
   const owner = action === "reload" ? target : undefined;
   const protect = [...entries].some(([id, kind]) => kind === "form" && id !== owner);
-  if (!protect) window.removeEventListener("beforeunload", warn);
-  try {
-    if (action === "reload") location.reload();
-    else if (action === "replace") location.replace(target);
-    else location.assign(target);
-  } finally {
-    // Keep the warning if the browser stays on this document.
-    if (entries.size) window.addEventListener("beforeunload", warn);
-  }
+  resumeWarnings?.();
+  if (!protect && entries.size) pauseWarnings();
+  if (action === "reload") location.reload();
+  else if (action === "replace") location.replace(target);
+  else location.assign(target);
 }
 
 export function useLeaveWarning(edited: boolean, { feedback = false } = {}) {
@@ -55,7 +71,7 @@ export function useLeaveWarning(edited: boolean, { feedback = false } = {}) {
   useLayoutEffect(() => {
     if (!edited) return;
     entries.set(entry, feedback ? "feedback" : "form");
-    if (entries.size === 1) window.addEventListener("beforeunload", warn);
+    window.addEventListener("beforeunload", warn);
     for (const update of listeners) update();
     return () => {
       entries.delete(entry);

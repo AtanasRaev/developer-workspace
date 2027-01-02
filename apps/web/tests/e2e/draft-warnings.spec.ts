@@ -90,6 +90,36 @@ test("Closed feedback lets Team creation open the new Team", async ({ page }) =>
   expect(questions).toEqual([]);
 });
 
+for (const trigger of ["timeout", "key", "pointer", "input"]) {
+  test(`Feedback warning returns after a 204 response (${trigger})`, async ({ page }) => {
+    await personal(page);
+    await page.clock.install();
+    await page.goto("/app/teams");
+    await closeFeedback(page);
+    await page.getByLabel("Team workspace name").fill("Survey team");
+    await page.clock.pauseAt(new Date(Date.now() + 2000));
+    const questions = watchQuestions(page);
+    const target = "**/app/workspaces/*/team";
+    await page.route(target, (route) => route.fulfill({ status: 204 }));
+    const response = page.waitForResponse(target);
+    await page.getByRole("button", { name: "Create team workspace" }).click();
+    expect((await response).status()).toBe(204);
+    await expect(page).toHaveURL("/app/teams");
+    // A browser can dispatch beforeunload in a later task.
+    const allowed = await page.evaluate(() =>
+      window.dispatchEvent(new Event("beforeunload", { cancelable: true })),
+    );
+    expect(allowed).toBe(true);
+    expect(questions).toEqual([]);
+    if (trigger === "timeout") await page.clock.fastForward(1000);
+    if (trigger === "key") await page.keyboard.press("Shift");
+    if (trigger === "pointer") await page.mouse.click(1, 1);
+    if (trigger === "input") await page.getByLabel("Team workspace name").dispatchEvent("input");
+    await page.evaluate(() => location.reload());
+    await expect.poll(() => questions).toEqual(["beforeunload"]);
+  });
+}
+
 test("Closed feedback lets an interrupted invoice request open the draft list", async ({
   page,
 }) => {
