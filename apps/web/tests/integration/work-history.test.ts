@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type {
   AllWorkHistory,
   WorkIntervals,
@@ -24,6 +24,7 @@ import { PATCH as correct } from "@/app/api/v1/workspaces/[id]/projects/[project
 import { PATCH as timer } from "@/app/api/v1/workspaces/[id]/timer/route";
 import { dayBounds } from "@/lib/calendar-range";
 import { getDb } from "@/lib/db";
+import { historyGitHub } from "@/modules/github-repositories/work-history";
 import * as clock from "@/modules/invoices/clock";
 import { API_BASE_URL, apiRequest } from "../setup/api-request";
 import { BASE_URL } from "../setup/auth-request";
@@ -1241,6 +1242,174 @@ async function all(cookie: string, query: Query = day) {
   return body.data;
 }
 
+const repository = { repositoryName: "example/work", repositoryId: "42" };
+const sha = "a".repeat(40);
+const attachmentReceipt = { connectionRevision: 1, creationFingerprint: "b".repeat(64) };
+function attachment(
+  scope: Scope,
+  parent: { sessionId: string } | { taskId: string },
+  createdBy: string,
+  kind: "ISSUE" | "BRANCH" | "COMMIT",
+  value: string,
+) {
+  return db.gitHubAttachment.create({
+    data: {
+      ...scope,
+      ...parent,
+      ...repository,
+      kind,
+      createdBy,
+      accountId: "7",
+      creationKey: randomUUID(),
+      ...attachmentReceipt,
+      targetKey: createHash("sha256").update(value).digest("hex"),
+      ...(kind === "ISSUE"
+        ? { issueNumber: BigInt(value), issueNodeId: "issue" }
+        : kind === "BRANCH"
+          ? { branchName: value, initialTipSha: sha }
+          : { commitSha: value }),
+    },
+  });
+}
+
+it("returns only saved GitHub targets for the session and counts a repeated branch once", async () => {
+  const { scope, owner, task, history } = await fixture();
+  const linked = await session(scope, { taskId: task.id });
+  const unrelated = await session(scope, { taskId: task.id });
+  await entry(scope, 0, 30, { completedSessionId: linked.id });
+  await entry(scope, 0, 20, { completedSessionId: unrelated.id });
+  await entry(scope, 0, 10, { taskId: task.id });
+  await attachment(scope, { taskId: task.id }, owner.userId, "ISSUE", "99");
+  const targets = async () => (await all(owner.cookie)).items.map((row) => row.github);
+  expect(await targets()).toEqual([null, null, null]);
+  const parent = { sessionId: linked.id };
+  const { repositoryName } = repository;
+  const add = (kind: "ISSUE" | "BRANCH" | "COMMIT", value: string) =>
+    attachment(scope, parent, owner.userId, kind, value);
+  await add("COMMIT", sha);
+  expect((await targets())[0]).toEqual({ kind: "COMMIT", repositoryName, sha, more: 0 });
+  const name = "feature/one";
+  const key = { workspaceId: scope.workspaceId, requestKey: linked.startRequestKey };
+  const branch = (gitBranch: string) =>
+    db.projectTimerRequest.update({
+      where: { workspaceId_requestKey: key },
+      data: { gitCheckoutState: "named", gitBranch },
+    });
+  await branch("invalid..branch");
+  expect((await targets())[0]?.more).toBe(0);
+  await branch(name);
+  expect((await targets())[0]).toEqual({ kind: "BRANCH", repositoryName: null, name, more: 1 });
+  await add("BRANCH", name);
+  expect((await targets())[0]).toEqual({ kind: "BRANCH", repositoryName, name, more: 1 });
+  const older = await add("ISSUE", "17");
+  await db.gitHubAttachment.update({ where: { id: older.id }, data: { createdAt: at(1) } });
+  await add("ISSUE", "18");
+  await add("BRANCH", "other");
+  await db.gitHubAttachment.create({
+    data: {
+      ...scope,
+      ...parent,
+      createdBy: owner.userId,
+      removedBy: owner.userId,
+      removedAt: at(31),
+      kind: "ISSUE",
+      ...attachmentReceipt,
+      creationKey: randomUUID(),
+    },
+  });
+  const pull = await db.completedTimerSessionPullRequest.create({
+    data: {
+      ...scope,
+      ...parent,
+      ...repository,
+      connectionRevision: 1,
+      creationKey: randomUUID(),
+      number: 12n,
+    },
+  });
+  expect(await targets()).toEqual([
+    { kind: "PR", repositoryName, number: 12, more: 5 },
+    null,
+    null,
+  ]);
+  await db.completedTimerSessionPullRequest.update({
+    where: { id: pull.id },
+    data: { removedAt: at(32) },
+  });
+  expect((await targets())[0]).toEqual({ kind: "ISSUE", repositoryName, number: 18, more: 4 });
+  expect((await history()).items[0]).not.toHaveProperty("github");
+  expect((await all(owner.cookie, { ...day, view: "intervals" })).items[0]).not.toHaveProperty(
+    "github",
+  );
+});
+
+it("keeps equal session IDs separate by workspace and project in the GitHub batch", async () => {
+  const { scope, owner } = await fixture();
+  const { id } = await session(scope);
+  const { workspaceId, projectId } = scope;
+  const row = { workspaceId, project: { id: projectId }, id, session: true };
+  await attachment(scope, { sessionId: id }, owner.userId, "ISSUE", "27");
+  expect(
+    await historyGitHub(db, [
+      row,
+      { ...row, workspaceId: randomUUID() },
+      { ...row, project: { id: randomUUID() } },
+      { ...row, session: false },
+    ]),
+  ).toEqual([
+    { kind: "ISSUE", repositoryName: repository.repositoryName, number: 27, more: 0 },
+    null,
+    null,
+    null,
+  ]);
+});
+
+it("reads GitHub targets once for 50 visible Owner and Member sessions only", async () => {
+  const { scope, owner } = await fixture();
+  const other = await createSignedInUser(db, "other@example.com");
+  const userId = owner.userId;
+  const team = await project(
+    await createTeamWorkspace(db, other.userId, [{ userId, role: "MEMBER" }]),
+  );
+  const record = async (s: Scope, end: number, timerUserId?: string) => {
+    const { id } = await session(s, { timerUserId });
+    await entry(s, 0, end, { timerUserId, completedSessionId: id });
+    return id;
+  };
+  const hidden = await record(team.scope, 60, other.userId);
+  const mine = await record(team.scope, 51, userId);
+  const personal = await record(scope, 50);
+  for (let i = 49; i > 1; i--) await record(scope, i);
+  const next = await record(scope, 1);
+  await attachment(team.scope, { sessionId: hidden }, other.userId, "ISSUE", "99");
+  await attachment(team.scope, { sessionId: mine }, userId, "ISSUE", "11");
+  await attachment(scope, { sessionId: personal }, userId, "BRANCH", "own");
+  const client: { query(config: QueryConfig): Promise<QueryResult> } = Client.prototype;
+  const spy = vi.spyOn(client, "query");
+  try {
+    const { items } = await all(owner.cookie);
+    expect(items).toHaveLength(50);
+    expect(items.slice(0, 2)).toMatchObject([
+      { id: mine, workspace: { owner: false }, github: { kind: "ISSUE", number: 11, more: 0 } },
+      {
+        id: personal,
+        workspace: { owner: true },
+        github: { kind: "BRANCH", name: "own", more: 0 },
+      },
+    ]);
+    const queries = spy.mock.calls.filter(([q]) =>
+      /GitHubAttachment|CompletedTimerSessionPullRequest/.test(q.text),
+    );
+    expect(queries).toHaveLength(1);
+    const values = queries[0]![0].values;
+    expect(values).toEqual(expect.arrayContaining(items.map((row) => row.id)));
+    expect(values).not.toContain(hidden);
+    expect(values).not.toContain(next);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
 it("matches each workspace search and isolates both recorder checks, notes and billing in one page", async () => {
   const { owner, scope } = await fixture();
   const userId = owner.userId;
@@ -1329,6 +1498,7 @@ it("matches each workspace search and isolates both recorder checks, notes and b
       previous.items.map((r) => ({
         ...r,
         workspace: { id, name, owner: index < 2 },
+        github: null,
         ...(index < 2 ? { mixedBilling: false } : {}),
       })),
     );
