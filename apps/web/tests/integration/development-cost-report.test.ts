@@ -39,15 +39,23 @@ async function personalOwner(timezone = "UTC") {
   return { cookie: owner.cookie, userId: owner.userId, id };
 }
 
+function reportQuery(start: string, end: string, dates?: string, projectId?: string) {
+  const query = new URLSearchParams({ start, end });
+  if (dates) query.set("dates", dates);
+  if (projectId) query.set("projectId", projectId);
+  return query;
+}
+
 function requestReport(
   owner: Awaited<ReturnType<typeof personalOwner>>,
   start: string,
   end: string,
   dates?: string,
+  projectId?: string,
 ) {
   return apiRequest(
     readReport,
-    `/workspaces/${owner.id}/development-cost-report?start=${start}&end=${end}${dates ? `&dates=${dates}` : ""}`,
+    `/workspaces/${owner.id}/development-cost-report?${reportQuery(start, end, dates, projectId)}`,
     {
       cookie: owner.cookie,
       params: { id: owner.id },
@@ -60,17 +68,22 @@ function requestCsv(
   start: string,
   end = start,
   dates?: string,
+  projectId?: string,
 ) {
   return apiRequest(
     download,
-    `/workspaces/${owner.id}/development-cost-report.csv?start=${start}&end=${end}${dates ? `&dates=${dates}` : ""}`,
+    `/workspaces/${owner.id}/development-cost-report.csv?${reportQuery(start, end, dates, projectId)}`,
     { cookie: owner.cookie, params: { id: owner.id } },
   );
 }
 
-async function checkCsv(owner: { id: string; cookie: string }, report: DevelopmentCostReport) {
+async function checkCsv(
+  owner: { id: string; cookie: string },
+  report: DevelopmentCostReport,
+  projectId?: string,
+) {
   const { start, end, timeZone, timeZoneFallback } = report;
-  const response = await requestCsv(owner, start, end, timeZone ? "local" : undefined);
+  const response = await requestCsv(owner, start, end, timeZone ? "local" : undefined, projectId);
   expect(response.headers.get("content-disposition")).toBe(
     `attachment; filename="development-cost-report-${start}-to-${end}${timeZone ? "-local" : ""}.csv"`,
   );
@@ -165,6 +178,59 @@ async function localReport(
   expect(res.status).toBe(200);
   return DevelopmentCostReport.parse((await res.json()).data);
 }
+
+async function checkProject(
+  owner: Awaited<ReturnType<typeof personalOwner>>,
+  report: DevelopmentCostReport,
+  projectId: string,
+) {
+  const { start, end, timeZone } = report;
+  const response = await requestReport(
+    owner,
+    start,
+    end,
+    timeZone ? "local" : undefined,
+    projectId,
+  );
+  expect(response.status).toBe(200);
+  const selected = DevelopmentCostReport.parse((await response.json()).data);
+  const projects = report.projects.filter((p) => p.projectId === projectId);
+  expect(selected).toEqual({
+    ...report,
+    projects: projects.map((p) => ({ ...p, projectLabel: p.projectName, duplicateName: false })),
+  });
+  await checkCsv(owner, selected, projectId);
+  return selected;
+}
+
+it("selects by ID for identical names and returns no rows for foreign or unknown IDs", async () => {
+  const owner = await personalOwner();
+  const team = await createTeamWorkspace(db, owner.userId);
+  for (const workspaceId of [owner.id, owner.id, team]) {
+    const { id: projectId } = await db.project.create({
+      data: { workspaceId, name: "Same", creationKey: randomUUID() },
+    });
+    await db.timeEntry.create({
+      data: {
+        workspaceId,
+        projectId,
+        creationKey: randomUUID(),
+        startsAt: new Date("2025-01-01T00:00:00Z"),
+        endsAt: new Date("2025-01-01T01:00:00Z"),
+      },
+    });
+  }
+  const report = await localReport(owner, "2025-01-01");
+  expect(report.projects).toHaveLength(2);
+  for (const { projectId, duplicateName } of report.projects) {
+    expect(duplicateName).toBe(true);
+    const selected = await checkProject(owner, report, projectId);
+    expect(selected.projects[0]).toMatchObject({ projectLabel: "Same", duplicateName: false });
+  }
+  const foreign = await db.project.findFirstOrThrow({ where: { workspaceId: team } });
+  await checkProject(owner, report, foreign.id);
+  await checkProject(owner, report, randomUUID());
+});
 
 it("groups full saved time and historical invoice balances independently by project and currency", async () => {
   const owner = await personalOwner();
@@ -408,9 +474,11 @@ it("groups full saved time and historical invoice balances independently by proj
   );
   expect(report.projects).toHaveLength(3);
   await checkCsv(owner, report);
+  for (const { projectId } of report.projects) await checkProject(owner, report, projectId);
   const later = await requestReport(owner, date, reversalDate);
   expect(later.status).toBe(200);
   const updated = DevelopmentCostReport.parse((await later.json()).data);
+  await checkProject(owner, updated, project.id);
   expect(
     updated.projects.find(({ projectId }) => projectId === project.id)?.currencies[0],
   ).toMatchObject({
@@ -461,9 +529,11 @@ it("groups full saved time and historical invoice balances independently by proj
     });
     expect(await balance()).toMatchObject({ finalizedInvoiceTotal: "0.02", netPaid });
   }
-  expect(
-    (await localReport(owner, date)).projects.some((p) => p.projectId === invoiceOnly.id),
-  ).toBe(false);
+  const local = await localReport(owner, previous, date);
+  for (const { projectId } of local.projects) await checkProject(owner, local, projectId);
+  const next = await localReport(owner, date);
+  expect(next.projects.some((p) => p.projectId === invoiceOnly.id)).toBe(false);
+  await checkProject(owner, next, invoiceOnly.id);
 });
 
 it("accepts 366 inclusive UTC dates and rejects longer or reversed ranges", async () => {
@@ -566,6 +636,7 @@ it("keeps all currencies at the project limit and rejects an over-limit range wi
   const report = DevelopmentCostReport.parse((await atLimit.json()).data);
   expect(report.projects).toHaveLength(cap);
   await checkCsv(owner, report);
+  await checkProject(owner, { ...report, start: "2025-01-01" }, projectId);
   const priced = report.projects.find((project) => project.projectId === projectId);
   expect(priced?.currencies.map(({ currency }) => currency)).toEqual(["EUR", "USD"]);
   const date = "2025-01-02";
