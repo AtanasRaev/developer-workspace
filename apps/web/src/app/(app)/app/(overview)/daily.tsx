@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import type { HerdrHistory } from "@devws/contracts/herdr-history";
 import { axis, deviceChoice, historyLabels, durations } from "@/components/app/herdr-history-data";
-import { shortDuration, shortTime } from "@/lib/display";
+import { shortDuration, overviewTime } from "@/lib/display";
 import { CardHeader } from "./card-header";
 import { shortHerdrId } from "@/components/app/herdr-format";
 import { agentNames } from "@/components/app/herdr-agent-labels";
@@ -25,8 +25,8 @@ import { CalendarControl } from "./calendar-control";
 
 type Scale = ReturnType<typeof axis>;
 function clock(zone: string, scale: Scale) {
-  return (time: string | number) =>
-    shortTime(time, zone, scale.dayMs === 86400000 ? "second" : "offset");
+  return (time: string | number, precision: "second" | "minute" = "second") =>
+    overviewTime(time, zone, precision, scale.dayMs / 3600000);
 }
 
 function useRows(limit: number, keys: string[]) {
@@ -242,6 +242,7 @@ function Observations({
 }
 
 export function Daily({
+  stamp,
   paints,
   date,
   today,
@@ -256,6 +257,7 @@ export function Daily({
   base,
   retry,
 }: {
+  stamp: number;
   paints: Palette;
   date: string;
   today: string;
@@ -274,6 +276,7 @@ export function Daily({
     date,
     today,
     zone,
+    stamp,
     saved,
     history?.detailAvailable ? history.lanes : undefined,
     running,
@@ -470,7 +473,7 @@ export function Daily({
                         <div className="contents" key={i}>
                           <span className="col-start-2">{label}</span>
                           <span className="text-right tabular-nums">
-                            {time(start).slice(0, 5)} – {time(end).slice(0, 5)}
+                            {time(start, "minute")} – {time(end, "minute")}
                           </span>
                         </div>
                       ))

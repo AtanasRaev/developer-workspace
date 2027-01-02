@@ -17,9 +17,18 @@ type Props = {
   headingRef?: Ref<HTMLHeadingElement>;
   actions?: ReactNode;
   simple?: boolean;
+  formatChecked?: (time: string) => string;
 };
 
-export function PageHead({ title, across, parent, headingRef, actions, simple }: Props) {
+export function PageHead({
+  title,
+  across,
+  parent,
+  headingRef,
+  actions,
+  simple,
+  formatChecked,
+}: Props) {
   const workspace = useContext(FrameScope);
   const ready = useHydrated();
   const showHerdr = across || !workspace?.team;
@@ -78,6 +87,7 @@ export function PageHead({ title, across, parent, headingRef, actions, simple }:
             (ready ? (
               <Suspense fallback={<Pending showHerdr={showHerdr} />}>
                 <Connections
+                  formatChecked={formatChecked}
                   key={across ? "all" : workspace?.id}
                   workspaceId={across ? undefined : workspace?.id}
                   personal={workspace?.id}

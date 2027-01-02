@@ -10,7 +10,8 @@ export { matchesTimerAccess } from "./work-access";
 import { useHydrated } from "../use-hydrated";
 import { BillableCheckbox } from "../time-entries/billable-checkbox";
 import { Dialog } from "@/components/ui/dialog";
-import { shortDuration, shortTime } from "@/lib/display";
+import { shortDuration, overviewTime } from "@/lib/display";
+import { timerElapsedSeconds } from "../time-entries/duration";
 import { useElapsed } from "../time-entries/use-elapsed";
 import { hasElapsed, sameDetails, useTimer } from "../time-entries/use-timer";
 import { confirmDiscard, useLeaveWarning } from "./use-leave-warning";
@@ -40,9 +41,11 @@ function fields(base: TimerSnapshot): Draft {
   };
 }
 
-function Clock({ snapshot }: { snapshot: TimerSnapshot }) {
-  const seconds = useElapsed(snapshot);
+function LocalClock({ snapshot }: { snapshot: TimerSnapshot }) {
+  return <Clock seconds={useElapsed(snapshot)} />;
+}
 
+function Clock({ seconds }: { seconds: number }) {
   return (
     <div>
       <p
@@ -82,6 +85,7 @@ export function TimeTimer({
 }: TimerProps & {
   refresh?: () => void;
   home?: {
+    now: number;
     publish: (value: TimerSnapshot) => void;
     setUnconfirmed: (value: boolean) => void;
     recordSession: (id: string) => void;
@@ -228,6 +232,9 @@ export function TimeTimer({
   const values = draft ?? fields(snapshot);
   const selected = projects.find((p) => p.id === values.projectId);
   const editing = !!draft && values.base.state !== "idle";
+  const choosingProject = !active || !editing;
+  const taskProject =
+    active && snapshot.projectId === values.projectId ? snapshot.projectId : (selected?.id ?? "");
   const detached =
     !!draft && (editing !== active || (active && values.projectId !== snapshot.projectId));
   function differsFrom(base: TimerSnapshot) {
@@ -296,7 +303,7 @@ export function TimeTimer({
       disabled={!ready || pending || !!retry || detached}
       className="flex min-w-0 flex-1 flex-wrap items-start gap-3"
     >
-      {(!active || !editing) && (
+      {choosingProject && (
         <label className="grid min-w-0 flex-1 basis-44 gap-1">
           Timer project
           <select
@@ -317,8 +324,8 @@ export function TimeTimer({
       )}
       <div className="min-w-0 flex-1 basis-40">
         <TimerTask
-          key={selected?.id}
-          projectId={selected?.id ?? ""}
+          key={taskProject}
+          projectId={taskProject}
           task={values.task}
           workspaceId={workspaceId}
           checkAccess={checkAccess}
@@ -417,7 +424,11 @@ export function TimeTimer({
   const bill = owner && (
     <BillableCheckbox checked={timer.billable} disabled={locked} onChange={timer.setBillable} />
   );
-  const clock = <Clock key={snapshot.serverNow + snapshot.revision} snapshot={snapshot} />;
+  const clock = home ? (
+    <Clock seconds={timerElapsedSeconds(snapshot, home.now - Date.parse(snapshot.serverNow))} />
+  ) : (
+    <LocalClock key={snapshot.serverNow + snapshot.revision} snapshot={snapshot} />
+  );
   const start = (
     <Button disabled={locked || !selected || detached} onClick={saveDetails}>
       Start timer
@@ -527,7 +538,7 @@ export function TimeTimer({
                 {clock}
                 <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[0.6875rem] text-muted-foreground [&_input]:size-3.5 [&_label]:gap-1 [&_label]:text-[0.6875rem]">
                   {running && (
-                    <span>Running since {shortTime(snapshot.runningSince, home.zone)}</span>
+                    <span>Running since {overviewTime(snapshot.runningSince, home.zone)}</span>
                   )}
                   {bill}
                   <span title={"Saved rate · " + home.rate}>
@@ -594,7 +605,7 @@ export function TimeTimer({
                 </div>
               )}
               {form}
-              {home.more && !editing && (
+              {home.more && choosingProject && (
                 <button className="w-fit underline" onClick={home.more}>
                   Load more timer projects
                 </button>

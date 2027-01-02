@@ -12,25 +12,13 @@ export function useTimeline(
   date: string,
   today: string,
   zone: string,
+  stamp: number,
   day?: SavedDay,
   lanes: HistoryLane[] = [],
   running?: TimerSnapshot,
 ) {
   const bounds = axis(date, zone, []);
   const since = running?.runningSince;
-  const [stamp, setStamp] = useState(() => Date.now());
-  useEffect(() => {
-    if (date !== today) return;
-    const update = () => setStamp(Date.now());
-    const first = setTimeout(update, 0);
-    const midnight = setTimeout(update, Math.max(0, bounds.end - Date.now()));
-    const timer = setInterval(update, since ? 10000 : 30000);
-    return () => {
-      clearTimeout(first);
-      clearTimeout(midnight);
-      clearInterval(timer);
-    };
-  }, [date, today, since, bounds.end]);
   const extended = axis(date, zone, lanes).extended;
   const now = date === today && stamp >= bounds.start && stamp < bounds.end ? stamp : undefined;
   const projects = day?.rows.map(({ item }) => item.project) ?? [];
@@ -165,7 +153,7 @@ export function TimelineChart({
 }: {
   timeline: Timeline;
   paints: Palette;
-  time: (t: number) => string;
+  time: (t: number, precision?: "minute") => string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, resize] = useState(0);
@@ -176,7 +164,8 @@ export function TimelineChart({
   }, []);
   const { blocks, offsets, heights, height } = layout(timeline, width);
   const { ticks, fraction, now } = timeline;
-  const step = Math.ceil((52 * ticks.length) / width);
+  const labelWidth = time(ticks[0]!, "minute").length > 5 ? 100 : 40;
+  const step = Math.ceil(((labelWidth + 12) * ticks.length) / width);
   const xNow =
     now === undefined ? undefined : Math.max(1, Math.min(width - 1, width * fraction(now)));
   return (
@@ -199,15 +188,15 @@ export function TimelineChart({
                   className="stroke-border"
                   strokeDasharray="3 3"
                 />
-                {(xNow === undefined || Math.abs(x - xNow) > 54) &&
-                  (last || (i % step === 0 && width - x > 68)) && (
+                {(xNow === undefined || Math.abs(x - xNow) > labelWidth + 14) &&
+                  (last || (i % step === 0 && width - x > labelWidth + 28)) && (
                     <text
                       x={x}
                       y="14"
                       textAnchor={last ? "end" : i ? "middle" : "start"}
                       className="fill-muted-foreground text-[11px] tabular-nums"
                     >
-                      {time(t).slice(0, 5)}
+                      {time(t, "minute")}
                     </text>
                   )}
               </g>
@@ -262,16 +251,16 @@ export function TimelineChart({
           {xNow !== undefined && (
             <>
               <path
-                d={`M${Math.max(0, Math.min(width - 40, xNow - 20))} 4q0-4 4-4h32q4 0 4 4v11q0 4-4 4h-32q-4 0-4-4Z`}
+                d={`M${Math.max(0, Math.min(width - labelWidth, xNow - labelWidth / 2))} 4q0-4 4-4h${labelWidth - 8}q4 0 4 4v11q0 4-4 4h-${labelWidth - 8}q-4 0-4-4Z`}
                 className="fill-primary"
               />
               <text
-                x={Math.max(20, Math.min(width - 20, xNow))}
+                x={Math.max(labelWidth / 2, Math.min(width - labelWidth / 2, xNow))}
                 y="14"
                 textAnchor="middle"
                 className="fill-primary-foreground text-[11px] font-semibold tabular-nums"
               >
-                {time(now!).slice(0, 5)}
+                {time(now!, "minute")}
               </text>
               <line
                 x1={xNow}

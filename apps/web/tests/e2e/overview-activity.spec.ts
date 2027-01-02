@@ -1,3 +1,4 @@
+import { overviewClock } from "./support/overview-clock";
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { expect, expectNoHorizontalScroll, expectPageCsp, test } from "./support/fixtures";
@@ -275,7 +276,7 @@ for (const [date, start, end, hours] of [
   test("midnight clipping uses " + hours + " hours on the clock change", async ({ page }) => {
     const p = await personal(page);
     await setE2eTimeZone(owner.email, "America/New_York");
-    await page.clock.install({ time: new Date("2026-11-04T12:00Z") });
+    await overviewClock(page, "2026-11-04T12:00Z");
     await page.route(p.api + "/work-history/search", async (route) => {
       if (route.request().postDataJSON().from !== date) return route.continue();
       const item = {
@@ -325,7 +326,7 @@ test("rapid day changes discard late replies and an old selection makes no autom
   page,
 }) => {
   const p = await personal(page);
-  await page.clock.install({ time: new Date("2026-10-15T12:00Z") });
+  await overviewClock(page, "2026-10-15T12:00Z");
   const pending = gate(),
     seen = gate();
   let reads = 0,
@@ -427,7 +428,7 @@ test("one monthly response powers both charts, billing groups and the keyboard t
   page,
 }) => {
   const p = await personal(page);
-  await page.clock.install({ time: new Date("2026-03-05T12:00Z") });
+  await overviewClock(page, "2026-03-05T12:00Z");
   await page.setViewportSize({ width: 360, height: 800 });
   await page.reload();
   await expect(month(page)).toHaveValue("2026-03");
@@ -562,7 +563,7 @@ test("typing a day and month keeps temporary values across reads and requests on
 }) => {
   const p = await personal(page);
   await setE2eTimeZone(owner.email, "UTC");
-  await page.clock.install({ time: new Date("2027-01-01T12:00Z") });
+  await overviewClock(page, "2027-01-01T12:00Z");
   await page.reload();
   await expect(daily(page)).toContainText("No saved work");
   await expect(ring(page)).toContainText("No project time");
@@ -653,7 +654,7 @@ test("a day shows each interval duration and keeps the session total in its link
 }) => {
   const p = await personal(page);
   await page.setViewportSize({ width: 1550, height: 950 });
-  await page.clock.install({ time: new Date("2026-12-04T12:00Z") });
+  await overviewClock(page, "2026-12-04T12:00Z");
   const date = "2026-12-03";
   const at = (hour: string) => date + "T" + hour + ":00:00Z";
   const session = {
@@ -710,7 +711,7 @@ test("Havana keeps server totals when the browser omits the second midnight hour
   const zone = "America/Havana",
     date = "2026-11-01";
   await setE2eTimeZone(owner.email, zone);
-  await page.clock.install({ time: new Date("2026-11-04T12:00Z") });
+  await overviewClock(page, "2026-11-04T12:00Z");
   const items = [
     ["00:05", "00:15", "-04:00"],
     ["00:05", "00:15", "-05:00"],
@@ -833,7 +834,7 @@ test("the month menu follows the control and changes both charts and Daily value
   page,
 }) => {
   const p = await personal(page);
-  await page.clock.install({ time: new Date("2026-03-05T12:00Z") });
+  await overviewClock(page, "2026-03-05T12:00Z");
   await withTestDatabase(async (db) => {
     await db.query(
       `INSERT INTO "TimeEntry" (id,"workspaceId","projectId","creationKey","startsAt","endsAt",billable,"updatedAt")
@@ -894,7 +895,7 @@ test("double text leaves room for names and totals, and tiny shares stay visible
 }) => {
   const p = await personal(page, "Atlas");
   await setE2eTimeZone(owner.email, "UTC");
-  await page.clock.install({ time: new Date("2026-03-05T12:00Z") });
+  await overviewClock(page, "2026-03-05T12:00Z");
   await withTestDatabase(async (db) => {
     for (let i = 0; i < 5; i++) {
       const id = i ? randomUUID() : p.id;
@@ -968,7 +969,7 @@ test("six paused sessions refresh when an interval moves without a change to the
   const p = await personal(page);
   await setE2eTimeZone(owner.email, "UTC");
   const date = "2026-03-05";
-  await page.clock.install({ time: new Date(date + "T12:00Z") });
+  await overviewClock(page, date + "T12:00Z");
   const at = (i: number, m: number) =>
     new Date(Date.parse(date + "T01:00Z") + (i * 60 + m) * 60000).toISOString();
   const items = Array.from({ length: 6 }, (_, i) => ({
@@ -1027,7 +1028,7 @@ test("six paused sessions refresh when an interval moves without a change to the
 test("moving left from a partial year never selects the padded year", async ({ page }) => {
   const p = await personal(page);
   await setE2eTimeZone(owner.email, "UTC");
-  await page.clock.install({ time: new Date("2027-01-01T12:00Z") });
+  await overviewClock(page, "2027-01-01T12:00Z");
   await withTestDatabase(async (db) => {
     for (const date of ["2026-11-30", "2026-12-30", "2026-12-31"])
       await db.query(
@@ -1073,7 +1074,7 @@ test("moving left from a partial year never selects the padded year", async ({ p
 test("an earlier entry keeps the sixth link focused in the expanded list", async ({ page }) => {
   const p = await personal(page);
   await setE2eTimeZone(owner.email, "UTC");
-  await page.clock.install({ time: new Date("2026-03-05T12:00Z") });
+  await overviewClock(page, "2026-03-05T12:00Z");
   const insert = async (clock: string) =>
     withTestDatabase(async (db) => {
       const start = Date.parse("2026-03-05T" + clock + "Z");
@@ -1108,7 +1109,7 @@ test("a correction across midnight retries the day and inconsistent starts keep 
 }) => {
   const p = await personal(page);
   await setE2eTimeZone(owner.email, "UTC");
-  await page.clock.install({ time: new Date("2026-12-04T12:00Z") });
+  await overviewClock(page, "2026-12-04T12:00Z");
   const date = "2026-12-03";
   const at = (clock: string) =>
     (clock.startsWith("00") ? "2026-12-04" : date) + "T" + clock + ":00Z";
@@ -1194,7 +1195,7 @@ test("adjacent seconds and simultaneous work stay visible on an eight-hour scale
   page,
 }) => {
   const p = await personal(page);
-  await page.clock.install({ time: new Date("2026-12-04T12:00Z") });
+  await overviewClock(page, "2026-12-04T12:00Z");
   await setE2eTimeZone(owner.email, "UTC");
   await withTestDatabase((db) =>
     db.query(
@@ -1223,10 +1224,11 @@ test("only today's confirmed running interval grows and all totals exclude it", 
 }) => {
   const p = await personal(page);
   await setE2eTimeZone(owner.email, "UTC");
-  await page.clock.install({ time: new Date("2026-10-15T12:15:00Z") });
+  const setServerTime = await overviewClock(page, "2026-10-15T12:15:00Z");
   await page.setViewportSize({ width: 1440, height: 940 });
   let state = "running",
     revision = 1;
+  let serverNow = "2026-10-15T12:15:00Z";
   let since = "2026-10-15T10:00:00Z";
   const api = p.api + "/timer";
   await page.route(api, (route) => {
@@ -1241,7 +1243,7 @@ test("only today's confirmed running interval grows and all totals exclude it", 
         data: {
           state,
           revision,
-          serverNow: "2026-10-15T12:15:00Z",
+          serverNow,
           runningSince: state === "running" ? since : null,
           recordedSeconds: 0,
           projectId: idle ? null : p.id,
@@ -1327,11 +1329,23 @@ test("only today's confirmed running interval grows and all totals exclude it", 
   delayed.open();
   await expect(live).toHaveCount(0);
   since = "2026-10-15T11:10:00Z";
+  serverNow = "2026-10-15T23:59:55Z";
   await button(page, "Resume").click();
   await expect(live.locator("title")).toContainText("11:10:00");
-  await page.clock.setSystemTime(new Date("2026-10-16T00:01:00Z"));
+  const nextDay = gate();
+  await page.route(
+    api,
+    async (r) => {
+      await nextDay.wait;
+      await r.fallback();
+    },
+    { times: 1 },
+  );
+  serverNow = "2026-10-16T00:01:00Z";
+  setServerTime(serverNow);
   await page.clock.fastForward(10000);
   await expect(live).toHaveCount(0);
+  nextDay.open();
   await resume(page);
   await expect(day(page)).toHaveValue("2026-10-16");
   await expect(block).toHaveAttribute("x", "0");
@@ -1345,7 +1359,7 @@ test("ordered agents share five rows, project colors and exact gaps at both widt
 }) => {
   const p = await personal(page);
   await setE2eTimeZone(owner.email, "UTC");
-  await page.clock.install({ time: new Date("2026-10-15T12:15:00Z") });
+  await overviewClock(page, "2026-10-15T12:15:00Z");
   const date = "2026-10-15";
   const at = (m: number) => new Date(Date.parse(date + "T08:00Z") + 60000 * m).toISOString();
   const id = randomUUID(),
@@ -1460,4 +1474,208 @@ test("ordered agents share five rows, project colors and exact gaps at both widt
   await expect(area.locator("summary").nth(1)).toContainText("Agent 10");
   await area.locator("summary").first().click();
   await expect(area.getByText("No observations · 08:00:00 – 08:01:00").first()).toBeVisible();
+});
+
+for (const skew of [5, -2]) {
+  test(
+    "a device clock offset of " + skew + " minutes cannot change the running interval",
+    async ({ page }) => {
+      const p = await personal(page);
+      await setE2eTimeZone(owner.email, "UTC");
+      await page.clock.install({ time: new Date(Date.now() + skew * 60000) });
+      await page.goto("/app");
+      await button(page, "Start session").click();
+      await page.getByLabel("Timer project").selectOption(p.id);
+      await button(page, "Start timer").click();
+      const live = daily(page).locator("[data-running] title");
+      await expect(page.getByRole("timer")).toHaveText("00:00:01");
+      await expect(live).toHaveCount(1);
+      const [start, end] = (await live.textContent())!.match(/\d\d:\d\d:\d\d/g)!;
+      const seconds = (value: string) => Date.parse("2000-01-01T" + value + "Z") / 1000;
+      expect(seconds(end!) - seconds(start!)).toBeLessThanOrEqual(2);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(daily(page).getByRole("list", { name: "Work intervals" })).toContainText(
+        "Running",
+      );
+    },
+  );
+}
+
+test("a repeated hour keeps both offsets in the phone list", async ({ page }) => {
+  const p = await personal(page);
+  await overviewClock(page, "2026-11-04T12:00Z");
+  const timeZone = "America/New_York",
+    date = "2026-11-01";
+  await setE2eTimeZone(owner.email, timeZone);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route(p.api + "/herdr-history?*date=" + date + "*", (route) =>
+    route.fulfill({
+      json: {
+        data: {
+          timeZone,
+          from: date,
+          to: date,
+          complete: true,
+          detailAvailable: true,
+          days: [{ observed: true }],
+          lanes: [
+            {
+              agentSessionId: randomUUID(),
+              agentType: "codex",
+              device: { id: randomUUID(), name: "Studio" },
+              marks: [],
+              intervals: [
+                { start: date + "T05:59:50Z", end: date + "T06:00:10Z", state: "working" },
+              ],
+            },
+          ],
+          totals: { workingMs: 20000, waitingMs: 0, doneMs: 0, idleMs: 0, noDataMs: 0 },
+        },
+      },
+    }),
+  );
+  await page.goto("/app");
+  await day(page).fill(date);
+  await expect(daily(page).getByRole("list", { name: "Agent sessions" })).toContainText(
+    "01:59 GMT-4 – 01:00 GMT-5",
+  );
+  await expectNoHorizontalScroll(page);
+});
+
+test("a quiet minute on yesterday reads only today's totals", async ({ page }) => {
+  const p = await personal(page);
+  await setE2eTimeZone(owner.email, "UTC");
+  await withTestDatabase((db) =>
+    db.query(
+      `INSERT INTO "TimeEntry" (id,"workspaceId","projectId","creationKey","startsAt","endsAt",billable,"updatedAt")
+    SELECT gen_random_uuid(),$1,$2,gen_random_uuid(),current_date+i*interval '1 minute',current_date+(i+1)*interval '1 minute',false,now()
+    FROM generate_series(1,54) i`,
+      [p.workspaceId, p.id],
+    ),
+  );
+  await page.clock.install();
+  await page.goto("/app");
+  await expect(region(page, "Time and earnings")).toContainText("54 records");
+  await button(page, "Previous day").click();
+  await expect(daily(page)).toContainText("No saved work on this day.");
+  await expect(daily(page)).toContainText("No observations");
+  await withTestDatabase((db) =>
+    db.query(
+      `INSERT INTO "TimeEntry" (id,"workspaceId","projectId","creationKey","startsAt","endsAt",billable,"updatedAt")
+    VALUES(gen_random_uuid(),$1,$2,gen_random_uuid(),current_date+interval '2 hours',current_date+interval '3 hours',false,now())`,
+      [p.workspaceId, p.id],
+    ),
+  );
+  const reads: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes(p.api + "/"))
+      reads.push(new URL(r.url()).pathname.slice(p.api.length + 1));
+  });
+  const result = page.waitForResponse(p.api + "/work-history/search");
+  await page.clock.fastForward(60000);
+  await (await result).finished();
+  await expect(region(page, "Time and earnings")).toContainText("55 records");
+  const minute = reads.splice(0);
+  await button(page, "Next day").click();
+  await expect(daily(page)).toContainText("Show all 55");
+  expect(reads.filter((path) => path === "work-history/search")).toHaveLength(2);
+  expect(minute).toContain("projects/search");
+  expect(minute).toHaveLength(6);
+  expect(minute.filter((path) => path === "work-history/search")).toHaveLength(1);
+});
+
+test("Overview renders the server date before scripts run and corrects it across midnight", async ({
+  page,
+}) => {
+  const p = await personal(page);
+  await setE2eTimeZone(owner.email, "UTC");
+  await overviewClock(page, "2026-09-10T12:00Z");
+  await page.clock.setSystemTime(new Date("2026-09-11T12:00Z"));
+  const held = gate();
+  for (const path of ["/timer", "/herdr-monitoring?profiles=true"]) {
+    await page.route(p.api + path, async (route) => {
+      await held.wait;
+      await route.fallback();
+    });
+  }
+  await page.route("**/api/v1/connection-status*", (route) =>
+    route.fulfill({
+      json: {
+        data: {
+          github: { total: 0, connections: [] },
+          herdr: {
+            online: 1,
+            total: 1,
+            devices: [
+              {
+                id: randomUUID(),
+                name: "Desk",
+                online: true,
+                lastHeartbeatAt: "2026-09-10T11:59:00Z",
+              },
+            ],
+          },
+        },
+      },
+    }),
+  );
+  const html = await (await page.goto("/app"))!.text();
+  const today = new Date().toISOString().slice(0, 10);
+  const initial = await page.evaluate((html) => {
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const field = doc.querySelector<HTMLInputElement>('[aria-label="Activity day"]')!;
+    return [
+      doc
+        .querySelector("main .page-head time[datetime]:not(.connection-status time)")
+        ?.getAttribute("datetime"),
+      field.value,
+      field.disabled,
+    ];
+  }, html);
+  expect(initial).toEqual([today, today, true]);
+  await expect(page.getByText("Loading timer…")).toBeVisible();
+  await expect(day(page)).toHaveValue(today);
+  await expect(
+    page.locator(".page-head time[datetime]:not(.connection-status time)"),
+  ).toHaveAttribute("datetime", today);
+  await page.locator(".connection-status summary").last().press("Enter");
+  const device = page.getByRole("group", { name: "Herdr connections" }).getByRole("link");
+  await expect(device).toContainText("Desk");
+  held.open();
+  await expect(day(page)).toHaveValue("2026-09-10");
+  await expect(
+    page.locator(".page-head time[datetime]:not(.connection-status time)"),
+  ).toHaveAttribute("datetime", "2026-09-10");
+  await expect(device).toContainText(/Checked \d\d:\d\d/);
+});
+
+test("restoring Overview counts elapsed time but waits for timer confirmation", async ({
+  page,
+}) => {
+  const p = await personal(page);
+  await page.clock.install();
+  await page.goto("/app");
+  await button(page, "Start session").click();
+  await page.getByLabel("Timer project").selectOption(p.id);
+  await button(page, "Start timer").click();
+  const live = daily(page).locator("[data-running]");
+  await expect(live).toHaveCount(1);
+  const held = gate();
+  await page.route(/\/(timer|herdr-monitoring\?profiles=true)$/, async (route) => {
+    await held.wait;
+    await route.continue();
+  });
+  await page.evaluate(() =>
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })),
+  );
+  await page.clock.fastForward(15000);
+  // A cancelled reload resumes the document after the account check.
+  await page.evaluate(() => {
+    document.body.hidden = false;
+    window.dispatchEvent(new Event("devaxis:page-ready"));
+  });
+  await expect(page.getByRole("timer")).toHaveText(/00:00:1[5-9]/);
+  await expect(live).toHaveCount(0);
+  held.open();
+  await expect(live).toHaveCount(1);
 });

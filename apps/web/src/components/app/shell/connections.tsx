@@ -56,7 +56,18 @@ export function problemText(reason: Row["reason"]) {
   return reason && Object.hasOwn(problems, reason) ? problems[reason] : "Needs attention";
 }
 
-function State({ text, time, problem }: { text: string; time: string | null; problem?: boolean }) {
+function State({
+  text,
+  time,
+  problem,
+  formatChecked = checked,
+}: {
+  text: string;
+  time: string | null;
+  problem?: boolean;
+  formatChecked?: (time: string) => string;
+}) {
+  const label = time && formatChecked(time);
   return (
     <span className="flex flex-wrap items-center gap-x-1.5 text-xs">
       <span className="flex items-center gap-1.5">
@@ -66,13 +77,15 @@ function State({ text, time, problem }: { text: string; time: string | null; pro
         />
         {text}
       </span>
-      {time && (
+      {time && label && (
         <>
           <span aria-hidden className="text-muted-foreground">
             ·
           </span>
           <span className="sr-only">, </span>
-          {checked(time)}
+          <time className="text-muted-foreground" dateTime={time}>
+            Checked {label}
+          </time>
         </>
       )}
     </span>
@@ -82,15 +95,10 @@ function State({ text, time, problem }: { text: string; time: string | null; pro
 function checked(value: string) {
   const date = new Date(value);
   const today = date.toDateString() === new Date().toDateString();
-  return (
-    <time className="text-muted-foreground" dateTime={value}>
-      Checked{" "}
-      {date.toLocaleString("en-GB", {
-        dateStyle: today ? undefined : "medium",
-        timeStyle: "short",
-      })}
-    </time>
-  );
+  return date.toLocaleString("en-GB", {
+    dateStyle: today ? undefined : "medium",
+    timeStyle: "short",
+  });
 }
 
 export async function checkRows(rows: Row[], signal: AbortSignal) {
@@ -123,7 +131,9 @@ export default function Connections({
   workspaceId,
   personal,
   showHerdr,
+  formatChecked,
 }: {
+  formatChecked?: (time: string) => string;
   workspaceId?: string;
   personal?: string;
   showHerdr: boolean;
@@ -263,6 +273,7 @@ export default function Connections({
                       ) && " · " + row.projectId.slice(-8)}
                     </bdi>
                     <State
+                      formatChecked={formatChecked}
                       time={row.verifiedAt}
                       problem={row.state === "problem" && !pending}
                       text={
@@ -301,7 +312,11 @@ export default function Connections({
               >
                 <span>
                   <bdi className="block font-medium">{d.name || "Device"}</bdi>
-                  <State text={d.online ? "Connected" : "Offline"} time={d.lastHeartbeatAt} />
+                  <State
+                    formatChecked={formatChecked}
+                    text={d.online ? "Connected" : "Offline"}
+                    time={d.lastHeartbeatAt}
+                  />
                 </span>
               </a>
             ))}

@@ -12,12 +12,12 @@ import { month, dataReader } from "@/components/app/overview/read";
 import { hasElapsed, readSnapshot } from "@/components/app/time-entries/use-timer";
 import { preset } from "@/components/app/work-history/query";
 
-import { activityReads, type SavedDay } from "./activity-reads";
+import { activityReads, type DayTotals, type SavedDay } from "./activity-reads";
 import type { HerdrHistory } from "@devws/contracts/herdr-history";
 
 export type Period = ReturnType<typeof month>;
 export type Data = {
-  today: SavedDay;
+  today: DayTotals | SavedDay;
   saved: SavedDay;
   observations: HerdrHistory | null;
   previous: DailyWork;
