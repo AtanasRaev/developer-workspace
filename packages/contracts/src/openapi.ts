@@ -621,6 +621,13 @@ const costReportParameters = [
     description: "Use the Owner's local days and count only work inside the range.",
     schema: parameterSchema(DevelopmentCostReportQuery.shape.dates),
   },
+  {
+    name: "projectId",
+    in: "query",
+    required: false,
+    description: "Select one project before the server checks the report limit.",
+    schema: parameterSchema(DevelopmentCostReportQuery.shape.projectId),
+  },
 ];
 
 function financeCsvResponse(description: string) {

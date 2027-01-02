@@ -76,6 +76,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 <!-- api-breaking-change-approved: sha256:f3ef9990e0decca876c2b71355a122123c78934b4a8b206961a8d5799646e0b2 Optional expected values on invoice updates and finalization. Existing requests need no changes. -->
 
+- Owners can use `projectId` in the JSON and CSV development cost reports to select one project before the server checks the 500-project limit.
 - Project invoice links open **Invoices** in **Finances** with the project filter. Owners can check line text, local work times, rates and the draft total before they create an invoice. The eligible entries API includes the proposed text, rate parts and amount for each entry.
 - After a paste with line breaks, the invoice line field scrolls to the caret in Chromium.
 - Owners can edit draft lines and the due date. The invoice page checks for changes before it saves or finalizes a draft. It shows payments, reversals and overdue balances in Finances.

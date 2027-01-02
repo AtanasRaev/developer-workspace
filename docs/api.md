@@ -1239,6 +1239,8 @@ Use a browser session as the current Personal or Team workspace owner with the `
 
 By default, the report uses the same UTC dates and saved-entry rule as the [timesheet export](#timesheet-csv-export-implemented-v06-first-slice). Both dates are included. Invalid dates, reversed dates, and ranges longer than 366 days give `400 VALIDATION_ERROR`. If more than 500 projects match, the response gives `400 DEVELOPMENT_COST_REPORT_LIMIT`. Select a shorter date range.
 
+Add `&projectId=<uuid>` to select one project before the server checks the 500-project limit. The JSON and CSV reports use the same filter. An unknown ID, an ID from another workspace or a project without work or finalized invoices in the range gives no rows. The server labels only the projects in the result, so a single project has its plain name as `projectLabel` and `duplicateName` is `false`.
+
 Add `&dates=local` to use the current Owner's time zone. The response then includes `timeZone` and `timeZoneFallback` in `data`. An unknown saved zone gives `UTC` and `true`. Without this option, the response omits both fields. The timesheet CSV keeps its UTC rule.
 
 - The range includes the first instant of `start`. It excludes the first instant of the day after `end`. The limit counts calendar dates, including short and long days.
