@@ -4,7 +4,8 @@ import { Temporal } from "@js-temporal/polyfill";
 import type { dataReader } from "@/components/app/overview/read";
 import { monthDates, type Row, type Span } from "./activity-data";
 
-export type SavedDay = { seconds: number; rows: { item: Row; spans?: Span[] }[] };
+export type DayTotals = { seconds: number; count: number };
+export type SavedDay = DayTotals & { rows: { item: Row; spans?: Span[] }[] };
 type Read = ReturnType<typeof dataReader>;
 
 export function activityReads(
@@ -28,18 +29,27 @@ export function activityReads(
       return detail.intervals;
     return null;
   }
+  async function search(date: string, cursor?: string) {
+    const page = await data<WorkHistory>(api + "/work-history/search", {
+      from: date,
+      to: date,
+      cursor,
+    });
+    if (page.from !== date || page.to !== date || page.timeZone !== zone) throw new Error();
+    return page;
+  }
   return {
+    async totals(): Promise<DayTotals> {
+      const { totals } = await search(today);
+      if (!totals) throw new Error();
+      return { seconds: totals.inRangeSeconds, count: totals.rows };
+    },
     async saved(date: string, retry = true): Promise<SavedDay> {
       const items: Row[] = [];
       let totals: WorkHistory["totals"];
       let cursor: string | undefined;
       do {
-        const page: WorkHistory = await data<WorkHistory>(api + "/work-history/search", {
-          from: date,
-          to: date,
-          cursor,
-        });
-        if (page.from !== date || page.to !== date || page.timeZone !== zone) throw new Error();
+        const page = await search(date, cursor);
         totals ??= page.totals;
         if (!totals || (page.nextCursor && !page.items.length)) throw new Error();
         items.push(...page.items);
@@ -65,7 +75,7 @@ export function activityReads(
         if (retry && batch.some((row) => row.spans === null)) return this.saved(date, false);
         for (const { item, spans } of batch) rows.push({ item, spans: spans ?? undefined });
       }
-      return { seconds: totals.inRangeSeconds, rows };
+      return { seconds: totals.inRangeSeconds, count: totals.rows, rows };
     },
     async observations(date: string) {
       if (date < Temporal.PlainDate.from(today).subtract({ months: 13 }).toString()) return null;

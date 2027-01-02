@@ -6,7 +6,7 @@ import { ProjectMark } from "@/components/ui/project-mark";
 import { SummaryTable, ProgressBar } from "@/components/ui/summary";
 import { Icon } from "@/components/ui/icon";
 import { historyLabels } from "@/components/app/herdr-labels";
-import { observationTime, lastSeen, relativeDay, shortDuration } from "@/lib/display";
+import { observationTime, overviewTime, lastSeen, relativeDay, shortDuration } from "@/lib/display";
 import type { GitHubResult } from "./github";
 import { available, recent, type Period, type Data } from "./read";
 
@@ -18,10 +18,12 @@ const stateIcons = {
   unknown: "help",
 } as const;
 export function Sessions({
+  now,
   agents,
   base,
   zone,
 }: {
+  now: string;
   agents: Data["agents"];
   zone: string;
   base: string;
@@ -45,12 +47,12 @@ export function Sessions({
           {items.map((row) => {
             const type = agentNames[row.type];
             const name = row.name === "Unassigned" ? type : type + " · " + row.name;
-            const observed = observationTime(row.observedAt, agents.checkedAt, zone);
+            const observed = observationTime(row.observedAt, now, zone);
             const links = row.targets
               .map(({ target, label, archived }) => {
                 if (target.type === "workSession") {
                   const { project, timestamp } = workSessionLabel(label);
-                  label = project + " · " + observationTime(timestamp, agents.checkedAt, zone);
+                  label = project + " · " + observationTime(timestamp, now, zone);
                 } else if (target.type === "task") {
                   const project = rowProjects.get(target.projectId);
                   label =
@@ -87,17 +89,14 @@ export function Sessions({
                         title={"Last observation · " + observed}
                         className="block text-muted-foreground"
                       >
-                        Seen {lastSeen(row.observedAt, agents.checkedAt, zone)}
+                        Seen {lastSeen(row.observedAt, now, zone, overviewTime)}
                       </time>
                     </span>
                   </summary>
                   <div className="pb-2 text-muted-foreground">
                     {meta}
                     {links && <p>{links}</p>}
-                    <p>
-                      Last observation ·{" "}
-                      {observationTime(row.observedAt, agents.checkedAt, zone, "second")}
-                    </p>
+                    <p>Last observation · {observationTime(row.observedAt, now, zone, "second")}</p>
                   </div>
                 </details>
               </li>

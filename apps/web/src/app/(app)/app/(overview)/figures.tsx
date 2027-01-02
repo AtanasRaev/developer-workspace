@@ -18,7 +18,7 @@ export function Figures({
   base,
 }: {
   work?: Data["work"];
-  saved?: Data["saved"];
+  saved?: Data["today"];
   active: boolean;
   money?: Data["money"];
   loadingWork: boolean;
@@ -41,7 +41,7 @@ export function Figures({
   }
   const missing = money?.periods[0]?.noRateSeconds ?? 0;
   const weekday = Temporal.PlainDate.from(period.today).dayOfWeek;
-  const count = saved?.seconds === totals?.today ? saved?.rows.length : undefined;
+  const count = saved?.seconds === totals?.today ? saved?.count : undefined;
   const fallback = work?.timeZoneFallback || money?.timeZoneFallback;
   const earnings = money?.series;
   return (

@@ -30,6 +30,7 @@ export default async function OverviewPage({
   return (
     <Home
       key={workspace.id}
+      initialNow={new Date().toISOString()}
       workspaceId={workspace.id}
       zone={me.preferences.timezone}
       checklist={

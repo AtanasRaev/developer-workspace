@@ -1,7 +1,7 @@
 "use client";
 import type { ProjectItem, TimerSnapshot, WorkspaceRole } from "@devws/contracts";
 import { useRouter } from "next/navigation";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { ProjectMark } from "@/components/ui/project-mark";
@@ -10,7 +10,8 @@ export { matchesTimerAccess } from "./work-access";
 import { useHydrated } from "../use-hydrated";
 import { BillableCheckbox } from "../time-entries/billable-checkbox";
 import { Dialog } from "@/components/ui/dialog";
-import { shortDuration, shortTime } from "@/lib/display";
+import { shortDuration, overviewTime } from "@/lib/display";
+import { timerElapsedSeconds } from "../time-entries/duration";
 import { useElapsed } from "../time-entries/use-elapsed";
 import { hasElapsed, sameDetails, useTimer } from "../time-entries/use-timer";
 import { confirmDiscard, useLeaveWarning } from "./use-leave-warning";
@@ -40,21 +41,26 @@ function fields(base: TimerSnapshot): Draft {
   };
 }
 
-function Clock({ snapshot }: { snapshot: TimerSnapshot }) {
-  const seconds = useElapsed(snapshot);
+function everySecond(update: () => void) {
+  const interval = window.setInterval(update, 1000);
+  return () => window.clearInterval(interval);
+}
 
-  return (
-    <div>
-      <p
-        role="timer"
-        aria-label="Elapsed work"
-        className="font-mono text-2xl font-semibold tabular-nums"
-      >
-        {shortDuration(seconds, "timer")}
-      </p>
-      <p className="text-xs text-muted-foreground">Pauses excluded</p>
-    </div>
+function RunningDigits({
+  snapshot,
+  readClock,
+}: {
+  snapshot: TimerSnapshot;
+  readClock: () => number;
+}) {
+  const seconds = useSyncExternalStore(everySecond, () =>
+    timerElapsedSeconds(snapshot, readClock() - Date.parse(snapshot.serverNow)),
   );
+  return shortDuration(seconds, "timer");
+}
+
+function LocalDigits({ snapshot }: { snapshot: TimerSnapshot }) {
+  return shortDuration(useElapsed(snapshot), "timer");
 }
 
 export function stoppedWithoutWork(before: TimerSnapshot, after: TimerSnapshot) {
@@ -82,6 +88,7 @@ export function TimeTimer({
 }: TimerProps & {
   refresh?: () => void;
   home?: {
+    readClock: () => number;
     publish: (value: TimerSnapshot) => void;
     setUnconfirmed: (value: boolean) => void;
     recordSession: (id: string) => void;
@@ -225,9 +232,13 @@ export function TimeTimer({
   }
   const snapshot = hasElapsed(timer.snapshot) ? timer.snapshot : initial;
   const active = snapshot.state !== "idle";
+  const running = snapshot.state === "running";
   const values = draft ?? fields(snapshot);
   const selected = projects.find((p) => p.id === values.projectId);
   const editing = !!draft && values.base.state !== "idle";
+  const choosingProject = !active || !editing;
+  const taskProject =
+    active && snapshot.projectId === values.projectId ? snapshot.projectId : (selected?.id ?? "");
   const detached =
     !!draft && (editing !== active || (active && values.projectId !== snapshot.projectId));
   function differsFrom(base: TimerSnapshot) {
@@ -296,7 +307,7 @@ export function TimeTimer({
       disabled={!ready || pending || !!retry || detached}
       className="flex min-w-0 flex-1 flex-wrap items-start gap-3"
     >
-      {(!active || !editing) && (
+      {choosingProject && (
         <label className="grid min-w-0 flex-1 basis-44 gap-1">
           Timer project
           <select
@@ -317,8 +328,8 @@ export function TimeTimer({
       )}
       <div className="min-w-0 flex-1 basis-40">
         <TimerTask
-          key={selected?.id}
-          projectId={selected?.id ?? ""}
+          key={taskProject}
+          projectId={taskProject}
           task={values.task}
           workspaceId={workspaceId}
           checkAccess={checkAccess}
@@ -417,7 +428,26 @@ export function TimeTimer({
   const bill = owner && (
     <BillableCheckbox checked={timer.billable} disabled={locked} onChange={timer.setBillable} />
   );
-  const clock = <Clock key={snapshot.serverNow + snapshot.revision} snapshot={snapshot} />;
+  const clock = (
+    <div>
+      <p
+        role="timer"
+        aria-label="Elapsed work"
+        className="font-mono text-2xl font-semibold tabular-nums"
+      >
+        {home ? (
+          running ? (
+            <RunningDigits snapshot={snapshot} readClock={home.readClock} />
+          ) : (
+            shortDuration(snapshot.recordedSeconds, "timer")
+          )
+        ) : (
+          <LocalDigits key={snapshot.serverNow + snapshot.revision} snapshot={snapshot} />
+        )}
+      </p>
+      <p className="text-xs text-muted-foreground">Pauses excluded</p>
+    </div>
+  );
   const start = (
     <Button disabled={locked || !selected || detached} onClick={saveDetails}>
       Start timer
@@ -453,7 +483,6 @@ export function TimeTimer({
     />
   );
   if (home) {
-    const running = snapshot.state === "running";
     const cardDraft = modal ? open.edited : edited;
     const canStart = !!projects.length || cardDraft;
     return (
@@ -527,7 +556,7 @@ export function TimeTimer({
                 {clock}
                 <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[0.6875rem] text-muted-foreground [&_input]:size-3.5 [&_label]:gap-1 [&_label]:text-[0.6875rem]">
                   {running && (
-                    <span>Running since {shortTime(snapshot.runningSince, home.zone)}</span>
+                    <span>Running since {overviewTime(snapshot.runningSince, home.zone)}</span>
                   )}
                   {bill}
                   <span title={"Saved rate · " + home.rate}>
@@ -594,7 +623,7 @@ export function TimeTimer({
                 </div>
               )}
               {form}
-              {home.more && !editing && (
+              {home.more && choosingProject && (
                 <button className="w-fit underline" onClick={home.more}>
                   Load more timer projects
                 </button>

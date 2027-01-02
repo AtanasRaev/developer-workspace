@@ -1,4 +1,7 @@
-import { useContext, useRef, useState } from "react";
+import { Temporal } from "@js-temporal/polyfill";
+import { PAGE_READY } from "@/components/app/session-keep-alive";
+import { serverClock } from "./clock";
+import { useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 import { DirectoryError } from "@/components/app/directory-read";
 import { AccessDenied } from "@/components/app/workspace-access";
 import { useLoader } from "@/components/app/overview/use-loader";
@@ -12,12 +15,15 @@ import { activityMinimum } from "./activity-data";
 type Key = keyof Data;
 const primary: Key[] = ["timer", "projects", "agents", "work", "money", "today"];
 
-export function useHome(workspaceId: string, zone: string) {
+export function useHome(workspaceId: string, zone: string, initialNow: string) {
   const api = "/api/v1/workspaces/" + workspaceId;
   const deny = useContext(AccessDenied);
   const { results, set, reserve, active, load, mounted } = useLoader<Data>();
   const [timerPending, setTimerPending] = useState(false);
-  const [period, display] = useState(() => month(zone));
+  const [initialClock] = useState(() => serverClock(initialNow));
+  const clock = useRef(initialClock);
+  const [now, setNow] = useState(() => Date.parse(initialNow));
+  const [period, display] = useState(() => month(zone, Temporal.Instant.from(initialNow)));
   const current = useRef(period);
   const selection = useRef({ day: "", month: "" });
   const [picked, show] = useState({ day: "", month: "" });
@@ -33,7 +39,8 @@ export function useHome(workspaceId: string, zone: string) {
     show(selection.current);
     const keys: Key[] = unit === "day" ? ["saved", "observations"] : ["previous"];
     clear(keys);
-    if (unit === "day" || value !== limit) void refresh(keys);
+    if (unit === "day" && value === limit) void refresh(["today", "observations"]);
+    else if (value !== limit) void refresh(keys);
   }
   function clear(keys: Key[]) {
     for (const key of keys) {
@@ -125,6 +132,50 @@ export function useHome(workspaceId: string, zone: string) {
     if (id) return run("rate", (source) => source.rate(id));
     set((prev) => ({ ...prev, rate: undefined }));
   }
+  function periodAt(time: number, timeZone = current.current.zone) {
+    return month(timeZone, Temporal.Instant.fromEpochMilliseconds(time));
+  }
+  function advance() {
+    if (!mounted.current) return;
+    const time = clock.current();
+    setNow(time);
+    const next = periodAt(time);
+    if (next.today !== current.current.today) void refresh([], next);
+  }
+  function synchronize(value: string) {
+    clock.current = serverClock(value);
+    advance();
+  }
+  const tick = useEffectEvent(advance);
+  const state = results.timer?.value?.state;
+  useEffect(() => {
+    const interval = setInterval(tick, state === "running" ? 10000 : 30000);
+    const midnight = Temporal.PlainDate.from(period.today)
+      .add({ days: 1 })
+      .toZonedDateTime(period.zone);
+    const boundary = setTimeout(tick, Math.max(0, midnight.epochMilliseconds - clock.current()));
+    return () => {
+      clearInterval(interval);
+      clearTimeout(boundary);
+    };
+  }, [period, state, results.timer?.value, results.agents?.value]);
+
+  // A cancelled reload can resume this document after the account check.
+  // Count the time away, but hide the interval until the timer is confirmed.
+  const resume = useEffectEvent(() => {
+    setNow(clock.current());
+    void refresh();
+  });
+  useEffect(() => {
+    const hide = () => setTimerPending(true);
+    window.addEventListener("pagehide", hide);
+    window.addEventListener(PAGE_READY, resume);
+    return () => {
+      window.removeEventListener("pagehide", hide);
+      window.removeEventListener(PAGE_READY, resume);
+    };
+  }, []);
+
   function publish(snapshot: Data["timer"]) {
     if (!mounted.current) return;
     const before = values.current.timer;
@@ -140,6 +191,7 @@ export function useHome(workspaceId: string, zone: string) {
 
     active.current.timer?.abort();
     store("timer", snapshot);
+    synchronize(snapshot.serverNow);
     if (changed) {
       // Discard all reads that may have sampled the other side of a stop.
       set((prev) => ({ ...prev, work: undefined, money: undefined, rate: undefined }));
@@ -225,7 +277,7 @@ export function useHome(workspaceId: string, zone: string) {
     if (ids.length) return run("details", (source) => source.details(ids));
     store("details", []);
   }
-  async function refresh(keys = primary, next = month(current.current.zone), retry = false) {
+  async function refresh(keys = primary, next = periodAt(clock.current()), retry = false) {
     if (!mounted.current) return;
     const changedZone = next.zone !== current.current.zone;
     if (next.today !== current.current.today || changedZone) {
@@ -269,7 +321,7 @@ export function useHome(workspaceId: string, zone: string) {
               },
               (value) => {
                 if (value.timeZone !== next.zone) {
-                  void refresh(["work", "money"], month(value.timeZone), true);
+                  void refresh(["work", "money"], periodAt(clock.current(), value.timeZone), true);
                 } else store(key, value);
               },
             );
@@ -291,7 +343,9 @@ export function useHome(workspaceId: string, zone: string) {
             return;
           case "today":
             return run("today", async (source) => {
-              const result = await source.saved(next.today);
+              const result = selection.current.day
+                ? await source.totals()
+                : await source.saved(next.today);
               if (activeTimer) await timer;
               return result;
             });
@@ -305,7 +359,14 @@ export function useHome(workspaceId: string, zone: string) {
           case "timer":
             return timer;
           case "agents":
-            return run("agents", (source) => source.agents());
+            return run(
+              "agents",
+              (source) => source.agents(),
+              (value) => {
+                store("agents", value);
+                if (Number.isFinite(Date.parse(value.checkedAt))) synchronize(value.checkedAt);
+              },
+            );
           case "details":
             return details();
           case "rate":
@@ -331,6 +392,8 @@ export function useHome(workspaceId: string, zone: string) {
   }, "overview");
   return {
     period,
+    now,
+    readClock: () => clock.current(),
     picked,
     choose,
     results,

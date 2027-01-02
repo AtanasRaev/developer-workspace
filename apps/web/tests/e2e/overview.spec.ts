@@ -1,4 +1,5 @@
 import { sampleActivity } from "./support/overview-github";
+import { overviewClock } from "./support/overview-clock";
 import { menuItem } from "./support/frame";
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
@@ -52,7 +53,7 @@ test("a new account can use the checklist, Log time and New project from the key
 }) => {
   await signUp(page, owner);
   await setE2eTimeZone(owner.email, "Europe/Sofia");
-  await page.clock.install({ time: new Date("2026-06-23T14:00Z") });
+  await overviewClock(page, "2026-06-23T14:00Z");
   await expectPageCsp(page, await page.goto("/app?cursor=old"));
   await expect(timer(page)).toContainText("Ready to track");
   await expect(metric(page, "Worked this month")).toHaveText("0m");
@@ -512,7 +513,7 @@ test("a Monday month boundary and a changed zone invalidate both dated answers",
 }) => {
   const p = await personal(page);
   await setE2eTimeZone(owner.email, "Pacific/Kiritimati");
-  await page.clock.install({ time: new Date("2026-05-31T09:59:30Z") });
+  const serverTime = await overviewClock(page, "2026-05-31T09:59:30Z");
   await withTestDatabase((db) =>
     db.query(
       `INSERT INTO "TimeEntry" (id,"workspaceId","projectId","creationKey","startsAt","endsAt",billable,"updatedAt") VALUES(gen_random_uuid(),$1,$2,gen_random_uuid(),'2026-05-31T09:00Z','2026-05-31T09:10Z',false,now())`,
@@ -539,6 +540,12 @@ test("a Monday month boundary and a changed zone invalidate both dated answers",
     },
     { times: 1 },
   );
+  // Keep the focus check from resetting the clock while it crosses midnight.
+  const answers = gate();
+  await page.route(/\/(timer|herdr-monitoring\?profiles=true)$/, async (route) => {
+    await answers.wait;
+    await route.fallback();
+  });
   await resume(page);
   await seen.wait;
   await page.route(
@@ -550,11 +557,12 @@ test("a Monday month boundary and a changed zone invalidate both dated answers",
     },
     { times: 1 },
   );
-  await page.clock.setSystemTime(new Date("2026-05-31T10:00:01Z"));
-  await resume(page);
+  serverTime("2026-05-31T10:00:01Z");
+  await page.clock.fastForward(31000);
   await expect(metric(page, "Worked this week")).toHaveText("0m");
   await expect(metric(page, "Est. monthly earnings")).toHaveText("");
   await expect(main(page).locator('time[datetime="2026-06"]')).toHaveText("June 2026");
+  answers.open();
   old.open();
   money.open();
   await expect(metric(page, "Est. monthly earnings")).toHaveText("No amounts reported");
@@ -1547,7 +1555,7 @@ test("the day and month use the same project marks in both themes", async ({ pag
   await setE2eTimeZone(owner.email, "Europe/Sofia");
   await button(page, "Hide checklist").click();
   await expect(button(page, "Hide checklist")).toHaveCount(0);
-  await page.clock.install({ time: new Date("2026-06-23T14:00Z") });
+  await overviewClock(page, "2026-06-23T14:00Z");
   const date = "2026-06-22";
   const at = (clock: string) => date + "T" + clock + ":00+03:00";
   const projects = [
@@ -1841,4 +1849,43 @@ test("the session dialog keeps drafts and stops only the selected project", asyn
       task: expect.objectContaining({ id: (await task.json()).data.id }),
     }),
   ]);
+});
+
+test("a timer on a later project page can select tasks after reload", async ({ page }) => {
+  const p = await personal(page);
+  const task = await page.request.post(p.project + "/tasks", {
+    headers,
+    data: { title: "Map river", type: "FEATURE", creationKey: randomUUID() },
+  });
+  expect(task.ok()).toBe(true);
+  await withTestDatabase((db) =>
+    db.query(
+      `INSERT INTO "Project" (id,"workspaceId",name,"creationKey","updatedAt")
+    SELECT gen_random_uuid(),$1,'Idle '||i,gen_random_uuid(),now()+i*interval '1 minute' FROM generate_series(1,51) i`,
+      [p.workspaceId],
+    ),
+  );
+  await page.reload();
+  await button(page, "Start session").click();
+  await button(page, "Load more timer projects").click();
+  await page.getByLabel("Timer project").selectOption(p.id);
+  await button(page, "Start timer").click();
+  await expect(button(page, "Edit details")).toBeVisible();
+  await page.reload();
+  await button(page, "Edit details").click();
+  await expect(button(page, "Select task")).toBeEnabled();
+  await button(page, "Select task").click();
+  await button(page, "Map river").click();
+  await button(page, "Save details").click();
+  await expect(timer(page)).toContainText("Details saved.");
+  expect((await (await page.request.get(p.api + "/timer")).json()).data.task.id).toBe(
+    (await task.json()).data.id,
+  );
+  await button(page, "Pause").click();
+  await expect(button(page, "Resume")).toBeVisible();
+  await page.goto(p.root + "/time");
+  await button(page, "Edit details").click();
+  await button(page, "Remove task").click();
+  await button(page, "Select task").click();
+  await expect(button(page, "Map river")).toBeVisible();
 });

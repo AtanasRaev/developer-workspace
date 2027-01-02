@@ -27,10 +27,12 @@ function focusMessage(node: HTMLParagraphElement | null) {
 
 const panel = "min-w-0 min-h-[17.25rem] rounded-xl border bg-card [&>header]:border-b";
 export function Home({
+  initialNow,
   workspaceId,
   zone,
   checklist,
 }: {
+  initialNow: string;
   workspaceId: string;
   zone: string;
   checklist?: Pick<
@@ -39,8 +41,20 @@ export function Home({
   >;
 }) {
   const ready = useHydrated();
-  const { period, results, github, openPRs, timerPending, refresh, publish, more, picked, choose } =
-    useHome(workspaceId, zone);
+  const {
+    period,
+    now,
+    readClock,
+    github,
+    openPRs,
+    results,
+    timerPending,
+    refresh,
+    publish,
+    more,
+    picked,
+    choose,
+  } = useHome(workspaceId, zone, initialNow);
   const base = "/app/workspaces/" + workspaceId;
   const [dialog, open] = useState(false);
   const [created, confirm] = useState<Created | "recent">();
@@ -49,7 +63,8 @@ export function Home({
   const trigger = useRef<HTMLButtonElement>(null);
   const [unconfirmed, setUnconfirmed] = useState(false);
   const dayKey = picked.day ? "saved" : "today";
-  const saved = results[dayKey]?.value;
+  const history = results[dayKey]?.value;
+  const saved = history && "rows" in history ? history : undefined;
   const timer = results.timer?.value;
   const running =
     !timerPending && !unconfirmed && !results.timer?.error && timer?.state === "running"
@@ -108,7 +123,6 @@ export function Home({
             <time
               className="-order-1 mr-auto border-l pl-4 text-[13px] text-muted-foreground max-[700px]:order-none max-[700px]:basis-full max-[700px]:border-none max-[700px]:pl-0 min-[700px]:max-[800px]:pl-2 min-[700px]:max-[800px]:text-xs"
               dateTime={period.today}
-              suppressHydrationWarning
             >
               {shortDay(period.today, period.today, true)}
             </time>
@@ -204,6 +218,7 @@ export function Home({
                   }))}
                   initial={timer}
                   home={{
+                    readClock,
                     publish,
                     setUnconfirmed,
                     more: projects?.nextCursor ? more : undefined,
@@ -233,6 +248,7 @@ export function Home({
             github={github}
             choices={choices}
             retryGitHub={() => void refresh(["github"])}
+            stamp={now}
             paints={paints}
             retry={() => void refresh([dayKey])}
             base={base}
@@ -304,7 +320,14 @@ export function Home({
               {link(base + "/herdr-monitoring", "Open AI agents")}
             </CardHeader>
             {status("agents")}
-            {agents && <Sessions zone={period.zone} agents={agents} base={base} />}
+            {agents && (
+              <Sessions
+                now={new Date(now).toISOString()}
+                zone={period.zone}
+                agents={agents}
+                base={base}
+              />
+            )}
           </section>
         </div>
       </Blocks>
