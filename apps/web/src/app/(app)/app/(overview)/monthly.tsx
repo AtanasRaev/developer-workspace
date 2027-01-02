@@ -61,13 +61,13 @@ function Bars({
         <div className="grid min-w-[18rem] grid-cols-[auto_1fr] gap-x-2 gap-y-1 text-[0.6875rem] leading-4 text-muted-foreground tabular-nums @max-[35rem]:text-[0.625rem]">
           <div
             aria-hidden
-            className="-my-2 flex h-40 flex-col-reverse justify-between text-right leading-4"
+            className="-my-2 flex h-40 flex-col-reverse justify-between text-right leading-4 @min-[35rem]:h-36"
           >
             {ticks.map((n) => (
               <span key={n}>{shortDuration(n, "axis")}</span>
             ))}
           </div>
-          <div className="relative [&>svg]:h-36">
+          <div className="relative [&>svg]:h-36 @min-[35rem]:[&>svg]:h-32">
             <BarChart
               bars={bars}
               width={26}
@@ -259,7 +259,7 @@ function Ring({ model: { total, projects }, paints }: { model: Model; paints: Pa
         {projects.map(({ id, label, tone, seconds }, i) => (
           <li
             key={i}
-            className="flex min-h-11 min-w-0 items-center gap-1 @max-[21rem]:grid @max-[21rem]:grid-cols-[auto_minmax(0,1fr)]"
+            className="flex min-h-11 min-w-0 items-center gap-1 @max-[21rem]:grid @max-[21rem]:grid-cols-[auto_minmax(0,1fr)] @min-[21rem]:min-h-9"
           >
             <Dot square tone={tone} project={id ? paints.get(id) : undefined} />
             <span className="min-w-0 flex-1 truncate" title={label}>
@@ -282,7 +282,7 @@ function Ring({ model: { total, projects }, paints }: { model: Model; paints: Pa
 }
 
 const card =
-  "@container grid min-h-[16.375rem] min-w-0 grid-cols-1 grid-rows-[auto_1fr] rounded-xl border bg-card";
+  "@container grid min-h-[16.125rem] min-w-0 grid-cols-1 grid-rows-[auto_1fr] rounded-xl border bg-card";
 export function Monthly({
   value,
   select,
@@ -433,7 +433,7 @@ export function Monthly({
             </div>
           </div>
         </CardHeader>
-        <div className="grid min-h-[13rem] min-w-0 content-center px-4 pb-2 @max-[35rem]:min-h-[14rem]">
+        <div className="grid min-h-[12.75rem] min-w-0 content-center px-4 @max-[35rem]:min-h-[14rem]">
           {failure || (!model && <p className="place-self-center">Loading monthly work…</p>)}
           <Bars key={value} {...{ today, paints, select }} model={model} billing={billing} />
         </div>

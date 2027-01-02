@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { TimerSnapshot } from "@devws/contracts";
 import type { HistoryLane } from "@devws/contracts/herdr-history";
 import { axis, historyLabels } from "@/components/app/herdr-history-data";
 import { shortDuration } from "@/lib/display";
@@ -11,23 +12,28 @@ export function useTimeline(
   date: string,
   today: string,
   zone: string,
+  stamp: number,
   day?: SavedDay,
   lanes: HistoryLane[] = [],
+  running?: TimerSnapshot,
 ) {
-  const [stamp, setStamp] = useState(() => Date.now());
-  useEffect(() => {
-    if (date !== today) return;
-    const update = () => setStamp(Date.now());
-    const first = setTimeout(update, 0);
-    const timer = setInterval(update, 30000);
-    return () => {
-      clearTimeout(first);
-      clearInterval(timer);
-    };
-  }, [date, today]);
   const bounds = axis(date, zone, []);
+  const since = running?.runningSince;
   const extended = axis(date, zone, lanes).extended;
-  const labels = historyLabels(day?.rows.map(({ item }) => item.project) ?? []);
+  const now = date === today && stamp >= bounds.start && stamp < bounds.end ? stamp : undefined;
+  const projects = day?.rows.map(({ item }) => item.project) ?? [];
+  const startTime = since ? Math.max(Date.parse(since), bounds.start) : undefined;
+  const live =
+    running?.state === "running" && now !== undefined && startTime !== undefined && startTime <= now
+      ? {
+          project: { id: running.projectId, name: running.projectName },
+          title: running.task?.title || running.description || "",
+          intervals: [
+            { start: new Date(startTime).toISOString(), end: new Date(now).toISOString() },
+          ],
+        }
+      : undefined;
+  const labels = historyLabels(live ? [...projects, live.project] : projects);
   const rows = (day?.rows ?? [])
     .map(({ item, spans }) => {
       const intervals = clip(spans ?? [], bounds);
@@ -48,7 +54,6 @@ export function useTimeline(
     .sort((a, b) => a.first - b.first);
 
   // Use elapsed hours from local midnight so a repeated hour has its own column.
-  const now = date === today && stamp >= bounds.start && stamp < bounds.end ? stamp : undefined;
   let early = bounds.end,
     late = bounds.start;
   function include(t: number) {
@@ -68,14 +73,15 @@ export function useTimeline(
       }
       for (const mark of lane.marks) include(Date.parse(mark.time));
     }
+  if (live) include(startTime!);
   if (early > late) {
     early = bounds.start;
     late = bounds.end;
   }
   if (now !== undefined) include(now);
   const floor = (t: number) => bounds.start + Math.floor((t - bounds.start) / hour) * hour;
-  const start = Math.max(bounds.start, Math.min(floor(early), bounds.end - 4 * hour));
-  const end = Math.min(bounds.end, Math.max(start + 4 * hour, floor(late + hour - 1)));
+  const start = Math.max(bounds.start, Math.min(floor(early), bounds.end - 8 * hour));
+  const end = Math.min(bounds.end, Math.max(start + 8 * hour, floor(late + hour - 1)));
   const fraction = (t: number) => (t - start) / (end - start);
   const ticks = Array.from(
     { length: Math.floor((end - start) / hour) + 1 },
@@ -88,6 +94,7 @@ export function useTimeline(
     mismatch: rows.some((row) => row.mismatch) && !!day?.rows.every((row) => row.spans),
     extended,
     rows,
+    live: live && { ...live, name: labels.get(live.project.id)! },
     now,
     fraction,
     ticks,
@@ -98,23 +105,35 @@ export function useTimeline(
 
 export type Timeline = ReturnType<typeof useTimeline>;
 
-function layout({ rows, fraction }: Timeline, width: number) {
+function layout({ rows, live, fraction }: Timeline, width: number) {
   const ends: number[] = [];
-  const blocks = rows.flatMap((row) => {
+  // Only the drawing uses the open interval. Reports use the saved rows.
+  const drawing = rows.map(({ item, name, title, intervals }) => ({
+    project: item.project,
+    name,
+    title,
+    intervals,
+    running: false,
+  }));
+  const blocks = [...drawing, ...(live ? [{ ...live, running: true }] : [])].flatMap((row) => {
     if (!row.intervals.length) return [];
     const spans = row.intervals.map((span) => {
       const { start, end } = span;
-      const x = Math.min(width - 3, width * fraction(Date.parse(start)));
-      const size = Math.max(3, width * fraction(Date.parse(end)) - x - 2);
-      return { x, size, seconds: intervalSeconds(span) };
+      const right = width * fraction(Date.parse(end));
+      const x = Math.max(
+        0,
+        Math.min((row.running ? right : width) - 3, width * fraction(Date.parse(start))),
+      );
+      const size = Math.max(3, right - x - (row.running ? 0 : 2));
+      return { x, size, start, end, seconds: row.running ? undefined : intervalSeconds(span) };
     });
     // Reserve the entire session, including its pauses, on one track.
     let track = ends.findIndex((end) => end <= spans[0]!.x);
     if (track < 0) track = ends.length;
-    return spans.map(({ x, size, seconds }, i) => {
+    return spans.map(({ x, size, seconds, start, end }, i) => {
       if (i && x < ends[track]!) track = ends.length;
       ends[track] = x + size + 2;
-      return { x, size, seconds, row, track, wide: width >= 400 && size >= 79 };
+      return { x, size, seconds, start, end, row, track, wide: width >= 400 && size >= 62 };
     });
   });
   const heights = ends.map(() => 20);
@@ -134,7 +153,7 @@ export function TimelineChart({
 }: {
   timeline: Timeline;
   paints: Palette;
-  time: (t: number) => string;
+  time: (t: number, precision?: "minute") => string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, resize] = useState(0);
@@ -145,44 +164,84 @@ export function TimelineChart({
   }, []);
   const { blocks, offsets, heights, height } = layout(timeline, width);
   const { ticks, fraction, now } = timeline;
-  const step = Math.ceil((52 * ticks.length) / width);
+  const labelWidth = time(ticks[0]!, "minute").length > 5 ? 100 : 40;
+  const step = Math.ceil(((labelWidth + 12) * ticks.length) / width);
   const xNow =
     now === undefined ? undefined : Math.max(1, Math.min(width - 1, width * fraction(now)));
   return (
-    <div ref={ref} aria-hidden="true">
+    <div
+      ref={ref}
+      className="h-[5.75rem] overflow-y-auto"
+      role="group"
+      aria-label={timeline.live ? "Work intervals" : "Saved intervals"}
+      tabIndex={height > 64 ? 0 : undefined}
+    >
       {width > 0 && (
-        <svg aria-hidden="true" width="100%" height={height + 22} className="block">
+        <svg aria-hidden="true" width="100%" height={Math.max(92, height + 28)} className="block">
           {ticks.map((t, i) => {
             const x = width * fraction(t);
             const last = i === ticks.length - 1;
             return (
               <g key={t}>
-                <path d={`M${x} 19v${height}`} className="stroke-border" strokeDasharray="3 3" />
-                {(last || (i % step === 0 && width - x > 68)) && (
-                  <text
-                    x={x}
-                    y="12"
-                    textAnchor={last ? "end" : i ? "middle" : "start"}
-                    className="fill-muted-foreground text-[11px] tabular-nums"
-                  >
-                    {time(t).slice(0, 5)}
-                  </text>
-                )}
+                <path
+                  d={`M${x} 22v${Math.max(height, 70)}`}
+                  className="stroke-border"
+                  strokeDasharray="3 3"
+                />
+                {(xNow === undefined || Math.abs(x - xNow) > labelWidth + 14) &&
+                  (last || (i % step === 0 && width - x > labelWidth + 28)) && (
+                    <text
+                      x={x}
+                      y="14"
+                      textAnchor={last ? "end" : i ? "middle" : "start"}
+                      className="fill-muted-foreground text-[11px] tabular-nums"
+                    >
+                      {time(t, "minute")}
+                    </text>
+                  )}
               </g>
             );
           })}
-          {blocks.map(({ x, size, seconds, track, row, wide }, i) => {
-            const p = paints.get(row.item.project.id)!;
-            const y = 22 + offsets[track]!;
+          {blocks.map(({ x, size, seconds, start, end, track, row, wide }, i) => {
+            const p = paints.get(row.project.id)!;
+            const y = 28 + offsets[track]!;
             return (
-              <g key={i} className={p.tone}>
-                <rect x={x} y={y} width={size} height={heights[track]} rx="3" fill={paint(p)} />
+              <g key={i} className={p.tone} data-running={row.running || undefined}>
+                <title>
+                  {[
+                    row.name,
+                    row.title,
+                    time(Date.parse(start)) + " – " + time(Date.parse(end)),
+                    seconds === undefined ? "Running" : shortDuration(seconds, "exact"),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </title>
+                {/* SVG centers its stroke on the edge. Keep it inside the interval. */}
+                <rect
+                  transform="translate(.5 .5)"
+                  x={x}
+                  y={y}
+                  width={Math.max(3, size - 1)}
+                  height={heights[track]! - 1}
+                  rx="4"
+                  stroke="currentColor"
+                  strokeWidth="1"
+                  fill={paint(p)}
+                  className={
+                    wide && !p.pattern
+                      ? "fill-[color-mix(in_srgb,currentColor_18%,theme(colors.card))]"
+                      : undefined
+                  }
+                />
                 {wide && (
                   <foreignObject x={x + 5} y={y} width={size - 5} height={60}>
-                    <div className="h-full rounded-r-sm bg-card/90 px-1 py-1.5 text-[11px] leading-4 text-foreground">
-                      <div className="truncate font-semibold">{row.name}</div>
-                      <div className="truncate">{row.title}</div>
-                      <div className="truncate">{shortDuration(seconds, "exact")}</div>
+                    <div className="h-full py-1.5 text-[10.5px] leading-4">
+                      <div className="truncate text-[11px] font-semibold">{row.name}</div>
+                      <div className="truncate text-foreground">{row.title}</div>
+                      <div className="truncate">
+                        {seconds === undefined ? "Running" : shortDuration(seconds)}
+                      </div>
                     </div>
                   </foreignObject>
                 )}
@@ -190,14 +249,28 @@ export function TimelineChart({
             );
           })}
           {xNow !== undefined && (
-            <line
-              x1={xNow}
-              x2={xNow}
-              y1="17"
-              y2={height + 21}
-              className="stroke-foreground"
-              strokeWidth="1.5"
-            />
+            <>
+              <path
+                d={`M${Math.max(0, Math.min(width - labelWidth, xNow - labelWidth / 2))} 4q0-4 4-4h${labelWidth - 8}q4 0 4 4v11q0 4-4 4h-${labelWidth - 8}q-4 0-4-4Z`}
+                className="fill-primary"
+              />
+              <text
+                x={Math.max(labelWidth / 2, Math.min(width - labelWidth / 2, xNow))}
+                y="14"
+                textAnchor="middle"
+                className="fill-primary-foreground text-[11px] font-semibold tabular-nums"
+              >
+                {time(now!, "minute")}
+              </text>
+              <line
+                x1={xNow}
+                x2={xNow}
+                y1="17"
+                y2={Math.max(92, height + 28)}
+                className="stroke-primary"
+                strokeWidth="1"
+              />
+            </>
           )}
         </svg>
       )}

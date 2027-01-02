@@ -1,14 +1,7 @@
 import { useState, type ReactNode } from "react";
-import type { HerdrHistory, HistoryLane } from "@devws/contracts/herdr-history";
-import {
-  axis,
-  deviceChoice,
-  historyLabels,
-  strip,
-  durations,
-} from "@/components/app/herdr-history-data";
-import { LaneChart } from "@/components/app/history-charts";
-import { shortDuration, shortTime } from "@/lib/display";
+import type { HerdrHistory } from "@devws/contracts/herdr-history";
+import { axis, deviceChoice, historyLabels, durations } from "@/components/app/herdr-history-data";
+import { shortDuration, overviewTime } from "@/lib/display";
 import { CardHeader } from "./card-header";
 import { shortHerdrId } from "@/components/app/herdr-format";
 import { agentNames } from "@/components/app/herdr-agent-labels";
@@ -16,16 +9,24 @@ import { Dot, type Palette } from "./project-paint";
 import { TimelineChart, useTimeline, type Timeline } from "./timeline";
 import type { SavedDay } from "./activity-reads";
 import { useReport } from "./use-report";
+import { useHydrated } from "@/components/app/use-hydrated";
+import { Icon } from "@/components/ui/icon";
+import {
+  AgentTrack,
+  AgentStrip,
+  Legend,
+  currentCounts,
+  prepareAgents,
+  useTrackWidth,
+  type AgentRow,
+} from "./agent-tracks";
+import type { Data } from "./read";
 import { CalendarControl } from "./calendar-control";
 
 type Scale = ReturnType<typeof axis>;
 function clock(zone: string, scale: Scale) {
-  return (time: string | number) =>
-    shortTime(time, zone, scale.dayMs === 86400000 ? "second" : "offset");
-}
-
-function laneKey(lane: HistoryLane) {
-  return [lane.device.id, lane.streamId, lane.agentSessionId].join("/");
+  return (time: string | number, precision: "second" | "minute" = "second") =>
+    overviewTime(time, zone, precision, scale.dayMs / 3600000);
 }
 
 function useRows(limit: number, keys: string[]) {
@@ -34,6 +35,38 @@ function useRows(limit: number, keys: string[]) {
   // Expand before React can remove the focused control from the list.
   if (!expanded && focused && keys.indexOf(focused) >= limit) show(true);
   return { limit, expanded, show, focus };
+}
+
+const summaryLimit = 5;
+
+function ShowAll({
+  count,
+  limit,
+  expanded,
+  show,
+  className = "",
+}: {
+  count: number;
+  limit: number;
+  expanded: boolean;
+  show: (value: boolean) => void;
+  className?: string;
+}) {
+  if (count <= limit) return null;
+  return (
+    <button
+      className={
+        "min-h-6 w-fit rounded text-xs font-medium text-primary underline-offset-4 hover:underline " +
+        className
+      }
+      type="button"
+      data-row="expand"
+      aria-expanded={expanded}
+      onClick={() => show(!expanded)}
+    >
+      {expanded ? "Show fewer" : "Show all " + count}
+    </button>
+  );
 }
 
 function Rows({
@@ -52,17 +85,7 @@ function Rows({
       >
         {expanded ? children : children.slice(0, limit)}
       </ul>
-      {children.length > limit && (
-        <button
-          className="w-fit rounded text-xs font-medium text-primary underline-offset-4 hover:underline"
-          type="button"
-          data-row="expand"
-          aria-expanded={expanded}
-          onClick={() => show(!expanded)}
-        >
-          {expanded ? "Show fewer" : "Show all " + children.length}
-        </button>
-      )}
+      <ShowAll count={children.length} {...{ limit, expanded, show }} />
     </>
   );
 }
@@ -137,18 +160,23 @@ function Saved({
 
 function Observations({
   history,
+  sessions,
   scale,
   time,
 }: {
   history?: HerdrHistory | null;
+  sessions: AgentRow[];
   scale: Timeline;
   time: ReturnType<typeof clock>;
 }) {
   const ref = useReport();
-  const rows = useRows(5, history?.lanes?.map(laneKey) ?? []);
+  const rows = useRows(
+    summaryLimit,
+    sessions.map((row) => row.key),
+  );
   if (!history) return null;
-  const { totals, lanes = [], complete, truncated } = history;
-  const devices = historyLabels(lanes.map((lane) => deviceChoice(lane.device)));
+  const { totals, complete, truncated } = history;
+  const devices = historyLabels(sessions.map(({ lane }) => deviceChoice(lane.device)));
   const label = (key: string, name: string) => (key === "waiting" ? "Waiting" : name);
   const available = history.detailAvailable && !scale.extended;
   return (
@@ -178,31 +206,33 @@ function Observations({
             </p>
           ) : (
             <Rows {...rows}>
-              {lanes.map((lane) => (
-                <li className="grid min-w-0 gap-1 py-1.5 wrap-anywhere" key={laneKey(lane)}>
-                  <details>
-                    <summary data-row={laneKey(lane)} className="cursor-pointer text-xs">
-                      {lane.profile && lane.profile.name + " · "}
-                      {lane.agentType ? agentNames[lane.agentType] : "Agent"} ·{" "}
-                      {devices.get(lane.device.id)} · {shortHerdrId(lane.agentSessionId)}
-                    </summary>
-                    <ul className="text-xs">
-                      {lane.intervals.map(({ start, end, state }, i) => (
-                        <li key={i}>
-                          {label(state, durations.find(([s]) => s === state)![1])} · {time(start)} –{" "}
-                          {time(end)}
-                        </li>
-                      ))}
-                      {lane.marks.map(({ time: at, kind }, i) => (
-                        <li key={i}>
-                          {kind === "finished" ? "Finished" : "Attention"} · {time(at)}
-                        </li>
-                      ))}
-                    </ul>
-                  </details>
-                  <LaneChart grid={scale.grid} paths={strip(lane, scale.position).paths} />
-                </li>
-              ))}
+              {sessions.map((row) => {
+                const { lane, key } = row;
+                return (
+                  <li className="grid min-w-0 gap-1 py-1.5 wrap-anywhere" key={key}>
+                    <details>
+                      <summary data-row={key} className="cursor-pointer text-xs">
+                        {lane.profile && lane.profile.name + " · "}
+                        {lane.agentType ? agentNames[lane.agentType] : "Agent"} ·{" "}
+                        {devices.get(lane.device.id)} · {shortHerdrId(lane.agentSessionId)}
+                      </summary>
+                      <ul className="text-xs">
+                        {row.exact.map(({ start, end, label }, i) => (
+                          <li key={i}>
+                            {label} · {time(start)} – {time(end)}
+                          </li>
+                        ))}
+                        {lane.marks.map(({ time: at, kind }, i) => (
+                          <li key={i}>
+                            {kind === "finished" ? "Finished" : "Attention"} · {time(at)}
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                    <AgentStrip row={row} scale={scale} />
+                  </li>
+                );
+              })}
             </Rows>
           )}
         </>
@@ -212,24 +242,30 @@ function Observations({
 }
 
 export function Daily({
+  stamp,
   paints,
   date,
   today,
   zone,
   choose,
   saved,
+  running,
   history,
+  agents,
   workStatus,
   agentStatus,
   base,
   retry,
 }: {
+  stamp: number;
   paints: Palette;
   date: string;
   today: string;
   zone: string;
   choose: (date: string) => void;
   saved?: SavedDay;
+  running?: Data["timer"];
+  agents?: Data["agents"];
   history?: HerdrHistory | null;
   workStatus: ReactNode;
   agentStatus: ReactNode;
@@ -240,45 +276,294 @@ export function Daily({
     date,
     today,
     zone,
+    stamp,
     saved,
     history?.detailAvailable ? history.lanes : undefined,
+    running,
   );
   const scale = timeline.bounds;
   const time = clock(zone, scale);
+  const [expanded, expand] = useState(false);
+  const [details, show] = useState(false);
+  const lanes =
+    history?.detailAvailable && !timeline.extended && !timeline.mismatch
+      ? (history.lanes ?? [])
+      : [];
+  const { ref, width } = useTrackWidth();
+  const sessions = prepareAgents(
+    lanes,
+    date === today ? agents : undefined,
+    width,
+    timeline.fraction,
+  );
+  const [allFor, showAll] = useState("");
+  const all = allFor === date;
+  const visible = all ? sessions : sessions.slice(0, summaryLimit);
+  const [workFor, showWork] = useState("");
+  const allWork = workFor === date;
+  const liveCount = Number(!!timeline.live);
+  const work = allWork ? timeline.rows : timeline.rows.slice(0, summaryLimit - liveCount);
+  const observed = history?.days[0]?.observed;
+  const counts = date === today && observed && currentCounts(agents);
+  const missing = saved?.rows.some((row) => !row.spans);
+  const ready = useHydrated();
+  const now = ready ? timeline.now : undefined;
+  const agentMessage =
+    agentStatus ??
+    (history === null ? (
+      "Agent history is available for the last 13 months."
+    ) : !history?.complete || history.truncated ? (
+      "Some agent data is missing."
+    ) : !observed ? (
+      agents && !agents.devices.length && date === today ? (
+        <a href={base + "/herdr-devices"} className="w-fit underline">
+          Enroll a Herdr device
+        </a>
+      ) : (
+        "No observations"
+      )
+    ) : !lanes.length ? (
+      "Only totals are available."
+    ) : undefined);
+  const workTitle = (
+    <h3 className="flex items-center gap-2 font-semibold">
+      {!timeline.mismatch && <Icon name="person" className="size-3.5" />} You
+    </h3>
+  );
+  const agentTitleRow = (
+    <h3 className="font-semibold">
+      <button
+        className="flex min-h-6 items-center gap-2"
+        aria-expanded={expanded && !!lanes.length}
+        disabled={!lanes.length}
+        type="button"
+        onClick={() => {
+          expand(!expanded);
+          showAll("");
+        }}
+      >
+        <Icon name="bot" className="size-3.5" /> AI agents{" "}
+        {lanes.length > 0 && (
+          <Icon name="down" className={"size-3.5 " + (expanded ? "rotate-180" : "")} />
+        )}
+      </button>
+    </h3>
+  );
   return (
     <section
       data-slot="card"
       aria-labelledby="daily"
-      className="@container min-w-0 rounded-xl border bg-card px-4 pb-4 shadow-sm"
+      className="@container min-h-[15.75rem] min-w-0 px-4 pb-2 text-xs"
     >
       <div className="-mx-4">
         <CardHeader id="daily" title="Daily activity">
           <CalendarControl value={date} max={today} unit="day" choose={choose} />
         </CardHeader>
       </div>
-      <p className="my-2 text-xs text-muted-foreground">
-        {zone}
-        {timeline.mismatch
-          ? " · The chart is hidden because your browser and the server use different rules for this day’s clock change."
-          : " · " + scale.dayMs / 3600000 + " hours"}
-      </p>
-      <div className="mt-2 grid grid-cols-1 gap-2">
-        <h3 className="font-semibold">You</h3>
-        {!timeline.mismatch && <TimelineChart {...{ timeline, paints, time }} />}
-        {workStatus}
-        <Saved key={"work-" + date} day={saved} {...{ base, timeline, paints, time }} />
-        {saved?.rows.some((row) => !row.spans) && (
-          <button type="button" className="w-fit underline" onClick={retry}>
+      {timeline.live && (
+        <p className="sr-only">
+          {timeline.live.name} · {timeline.live.title} · Running
+        </p>
+      )}
+      {timeline.mismatch && (
+        <p>
+          The chart is hidden because your browser and the server use different rules for this day’s
+          clock change.
+        </p>
+      )}
+      <div className="grid min-w-0 grid-cols-1 items-center @min-[32rem]:grid-cols-[clamp(7.625rem,11cqw,10rem)_minmax(0,1fr)] @min-[32rem]:pr-4">
+        <div className="flex items-center justify-between @min-[32rem]:block @min-[32rem]:pt-6">
+          {workTitle}
+          {saved && (
+            <span className="text-[0.6875rem] text-muted-foreground">
+              {shortDuration(saved.seconds)}
+            </span>
+          )}
+        </div>
+        <div className="relative min-w-0 @min-[32rem]:h-[5.75rem]">
+          {!timeline.mismatch && (
+            <div className={details ? "" : "@max-[32rem]:hidden"}>
+              <TimelineChart {...{ timeline, paints, time }} />
+            </div>
+          )}
+          <div
+            className={
+              timeline.live
+                ? "text-muted-foreground"
+                : "absolute inset-x-0 top-2 text-muted-foreground @min-[32rem]:top-8"
+            }
+          >
+            {workStatus ??
+              (!timeline.live && saved && !saved.rows.length && <p>No saved work on this day.</p>)}
+          </div>
+          <ul
+            aria-label={timeline.live ? "Work intervals" : "Saved work"}
+            className="my-2 grid min-h-[12.75rem] min-w-0 content-start gap-1 @min-[32rem]:hidden"
+          >
+            {timeline.live && (
+              <li className="flex min-w-0 items-center gap-2 rounded bg-muted p-2">
+                <span>
+                  <Dot
+                    tone={paints.get(timeline.live.project.id)!.tone}
+                    project={paints.get(timeline.live.project.id)}
+                  />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <strong className="block truncate">{timeline.live.name}</strong>
+                  <span className="block truncate">{timeline.live.title}</span>
+                </div>
+                Running
+              </li>
+            )}
+            {work.map((row) => (
+              <li
+                key={row.item.id}
+                className="flex min-w-0 items-center gap-2 rounded bg-muted p-2"
+              >
+                <span>
+                  <Dot
+                    tone={paints.get(row.item.project.id)!.tone}
+                    project={paints.get(row.item.project.id)}
+                  />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <strong className="block truncate">{row.name}</strong>
+                  <span className="block truncate">{row.title}</span>
+                </div>
+                {shortDuration(row.item.inRangeSeconds)}
+              </li>
+            ))}
+          </ul>
+          <ShowAll
+            className="@min-[32rem]:hidden"
+            count={timeline.rows.length + liveCount}
+            limit={summaryLimit}
+            expanded={allWork}
+            show={(value) => showWork(value ? date : "")}
+          />
+        </div>
+        <div className="flex items-center justify-between @min-[32rem]:block">
+          {agentTitleRow}
+          {counts && <span className="text-[0.6875rem] text-muted-foreground">{counts}</span>}
+        </div>
+        <div
+          ref={ref}
+          className="relative grid min-h-12 min-w-0 grid-cols-1 items-center text-muted-foreground @max-[32rem]:min-h-26 [&>p]:p-0"
+        >
+          {agentMessage}
+          {sessions.length > 0 && (
+            <>
+              <div className="@max-[32rem]:hidden">
+                <AgentTrack rows={sessions} time={time} />
+              </div>
+              <ul
+                aria-label="Agent sessions"
+                className="my-1 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] content-start gap-1 @min-[32rem]:hidden"
+              >
+                {visible.map(({ key, name, pieces, lane }) => (
+                  <li
+                    key={key}
+                    className="col-span-3 grid grid-cols-subgrid items-baseline gap-y-1"
+                  >
+                    <strong className="truncate text-foreground" title={name}>
+                      {name}
+                    </strong>
+                    {pieces.length ? (
+                      pieces.map(({ start, end, label }, i) => (
+                        <div className="contents" key={i}>
+                          <span className="col-start-2">{label}</span>
+                          <span className="text-right tabular-nums">
+                            {time(start, "minute")} – {time(end, "minute")}
+                          </span>
+                        </div>
+                      ))
+                    ) : (
+                      <span className="col-span-2">See event details</span>
+                    )}
+                    {expanded && (
+                      <span className="col-span-3 truncate border-b pb-1">
+                        {lane.projects?.map((p) => p.name).join(", ") || lane.device.name}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {!timeline.mismatch && now !== undefined && (
+            <i
+              aria-hidden="true"
+              className="pointer-events-none absolute top-0 hidden h-full border-l border-primary @min-[32rem]:block"
+              style={{ left: timeline.fraction(now) * 100 + "%" }}
+            />
+          )}
+        </div>
+        {expanded &&
+          visible.map((row) => (
+            <div key={row.key} className="hidden @min-[32rem]:contents">
+              <div className="h-10 min-w-0 border-t px-2 pt-1 text-[0.6875rem]">
+                <strong className="block truncate">{row.name}</strong>
+                <span className="block truncate text-muted-foreground">
+                  {row.lane.projects?.map((p) => p.name).join(", ") || row.lane.device.name}
+                </span>
+              </div>
+              <div className="min-w-0 border-t">
+                {row.pieces.length ? (
+                  <AgentTrack rows={[row]} time={time} single />
+                ) : (
+                  <span>See event details</span>
+                )}
+              </div>
+            </div>
+          ))}
+        <ShowAll
+          className={expanded ? "col-span-full" : "@min-[32rem]:hidden"}
+          count={sessions.length}
+          limit={summaryLimit}
+          expanded={all}
+          show={(value) => showAll(value ? date : "")}
+        />
+      </div>
+      {missing && (
+        <p>
+          Some intervals are unavailable.{" "}
+          <button type="button" className="underline" onClick={retry}>
             Try again
           </button>
-        )}
-        <h3 className="border-t pt-3 font-semibold">AI agents</h3>
-        <p className="text-xs text-muted-foreground">
-          Agent time is separate from your work. Blank areas have no observations.
         </p>
-        {agentStatus}
-        {history === null && <p>Agent history is available for the last 13 months.</p>}
-        <Observations key={"agents-" + date} history={history} scale={timeline} time={time} />
+      )}
+      <div className="mt-6 flex flex-wrap items-center justify-between gap-2 text-[0.6875rem] text-muted-foreground">
+        <span>{zone}</span>
+        <Legend thin={sessions.some((row) => row.pieces.some((p) => p.thin))} />
+        <button
+          type="button"
+          disabled={!ready}
+          aria-expanded={details}
+          onClick={() => show(!details)}
+          className="min-h-6 hover:underline"
+        >
+          {details ? "Hide details" : "Show details"}
+        </button>
+      </div>
+      <div hidden={!details}>
+        <div className="mt-2 grid grid-cols-1 gap-2 border-t pt-2">
+          {!timeline.mismatch && (
+            <p>
+              {zone} · {scale.dayMs / 3600000} hours
+            </p>
+          )}
+          <Saved key={"work-" + date} day={saved} {...{ base, timeline, paints, time }} />
+          <p className="text-xs text-muted-foreground">
+            Agent time is separate from your work. Blank areas have no observations.
+          </p>
+          <Observations
+            key={"agents-" + date}
+            history={history}
+            sessions={sessions}
+            scale={timeline}
+            time={time}
+          />
+        </div>
       </div>
     </section>
   );

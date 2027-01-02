@@ -7,6 +7,7 @@ import {
   shortDay,
   lastSeen,
   shortTime,
+  overviewTime,
 } from "@/lib/display";
 
 it("keeps positive seconds visible and does not wrap at midnight", () => {
@@ -59,5 +60,12 @@ it("uses local days and elapsed minutes through clock changes", () => {
   expect(lastSeen("2026-03-08T06:51Z", "2026-03-08T07:09Z", zone)).toBe("18m ago");
   expect(lastSeen("2027-01-01T04:59Z", "2027-01-01T05:01Z", zone)).toBe("Yesterday");
   expect(lastSeen("2026-11-01T05:09Z", "2026-11-01T06:09Z", zone)).toBe("01:09");
+  expect(lastSeen("2026-11-01T05:09Z", "2026-11-01T06:09Z", zone, overviewTime)).toBe(
+    "01:09 GMT-4",
+  );
+  expect(observationTime("2026-11-01T06:09Z", "2026-11-01T06:09Z", zone, "second")).toContain(
+    "01:09:00 GMT-5",
+  );
+  expect(overviewTime("2026-03-08T06:51Z", zone, "second")).toBe("01:51:00");
   expect(lastSeen("2026-11-01T06:09Z", "2026-11-01T06:09Z", zone)).toBe("just now");
 });

@@ -3,8 +3,7 @@ import { preset } from "../work-history/query";
 import { directoryReader } from "../directory-read";
 type Deny = ((message: string) => void) | null;
 
-export function month(zone: string | null) {
-  const now = Temporal.Now.instant();
+export function month(zone: string | null, now = Temporal.Now.instant()) {
   let date;
   try {
     date = now.toZonedDateTimeISO(zone ?? "UTC");

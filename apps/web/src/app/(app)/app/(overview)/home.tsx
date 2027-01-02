@@ -25,12 +25,14 @@ function focusMessage(node: HTMLParagraphElement | null) {
   node?.focus();
 }
 
-const panel = "min-w-0 min-h-[18.5rem] rounded-xl border bg-card [&>header]:border-b";
+const panel = "min-w-0 min-h-[17.25rem] rounded-xl border bg-card [&>header]:border-b";
 export function Home({
+  initialNow,
   workspaceId,
   zone,
   checklist,
 }: {
+  initialNow: string;
   workspaceId: string;
   zone: string;
   checklist?: Pick<
@@ -39,25 +41,29 @@ export function Home({
   >;
 }) {
   const ready = useHydrated();
-  const { period, results, timerPending, refresh, publish, more, picked, choose } = useHome(
-    workspaceId,
-    zone,
-  );
+  const { period, now, readClock, results, timerPending, refresh, publish, more, picked, choose } =
+    useHome(workspaceId, zone, initialNow);
   const base = "/app/workspaces/" + workspaceId;
   const [dialog, open] = useState(false);
   const [created, confirm] = useState<Created | "recent">();
   const [savedSession, recordSession] = useState<string>();
   const [confirmedProject, recordProject] = useState<string>();
   const trigger = useRef<HTMLButtonElement>(null);
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  const dayKey = picked.day ? "saved" : "today";
+  const history = results[dayKey]?.value;
+  const saved = history && "rows" in history ? history : undefined;
   const timer = results.timer?.value;
   const running =
-    !timerPending && !results.timer?.error && timer?.state === "running" ? timer : undefined;
+    !timerPending && !unconfirmed && !results.timer?.error && timer?.state === "running"
+      ? timer
+      : undefined;
   const projects = results.projects?.value;
   const work = results.work?.value;
   const month = picked.month || period.from.slice(0, 7);
   const report = picked.month ? results.previous?.value : work;
   const model = report && monthly(report, month);
-  const paints = palette(model?.projects, results.saved?.value?.rows);
+  const paints = palette(model?.projects, saved?.rows, running);
   const money = results.money?.value;
   const agents = results.agents?.value;
   const details = results.details?.value;
@@ -73,6 +79,7 @@ export function Home({
           {(
             {
               money: "earnings",
+              today: "saved work",
               saved: "saved work",
               observations: "agent history",
               previous: "monthly work",
@@ -95,16 +102,15 @@ export function Home({
     <main
       id="main-content"
       tabIndex={-1}
-      className="@container grid min-w-0 grid-cols-1 gap-5 [&_.page-context>span]:sr-only [&_.page-head_.page-actions]:contents! [&_.page-head_.page-context]:order-first [&_.page-head_.page-context]:flex-none! [&_.page-head_h1]:max-w-full!"
+      className="@container grid min-w-0 grid-cols-1 gap-5 [&_.page-context>span]:sr-only max-[700px]:[&_.page-head_.connection-status]:ml-auto [&_.page-head_.page-actions]:contents! [&_.page-head_.page-context]:order-first [&_.page-head_.page-context]:flex-none! [&_.page-head_h1]:max-w-full!"
     >
       <PageHead
         title="Overview"
         actions={
           <>
             <time
-              className="-order-1 mr-auto border-l pl-4 text-[13px] text-muted-foreground max-sm:basis-full max-sm:border-none max-sm:pl-0"
+              className="-order-1 mr-auto border-l pl-4 text-[13px] text-muted-foreground max-[700px]:order-none max-[700px]:basis-full max-[700px]:border-none max-[700px]:pl-0"
               dateTime={period.today}
-              suppressHydrationWarning
             >
               {shortDay(period.today, period.today, true)}
             </time>
@@ -181,15 +187,12 @@ export function Home({
         )
       )}
       <Blocks>
-        <div className="grid min-w-0 grid-cols-1 gap-4 xl:@min-[50rem]:grid-cols-[minmax(19rem,1fr)_2fr]">
-          <div className="flex min-w-0 flex-col">
+        <div className="grid min-w-0 grid-cols-1 rounded-xl border bg-card @min-[52rem]:grid-cols-[clamp(16.6875rem,18.3vw,22.1875rem)_minmax(0,1fr)]">
+          <div className="flex min-h-[15.75rem] min-w-0 flex-col rounded-t-xl border-b bg-primary/4 @min-[52rem]:rounded-l-xl @min-[52rem]:rounded-tr-none @min-[52rem]:border-r @min-[52rem]:border-b-0">
             <Patterns paints={paints} />
             {status("timer")}
             {timer && (
-              <div
-                className="flex-1 [&_[data-timer]>div>fieldset]:basis-full [&_[data-timer]>div>fieldset>label:first-child]:basis-56 [&>[data-timer]]:h-full [&>[data-timer]]:content-start"
-                hidden={!!results.timer?.error}
-              >
+              <div className="grow [&>[data-timer]]:h-full" hidden={!!results.timer?.error}>
                 <TimeTimer
                   workspaceId={workspaceId}
                   userId={document.getElementById("page-account")!.dataset.userId!}
@@ -203,7 +206,16 @@ export function Home({
                   }))}
                   initial={timer}
                   home={{
+                    readClock,
                     publish,
+                    setUnconfirmed,
+                    more: projects?.nextCursor ? more : undefined,
+                    failed: !!results.timer?.error,
+                    rateLabel:
+                      rate?.id === timer.projectId && rate.rate
+                        ? amount(rate.rate.amount, rate.rate.currency) + "/h"
+                        : undefined,
+                    zone: period.zone,
                     recordSession,
                     unknown: !!results.projects?.error,
                     loading: !results.projects,
@@ -219,27 +231,29 @@ export function Home({
               </div>
             )}
             {timer?.projectId && results.rate?.error && status("rate")}
-            {projects?.nextCursor && (
-              <button className="mt-2 underline" onClick={more}>
-                Load more timer projects
-              </button>
-            )}
           </div>
           <Daily
+            stamp={now}
             paints={paints}
-            retry={() => void refresh(["saved"])}
+            retry={() => void refresh([dayKey])}
             base={base}
             today={period.today}
             date={picked.day || period.today}
             zone={period.zone}
             choose={(day) => choose("day", day)}
-            saved={results.saved?.value}
+            saved={saved}
+            running={running}
             history={results.observations?.value}
-            workStatus={status("saved")}
+            agents={agents}
+            workStatus={status(dayKey)}
             agentStatus={status("observations")}
           />
         </div>
-        <section data-slot="card" className="relative min-w-0 py-3" aria-label="Time and earnings">
+        <section
+          data-slot="card"
+          className="relative min-w-0 pt-3 @min-[64rem]:pt-1"
+          aria-label="Time and earnings"
+        >
           <h2 className="sr-only">Time and earnings</h2>
 
           {(!results.work || !results.money) && (
@@ -247,13 +261,14 @@ export function Home({
               Loading figures…
             </p>
           )}
+          {picked.day && results.today?.error && status("today")}
           <Figures
             retryMoney={() => void refresh(["money"])}
             retryWork={() => void refresh(["work"])}
             loadingWork={!results.work}
             loadingMoney={!results.money}
             work={work}
-            saved={!picked.day ? results.saved?.value : undefined}
+            saved={results.today?.value}
             active={!!running}
             money={money}
             period={period}
@@ -271,7 +286,7 @@ export function Home({
           retry={() => void refresh([picked.month ? "previous" : "work"])}
           error={results[picked.month ? "previous" : "work"]?.error}
         />
-        <div className="grid min-w-0 grid-cols-1 gap-4 @min-[64rem]:grid-cols-[minmax(0,2.18fr)_minmax(0,1fr)]">
+        <div className="grid min-w-0 grid-cols-1 gap-4 @min-[64rem]:-mb-3 @min-[64rem]:grid-cols-[minmax(0,2.18fr)_minmax(0,1fr)]">
           <section data-slot="card" aria-labelledby="recent-projects" className={panel}>
             <CardHeader id="recent-projects" title="Projects">
               {link(base + "/projects", "View all projects")}
@@ -290,7 +305,14 @@ export function Home({
               {link(base + "/herdr-monitoring", "Open AI agents")}
             </CardHeader>
             {status("agents")}
-            {agents && <Sessions zone={period.zone} agents={agents} base={base} />}
+            {agents && (
+              <Sessions
+                now={new Date(now).toISOString()}
+                zone={period.zone}
+                agents={agents}
+                base={base}
+              />
+            )}
           </section>
         </div>
       </Blocks>

@@ -1,3 +1,6 @@
+import type { HistoryLane } from "@devws/contracts/herdr-history";
+import { currentCounts, prepareAgents } from "@/app/(app)/app/(overview)/agent-tracks";
+import type { HerdrMonitoring } from "@devws/contracts/herdr-monitoring";
 import { projectShare } from "@/lib/display";
 import { describe, expect, it } from "vitest";
 import type { DailyWork } from "@devws/contracts";
@@ -133,4 +136,62 @@ describe("daily and monthly work", () => {
       "Other projects",
     ]);
   });
+});
+
+it("counts only current readings and omits totals for incomplete lists", () => {
+  const readings = [
+    { status: "working" },
+    { status: "blocked" },
+    { status: "unknown" },
+    { status: "idle" },
+  ];
+  const sample = {
+    devices: [
+      { coverage: "current", readings },
+      { coverage: "stale", readings },
+    ],
+  } as HerdrMonitoring;
+  expect(currentCounts(sample)).toBe("1 running · 1 waiting");
+  expect(currentCounts({ ...sample, devicesTruncated: true })).toBeUndefined();
+  sample.devices[0]!.readingsTruncated = true;
+  expect(currentCounts(sample)).toBeUndefined();
+  expect(currentCounts()).toBeUndefined();
+});
+
+it("keeps a twelve-pixel gap, preserves smaller gaps only in detail and uses current session identities", () => {
+  const gap = {
+    state: "noData" as const,
+    start: "2026-03-01T00:00:00Z",
+    end: "2026-03-01T00:12:00Z",
+  };
+  const old = {
+    device: { id: "studio", name: "Studio", revoked: false },
+    profile: null,
+    streamId: "old",
+    agentSessionId: "route",
+    agentType: "codex",
+    projects: [],
+    marks: [],
+    intervals: [gap],
+  } satisfies HistoryLane;
+  const durable = { ...old, streamId: null };
+  const sample = {
+    devices: [
+      {
+        id: "studio",
+        streamId: "new",
+        coverage: "current",
+        readings: [{ agentType: "codex", agentSessionId: "route", status: "blocked" }],
+      },
+    ],
+  } as HerdrMonitoring;
+  const at = (t: number) => (t - Date.parse(gap.start)) / 6000000;
+  const rows = prepareAgents([old, durable], sample, 100, at);
+  expect(rows.map((r) => r.active)).toEqual([true, false]);
+  expect(rows[0]!.pieces).toMatchObject([{ size: 12, label: "No observations", thin: false }]);
+  sample.devices[0]!.coverage = "stale";
+  const [first] = prepareAgents([durable], sample, 99, at);
+  expect(first!.active).toBe(false);
+  expect(first!.pieces).toHaveLength(0);
+  expect(first!.exact).toMatchObject([gap]);
 });

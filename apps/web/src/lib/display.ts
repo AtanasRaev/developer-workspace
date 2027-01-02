@@ -61,31 +61,55 @@ export function shortDay(date: string, today: string, full = false) {
 export function shortTime(
   instant: string | number,
   zone: string,
-  mode: "minute" | "second" | "offset" | "millisecond" = "minute",
+  mode: "minute" | "second" | "offset" | "millisecond" | "minuteOffset" = "minute",
 ) {
   return new Intl.DateTimeFormat("en-GB", {
     timeZone: zone,
     hour: "2-digit",
     minute: "2-digit",
     hourCycle: "h23",
-    second: mode === "minute" ? undefined : "2-digit",
+    second: mode === "minute" || mode === "minuteOffset" ? undefined : "2-digit",
     fractionalSecondDigits: mode === "millisecond" ? 3 : undefined,
-    timeZoneName: mode === "offset" ? "shortOffset" : undefined,
+    timeZoneName: mode === "offset" || mode === "minuteOffset" ? "shortOffset" : undefined,
   }).format(new Date(instant));
 }
 
-export function observationTime(instant: string, now: string, zone: string) {
+// Use the interval day for both endpoints, including the next midnight.
+export function overviewTime(
+  instant: string | number,
+  zone: string,
+  precision: "minute" | "second" = "minute",
+  hours?: number,
+) {
+  const length =
+    hours ??
+    Temporal.Instant.fromEpochMilliseconds(+new Date(instant)).toZonedDateTimeISO(zone).hoursInDay;
+  const offset = length > 24;
+  if (precision === "minute") return shortTime(instant, zone, offset ? "minuteOffset" : "minute");
+  return shortTime(
+    instant,
+    zone,
+    offset || (hours !== undefined && hours < 24) ? "offset" : "second",
+  );
+}
+
+export function observationTime(
+  instant: string,
+  now: string,
+  zone: string,
+  precision: "second" | "millisecond" = "millisecond",
+) {
   const local = Temporal.Instant.from(instant).toZonedDateTimeISO(zone);
   const today = Temporal.Instant.from(now).toZonedDateTimeISO(zone).toPlainDate().toString();
   return (
     shortDay(local.toPlainDate().toString(), today) +
     " · " +
-    shortTime(instant, zone, "millisecond") +
+    (precision === "second"
+      ? overviewTime(instant, zone, precision)
+      : shortTime(instant, zone, precision)) +
     " " +
     zone +
-    " (" +
-    local.offset +
-    ")"
+    (precision === "second" ? "" : " (" + local.offset + ")")
   );
 }
 
@@ -95,14 +119,19 @@ export function relativeDay(date: string, today: string) {
   return shortDay(date, today);
 }
 
-export function lastSeen(instant: string, now: string, zone: string) {
+export function lastSeen(
+  instant: string,
+  now: string,
+  zone: string,
+  absolute: (instant: string, zone: string) => string = shortTime,
+) {
   const current = Temporal.Instant.from(now).toZonedDateTimeISO(zone);
   const observed = Temporal.Instant.from(instant).toZonedDateTimeISO(zone);
   const date = observed.toPlainDate().toString();
   const today = current.toPlainDate().toString();
   if (date !== today) return relativeDay(date, today);
   const minutes = Math.floor((current.epochMilliseconds - observed.epochMilliseconds) / 60000);
-  if (minutes < 0 || minutes >= 60) return shortTime(instant, zone);
+  if (minutes < 0 || minutes >= 60) return absolute(instant, zone);
   return minutes === 0 ? "just now" : minutes + "m ago";
 }
 

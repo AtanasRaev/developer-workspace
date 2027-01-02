@@ -46,7 +46,7 @@ test("refreshes the Overview after edits and timer actions, including Back at 32
       .filter({ hasText: "Estimated earnings this month" })
       .locator("span"),
   ).toHaveText("No amounts reported");
-  await expect(month.getByText("No timer")).toBeVisible();
+  await expect(month.getByText("Ready to track")).toBeVisible();
 
   // Keep the synthetic entry and the live timer away from a local month boundary.
   const now = new Date();
@@ -131,7 +131,7 @@ test("refreshes the Overview after edits and timer actions, including Back at 32
   await overview.press("Enter");
   const dashboardTimer = month.getByRole("region", { name: "Your timer" });
   const timerLink = dashboardTimer.getByRole("link", { name: projectName });
-  await expect(dashboardTimer).toContainText("Working");
+  await expect(dashboardTimer).toContainText("Active session");
   await expect(timerLink).toHaveAttribute("href", timePath);
   await expect((await figures(month)).getByText("This month · 3s", { exact: true })).toBeVisible();
   await expectNoHorizontalScroll(page);
@@ -145,7 +145,7 @@ test("refreshes the Overview after edits and timer actions, including Back at 32
   await timer.getByRole("button", { name: "Stop timer" }).press("Enter");
   await expect(timer.getByRole("status")).toHaveText("No unfinished timer.");
   await page.goBack();
-  await expect(dashboardTimer.getByText("No timer")).toBeVisible();
+  await expect(dashboardTimer.getByText("Ready to track")).toBeVisible();
   const total = (await figures(month)).getByText(/^This month · /);
   await expect(total).toHaveText(/^This month · [0-9]/);
   await expect(total).not.toHaveText("This month · 3s");

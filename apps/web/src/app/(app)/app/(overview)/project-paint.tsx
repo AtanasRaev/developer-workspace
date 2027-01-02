@@ -1,3 +1,4 @@
+import type { TimerSnapshot } from "@devws/contracts";
 import { color, type monthly } from "./activity-data";
 import type { SavedDay } from "./activity-reads";
 
@@ -8,6 +9,7 @@ export type Palette = Map<string, Paint>;
 export function palette(
   projects: ReturnType<typeof monthly>["projects"] = [],
   rows: SavedDay["rows"] = [],
+  running?: TimerSnapshot,
 ) {
   const paints: Palette = new Map();
   const counts = new Map<string, number>();
@@ -26,6 +28,8 @@ export function palette(
     item: { project },
   } of rows)
     add(project.id, color(project));
+  if (running?.state === "running")
+    add(running.projectId, color({ id: running.projectId, color: running.projectColor }));
   return paints;
 }
 
@@ -52,7 +56,16 @@ export function Patterns({ paints }: { paints: Palette }) {
                   height={spacing}
                   patternTransform={`scale(${chart === "-bar" ? "3 1" : chart === "-ring" ? "0.65" : "1"}) rotate(${angle})`}
                 >
-                  <rect width={spacing} height={spacing} fill="currentColor" className={tone} />
+                  <rect
+                    width={spacing}
+                    height={spacing}
+                    fill="currentColor"
+                    className={
+                      chart
+                        ? tone
+                        : tone + " fill-[color-mix(in_srgb,currentColor_20%,theme(colors.card))]"
+                    }
+                  />
                   <path d={`M0 2h${spacing}`} strokeWidth="1.5" className="stroke-card" />
                 </pattern>
               );
