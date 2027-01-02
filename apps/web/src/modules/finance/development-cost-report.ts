@@ -81,6 +81,10 @@ export async function getDevelopmentCostReport(
         start = Prisma.sql`to_timestamp(${range.start.getTime() / 1000}::double precision)`;
         end = Prisma.sql`to_timestamp(${range.end.getTime() / 1000}::double precision)`;
       }
+      const projectFilter = query.projectId
+        ? Prisma.sql` AND "projectId" = ${query.projectId}::uuid`
+        : Prisma.empty;
+      const scope = Prisma.sql`"workspaceId" = ${workspaceId}::uuid${projectFilter}`;
       // Keep both indexed columns bare. An entry can start arbitrarily far in the past.
       const entryFilter = local
         ? Prisma.sql`"endsAt" > ${start} AND "startsAt" < ${end}`
@@ -91,12 +95,12 @@ export async function getDevelopmentCostReport(
       // Count distinct projects before reading price segments and payments.
       const matchingProjects = await db.$queryRaw<{ projectId: string }[]>`
         SELECT "projectId" FROM "TimeEntry"
-        WHERE "workspaceId" = ${workspaceId}::uuid
+        WHERE ${scope}
           AND ${entryFilter}
         GROUP BY "projectId"
         UNION
         SELECT "projectId" FROM "Invoice"
-        WHERE "workspaceId" = ${workspaceId}::uuid
+        WHERE ${scope}
           AND "finalizedAt" >= ${start} AND "finalizedAt" < ${end}
         LIMIT ${MAX_DEVELOPMENT_COST_REPORT_PROJECTS + 1}
       `;
@@ -113,7 +117,7 @@ export async function getDevelopmentCostReport(
                  ${first} AS first_instant, ${afterLast} AS after_last_instant,
                  EXTRACT(EPOCH FROM ${afterLast} - ${first}) AS seconds
           FROM "TimeEntry"
-          WHERE "workspaceId" = ${workspaceId}::uuid AND ${entryFilter}
+          WHERE ${scope} AND ${entryFilter}
         ),
         priced_contributions AS (
           SELECT e."projectId", p.currency, p."rateAmount" * 10000 AS rate_units,
@@ -141,7 +145,7 @@ export async function getDevelopmentCostReport(
         selected_invoices AS (
           SELECT id, "workspaceId", "projectId", currency, total
           FROM "Invoice"
-          WHERE "workspaceId" = ${workspaceId}::uuid
+          WHERE ${scope}
             AND "finalizedAt" >= ${start} AND "finalizedAt" < ${end}
         ),
         selected_payments AS (
