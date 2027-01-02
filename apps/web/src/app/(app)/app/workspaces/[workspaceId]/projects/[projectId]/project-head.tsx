@@ -155,6 +155,7 @@ export async function renderProjectHead({
               <span className="flex min-w-0 flex-wrap items-center gap-1">
                 <Icon name="githubMark" className="size-4" />
                 <OverviewRepository
+                  workspaceId={workspaceId}
                   initial={{ name: repo.name, status: repo.status }}
                   projectId={
                     current === "Overview" || current === "GitHub" ? undefined : project.id

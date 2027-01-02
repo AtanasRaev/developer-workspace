@@ -5,7 +5,6 @@ import { useLoader } from "@/components/app/overview/use-loader";
 import { useProjectVisibility } from "@/components/app/overview/visibility";
 import { month, dataReader } from "@/components/app/overview/read";
 import { sameDetails } from "@/components/app/time-entries/use-timer";
-import { useConnectionChange } from "@/lib/api/connection-status";
 import { returnCheck, withReturnCheck } from "@/lib/api/client";
 import { readers, recent, type Data } from "./read";
 import { activityMinimum } from "./activity-data";
@@ -119,11 +118,6 @@ export function useHome(workspaceId: string, zone: string) {
       if (key === "timer" && mounted.current && !active.current.timer) setTimerPending(false);
     });
   }
-
-  useConnectionChange("page", ({ projects }) => {
-    if (values.current.projects?.items.some((item) => projects.includes(item.id)))
-      void refresh(["projects"]);
-  });
 
   function rate() {
     const id = values.current.timer?.projectId;

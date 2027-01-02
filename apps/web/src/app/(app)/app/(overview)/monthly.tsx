@@ -305,6 +305,8 @@ export function Monthly({
   error?: string;
 }) {
   const ready = useHydrated();
+  const inline =
+    ready && (!HTMLElement.prototype.showPopover || !CSS.supports("selector(:popover-open)"));
   const [billing, setBilling] = useState(false);
 
   const label = monthLabel(value);
@@ -319,6 +321,7 @@ export function Monthly({
   const trigger = useRef<HTMLButtonElement>(null);
   const picker = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
+    if (!ready || inline) return;
     const button = trigger.current!;
     const menu = picker.current!;
     function place() {
@@ -357,7 +360,7 @@ export function Monthly({
       window.removeEventListener("scroll", place, true);
       window.removeEventListener("resize", place);
     };
-  }, []);
+  }, [ready, inline]);
   return (
     <div className="grid min-w-0 grid-cols-1 gap-4 @min-[64rem]:grid-cols-[minmax(0,2.18fr)_minmax(0,1fr)]">
       <section data-slot="card" className={card} aria-labelledby="bars">
@@ -393,9 +396,10 @@ export function Monthly({
               </button>
             ))}
           </div>
-          <div className="relative @max-[28rem]:ml-auto">
+          <div className="relative max-w-full @max-[28rem]:ml-auto">
             <button
               ref={trigger}
+              hidden={inline}
               type="button"
               className="flex items-center gap-1 rounded-md py-1 text-muted-foreground"
               popoverTarget="month-picker"
@@ -407,11 +411,15 @@ export function Monthly({
             <div
               ref={picker}
               id="month-picker"
-              popover="auto"
-              className="fixed inset-auto m-0 max-w-[calc(100vw-8px)] overflow-auto rounded-xl border bg-popover p-3 text-foreground shadow-lg"
+              popover={inline ? undefined : "auto"}
+              className={
+                inline
+                  ? undefined
+                  : "fixed inset-auto m-0 max-w-[calc(100vw-8px)] overflow-auto rounded-xl border bg-popover p-3 text-foreground shadow-lg"
+              }
             >
               <CalendarControl value={value} max={max} choose={choose} unit="month" />
-              <div className="mt-3 grid grid-cols-3 gap-1">
+              <div hidden={inline} className="mt-3 grid grid-cols-3 gap-1">
                 {Array.from({ length: 12 }, (_, i) => {
                   const date = value.slice(0, 5) + String(i + 1).padStart(2, "0");
                   return (

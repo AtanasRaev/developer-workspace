@@ -28,6 +28,7 @@ export default async function GitHubPage({
         </a>
       )}
       <Connection
+        workspaceId={workspaceId}
         projectId={projectId}
         key={path}
         api={"/api/v1" + path}

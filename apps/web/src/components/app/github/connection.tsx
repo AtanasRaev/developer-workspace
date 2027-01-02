@@ -29,14 +29,14 @@ import { invalidatesConnection, Failure, message, request } from "./request";
 import { visible } from "./display";
 import { status, loss, reason } from "./status";
 
-import { useRepositoryChange } from "@/lib/api/connection-status";
-import type { Draft } from "./browser";
+import { requestStatus, useRepository } from "@/lib/api/connection-status";
 import type { Selection } from "./dialogs";
 const Dialogs = lazy(() => import("./dialogs"));
 const Browser = lazy(() => import("./browser"));
 
 type Sharing = typeof GITHUB_TEAM_SHARING;
 type Props = {
+  workspaceId: string;
   projectId: string;
   api: string;
   archived: boolean;
@@ -157,6 +157,7 @@ function Discovery({
 }
 
 export function Connection({
+  workspaceId,
   projectId,
   api,
   archived: initialArchive,
@@ -168,13 +169,8 @@ export function Connection({
   const path = api + "/github-repository";
   const [state, setState] = useState<State>();
   const [flow, setFlow] = useState<GitHubFlow>();
-  const [question, ask] = useState<{
-    name: State["name"];
-    revision: number;
-    confirmation?: string;
-    change?: boolean;
-  }>();
-  const [draft, setDraft] = useState<Draft>();
+  const [preview, setPreview] = useState<GitHubRepositoryResult["preview"]>();
+  const [asking, ask] = useState<"change" | "disconnect">();
   const [error, setError] = useState("");
   const [disabled, setDisabled] = useState(false);
   const [dialog, open] = useState<Selection>();
@@ -210,6 +206,7 @@ export function Connection({
         if (refreshNeeded.current !== "dialog") open(undefined);
       } else return false;
       ask(undefined);
+      setPreview(undefined);
       setFlow(undefined);
       setPending(false);
       router.refresh();
@@ -217,11 +214,8 @@ export function Connection({
     },
     [router, deny],
   );
-  const accept = useRepositoryChange(projectId, () => {
-    if (action.current) return false;
-    router.refresh();
-    refresh(undefined, true);
-    return true;
+  useRepository(workspaceId, projectId, state, () => {
+    if (!action.current) refresh();
   });
   const [failedList, fail] = useState<{ path: string; error: string }>();
   const dismiss = useEffectEvent((event: Event) => {
@@ -253,7 +247,7 @@ export function Connection({
       dismiss(event);
       if (action.current && location.pathname === pathname) {
         cancel();
-        refresh();
+        reloadPanel();
       }
     }
     window.addEventListener("popstate", navigate);
@@ -284,7 +278,6 @@ export function Connection({
       try {
         const { data } = await request<State>(path, { signal });
         if (signal.aborted) return;
-        accept(data);
         setState(data);
         if (owner && !archived && data.status === "disconnected") {
           const { data: result } = await request<GitHubFlow>(path + "/flow", { signal });
@@ -302,13 +295,15 @@ export function Connection({
       if (!signal.aborted) void load();
     });
     return () => controller.abort();
-  }, [path, owner, archived, generation, returned, restrict, accept]);
-  function refresh(failure?: { path: string; error: string }, fromBar = false) {
+  }, [path, owner, archived, generation, returned, restrict]);
+  function refresh(failure?: { path: string; error: string }) {
+    router.refresh();
+    reloadPanel(failure);
+  }
+  function reloadPanel(failure?: { path: string; error: string }) {
     fail(failure);
-    if (!fromBar) {
-      ask(undefined);
-      setDraft(undefined);
-    }
+    ask(undefined);
+    setPreview(undefined);
     setPending(true);
     setError("");
     setState(undefined);
@@ -325,6 +320,7 @@ export function Connection({
     const origin = location.href;
     setPending(true);
     setError("");
+    setPreview(undefined);
 
     ask(undefined);
     try {
@@ -346,17 +342,15 @@ export function Connection({
       }
       if (input.action === "preview") {
         if (!data.preview?.name || !data.preview.confirmation) throw new Error();
-        ask({ ...data.preview, revision: input.revision });
+        setPreview(data.preview);
       } else {
-        if (data.state) accept(data.state, true);
-        router.refresh();
+        requestStatus();
         refresh();
         return;
       }
     } catch (e) {
       if (action.current !== controller || restrict(e)) return;
       if (invalidatesConnection(e)) {
-        router.refresh();
         refresh();
         return;
       }
@@ -378,6 +372,7 @@ export function Connection({
   const url = state?.status === "verified" ? githubRepositoryUrl(state.name, state.url) : null;
   function cancel() {
     ask(undefined);
+    setPreview(undefined);
     requestAnimationFrame(() => document.getElementById("gh-" + trigger.current)?.focus());
   }
   return (
@@ -425,7 +420,7 @@ export function Connection({
                 </p>
               )}
             </div>
-            {owner && !question && (
+            {owner && !asking && !preview && (
               <div className="flex flex-wrap gap-2">
                 {disconnected && !archived && !pending && (
                   <>
@@ -466,7 +461,7 @@ export function Connection({
                         id="gh-change"
                         onClick={() => {
                           trigger.current = "change";
-                          ask({ name: state.name, revision: state.revision, change: true });
+                          ask("change");
                         }}
                       >
                         Change repository
@@ -478,7 +473,7 @@ export function Connection({
                       id="gh-disconnect"
                       onClick={() => {
                         trigger.current = "disconnect";
-                        ask({ name: state.name, revision: state.revision });
+                        ask("disconnect");
                       }}
                     >
                       Disconnect
@@ -489,38 +484,40 @@ export function Connection({
             )}
           </div>
         )}
-        {owner && question && (
+        {owner && state && (asking || preview) && (
           <div className="grid gap-2 rounded-xl border bg-card p-4">
             <p>
-              {question.confirmation ? (
+              {preview ? (
                 <>
-                  Connect <bdi>{question.name}</bdi> to this project?
+                  Connect <bdi>{preview.name}</bdi> to this project?
                 </>
               ) : (
                 <>
-                  Disconnect <bdi>{question.name}</bdi>? Tasks, sessions and saved links stay in
-                  this project. To withdraw access on GitHub, remove the installation there.{" "}
-                  {question.change && "Then connect the new repository."}
+                  Disconnect <bdi>{state.name}</bdi>? Tasks, sessions and saved links stay in this
+                  project. To withdraw access on GitHub, remove the installation there.{" "}
+                  {asking === "change" && "Then connect the new repository."}
                 </>
               )}
             </p>
             <div className="flex flex-wrap gap-2">
               <Button
-                disabled={!!dialog || pending}
-                autoFocus
+                disabled={!!dialog}
+                ref={(node) => {
+                  node?.focus();
+                }}
                 onClick={() =>
                   void save(
-                    question.confirmation
+                    preview
                       ? {
                           action: "connect",
-                          confirmation: question.confirmation,
-                          revision: question.revision,
+                          confirmation: preview.confirmation,
+                          revision: state.revision,
                         }
-                      : { action: "disconnect", revision: question.revision },
+                      : { action: "disconnect", revision: state.revision },
                   )
                 }
               >
-                {question.confirmation ? "Connect repository" : "Confirm disconnect"}
+                {preview ? "Connect repository" : "Confirm disconnect"}
               </Button>
               <Button variant="outline" onClick={cancel}>
                 Cancel
@@ -575,7 +572,7 @@ export function Connection({
               : "The Team Owner can connect a repository to this project."}
           </EmptyState>
         )}
-        {owner && flow && !pending && !question && (
+        {owner && flow && !pending && !preview && (
           <Discovery flow={flow} sharing={sharing} save={save} />
         )}
         <noscript>Enable JavaScript to use GitHub.</noscript>
@@ -583,8 +580,6 @@ export function Connection({
       {state && url && !archived && !pending && !error && (
         <Suspense fallback={<p role="status">Loading GitHub items…</p>}>
           <Browser
-            draft={draft}
-            remember={setDraft}
             updateDialog={open}
             open={(selection) => {
               if (refreshNeeded.current) refreshNeeded.current = "page";
@@ -594,7 +589,6 @@ export function Connection({
             failedList={failedList}
             recheck={(failure) => {
               if (!failure) section.current?.focus();
-              router.refresh();
               refresh(failure);
             }}
             key={state.revision}

@@ -33,3 +33,31 @@ export function isFrameStatus(page: Page, request: Request) {
     request.url() === origin + "/api/v1/connection-status?workspaceId=" + id
   );
 }
+
+export async function verifiedStatus(
+  page: Page,
+  repository: () => string | undefined,
+  problem = false,
+) {
+  await page.route("**/api/v1/connection-status?*", (route) => {
+    const name = repository();
+    const workspaceId = new URL(route.request().url()).searchParams.get("workspaceId");
+    const projectId = new URL(page.url()).pathname.split("/projects/")[1]?.split("/")[0];
+    if (!projectId || !name) return route.fallback();
+    const row = {
+      workspaceId,
+      projectId,
+      repositoryName: name,
+      state: problem ? "problem" : "works",
+      reason: problem ? "permission_missing" : null,
+    };
+    return route.fulfill({
+      json: {
+        data: {
+          github: { total: 1, unknown: 0, problems: Number(problem), connections: [row] },
+          herdr: { total: 0, online: 0, devices: [] },
+        },
+      },
+    });
+  });
+}
