@@ -3,7 +3,7 @@ import { checkDraftSignOut } from "./support/unsaved-sign-out";
 import { menuItem } from "./support/frame";
 import { randomUUID } from "node:crypto";
 import { openPersonal } from "./support/overview";
-import { projectTab, changeProjectState } from "./support/new-project";
+import { projectTab, changeProjectState, changeProjectStateAndWait } from "./support/new-project";
 import { newProject, openCreatedProject } from "./support/new-project";
 import type { Page } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
@@ -98,9 +98,8 @@ test("checks Sofia transitions, saves the selected offset, and reads archived ti
 
   await page.getByRole("link", { name: "Back to Time entries" }).press("Enter");
   await projectTab(page, "Overview").press("Enter");
-  await changeProjectState(page);
+  await changeProjectStateAndWait(page);
   await expect(page.getByText("Archived", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Restore project" })).toBeEnabled();
   await page.getByRole("link", { name: "All entries", exact: true }).press("Enter");
   await expect(
     page.getByText("This project is archived. Time entries are read-only."),

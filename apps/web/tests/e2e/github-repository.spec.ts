@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test";
 import {
   projectSettings,
   projectTab,
-  changeProjectState,
+  changeProjectStateAndWait,
   newProjectTask,
   openCreatedTask,
 } from "./support/new-project";
@@ -89,7 +89,7 @@ test("disconnects a saved connection on an archived project with GitHub unconfig
   await expect(pilot.getByRole("button", { name: "Check access" })).toHaveCount(0);
 
   await page.goto(projectPath);
-  await changeProjectState(page);
+  await changeProjectStateAndWait(page);
   await expect(page.getByText("Archived", { exact: true })).toBeVisible();
   await expectNoHorizontalScroll(page);
   await page.getByRole("link", { name: "GitHub", exact: true }).press("Enter");
@@ -410,7 +410,7 @@ test("links a PR from a populated second page with the keyboard at 320 px", asyn
   expect(pages).toEqual(["1", "2", "1", "2", "2"]);
   pages.length = 0;
   await readOverview(page, "pull-requests", pages, projectPath);
-  await changeProjectState(page);
+  await changeProjectStateAndWait(page);
   await expect(page.getByText("Archived", { exact: true })).toBeVisible();
   await page.goto(taskPath);
   await expect(page.getByText("Links in an archived project are read-only.")).toBeVisible();

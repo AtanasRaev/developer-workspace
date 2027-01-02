@@ -34,6 +34,7 @@ async function expectTabOrder(
   preceding: Locator,
   timeout?: number,
 ) {
+  await expect(preceding).toBeEnabled();
   await preceding.focus();
   await expect(preceding).toBeFocused();
   for (const control of controls) {

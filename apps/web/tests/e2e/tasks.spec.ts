@@ -4,7 +4,7 @@ import { openPersonal } from "./support/overview";
 import {
   projectSettings,
   projectTab,
-  changeProjectState,
+  changeProjectStateAndWait,
   newProjectTask,
   openCreatedTask,
 } from "./support/new-project";
@@ -152,7 +152,7 @@ test("creates, edits, completes, reopens, and reads archived tasks at 320 px", a
   await projectSettings(page);
   await expect(history.getByText("20.0000 EUR", { exact: true })).toBeVisible();
   await expect(history.getByText("15.0000 EUR", { exact: true })).toBeVisible();
-  await changeProjectState(page);
+  await changeProjectStateAndWait(page);
   await expect(page.getByText("Archived", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Save rate" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Archive project" })).toHaveCount(0);

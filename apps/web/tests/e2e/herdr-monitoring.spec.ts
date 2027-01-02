@@ -345,7 +345,9 @@ async function openLinkPicker(
     await sendObservation(credential, data);
   }
   await page.goto(path);
-  await page.getByRole("combobox", { name: "Agent session", exact: true }).press("ArrowDown");
+  const session = page.getByRole("combobox", { name: "Agent session", exact: true });
+  await pressEnabled(session, "ArrowDown");
+  await expect(session).not.toHaveValue("");
   return {
     target: page.getByRole("combobox", { name: "Target", exact: true }),
     deviceId,

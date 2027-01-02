@@ -1,3 +1,4 @@
+import { pressEnabled } from "./support/press-enabled";
 import { menuItem } from "./support/frame";
 import { goBackAndSignOut } from "./support/go-back-and-sign-out";
 import { enrollDevice, sendObservation } from "./support/enrollment";
@@ -219,7 +220,7 @@ test("creates without assignment, edits, filters, archives, handles restore conf
   await page.clock.install();
   await page.goto(path);
   await expect(page.getByText(/No names yet/)).toBeVisible();
-  await button(page, "New name").press("Enter");
+  await pressEnabled(button(page, "New name"));
   await expect(field(page)).toBeFocused();
   await field(page).fill("Nova");
   await page.getByRole("combobox", { name: "Role", exact: true }).selectOption("WORKER");
@@ -564,7 +565,7 @@ test("asks before sign-out with a name edit in the collapsed sidebar", async ({ 
   const session = page.waitForResponse("/api/v1/me");
   await page.goto(path);
   expect((await session).ok()).toBe(true);
-  await row(page, "Star").getByRole("button", { name: /^Edit/ }).press("Enter");
+  await pressEnabled(row(page, "Star").getByRole("button", { name: /^Edit/ }));
   await field(page).fill("New star");
   await checkUnsavedSignOut(page, field(page), false, info);
 });

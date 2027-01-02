@@ -34,6 +34,13 @@ export async function changeProjectState(page: Page, restore = false) {
   await confirm.press("Enter");
 }
 
+// Wait for the new settings document before following a link in its heading.
+export async function changeProjectStateAndWait(page: Page, restore = false) {
+  await changeProjectState(page, restore);
+  const name = restore ? "Archive project" : "Restore project";
+  await expect(page.getByRole("button", { name, exact: true })).toBeEnabled();
+}
+
 export async function editProject(page: Page) {
   await projectSettings(page);
   await page.getByRole("button", { name: "Edit project" }).press("Enter");

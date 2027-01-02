@@ -1,3 +1,4 @@
+import { pressEnabled } from "./support/press-enabled";
 import { openPersonal } from "./support/overview";
 import { goBackAndSignOut } from "./support/go-back-and-sign-out";
 import { seed } from "./support/finance";
@@ -591,7 +592,7 @@ test("Reports reconciles each project row with local dates and the downloaded CS
   async function checkCsv() {
     const request = page.waitForRequest(api + ".csv" + query);
     const file = page.waitForEvent("download");
-    await download.press("Enter");
+    await pressEnabled(download);
     expect((await request).method()).toBe("GET");
     const csv = await file;
     expect(csv.suggestedFilename()).toBe(

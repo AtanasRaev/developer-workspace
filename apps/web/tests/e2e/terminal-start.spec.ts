@@ -84,7 +84,7 @@ test("issues a control token by keyboard, uses it to pause a timer, and issues a
     await expectPageCsp(page, await page.goto(projectUrl.pathname + "/settings"));
     await expect(secretField).toHaveCount(0);
     await expect(revoke).toHaveCount(1);
-    await revoke.press("Enter");
+    await pressEnabled(revoke);
     await expect(revoke).toHaveCount(0);
     expect((await cli.get(`${timerEndpoint}?projectId=${projectId}`, { headers })).status()).toBe(
       401,
@@ -102,7 +102,7 @@ test("issues a control token by keyboard, uses it to pause a timer, and issues a
     await expectPageCsp(page, await page.reload());
     await expect(secretField).toHaveCount(0);
     await expect(section.getByText("Task read", { exact: true })).toBeVisible();
-    await revoke.press("Enter");
+    await pressEnabled(revoke);
     await expect(revoke).toHaveCount(0);
     expect((await cli.get(tasksEndpoint, { headers: taskHeaders })).status()).toBe(401);
     await expectNoHorizontalScroll(page);

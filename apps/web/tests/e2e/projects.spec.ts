@@ -1,6 +1,6 @@
 import { leaveWarning } from "./support/unsaved-sign-out";
 import { navigation, personalOverview, openPersonal } from "./support/overview";
-import { projectSettings, editProject, changeProjectState } from "./support/new-project";
+import { projectSettings, editProject, changeProjectStateAndWait } from "./support/new-project";
 import { newProject, openCreatedProject } from "./support/new-project";
 import { defaultProjectMark } from "@devws/contracts/project-mark";
 import type { Locator, Page } from "@playwright/test";
@@ -248,8 +248,7 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
   const secret = tokens.getByRole("textbox", { name: "New terminal token" });
   await pressEnabled(tokens.getByRole("button", { name: "Create terminal token", exact: true }));
   await expect(secret).toBeVisible();
-  await changeProjectState(page);
-  await expect(page.getByRole("button", { name: "Restore project" })).toBeEnabled();
+  await changeProjectStateAndWait(page);
   await expect(page.getByRole("button", { name: "Save rate" })).toHaveCount(0);
   await expect(secret).toHaveCount(0);
   await expect(saveBudget).toHaveCount(0);
@@ -277,8 +276,7 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
   await expect(history.getByText("0.0000 USD", { exact: true })).toBeVisible();
   await expect(history.getByText("0.0000 EUR", { exact: true })).toBeVisible();
 
-  await changeProjectState(page, true);
-  await expect(page.getByRole("button", { name: "Archive project" })).toBeEnabled();
+  await changeProjectStateAndWait(page, true);
   await expect(page.getByRole("button", { name: "Edit project" })).toBeVisible();
   await expect(tokens.getByText("Revoked", { exact: true })).toBeVisible();
   await expect(secret).toHaveCount(0);

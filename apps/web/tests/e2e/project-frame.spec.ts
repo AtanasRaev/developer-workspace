@@ -743,6 +743,13 @@ test("Every Settings control uses the new revision after an unrelated change", a
   }
 });
 
+// A role change reloads the document. The next check can run after
+// the project guard has confirmed access in the new document.
+async function expectAccessConfirmed(tab: Page) {
+  await expect(tab.locator("html")).toHaveAttribute("data-guard", "active");
+  await expect.poll(() => tab.evaluate(() => !!history.state?.workspaceAccessReloaded)).toBe(false);
+}
+
 async function resume(page: Page, visibility = false) {
   await expect(page.locator("html")).toHaveAttribute("data-guard", "active");
   await page.evaluate((visible) => {
@@ -799,6 +806,7 @@ test("Project pages recheck the account and role on return and every visible min
       await expect(projectTab(tab, "Settings")).toHaveCount(0);
       await expect(projectTab(tab, "Overview")).toBeVisible();
       await expect(tab.locator("aside .sidebar-profile button")).toBeEnabled();
+      await expectAccessConfirmed(tab);
       await expect(main(tab)).not.toContainText("Harbour survey office");
       await expect(projectTab(tab, "Finances")).toHaveCount(0);
       for (const name of ["Invoices", "All entries"])
@@ -1509,9 +1517,7 @@ test("A verified Member account switch allows a later transfer on every guarded 
       await resume(tab);
       await expect(tab.locator("aside")).toContainText(other.name);
       await expect.poll(() => reads).toBe(2);
-      await expect
-        .poll(() => tab.evaluate(() => !!history.state?.workspaceAccessReloaded))
-        .toBe(false);
+      await expectAccessConfirmed(tab);
     }
     expect(
       (
@@ -1535,6 +1541,8 @@ test("Repeated access denial stops at Retry after a single reload", async ({ pag
   const p = await personal(page);
   await page.goto(p.path);
   await expect(page.locator("aside .sidebar-profile button")).toBeEnabled();
+  // Install the denial only after the initial project read has completed.
+  await expect(page.getByText("Current hourly rate", { exact: true })).toBeVisible();
   let loads = 0;
   let checks = 0;
   page.on("request", (r) => {
