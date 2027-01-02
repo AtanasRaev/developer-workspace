@@ -7,7 +7,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 ### Application frame
 
 - App and admin pages use the available width. The top bar shows the page title or the link to the parent page. It also shows page actions and connection status. Open **GitHub** to check connections with an unknown status.
-- The status bar reads the connection status when you open a list and after a device or repository change. Each GitHub row in `GET /api/v1/connection-status` includes the workspace ID.
+- The bar updates the open project when repository access ends or returns, or when the repository changes. A new check time leaves open dialogs and filters in place. **Projects**, the main **Overview** and **Devices** keep their own results.
+- The bar reads the status after a device or repository change and when a GitHub list reports a missing permission. Each GitHub row in `GET /api/v1/connection-status` includes the workspace ID. For one workspace, verified connections also include a repository key.
 - **Time tracking** and **Settings** keep their existing addresses. Use **Team** in Personal to open the team list. The workspace switch includes **Workspace settings** for accounts with access.
 - Open **Help & feedback** to send feedback or read your messages. Open your profile to sign out.
 

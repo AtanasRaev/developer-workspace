@@ -850,6 +850,37 @@ it("includes a checkable Personal pilot without a grant snapshot in unknown", as
   expect(paths()).toEqual([]);
 });
 
+it("keeps the project repository key through checks and changes it on replacement", async () => {
+  const projectId = await project();
+  expect((await summary()).github.connections[0]?.repositoryKey).toBeUndefined();
+  const key = async () => (await summary(owner, personal)).github.connections[0]?.repositoryKey;
+  const initial = await key();
+  expect(initial).toMatch(/^[a-zA-Z0-9_-]{43}$/);
+  await change(projectId, { verifiedAt: ago(10), listPermissions: 1 });
+  expect(await key()).toBe(initial);
+  await change(projectId, {
+    binding: null,
+    repositoryId: null,
+    name: null,
+    url: null,
+    verifiedAt: null,
+    revision: 2,
+  });
+  await change(projectId, {
+    ...teamConnection(personal, projectId, owner.userId),
+    sharingConfirmedBy: null,
+    sharingConfirmedAt: null,
+    sharingTextVersion: null,
+    repositoryId: "98",
+    revision: 3,
+  });
+  const replacement = await key();
+  expect(replacement).toBeDefined();
+  expect(replacement).not.toBe(initial);
+  await change(projectId, { ...lost, revision: 4 });
+  expect(await key()).toBeUndefined();
+});
+
 it("applies Team redaction to Members and Viewers across workspaces", async () => {
   const projectId = await project(team);
   await change(projectId, lost);

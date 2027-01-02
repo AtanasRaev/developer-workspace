@@ -11,7 +11,6 @@ import { request } from "../github/request";
 import {
   connectionsChanged,
   statusChanges,
-  repositoryChanged,
   useConnectionChange,
   snapshots,
   type Snapshot,
@@ -121,7 +120,7 @@ export async function checkRows(rows: Row[], signal: AbortSignal, changed?: (id:
           method: "POST",
           body: { action: "check", revision: data.revision },
         });
-        if (!signal.aborted && result.state && repositoryChanged(data, result.state))
+        if (!signal.aborted && result.state && data.status !== result.state.status)
           changed?.(projectId);
       } catch {
         errors.add(projectId);
@@ -163,9 +162,10 @@ export default function Connections({
     const data = result?.data ?? null;
     if (data) {
       if (previous.current) {
-        const { projects, devices } = statusChanges(previous.current, data);
-        const changed = projects.filter((id) => !reported.current.has(id));
-        if (changed.length || devices) connectionsChanged("bar", changed, devices);
+        const changed = statusChanges(previous.current.github, data.github).filter(
+          (id) => !reported.current.has(id),
+        );
+        if (changed.length) connectionsChanged("bar", changed);
       }
       reported.current.clear();
       previous.current = data;
@@ -176,9 +176,10 @@ export default function Connections({
     setStatus(data);
   }
   useConnectionChange("bar", () => {
+    if (batch.current) return;
     previous.current = undefined;
     setStatus(undefined);
-    if (!batch.current) void refresh(workspaceId);
+    void refresh(workspaceId);
   });
   useEffect(() => {
     function update() {

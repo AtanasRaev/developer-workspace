@@ -1,5 +1,5 @@
-import type { ConnectionStatus, GitHubRepositoryState } from "@devws/contracts";
-import { useCallback, useEffect, useEffectEvent, useRef } from "react";
+import type { ConnectionStatus } from "@devws/contracts";
+import { useEffect, useEffectEvent } from "react";
 
 export const CONNECTION_CHANGED = "devaxis:connection-changed";
 // Back and Forward can reuse a page in the same document. Keep the last
@@ -7,73 +7,48 @@ export const CONNECTION_CHANGED = "devaxis:connection-changed";
 export type Snapshot = { time: number; data: ConnectionStatus | null };
 export const snapshots = new WeakMap<EventTarget, Map<string | undefined, Snapshot>>();
 
-type Change = { projects: string[]; devices: boolean };
-export function connectionsChanged(from: "bar" | "page", projects: string[] = [], devices = false) {
+export function connectionsChanged(from: "bar" | "page", projects: string[] = []) {
   const marker = document.getElementById("page-account");
   if (!marker) return;
   snapshots.delete(marker);
-  marker.dispatchEvent(
-    new CustomEvent(CONNECTION_CHANGED, { detail: { from, projects, devices } }),
-  );
+  marker.dispatchEvent(new CustomEvent(CONNECTION_CHANGED, { detail: { from, projects } }));
 }
 
-export function useConnectionChange(side: "bar" | "page", handle: (change: Change) => void) {
+export function useConnectionChange(side: "bar" | "page", handle: (projects: string[]) => void) {
   const receive = useEffectEvent(handle);
   useEffect(() => {
     const marker = document.getElementById("page-account");
     function changed(event: Event) {
-      const change = (event as CustomEvent<Change & { from: string }>).detail;
-      if (change.from !== side) receive(change);
+      const { from, projects } = (event as CustomEvent<{ from: string; projects: string[] }>)
+        .detail;
+      if (from !== side) receive(projects);
     }
     marker?.addEventListener(CONNECTION_CHANGED, changed);
     return () => marker?.removeEventListener(CONNECTION_CHANGED, changed);
   }, [side]);
 }
 
-export function repositoryChanged(before: GitHubRepositoryState, after: GitHubRepositoryState) {
-  return (
-    before.revision !== after.revision ||
-    before.status !== after.status ||
-    before.name !== after.name ||
-    before.verifiedAt !== after.verifiedAt ||
-    before.lossReason !== after.lossReason ||
-    before.canVerify !== after.canVerify ||
-    JSON.stringify(before.capabilities) !== JSON.stringify(after.capabilities)
-  );
-}
-
-// Keep the last accepted state through loading and failed reads. A read that
-// answers the bar establishes a new baseline without echoing the signal.
-export function useRepositoryChange(projectId: string, refresh: () => boolean) {
-  const last = useRef<GitHubRepositoryState>(undefined);
-  useConnectionChange("page", ({ projects }) => {
-    if (projects.includes(projectId) && refresh()) last.current = undefined;
+export function useRepositoryChange(projectId: string | undefined, refresh: () => void) {
+  useConnectionChange("page", (projects) => {
+    if (projectId && projects.includes(projectId)) refresh();
   });
-  return useCallback((state: GitHubRepositoryState, written = false) => {
-    const previous = last.current;
-    // A choose reply omits permissions. Its follow-up read fills in the same revision.
-    last.current = written ? undefined : state;
-    if (previous && repositoryChanged(previous, state)) connectionsChanged("page");
-  }, []);
 }
 
-export function statusChanges(before: ConnectionStatus, after: ConnectionStatus): Change {
-  const prior = new Map(before.github.connections.map((row) => [row.projectId, row]));
+type GitHub = ConnectionStatus["github"];
+function repository(row: GitHub["connections"][number]) {
+  return row.reason && row.reason !== "permission_missing" ? null : row.repositoryKey;
+}
+
+export function statusChanges(before: GitHub, after: GitHub) {
+  const prior = new Map(before.connections.map((row) => [row.projectId, row]));
   const projects: string[] = [];
-  for (const row of after.github.connections) {
+  for (const row of after.connections) {
     const saved = prior.get(row.projectId);
     prior.delete(row.projectId);
-    if (
-      !saved ||
-      saved.state !== row.state ||
-      saved.reason !== row.reason ||
-      saved.canCheck !== row.canCheck ||
-      saved.verifiedAt !== row.verifiedAt
-    )
+    // A row outside the list limit does not prove a disconnect or a new connection.
+    if (saved ? repository(saved) !== repository(row) : before.total <= before.connections.length)
       projects.push(row.projectId);
   }
-  return {
-    projects: [...projects, ...prior.keys()],
-    devices: JSON.stringify(before.herdr) !== JSON.stringify(after.herdr),
-  };
+  if (after.total <= after.connections.length) projects.push(...prior.keys());
+  return projects;
 }

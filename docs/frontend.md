@@ -577,7 +577,9 @@ After the page loads, the top bar reads `GET /api/v1/connection-status`. It read
 
 If a list update removes the row with keyboard focus, the list gets focus. Press Escape to close the list. If Shift+Tab moves focus to a control under the list, the list closes.
 
-When a page confirms a change to a device or a repository connection, the bar reads the status again. This includes a change that the page confirms after a lost response. If the bar detects a change, the open project or device page updates the applicable data. A project that loses access no longer shows the GitHub lists. An open question still applies to the original record.
+The bar reads the status again when a page confirms a device or repository change. This includes a device revocation after a lost response. The bar also reads the status when GitHub refuses access or a list reports a missing permission.
+
+Only the open project responds to the bar. Its heading, project **Overview** and **GitHub** page use their usual refresh when the project loses access, gets access again or connects to a different repository. A loss of access removes the old GitHub lists. A new check time or permission result leaves the current list, controls and dialogs in place. **Projects**, the main **Overview** and **Devices** keep the results of their own last read.
 
 In the bar, only **Check now** starts GitHub checks. The button applies to the most recent 50 connections. It checks up to 20 **Unknown** connections that you can check. The oldest check comes first. At most two checks run at the same time. Leaving the page stops the queue. Open the project for connections outside this list.
 

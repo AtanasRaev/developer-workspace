@@ -1064,7 +1064,9 @@ async function checkPilot(id: string, lose: boolean) {
   });
 }
 
-test("A status read updates project views and keeps an open GitHub dialog", async ({ page }) => {
+test("Access loss updates only the open project and keeps an open GitHub dialog", async ({
+  page,
+}) => {
   const workspace = await prepareGitHubWorkspace(page);
   const api = "/api/v1/workspaces/" + workspace + "/projects";
   const id = await create(page, api, { name: "Harbour" });
@@ -1077,23 +1079,19 @@ test("A status read updates project views and keeps an open GitHub dialog", asyn
     );
   const bar = page.locator(".connection-status summary").first();
   const header = page.getByText("GitHub · Access lost");
-  for (const path of [directory, project + "/settings", project, "/app"]) {
+  for (const path of [project + "/settings", project, "/app"]) {
     await checkPilot(id, false);
     await page.goto(path);
     await expect(bar).toContainText("Unknown");
     const recent = page.getByRole("list", { name: "Recent projects" });
     if (path === "/app") await expect(recent).toContainText("Synthetic/Repo");
-    else if (path === directory)
-      await expect(page.getByText("Connected", { exact: true }).first()).toBeVisible();
     else await expect(page.getByText("GitHub · Connected")).toBeVisible();
     if (path === project)
       await expect(page.getByRole("heading", { name: "Recent commits" })).toBeVisible();
     await checkPilot(id, true);
     await bar.press("Enter");
     await expect(bar).toContainText("1 problem");
-    if (path === "/app") await expect(recent).not.toContainText("Synthetic/Repo");
-    else if (path === directory)
-      await expect(page.getByText("Needs attention", { exact: true }).first()).toBeVisible();
+    if (path === "/app") await expect(recent).toContainText("Synthetic/Repo");
     else await expect(header).toBeVisible();
     if (path === project)
       await expect(page.getByRole("heading", { name: "Recent commits" })).toHaveCount(0);
@@ -1114,9 +1112,130 @@ test("A status read updates project views and keeps an open GitHub dialog", asyn
   await deleteE2eUsers([E2E_USERS.githubPullRequests.email]);
 });
 
-test("Check now refreshes only the changed project and keeps the original question", async ({
+test("Projects keeps all search results and never sends a one-letter search after a status change", async ({
   page,
 }) => {
+  const workspace = await prepareGitHubWorkspace(page);
+  const api = "/api/v1/workspaces/" + workspace + "/projects";
+  const id = await create(page, api, { name: "Harbour" });
+  await seedGitHubRepository(id, true);
+  await withTestDatabase(async (db) => {
+    await db.query(
+      `INSERT INTO "Project" (id,"workspaceId","creationKey",name,"updatedAt")
+      SELECT gen_random_uuid(),$1,gen_random_uuid(),'Harbour '||i,now()-interval '1 day'
+      FROM generate_series(1,13) i`,
+      [workspace],
+    );
+  });
+  await page.goto(api.replace("/api/v1", "/app"));
+  const bar = page.locator(".connection-status summary").first();
+  await expect(bar).toContainText("Unknown");
+  const search = page.getByRole("searchbox");
+  const results = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/projects/search") &&
+      response.request().postDataJSON().text === "Harbour",
+  );
+  await search.fill("Harbour");
+  await results;
+  const rows = page.getByRole("list", { name: "Projects" }).getByRole("listitem");
+  await page.getByRole("button", { name: "Show more" }).click();
+  await expect(rows).toHaveCount(14);
+  const requests: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith("/projects/search")) requests.push(r.postDataJSON().text);
+  });
+  for (const lose of [true, false]) {
+    if (!lose) {
+      await search.fill("X");
+      await expect(page.getByRole("main")).toContainText("Enter 2 to 100");
+    }
+    await checkPilot(id, lose);
+    await bar.press("Enter");
+    await expect(bar).toContainText(lose ? "1 problem" : "Unknown");
+    await page.keyboard.press("Escape");
+    // Allow the directory search delay to expire.
+    await page.waitForTimeout(400);
+    if (lose) await expect(rows).toHaveCount(14);
+    else await expect(page.getByRole("main")).toContainText("Enter 2 to 100");
+    expect(requests).toEqual([]);
+  }
+  await deleteE2eUsers([E2E_USERS.githubPullRequests.email]);
+});
+
+test("A newer check leaves typing and the open issue dialog on the same list", async ({ page }) => {
+  const { path, project } = await personalPage(page);
+  const f = await fake(page);
+  let checks = 0,
+    reads = 0,
+    linked = false;
+  await page.route("**/api/v1/connection-status?*", (route) => {
+    const row = {
+      projectId: project.split("/").at(-1),
+      state: "works",
+      reason: null,
+      verifiedAt: new Date(Date.parse(date) + ++checks * 1000).toISOString(),
+    };
+    return route.fulfill({
+      json: {
+        data: {
+          github: { total: 1, unknown: 0, problems: 0, connections: [row] },
+          herdr: { total: 0, online: 0, devices: [] },
+        },
+      },
+    });
+  });
+  await page.route("**/github-repository/issues?*", (route) => {
+    reads++;
+    return route.fulfill({
+      json: { data: { ...common, items: [{ ...issue, linkedWork: linked ? work : linkedWork }] } },
+    });
+  });
+  await page.route("**/tasks", (route) => route.fulfill({ json: { data: [task] } }));
+  await page.route("**/github-attachments", (route) => {
+    linked = true;
+    return route.fulfill({ status: 201, json: { data: { id: task.linkId } } });
+  });
+  await page.clock.install();
+  await page.goto(path + "?view=issues");
+  const bar = page.locator(".connection-status summary").first();
+  await expect(bar).toContainText("Connected");
+  async function check() {
+    const response = page.waitForResponse("**/api/v1/connection-status?*");
+    await page.clock.fastForward(60000);
+    await response;
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+  }
+  const filter = page.getByLabel("DevAxis work filter");
+  const sort = page.getByLabel("Sort this page");
+  const search = page.getByLabel("Search this page");
+  await filter.selectOption("linked");
+  await sort.selectOption("title");
+  await search.fill("sea");
+  await check();
+  await expect(search).toBeFocused();
+  await page.keyboard.type("rch");
+  await expect(search).toHaveValue("search");
+  await expect(filter).toHaveValue("linked");
+  await expect(sort).toHaveValue("title");
+  await filter.selectOption("");
+  await page.getByRole("button", { name: "Link work", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("button", { name: "Link task" })).toBeVisible();
+  await check();
+  await dialog.getByRole("button", { name: "Link task" }).click();
+  await expect(dialog.getByRole("status")).toHaveText("Saved.");
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Manage links" })).toBeVisible();
+  expect([checks, f.reads, reads]).toEqual([3, 1, 2]);
+});
+
+test("Check now keeps a successful list and removes it when access is lost", async ({ page }) => {
   const workspace = await prepareGitHubWorkspace(page);
   const api = "/api/v1/workspaces/" + workspace + "/projects";
   const id = await create(page, api, { name: "Harbour" });
@@ -1154,10 +1273,10 @@ test("Check now refreshes only the changed project and keeps the original questi
     await page.getByRole("button", { name: "Check now" }).click();
     await expect(bar).toContainText(lose ? "1 problem" : "Unknown");
     await page.keyboard.press("Escape");
-    await expect.poll(() => reads).toBe(lose ? 5 : 3);
-    await expect(panel.getByRole("button", { name: "Confirm disconnect" })).toBeVisible();
+    await expect.poll(() => reads).toBe(lose ? 4 : 2);
     if (!lose) {
-      await expect.poll(() => lists).toBe(2);
+      await expect(panel.getByRole("button", { name: "Confirm disconnect" })).toBeVisible();
+      expect(lists).toBe(1);
       await expect(search).toHaveValue("Search");
     }
   }
@@ -1165,15 +1284,8 @@ test("Check now refreshes only the changed project and keeps the original questi
   await expect(page.getByText("GitHub · Access lost")).toBeVisible();
   await expect(panel.getByRole("link")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /#84/ })).toHaveCount(0);
-  expect([lists, statuses]).toEqual([2, 5]);
-  await page.route(repo, (route) => {
-    if (route.request().method() === "GET") return route.fallback();
-    expect(route.request().postDataJSON()).toEqual({ action: "disconnect", revision: 1 });
-    return route.continue();
-  });
-  await panel.getByRole("button", { name: "Confirm disconnect" }).click();
-  await expect(panel.getByRole("button", { name: "Disconnect", exact: true })).toBeVisible();
-  await expect(panel).toContainText("Access lost");
+  expect([lists, statuses]).toEqual([1, 5]);
+  await expect(panel.getByRole("button", { name: "Confirm disconnect" })).toHaveCount(0);
   await deleteE2eUsers([E2E_USERS.githubPullRequests.email]);
 });
 
@@ -1185,14 +1297,15 @@ test("Checks the connection once after a definite list failure and keeps CI sepa
   const f = await fake(page);
   const main = page.getByRole("main");
   const bar = page.locator(".connection-status summary").first();
-  let statuses = 0;
+  let statuses = 0,
+    missing = false;
   await page.route("**/api/v1/connection-status?*", (route) => {
     statuses++;
     const lost = "status" in f.connection && f.connection.status === "access_lost";
     return route.fulfill({
       json: {
         data: {
-          github: { total: 1, unknown: 0, problems: Number(lost), connections: [] },
+          github: { total: 1, unknown: 0, problems: Number(lost || missing), connections: [] },
           herdr: { total: 0, online: 0, devices: [] },
         },
       },
@@ -1221,7 +1334,14 @@ test("Checks the connection once after a definite list failure and keeps CI sepa
   expect(f.reads).toBe(2);
   expect(f.lists).toHaveLength(2);
   await expect(bar).toContainText("Connected");
-  expect(statuses).toBe(1);
+  expect(statuses).toBe(2);
+  missing = true;
+  await fail("github_pr_permission");
+  await retry.click();
+  await expect(main.getByRole("alert")).toContainText("Pull requests: Read-only permission");
+  await expect(bar).toContainText("1 problem");
+  expect([f.reads, statuses]).toEqual([2, 3]);
+  missing = false;
   f.connection = { ...connected, revision: 5 };
   await fail("github_revision");
   const revised = page.waitForRequest((r) => r.url().includes("/pull-requests?revision=5"));
@@ -1229,7 +1349,8 @@ test("Checks the connection once after a definite list failure and keeps CI sepa
   await revised;
   await expect(main.getByText("CI unknown")).toHaveCount(2);
   expect(f.reads).toBe(3);
-  await expect.poll(() => statuses).toBe(2);
+  await expect.poll(() => statuses).toBe(4);
+  await expect(bar).toContainText("Connected");
   f.connection = {
     ...connected,
     revision: 6,
@@ -1245,7 +1366,7 @@ test("Checks the connection once after a definite list failure and keeps CI sepa
   await expect(main.getByRole("list")).toHaveCount(0);
   expect(f.reads).toBe(4);
   await expect(bar).toContainText("1 problem");
-  expect(statuses).toBe(3);
+  expect(statuses).toBe(5);
   await capture(page, "confirmed-loss");
   expect(f.reads).toBe(4);
   f.connection = { ...connected, canVerify: true, capabilities: undefined };

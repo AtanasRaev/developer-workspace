@@ -869,7 +869,21 @@ test("A failed refresh keeps a confirmed disconnect in the project header", asyn
       route.fulfill({ json: { data: { status: "disconnected", revision: 2, name: null } } }),
     { times: 1 },
   );
+  const bar = page.locator(".connection-status summary").first();
+  // This workspace is outside the configured pilot.
+  await expect(bar).toContainText("1 problem");
+  await page.route("**/api/v1/connection-status?*", (route) =>
+    route.fulfill({
+      json: {
+        data: {
+          github: { total: 0, problems: 0, unknown: 0, connections: [] },
+          herdr: { total: 0, online: 0, devices: [] },
+        },
+      },
+    }),
+  );
   await button(page, "Refresh").click();
+  await expect(bar).toContainText("Not connected");
   await expect(main(page)).toContainText("GitHub · Not connected");
   await expect(main(page).locator("dl").first()).toContainText("Not connected");
   await page.route(

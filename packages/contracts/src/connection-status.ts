@@ -61,6 +61,7 @@ export const ConnectionStatus = z.object({
           projectId: z.uuid(),
           name: ProjectResponseName,
           ...ProjectDisplay.shape,
+          repositoryKey: z.string().optional(),
           canCheck: z.boolean(),
           state: z.enum(["works", "problem", "unknown"]),
           reason: z

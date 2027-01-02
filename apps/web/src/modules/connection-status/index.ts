@@ -1,4 +1,5 @@
 import "server-only";
+import { createHash } from "node:crypto";
 import { projectDisplay } from "@/modules/projects/display";
 import { CONNECTION_STATUS_LIMIT as limit, type ConnectionStatus } from "@devws/contracts";
 import { ApiError } from "@/lib/api/errors";
@@ -121,6 +122,13 @@ export async function readConnectionStatus(
         workspaceId: row.workspaceId,
         projectId: row.projectId,
         ...projectDisplay({ name: row.projectName, color: row.color, icon: row.icon }),
+        // Only a workspace page can have an open project.
+        repositoryKey:
+          scope && saved.status === "verified"
+            ? createHash("sha256")
+                .update(row.projectId + ":" + row.repositoryId)
+                .digest("base64url")
+            : undefined,
         state,
         canCheck,
         reason,

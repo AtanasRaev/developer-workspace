@@ -116,44 +116,44 @@ it("never posts after losing permission while the page is active", async () => {
   expect(vi.mocked(request).mock.calls[0]?.[1]?.method).toBeUndefined();
 });
 
-it("notifies only the pages whose connection changed, including removal and recovery", () => {
-  const row = rows[0]!;
+it("reports only a lost, restored or replaced repository", () => {
+  const row = { ...rows[0]!, repositoryKey: "first" };
   const second = rows[1]!;
-  const saved = { ...empty, github: { ...empty.github, connections: [row, second] } };
-  const expected = { projects: [row.projectId], devices: false };
+  const saved = { ...empty.github, total: 2, connections: [row, second] };
   for (const connections of [
     [second],
-    [second, { ...row, canCheck: !row.canCheck }],
-    [second, { ...row, verifiedAt: null }],
-    [second, { ...row, state: "problem" as const }],
+    [second, { ...row, repositoryKey: "second" }],
     [second, { ...row, reason: "access_lost" as const }],
+    [second, { ...row, reason: "binding_changed" as const }],
   ]) {
-    const next = { ...empty, github: { ...empty.github, connections } };
-    expect(statusChanges(saved, next)).toEqual(expected);
-    expect(statusChanges(next, saved)).toEqual(expected);
+    const next = { ...saved, total: connections.length, connections };
+    expect(statusChanges(saved, next)).toEqual([row.projectId]);
+    expect(statusChanges(next, saved)).toEqual([row.projectId]);
   }
-  expect(
-    statusChanges(saved, {
-      ...saved,
-      github: { ...saved.github, connections: [second, { ...row, name: "New" }] },
-    }),
-  ).toEqual({ projects: [], devices: false });
-  expect(statusChanges(saved, { ...saved, herdr: { ...saved.herdr, total: 1 } })).toEqual({
-    projects: [],
-    devices: true,
-  });
+  for (const update of [
+    { verifiedAt: null },
+    { state: "works" as const, canCheck: !row.canCheck },
+    { state: "problem" as const, reason: "permission_missing" as const },
+  ]) {
+    const next = { ...saved, connections: [second, { ...row, ...update }] };
+    expect(statusChanges(saved, next)).toEqual([]);
+    expect(statusChanges(next, saved)).toEqual([]);
+  }
+  const limited = { ...saved, connections: [second] };
+  expect(statusChanges(saved, limited)).toEqual([]);
+  expect(statusChanges(limited, saved)).toEqual([]);
 });
 
-it("reports a changed check once and ignores an equal reply", async () => {
-  const state = { revision: 1, canVerify: true };
+it("reports lost access during Check now but ignores the revision of a successful check", async () => {
+  const state = { revision: 1, canVerify: true, status: "verified" };
   const changed = vi.fn();
   const row = rows[0]!;
-  for (const revision of [1, 2]) {
+  for (const status of ["verified", "access_lost"]) {
     vi.mocked(request)
       .mockResolvedValueOnce({ data: state })
-      .mockResolvedValueOnce({ data: { state: { ...state, revision } } });
+      .mockResolvedValueOnce({ data: { state: { ...state, revision: 2, status } } });
     await checkRows([row], new AbortController().signal, changed);
-    expect(changed).toHaveBeenCalledTimes(revision - 1);
+    expect(changed).toHaveBeenCalledTimes(Number(status === "access_lost"));
   }
   expect(changed).toHaveBeenCalledWith(row.projectId);
 });

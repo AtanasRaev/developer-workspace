@@ -1,4 +1,4 @@
-import { useRepositoryChange } from "@/lib/api/connection-status";
+import { connectionsChanged, useRepositoryChange } from "@/lib/api/connection-status";
 import { changeDocument } from "@/components/app/work-history/use-leave-warning";
 import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { AccessDenied } from "@/components/app/workspace-access";
@@ -18,12 +18,11 @@ export function useOverview(scope: Scope) {
 
   const githubStarted = useRef(false);
 
-  const accept = useRepositoryChange(project.id, () => {
-    if (!githubStarted.current || archived) return false;
+  useRepositoryChange(project.id, () => {
+    if (!githubStarted.current || archived) return;
     active.current.github?.abort();
     delete active.current.github;
     retry("github");
-    return true;
   });
 
   const keys: Key[] = ["project", "tasks", "time"];
@@ -68,16 +67,14 @@ export function useOverview(scope: Scope) {
       async (signal) => {
         const zone = await accessCheck;
         signal.throwIfAborted();
-        return readers(scope, signal, deny, month(zone), (state) => {
-          accept(state);
-          setRepository(state);
-        })[key]();
+        return readers(scope, signal, deny, month(zone), setRepository)[key]();
       },
       (value) => {
         if (key === "project" && "archivedAt" in value && !!value.archivedAt !== archived) {
           changeDocument("reload");
           return;
         }
+        if (key === "github" && repository) connectionsChanged("page");
         set((previous) => ({ ...previous, [key]: { value } }));
       },
       (error) => fail(key, error),
