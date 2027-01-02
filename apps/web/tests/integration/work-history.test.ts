@@ -20,6 +20,7 @@ import { DELETE as remove, PATCH as transfer } from "@/app/api/v1/workspaces/[id
 import { POST as issue } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/terminal-tokens/route";
 import { PATCH as correct } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/time-entries/[entryId]/route";
 import { PATCH as timer } from "@/app/api/v1/workspaces/[id]/timer/route";
+import { dayBounds } from "@/lib/calendar-range";
 import { getDb } from "@/lib/db";
 import * as clock from "@/modules/invoices/clock";
 import { API_BASE_URL, apiRequest } from "../setup/api-request";
@@ -1354,6 +1355,42 @@ it("matches each workspace search and isolates both recorder checks, notes and b
   expect((await readAll(other.cookie, { workspaceId: scope.workspaceId })).status).toBe(404);
 });
 
+it("groups ends once per account date across clock changes and fractional offsets", async () => {
+  const { owner, scope } = await fixture();
+  for (const [timezone, from, to, midnight] of [
+    ["America/Winnipeg", "2026-12-01", "2026-12-02", "2026-12-02T05:00Z"],
+    ["America/New_York", "2025-03-09", "2025-03-10", "2025-03-10T04:00Z"],
+    ["America/New_York", "2025-11-02", "2025-11-03", "2025-11-03T05:00Z"],
+    ["Asia/Kathmandu", "2025-05-01", "2025-05-02", "2025-05-01T18:15Z"],
+    ["-03:30", "2025-06-01", "2025-06-02", "2025-06-02T03:30Z"],
+  ] as const) {
+    await db.userPreferences.update({ where: { userId: owner.userId }, data: { timezone } });
+    const boundary = (Date.parse(midnight) - +at(0)) / 1000;
+    for (const offset of [-1800, 1800, 5400])
+      await entry(scope, boundary + offset - 600, boundary + offset);
+    // Some releases of the account calendar still use UTC-06 in Winnipeg.
+    const rows =
+      timezone === "America/Winnipeg" && +dayBounds(to, timezone).start > Date.parse(midnight)
+        ? 1
+        : 2;
+    const latest = { date: to, rows, inRangeSeconds: rows * 600 };
+    expect((await all(owner.cookie, { from, to })).days).toEqual([
+      latest,
+      { date: from, rows: 3 - rows, inRangeSeconds: (3 - rows) * 600 },
+    ]);
+    expect((await all(owner.cookie, { from: to, to })).days).toEqual([latest]);
+  }
+});
+
+it("combines distinct ends after the range only on the same local date", async () => {
+  const { owner, scope } = await fixture();
+  for (const end of [86400, 86401, 172800]) await entry(scope, 86390, end);
+  expect((await all(owner.cookie)).days).toEqual([
+    { date: "2025-01-04", rows: 1, inRangeSeconds: 10 },
+    { date: "2025-01-03", rows: 2, inRangeSeconds: 20 },
+  ]);
+});
+
 it("groups whole sessions by local end date and clips saved segments and billing decisions", async () => {
   const { owner, scope } = await fixture();
   const link = { completedSessionId: (await session(scope)).id };
@@ -1542,8 +1579,31 @@ it("refuses cursors on role, version, rejoin, removal and transfer before readin
   });
 });
 
+it("skips receipt checks and cross-workspace totals for a workspace Owner", async () => {
+  const { history } = await fixture();
+  const client: { query(config: QueryConfig): Promise<QueryResult> } = Client.prototype;
+  const spy = vi.spyOn(client, "query");
+  try {
+    await history();
+    await history({ ...day, q: "review" });
+    const statements = spy.mock.calls
+      .map(([config]) => config.text)
+      .filter((text) => text?.includes('"TimeEntryPriceSegment"'));
+    expect(statements).toHaveLength(2);
+    for (const [index, text] of statements.entries()) {
+      expect(text).not.toMatch(/ProjectTimerRequest|mixedBilling|billableSeconds|width_bucket/);
+      expect(text.match(/"CompletedTimerSession"/g)).toHaveLength(index + 1);
+      expect(text.match(/FROM matched/g)).toHaveLength(index + 2);
+    }
+  } finally {
+    spy.mockRestore();
+  }
+});
+
 it("checks the live session and membership in the main query and reads one snapshot", async () => {
   const { owner, scope } = await fixture();
+  const other = await createSignedInUser(db, "other@example.com");
+  await createTeamWorkspace(db, other.userId, [{ userId: owner.userId, role: "MEMBER" }]);
   await entry(scope, 0, 10);
   const client: { query(config: QueryConfig): Promise<QueryResult> } = Client.prototype;
   const run = client.query;

@@ -1,4 +1,5 @@
 import "server-only";
+import { Temporal } from "@js-temporal/polyfill";
 import { createHash } from "node:crypto";
 import { cursorFor, readCursor } from "@/lib/search";
 import type {
@@ -8,7 +9,7 @@ import type {
   SearchWorkHistoryInput,
 } from "@devws/contracts";
 import { ApiError } from "@/lib/api/errors";
-import { calendarRange, localCalendar } from "@/lib/calendar-range";
+import { calendarRange, dayBounds, localCalendar } from "@/lib/calendar-range";
 import { invoiceMarkers } from "@/modules/invoices/markers";
 import { workSnapshot } from "./work-read";
 import { roundEarnings } from "@/modules/finance/summary-totals";
@@ -32,6 +33,14 @@ function digest(value: unknown) {
 const accessLength = 24;
 function accessChanged(code: "VALIDATION_ERROR" | "WORKSPACE_NOT_FOUND") {
   return new ApiError(code, { details: [{ path: ["cursor"], code: "work_access_changed" }] });
+}
+
+function dayStarts({ from, to, timeZone }: Pick<AllWorkHistory, "from" | "to" | "timeZone">) {
+  const first = Temporal.PlainDate.from(from);
+  return Array.from(
+    { length: first.until(to).days + 1 },
+    (_, days) => +dayBounds(first.add({ days }).toString(), timeZone).start / 1000,
+  );
 }
 
 function search(
@@ -60,7 +69,17 @@ function search(
     if (restrictedFilter) throw new ApiError("FORBIDDEN");
 
     const [result] = await db.$queryRaw<HistoryResult[]>(
-      workHistorySql(scope, query, { start, end, timeZone: dates.timeZone }, across, after),
+      workHistorySql(
+        scope,
+        query,
+        { start, end },
+        {
+          dayStarts: across ? dayStarts(dates) : undefined,
+          owner,
+          members: memberships.some((m) => !m.owner && m.team),
+        },
+        after,
+      ),
     );
     if (!result) throw new ApiError("UNAUTHENTICATED");
     const rows = result.items ?? [];
@@ -166,10 +185,18 @@ export async function searchAllWorkHistory(
       throw accessChanged(error.code);
     throw error;
   });
-  const days = (result.days ?? []).map(({ instant, ...counts }) => ({
-    ...counts,
-    date: localCalendar(new Date(instant), dates.timeZone).local.toPlainDate().toString(),
-  }));
+  // The query returns groups in descending order. Several ends beyond the
+  // range can belong to the same account date.
+  const groups = new Map<string, AllWorkHistory["days"][number]>();
+  for (const { instant, rows, inRangeSeconds } of result.days ?? []) {
+    const date = localCalendar(new Date(instant), dates.timeZone).local.toPlainDate().toString();
+    const group = groups.get(date);
+    if (group) {
+      group.rows += rows;
+      group.inRangeSeconds += inRangeSeconds;
+    } else groups.set(date, { date, rows, inRangeSeconds });
+  }
+  const days = [...groups.values()];
   const totals = {
     rows: result.rows,
     inRangeSeconds: result.seconds,
