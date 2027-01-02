@@ -161,6 +161,10 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Work history (Implemented)
 
+<!-- api-breaking-change-approved: sha256:8580866afd0df3046f6068701412050ca8772f50a521acb8cba4464962715813 The response union adds github to list items only. Clients can ignore the new field. No migration is necessary. -->
+
+- Without `view`, `POST /api/v1/work-history/search` returns the first saved GitHub target for each session and the number of other targets. The `github` field is null for manual entries and sessions without a target.
+
 <!-- api-breaking-change-approved: sha256:84f6275c3e0bed4b980b429513bbfcdc039b45d3b5508900e89e9c9744ba3fd8 The response union adds two optional views. Existing clients omit view and keep the same list. No migration is necessary. -->
 
 - `POST /api/v1/work-history/search` accepts `view: "intervals"` for saved work intervals and `view: "days"` for daily totals per project. Both views cover up to 42 local dates in owned workspaces.

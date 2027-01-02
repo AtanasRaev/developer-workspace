@@ -2888,7 +2888,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           operationId: "searchAllWorkHistory",
           summary: "Search saved work across workspaces or in one workspace.",
           description:
-            "Use a browser session and exact Origin. Send filters in JSON. Select up to 366 local dates. The default is 30 dates. Omit view for the list with totals and counts by local end date. Set view to intervals or days for owned workspaces only. Both views accept up to 42 local dates. A selected workspace requires Owner access for these views. Only the list and intervals accept a cursor. Billing filters and financial totals apply only to owned workspaces. In other Teams, only the recorder sees the work. A stale access cursor gives work_access_changed.",
+            "Use a browser session and exact Origin. Send filters in JSON. Select up to 366 local dates. The default is 30 dates. Omit view for the list with totals and counts by local end date. Each list item includes github with one saved session target and the count of other targets. The value is null for manual entries and sessions without a target. Set view to intervals or days for owned workspaces only. Both views accept up to 42 local dates. A selected workspace requires Owner access for these views. Only the list and intervals accept a cursor. Billing filters and financial totals apply only to owned workspaces. In other Teams, only the recorder sees the work. A stale access cursor gives work_access_changed.",
           security: SESSION_SECURITY,
           parameters: [originParameter],
           requestBody: writeBody("SearchAllWorkHistoryInput"),

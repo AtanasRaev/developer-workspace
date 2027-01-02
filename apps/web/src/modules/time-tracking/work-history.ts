@@ -10,6 +10,7 @@ import type {
 } from "@devws/contracts";
 import { ApiError } from "@/lib/api/errors";
 import { calendarRange, localCalendar } from "@/lib/calendar-range";
+import { historyGitHub } from "@/modules/github-repositories/work-history";
 import { invoiceMarkers } from "@/modules/invoices/markers";
 import { dailyCalendar } from "./daily-work";
 import { ownedWorkView } from "./work-history-views";
@@ -95,13 +96,15 @@ function search(
       owned.filter((r) => !r.session).map((r) => r.id),
       owned.filter((r) => r.session).map((r) => r.id),
     );
-    const items = page.map((row): AllWorkHistory["items"][number] => {
+    const github = across ? await historyGitHub(db, page) : [];
+    const items = page.map((row, index): AllWorkHistory["items"][number] => {
       const started = new Date(row.startedAt);
       const ended = new Date(row.endedAt);
       const workspace = { id: row.workspaceId, name: row.name };
       const common = {
         kind: row.session ? ("session" as const) : ("entry" as const),
         id: row.id,
+        github: github[index] ?? null,
         project: row.project,
         task: row.taskId ? { id: row.taskId, title: row.title, archived: row.taskArchived } : null,
         description: row.description,
@@ -146,8 +149,9 @@ export async function searchWorkHistory(
   const { dates, items, nextCursor, result, owner } = found;
   return {
     ...dates,
-    items: items.map(({ workspace: _workspace, ...row }) => {
+    items: items.map(({ workspace: _workspace, github: _github, ...row }) => {
       void _workspace;
+      void _github;
       if (!("mixedBilling" in row)) return row;
       const { mixedBilling: _mixed, ...legacy } = row;
       void _mixed;
