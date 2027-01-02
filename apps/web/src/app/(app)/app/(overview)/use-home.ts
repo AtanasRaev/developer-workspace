@@ -1,3 +1,4 @@
+import type { ProjectListItem } from "@devws/contracts";
 import { Temporal } from "@js-temporal/polyfill";
 import { PAGE_READY } from "@/components/app/session-keep-alive";
 import { serverClock } from "./clock";
@@ -59,7 +60,8 @@ export function useHome(workspaceId: string, zone: string, initialNow: string) {
   const values = useRef<Partial<Data>>({});
   const pages = useRef(1);
   const githubDay = useRef("");
-  const githubScope = useRef<{ zone: string; connections: string }>(undefined);
+  const githubZone = useRef(zone);
+  const repositories = useRef(new Map<string, ProjectListItem["repository"]>());
   const complete = useRef(new Map<string, Data["github"]>());
   const retryAt = useRef(0);
   const [waiting, wait] = useState(false);
@@ -213,25 +215,30 @@ export function useHome(workspaceId: string, zone: string, initialNow: string) {
     } else void rate();
   }
 
-  // Home remounts for a different account or workspace. Project search supplies
-  // the other part of the key. A change in the sort order alone has no effect.
-  function selectGitHub(retry = false) {
+  // Home remounts for a different account or workspace. Search can omit a
+  // project or return it on a later page. Only compare two known connections.
+  function selectGitHub(retry = false, projects?: Data["projects"]) {
     const { today, zone } = current.current;
     const day = selection.current.day || today;
-    const connections = JSON.stringify(
-      values.current.projects?.items
-        .map(({ id, repository }) => [id, repository?.name, repository?.status])
-        .sort(),
-    );
-    const previous = githubScope.current;
-    const changedKey = previous?.zone !== zone || previous.connections !== connections;
+    let connectionChanged = false;
+    for (const { id, repository } of projects?.items ?? []) {
+      const previous = repositories.current.get(id);
+      // null means unlinked. undefined means this is the first result for the project.
+      if (
+        previous !== undefined &&
+        (previous?.name !== repository?.name || previous?.status !== repository?.status)
+      )
+        connectionChanged = true;
+      repositories.current.set(id, repository);
+    }
+    const changedKey = githubZone.current !== zone || connectionChanged;
     const changed = changedKey || githubDay.current !== day;
     if (!changed && !retry) return;
     if (changedKey) {
-      githubScope.current = { zone, connections };
+      githubZone.current = zone;
       complete.current.clear();
       // Even a disconnected row must lose its last count before the next read.
-      remember(previous && previous.connections !== connections ? {} : undefined);
+      remember(connectionChanged ? {} : undefined);
     }
     githubDay.current = day;
     active.current.github?.abort();
@@ -325,7 +332,7 @@ export function useHome(workspaceId: string, zone: string, initialNow: string) {
     } else if (keys === primary && !selection.current.day) keys = [...keys, "observations"];
     const day = selection.current.day || next.today;
     const selectedMonth = selection.current.month;
-    if (githubScope.current || !keys.includes("projects")) selectGitHub(keys.includes("github"));
+    if (githubDay.current || !keys.includes("projects")) selectGitHub(keys.includes("github"));
     if (keys.includes("work") || keys.includes("projects")) active.current.details?.abort();
     // With an active timer, keep the last pair until we know if a stop
     // invalidated this sample. The initial reads can render independently.
@@ -369,7 +376,7 @@ export function useHome(workspaceId: string, zone: string, initialNow: string) {
               },
               (page) => {
                 store("projects", page);
-                selectGitHub();
+                selectGitHub(false, page);
               },
               () => {
                 selectGitHub();

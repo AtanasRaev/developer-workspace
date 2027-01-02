@@ -442,6 +442,70 @@ async function pilot(page: Page) {
   return data as { id: string };
 }
 
+async function openPilotActivity(page: Page, id: string) {
+  let reads = 0;
+  const data = sampleActivity([id], Date.parse("2026-10-25T00:00Z"));
+  await page.route(path, (route) => {
+    if (++reads > 3) return route.fulfill({ status: 429, json: {} });
+    return route.fulfill({ json: { data } });
+  });
+  await openDay(page, "2 commits, 1 PR event");
+  await daily(page).getByRole("button", { name: "Show details" }).click();
+  await expect(
+    daily(page).getByRole("list", { name: "GitHub events" }).getByRole("link"),
+  ).toHaveCount(3);
+  return () => reads;
+}
+
+test("three new projects in one minute keep GitHub marks and open details", async ({ page }) => {
+  const p = await pilot(page);
+  const reads = await openPilotActivity(page, p.id);
+  for (const name of ["North", "South", "West"]) {
+    await page.getByRole("button", { name: "New project", exact: true }).press("Enter");
+    await page.getByLabel("Project name").fill(name);
+    await page.getByRole("button", { name: "Create project" }).press("Enter");
+    await expect(page.locator("[data-project-row]").first()).toContainText(name);
+    await expect(daily(page).getByRole("button", { name: /Update dashboard/ })).toBeVisible();
+    await expect(daily(page).getByRole("link", { name: /Update dashboard/ })).toBeVisible();
+    await page.clock.runFor(600);
+    expect(reads()).toBe(1);
+  }
+});
+
+test("loading more timer projects keeps activity for a newly visible repository", async ({
+  page,
+}) => {
+  const p = await pilot(page);
+  await withTestDatabase(async (db) => {
+    const workspace = E2E_GITHUB_BINDING.workspaceId;
+    await db.query(
+      `INSERT INTO "Project" (id,"workspaceId",name,"creationKey","updatedAt")
+       SELECT gen_random_uuid(),$1,'Survey '||i,gen_random_uuid(),now()+interval '1 minute'
+       FROM generate_series(1,50) i`,
+      [workspace],
+    );
+    // Saved work puts Harbour in Recent projects before search returns its connection.
+    await db.query(
+      `INSERT INTO "TimeEntry" (id,"workspaceId","projectId","creationKey","startsAt","endsAt",billable,"updatedAt")
+       VALUES (gen_random_uuid(),$1,$2,gen_random_uuid(),'2026-10-25 10:00Z','2026-10-25 11:00Z',false,now())`,
+      [workspace, p.id],
+    );
+  });
+  const reads = await openPilotActivity(page, p.id);
+  const row = page.locator("[data-project-row]").filter({ hasText: "Harbour" });
+  await expect(row).toContainText("RepositoryUnknown");
+  await page.getByRole("button", { name: "Start session", exact: true }).press("Enter");
+  const more = page.getByRole("button", { name: "Load more timer projects" });
+  await more.press("Enter");
+  await expect(more).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(row).toContainText("Synthetic/Repo");
+  await page.clock.runFor(600);
+  expect(reads()).toBe(1);
+  await expect(row).toContainText("Open PRs1");
+  await expect(daily(page).getByRole("link", { name: /Update dashboard/ })).toBeVisible();
+});
+
 test("access loss removes links from saved days and the current day", async ({ page }) => {
   const p = await pilot(page);
   let denial: "needs_attention" | "no_permission" | undefined;
